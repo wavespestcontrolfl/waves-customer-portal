@@ -4,11 +4,12 @@ const jwt = require('jsonwebtoken');
 
 let mockCurrentUserId = 'tech-uuid-1';
 
+let mockStaff = { role: 'technician' };
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
     req.technicianId = mockCurrentUserId;
-    req.technician = { id: mockCurrentUserId, role: 'technician' };
-    req.techRole = 'technician';
+    req.technician = { id: mockCurrentUserId, role: mockStaff.role, email: mockStaff.email };
+    req.techRole = mockStaff.role;
     next();
   },
   requireTechOrAdmin: (_req, _res, next) => next(),
@@ -496,12 +497,29 @@ describe('/api/tech/snap-id routes', () => {
     const app = buildApp();
     const dark = await requestJson(app, 'GET', '/api/tech/snap-id');
     expect(dark.status).toBe(200);
-    expect(dark.body).toEqual({ enabled: false, modes: SNAP_ID_MODE_LIST });
+    expect(dark.body).toEqual({ enabled: false, modes: SNAP_ID_MODE_LIST, canSaveExample: false });
 
     process.env.GATE_TECH_SNAP_ID = 'true';
     const live = await requestJson(app, 'GET', '/api/tech/snap-id');
     expect(live.status).toBe(200);
-    expect(live.body).toEqual({ enabled: true, modes: SNAP_ID_MODE_LIST });
+    expect(live.body).toEqual({ enabled: true, modes: SNAP_ID_MODE_LIST, canSaveExample: false });
+  });
+
+  test.each([
+    ['owner@example.test', true],
+    ['office@example.test', false],
+  ])('only the owner login may save an example (%s)', async (email, allowed) => {
+    const savedList = process.env.IB_FULL_ACCESS_EMAILS;
+    process.env.IB_FULL_ACCESS_EMAILS = 'owner@example.test';
+    mockStaff = { role: 'admin', email };
+    try {
+      const res = await requestJson(buildApp(), 'GET', '/api/tech/snap-id');
+      expect(res.body.canSaveExample).toBe(allowed);
+    } finally {
+      mockStaff = { role: 'technician' };
+      if (savedList === undefined) delete process.env.IB_FULL_ACCESS_EMAILS;
+      else process.env.IB_FULL_ACCESS_EMAILS = savedList;
+    }
   });
 
   test('POST /analyze returns 404 with zero vision calls when gate is off', async () => {

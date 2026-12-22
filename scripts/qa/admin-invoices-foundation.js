@@ -312,7 +312,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await invoiceRoute(page,server);
   const removeFile=page.getByRole('button',{name:`Remove ${attachment.file_name}`,exact:true});
   await removeFile.click();await answer(page,'Remove');await removeFile.waitFor({state:'hidden'});
-  await page.locator('input[type="file"]').setInputFiles({name:'Synthetic inspection.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 Synthetic QA file')});
+  await page.locator('input[type="file"]:not(.ask-bar input)').setInputFiles({name:'Synthetic inspection.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4 Synthetic QA file')});
   await removeFile.waitFor();
   assert.equal(state.requests.filter(request=>request.method==='POST' && request.path.endsWith('/attachments')).length,1);
   // Select starts with nothing picked.

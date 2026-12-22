@@ -555,6 +555,25 @@ describe('TechFieldReferencePage', () => {
       });
     });
 
+    it('shows our own approved picture next to the library one', async () => {
+      const both = withPhotos([PHOTO]);
+      both.species[0].photos = [{ id: 'own-1', caption: 'From one of our visits', photoUrl: 'https://photos.example.org/own-1.jpg' }];
+      fetch.mockImplementation(async (url, options) => (String(url).includes('/species-photos/') ? okPhoto() : referenceFetchImpl(both)(url, options)));
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.getByText('From one of our visits').closest('figure').querySelector('img')).toHaveAttribute('src', 'https://photos.example.org/own-1.jpg');
+      expect(screen.getByText('Photo: Pat Sample, Bugwood.org. Resized.')).toBeInTheDocument();
+    });
+
+    it('uses our own picture in the list when the library has none', async () => {
+      const own = withPhotos([]);
+      own.species[0].photos = [{ id: 'own-1', caption: null, photoUrl: 'https://photos.example.org/own-1.jpg' }];
+      fetch.mockImplementation(referenceFetchImpl(own));
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      expect(row.querySelector('img')).toHaveAttribute('src', 'https://photos.example.org/own-1.jpg');
+    });
+
     it('shows a list picture, then the credited photo, and enlarges it on tap', async () => {
       servePhotos([PHOTO], okPhoto);
       renderPage();
@@ -587,6 +606,24 @@ describe('TechFieldReferencePage', () => {
       fail = false;
       fireEvent.click(retry);
       expect(await screen.findByRole('button', { name: /Enlarge photo/ })).toBeInTheDocument();
+    });
+
+    it('shows the field check on an opened entry, and no heading when there is none', async () => {
+      const entry = SAMPLE_PAYLOAD.species[0];
+      fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, species: [
+        { ...entry, fieldChecks: ['Look behind the fridge.'] }, { ...entry, id: 'plain', title: 'Plain Pest', fieldChecks: [] },
+      ] }));
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      expect(screen.queryByText('Look behind the fridge.')).not.toBeInTheDocument();
+      fireEvent.click(row);
+      expect(screen.getByText('What to check in the field:').parentElement).toHaveTextContent('Look behind the fridge.');
+      fireEvent.click(screen.getByRole('button', { name: /Plain Pest/ }));
+      expect(screen.queryByText('What to check in the field:')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Pest ID' }));
+      fireEvent.change(await screen.findByRole('searchbox', { name: 'Search Pest ID' }), { target: { value: 'behind the fridge' } });
+      expect(screen.getByRole('button', { name: /German Cockroach/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Plain Pest/ })).not.toBeInTheDocument();
     });
 
     it('keeps the plain row and entry when there is no picture', async () => {

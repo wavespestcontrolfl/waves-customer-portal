@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useRowDialogs } from "../../hooks/useRowDialogs";
+import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -15,6 +16,7 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2 } from "lucide-react"
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import LeadHeardAbout, { HeardAboutSelect } from "../../components/admin/LeadHeardAbout";
 import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
@@ -600,26 +602,6 @@ const TIMELINE_LABELS = {
   this_week: "This week",
   this_month: "This month",
   browsing: "Just pricing it out",
-};
-
-// Self-reported "How did you hear about us?" answer (leads.heard_about,
-// optional quote-form question, owner-approved 2026-09-27) — keys match the
-// Astro quote form's allowlisted <select> options and the portal's own
-// server-side allowlist (lead-webhook.js sanitizeHeardAbout). Kept SEPARATE
-// from the technically-observed lead source (source_name / SOURCE_NAMES on
-// the server) — this is what the customer typed, never merged with it.
-const HEARD_ABOUT_LABELS = {
-  google_search: "Google search",
-  google_maps: "Google Maps / Business Profile",
-  chatgpt: "ChatGPT",
-  other_ai: "Another AI assistant",
-  facebook_instagram: "Facebook or Instagram",
-  facebook_group: "Facebook group",
-  nextdoor: "Nextdoor",
-  yelp: "Yelp",
-  friend_neighbor: "Friend or neighbor",
-  truck_yard_sign: "Truck or yard sign",
-  other: "Other",
 };
 
 // preferred_date_time is an ET wall-clock string with NO timezone
@@ -1293,9 +1275,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         ...(append ? { appendDraft: initialDraft } : { initialDraft }),
         onSent: () => {
           loadLeads();
-          loadLeadActivities(lead.id, {
-            silent: true,
-          });
+          loadLeadActivities(lead.id, { silent: true });
         },
       },
     );
@@ -1550,6 +1530,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       debouncedSearch,
     ],
   );
+  // For a save that can finish after the filters or page have changed.
+  const loadLeadsRef = useRef(loadLeads);
+  loadLeadsRef.current = loadLeads;
   // A lead that leaves the list can empty the last page.
   useEffect(() => {
     if (pipelineLoadState !== "success") return;
@@ -1932,6 +1915,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     }
     setLoading(false);
   };
+  const saveHeardAbout = async (leadId, answer) => {
+    await adminFetch(`/admin/leads/${leadId}`, { method: "PUT", body: { heard_about: answer } });
+    setLeads((rows) => rows.map((row) => (row.id === leadId ? { ...row, heard_about: answer, heard_about_prompt: null } : row)));
+    loadLeadsRef.current({ silent: true });
+    if (String(expandedLeadRef.current) === String(leadId)) loadLeadActivities(leadId, { silent: true });
+  };
   const saveCallback = async (lead) => {
     setLoading(true);
     setFormError("");
@@ -2151,7 +2140,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                               colSpan={renderedColumns.length}
                               className="p-[0px]"
                             >
-                              {" "}
+                              <OpenRecordForAsk lead_id={lead.id} />
                               <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
                                 {/* In the order staff use them. */}
                                 <ActionSlider
@@ -2438,27 +2427,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         <div className="mb-1 font-medium text-zinc-900">Source evidence</div>
                                         <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
                                         {lead.source_evidence?.basis && <p className="mb-0 mt-1">{lead.source_evidence.basis}</p>}
+                                        <LeadHeardAbout key={`heard-${lead.id}`} lead={lead} save={(answer) => saveHeardAbout(lead.id, answer)} />
                                         <LeadVisitDisclosure key={lead.id} id={lead.id} read={adminFetch} />
                                       </div>
-                                      {lead.heard_about && (
-                                        <div>
-                                          Heard about us:{" "}
-                                          <span className="text-zinc-900">
-                                            {HEARD_ABOUT_LABELS[
-                                              lead.heard_about
-                                            ] || lead.heard_about}
-                                          </span>
-                                        </div>
-                                      )}
-                                      {lead.heard_about_prompt && (
-                                        <div>
-                                          Asked:{" "}
-                                          <span className="text-zinc-900">
-                                            &ldquo;{lead.heard_about_prompt}
-                                            &rdquo;
-                                          </span>
-                                        </div>
-                                      )}
                                       {(() => {
                                         const ex = parseLeadExtractedData(
                                           lead.extracted_data,
@@ -3228,7 +3199,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               />{" "}
             </>
           )}
-          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
+          <MetricCard label="Cost per plan customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
           <MetricCard
             label="Average speed to lead"
             value={
@@ -3310,7 +3281,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                   aria-label={`${ch.channel} revenue`}
                   value={ch.totalRevenue}
                   max={maxChannelVal}
-                  className="h-3 w-full accent-zinc-700"
+                  className="h-3 w-full accent-[var(--waves-ocean)]"
                 />
               </div>{" "}
               <div className="flex gap-[16px] text-ui-body text-ink-secondary mt-[2px]">
@@ -3327,7 +3298,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               Cost
             </span>{" "}
             <span>
-              <span className="inline-block w-3 h-3 rounded-sm mr-1 bg-zinc-700" />
+              <span className="inline-block w-3 h-3 rounded-sm mr-1 bg-[var(--waves-ocean)]" />
               Revenue
             </span>{" "}
           </div>{" "}
@@ -3502,7 +3473,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                           aria-label={`${b.label} won leads`}
                           value={b.won || 0}
                           max={maxResp}
-                          className="h-1.5 w-full accent-zinc-700"
+                          className="h-1.5 w-full accent-[var(--waves-ocean)]"
                         />
                       </div>
                       <span className="text-ui-body text-ink-secondary">
@@ -3520,7 +3491,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 Total
               </span>{" "}
               <span>
-                <span className="inline-block w-[10px] h-[10px] bg-zinc-700 rounded-sm mr-[4px]" />
+                <span className="inline-block w-[10px] h-[10px] bg-[var(--waves-ocean)] rounded-sm mr-[4px]" />
                 Won
               </span>{" "}
             </div>{" "}
@@ -3666,7 +3637,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     if (showModal === "newLead")
       return (
         <LeadDialog title="New lead" error={formError} onClose={() => setShowModal(null)} action={save("Create lead")}>
-          {" "}
           <div className="flex gap-[12px] flex-wrap">
             {" "}
             <div className="flex-[1_1_45%]">
@@ -3770,6 +3740,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               label: s.name,
             }))}
           />{" "}
+          <HeardAboutSelect className="mb-3" value={formData.heard_about} onChange={(heard_about) => setFormData((f) => ({ ...f, heard_about }))} />
           <LeadField
             label="Notes"
             value={formData.notes}

@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_TECH_BILLING=true (owner 2026-12-22, a technician handles billing for customers on their own route and the admins get a Billing bell each time, $0/mo, dark by default because it records money: with it on, a technician whose Team tab switch Can handle billing (technicians.can_manage_billing, off for everyone) is on may switch a visit to annual prepay, collect that prepay by Tap to Pay, record a cash or check payment, void an invoice and refund a payment. Off = those routes stay admin only. Read at call time via techBillingLive(), strict 'true'. Owner-flip only. Kill = unset.)
  *   GATE_ASSESSMENT_ESTIMATE_PAGE=true (owner 2026-12-20 "go ahead and build", dark by default: the one switch for every customer-facing part of the photo assessment with built-in estimate build. On: Send report in /admin/lawn-assessments can text the report link as well as email it [sms_templates assessment_report_link, sent through send-customer-message.js, so the STOP list, sms_enabled and consent apply], and the build's later pieces read this same switch as they land [the assessment section above the price on the estimate page, the combined assessment and estimate send, Send assessment on the Complete assessment sheet]. Off = Send report emails only, as it does today, and a text request is refused 403 GATE_DARK; estimates, booking, payment, reminders and the assessment's own report link are unchanged. A text costs about $0.0083 a segment at 1 or 2 segments, under 10 cents/mo at about four sends a month; free option = email or copy link. Read at call time via assessmentEstimatePageLive(). Customer-comms gate — owner flips. Kill = unset.)
  *   GATE_CONTRACT_THIRD_PARTY_SEND=true (owner 2026-12-19 "do what you rec" -> email first, Fable 5.2 + Astra 6.3 advised, $0/mo, dark by default: enables sending eligible contracts [prep, WDO notice, treatment outlines, Bora-Care, residential pest, lawn & ornamental, rodent exclusion guarantee — excluding FDACS-13692, commercial Net-30, termite annual/bond/builder/warranty, and marketing] by email only to an explicit third-party recipient [property manager, landlord, spouse, authorized agent, or other] with zero customer-contact fallback, customer contact-fanout isolation, disabled third-party SMS and auto-reminders, closeout/composer isolation, mandatory signing-authority attestation on public signing, and "on behalf of" executed PDF stamping. Read at call time via contractThirdPartySendLive(), strict 'true'. Off = UI hidden, API refuses third-party issue/send with 403, and existing customer contract paths stay byte-identical. Customer-comms gate — owner-flip only. Kill = unset.)
  *   GATE_CLOSEOUT_SKIP_CARD_CHARGE=true (owner 2026-12-19 "ok do your picks", Fable 5.2 advised, <$1/mo occasional unpaid-invoice reminder SMS, dark by default: enables the per-visit "Don't charge saved card" 3-way closeout choice [Check / Cash (admin-only) / Zelle later] in Fast Complete & SchedulePage and records structured_notes.cardChargeSkippedAtCloseout so completion rails, completion-balance-sweep, and stripe.js chargeInvoiceWithSavedCard never auto-charge that visit's saved card while preserving admin operatorOverride undo; active estimate_card_holds hide the option and refuse 409; Checkout -> Send Invoice also marks invoice_already_sent so follow-up saves/sweeps never surprise-charge. Readers always honor already-stored skip facts even if the gate is flipped off. Read at call time via closeoutSkipCardChargeLive(), strict 'true'. Off = UI hidden, API refuses skipCardCharge 400, zero extra schedule queries. Owner-flip only. Kill = unset.)
@@ -36,6 +37,7 @@
  *   GATE_CUSTOMER_GPS_VISIT_TIMES=true (owner 2026-12-15 "gps when matching", $0/mo, dark by default: allows customer-facing visit-proof drafts from server/services/visit-gps-proof.js to state technician arrival and departure clock times ONLY when Bouncie GPS stops and the visit record agree within 15 minutes; disagreement returns a "checking with the tech" fallback and raises a deduped Schedule admin alert, and coordinates, IMEIs, live truck location, and other customers' stops are never exposed. Read at call time via customerGpsVisitTimesLive(), strict 'true'. Off = returns {enabled:false,status:'gate_off'} with zero DB or Bouncie queries. Kill = unset.)
  *   GATE_PAYMENT_DECLINE_DIAGNOSIS=true (owner 2026-12-15 "ok go" / "do your picks", $0/mo deterministic templates, dark by default: enables Three-Class Stripe decline diagnosis in payment-status-contract.js and email-draft-facts.js using persisted payments.metadata.stripe_decline — Class A states exact safe causes [wallet Apple/Google Pay closed token with physical last4 only, expired card, CVC/number/ZIP mismatch, 3DS verification], Class B and Class C [fraud/stolen/radar/stop-payment] both render identical generic bank-decline copy while Class C raises an admin alert, and insufficient_funds stays generic in automated/unverified contexts and reveals only in staff-approved replies when the verified Bill-To payer asks why. Read at call time via paymentDeclineDiagnosisLive(). Off = legacy generic payment-failed wording byte-identically. Kill = unset.)
  *   GATE_CALL_CRM_ADDRESS_LINK=true (owner 2026-12-15 "fix the copde first", $0/mo, dark by default [modes: off | shadow | true]: resolves unknown-caller inbound calls stating an existing customer street address across customers and active customer_properties [including unambiguous bare street without city/ZIP]; shadow logs decisions only [0 DB writes]; true links Tier 1 [full name], Tier 2 [first-name-only low-stakes account with no WaveGuard membership, card, prepay, visit history, or invoice history], or Tier 3 [corroborated live-customer household contact] while holding the pending link ONLY in server-owned service_preferences.auto_linked_sms_contacts [source call_crm_address_link, capped at 5] — never writes service_contact*_phone/name/email or secondary_phone, never backfills customer email/phone/name, never mutates extracted address fields, suppresses new_lead marketing drip on pass 1 and retries, and vetoes disclaimed caller IDs, buyer/move-in language, different last names, multi-city/multi-ZIP or truncated bare streets, and third-party agents. Read at call time via callCrmAddressLinkMode(). Kill = unset.)
+ *   GATE_CALL_NEW_NUMBER_BOOKING=true (owner 2026-12-22, dark by default, strict 'true', needs GATE_CALL_CRM_ADDRESS_LINK=true: a call from a number not on file whose caller matches ONE account by exact full name and address may book under every normal booking rule; the link stays unconfirmed, so the new number still gets no text, login, pay link or change to anything that exists, and one admin card holds every automatic charge for that visit until staff confirm the number. The booked visit sends the account holder on file the usual reminder texts. Read at call time via callNewNumberBookingLive(). Kill = unset: such calls link and hold for the office, as before.)
  *   GATE_COLD_TEXT_AUTO_REPLY=true (owner 2026-12-14 "do auto text", ~$0.06/mo Twilio SMS, dark by default: sends one immediate 1-segment GSM-7 auto-reply asking for name and street address [plus wavespestcontrol.com/quote only when the texter asked for a quote/price] to verified clean unknown US/NANP non-toll-free service inquiries on non-spoke Waves lines [all 16 spoke domains, lawn spokes, AI chat, tech, and internal lines excluded; daily cap 5/ET day; thread stays unread/needs-reply with bell intact]. Read at call time via coldTextAutoReplyLive(), strict 'true'. Off = no-op [$0 spend]. Owner-flip only. Kill = unset.)
  *   GATE_SMS_HOUSEHOLD_AUTO_LINK=true (owner 2026-12-14 "ok do your picks,m i want auto for all thiugh", $0/mo, dark by default [modes: off | shadow | true]: enables deterministic non-LLM 2-factor household SMS contact auto-linking when an unknown inbound SMS matches exactly 1 active customer by exact unique street address [sameHouseNumberStreet] AND account-holder name agreement with zero unit/ZIP/directional conflicts; shadow logs activity_log only, true stores the unconfirmed link ONLY in server-owned service_preferences.auto_linked_sms_contacts [for admin inbox/bell attribution only — never touches service_contact*_phone, service_contacts_consent_at, conversations.customer_id, voice screening, portal preferences, login, emails, or visit-tech relay until staff confirm]. Read at call time via smsHouseholdAutoLinkMode(). Kill = unset.)
  *   GATE_ESTIMATE_REPLY_AUTO_CLOSE=true (owner 2026-12-14 "BUILD SHAWDOWN", $0/mo, dark by default: enables auto-closing residential estimates in the 6 AM sweep when a strict-authenticated customer email reply to the final close-out email [estimate.engage_expiring] is <=40 words, carries an unambiguous close-out or competitor-chosen decline with zero veto/question/conditional/template-leak tokens, and passes single-open-quote, zero-deposit, non-commercial, non-recurring, non-shared-email, zero-future-visit, and zero-newer-SMS guards; marks linked lead lost when no other active quote exists, sends zero customer messages, and logs every close to the owner ops digest. Read at call time via estimateReplyAutoCloseLive(), strict 'true'. Off = shadow mode only [stamps replyAutoCloseShadow audit + logs "would close" digest entries, mutates zero quote/lead statuses]. Kill = unset.)
@@ -258,6 +260,7 @@
  *   GATE_MONEY_NOTICE_CATCHUP=true (owner 2026-11-06, "jobs 1-6": three money-notice jobs catch up after one lost daily tick. Autopay pre-charge reminders also match a phone customer whose charge is 2 or 1 days away and who has no reminder in the last 25 days; annual-prepay renewal notices (30/15/7) and termite bond renewal texts (30/15/7) match a notice whose day passed at most 3 days ago and is still unsent; invoice follow-ups get a second Tue-Fri run at 1:16 PM ET under the same lock, which sends only touches still due today and skips a row an interrupted send left claimed. Read at call time via moneyNoticeCatchupLive(), strict 'true', dark by default; off = each job matches only its exact day as before. Kill switch: unset.)
  *   GATE_IB_RECORD_PAYMENT=true (the Intelligence Bar's record_payment write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can record money ALREADY RECEIVED outside the portal (cash, check, Zelle, Venmo, PayPal or other) against one open invoice on a confirm card (never owner-direct), by running the Invoices page's own Record payment handler (POST /admin/invoices/:id/record-payment) in process. Settles the whole amount due and sends NO receipt (a receipt is the separate resend_receipt tool or the Invoices page). It never charges a card, creates a Stripe payment, refunds or voids; read at call time via ibRecordPaymentLive(), strict === 'true', dark by default, needs GATE_IB_PLATFORM; kill: unset)
  *   GATE_IB_RECORD_PAYMENT_PARTIAL=true (the Intelligence Bar's record_payment card may record PART of a bill (an amount less than the balance due) when GATE_PARTIAL_PAYMENTS is on too, owner 2026-10-28/29 "the bar does what the Invoices page does": the same recordManualPayment writer, a bar-only internal marker, the Invoices page's part-payment refusals, and the amount owed the card showed pinned and re-checked at Confirm. Never a receipt, never a card charge; read at call time via ibRecordPaymentPartialLive(), strict === 'true', dark by default; needs GATE_IB_RECORD_PAYMENT, GATE_IB_PLATFORM and GATE_PARTIAL_PAYMENTS; kill: unset)
+ *   GATE_IB_VOICE_FAST=true (needs GATE_IB_PLATFORM; the Intelligence Bar's short path for SPOKEN commands, owner "yes" 2026-12-21 to glasses build 3. It has a gate because each spoken command is a paid model call, well under 1 cent on Haiku 5.5. The server checks a $25 a month limit for all glasses builds before each call (services/intelligence-bar/voice-spend.js); at the limit, on an error, or for an action the short path does not know, the command takes the usual path with the same words. Every result is a confirm card or one short question: a spoken command on this path never saves without the card. Typed text never takes it. Read at call time via ibVoiceFastLive(), strict 'true', dark by default; off = no read, no call, spoken commands as before. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
@@ -330,6 +333,7 @@
  *   GATE_SIGNUP_SINGLE_EMAIL=true (ONE email at recurring signup: the accepted-onboarding email also carries the property and the plan (no payment section: the "Auto Pay is set up" email stays its own email, owner 2026-09-30), and the separate membership.started / welcome emails are skipped ONLY when that combined email was accepted for sending — each still sends if it was not; same-day later acceptances get a short per-property email; the welcome TEXT is unchanged; strict === 'true', read at call time; dark in dev AND prod)
  *   GATE_LEAD_ESTIMATE_AUTOMATION=true    (generate priced lead draft estimates)
  *   GATE_LEAD_ESTIMATE_AUTO_SEND=true    (auto-send generated lead estimates)
+ *   GATE_QUOTE_TOOL_TEXT_SINCE=<ISO-8601 with a zone> (owner 2026-12-21 "build quote text", dark by default, owner flips: it changes a text to customers. On from that time: [1] a web-form draft made after it that only our own automation wrote no longer blocks the website quote tool minutes later, so the person gets their quote and link; [2] the quote tool's "your quote is ready" text waits 10 minutes and goes only to a person who has not booked, accepted, added a card, paid or been in touch; [3] at most one such text a day per phone, checked again right before it goes; [4] the older form draft can no longer price or send itself beside that quote. Est. cost: no added text, $0. Missing, unreadable or future = off. Kill = unset.)
  *   GATE_WIZARD_SUPERSEDES_FORM_DRAFT=true (owner 2026-11-21, "build": an old web-form draft estimate that has no price and that nobody touched no longer blocks the website quote wizard. The wizard makes its own estimate beside it, so the person gets the booking link on the page, in the email and by text. The old draft is not changed and stays in the list. Still blocks: any other open estimate for the phone, a draft with a price, a draft that was changed after it was made, a draft of another person or for another address, a draft younger than 30 minutes, a draft that waits for the customer's answer. While on, every address check also reads six words inside a street name as one street, short or in full: Point/Pt, Glen/Gln, Grove/Grv, Beach/Bch, Vista/Vis, Shores/Shrs; that is how the web form and the wizard write one street in two ways. Off = the old draft blocks as before and the address checks are as before. It can text a customer, so the flip is the owner's. Kill: unset.)
  *   GATE_LEAD_TURNSTILE=true    (enforce Cloudflare Turnstile on the public lead webhook)
  *   GATE_LAWN_ASSESSMENT=true   (public lawn-assessment photo funnel — paid vision per upload)
@@ -549,6 +553,7 @@
  *   GATE_LAWN_REPORT_CLARITY=true (lawn service report, owner ruling 2026-10-08, one gated change left: "Your plan" on a LAWN report lists only the next upcoming lawn visit at the report's property (needs GATE_REPORT_UPCOMING_VISITS; merged or standalone); other service lines are unchanged. The ruling's other half is permanent and ungated since 2026-10-09: a water-in instruction frozen at completion for a customer with NO sprinkler head type or measured rate on file states the AMOUNT and no minutes ("Water in today's treatment with about ½ inch by Fri 8 PM"), and the LIVE banner adds one line inviting the customer to add their sprinkler setup (banner.setupLine, stripped from the PDF, static and text renders). Strict opt-in: exactly 'true' in every environment, read at call time via lawnReportClarityLive(). Ships DARK; off = byte-identical plan card. Sends nothing to a customer.)
  *   GATE_DICTATION_LIVE_WORDS=true (owner 2026-11-06: while a staff member talks into a mic, their words show in a small bubble beside it. The browser sends the same audio over the staff socket to our server, which relays it to OpenAI's live transcription (`gpt-live-transcribe`, about $0.017 a minute on top of the recorded clip). The bubble is only a preview: the final words still come from the recorded clip (POST /api/tech/dictation) and replace it. Needs GATE_SERVER_DICTATION and OPENAI_API_KEY. Strict opt-in: exactly 'true' in every environment, read at call time via dictationLiveWordsLive(). Ships DARK; off = no live session opens and every mic behaves as before. Nothing is stored; no words are logged.)
  *   GATE_DICTATION_CLEANUP=true (owner 2026-11-28 "ok do all": runs an optional gpt-5-mini cleanup pass on raw staff dictation in POST /api/tech/dictation — strips filler words like "um/uh", fixes punctuation/run-ons, and applies spoken self-corrections like "Tuesday, no wait Wednesday", about $0.0003/clip or ~$0.30/mo at 30 clips/day. Skips short clips (<12 chars) and any clip mentioning money/prices; fails open to the raw transcript on timeout/error/truncation; store:false, nothing logged. Needs GATE_SERVER_DICTATION and OPENAI_API_KEY. Strict opt-in: exactly 'true' in every environment, read at call time via dictationCleanupLive(). Ships DARK; off = raw transcript unchanged. Kill switch: unset.)
+ *   GATE_DICTATION_PILOT_CAPTURE=YYYY-MM-DD (owner 2026-12-22 "7 day pilot": while the America/New_York date is on or before this date, dictation clips from ADMIN logins only, and the words before and after their edits, are saved to private S3 under dictation-pilot/ [AES256, deleted after 7 days, card numbers scrubbed] for an offline OpenAI vs Gemini comparison. Technician logins are never captured. Read at call time via dictationPilotCaptureLive(). Unset, 'off', 'true' or anything that is not a real calendar date = off, and it turns itself off the day after the date. Kill switch: delete the variable.)
  *   GATE_SERVICE_SHEET_PRICE_SCOPE=true (owner 2026-10-26 "Build it as shown", bug 4 of the 10-24 price audit: the service-line sheet (MobileServiceEditModal, phone checkout and the Dispatch checkout's service line) asks "This appointment only / This and following appointments" when a recurring-series visit's price is edited, the same choice Edit appointment offers, and posts it as priceServiceScope. Needs GATE_EDIT_APPT_PRICE_SERVICE_SCOPE too: /series-summary answers canScopeSheetPrice:true only when both are on. Strict opt-in, read at module load via isEnabled('serviceSheetPriceScope'); off = the sheet asks nothing and posts no scope, exactly as before. Kill switch: delete the variable.)
  *   GATE_PAYROLL_MERCURY_STATUS=true (basic payroll option A, owner plan 2026-10-30: Waves works out each W-2 paycheck and Mercury sends it only after the owner approves it in the Mercury app. Needs GATE_PAYROLL. This is the read-only half: the 15-minute poller that reads each payment's approval request and transaction from Mercury, the recipient check when a Mercury recipient id is saved on a technician, the warnings before a send, and the payment chips on the pay run. Needs the env MERCURY_API_TOKEN (a custom token with read scopes and Send Money with Approval) and MERCURY_ACCOUNT_ID; MERCURY_API_BASE defaults to https://api.mercury.com/api/v1. The token, account number, routing number and any Mercury answer are never logged or stored. Read at call time via payrollMercuryStatusLive(), strict 'true', dark by default; off = no Mercury call at all and every payroll output and route is byte for byte today's; rollback = unset. Sends nothing to a customer or staff member.)
  *   GATE_PAYROLL_MERCURY_PAY=true (basic payroll option A, owner plan 2026-10-30. Needs GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS. Turns on Send to Mercury and Send again on a finalized pay run: for each bank-transfer paycheck with a Mercury recipient id the portal asks Mercury for an APPROVAL REQUEST (POST request-send-money); no money moves until a different Mercury user approves it in the Mercury app, and the portal never calls Mercury's direct send. A request is never sent twice by code: a lost answer becomes an 'unknown' payment the owner resolves. Read at call time via payrollMercuryPayLive(), strict 'true', dark by default; off = no request is ever made; rollback = unset (existing payment rows stay and still block a void).)
@@ -2387,6 +2392,8 @@ const gates = {
   callPrepayChoice: process.env.GATE_CALL_PREPAY_CHOICE === 'true',
   // GATE_CALL_PHONE_YES_ACCEPT (a call that booked a pest visit on an open estimate files one admin card for the office's accept, dark). Boot-log entry only; the call-time reader is callPhoneYesAcceptLive().
   callPhoneYesAccept: process.env.GATE_CALL_PHONE_YES_ACCEPT === 'true',
+  // GATE_CALL_NEW_NUMBER_BOOKING (a strong name-and-address match from a new number may book, dark). Boot-log entry only; the call-time reader is callNewNumberBookingLive below.
+  callNewNumberBooking: process.env.GATE_CALL_NEW_NUMBER_BOOKING === 'true',
   // GATE_AI_CHANGE_CHECK (before-and-after AI citation check per content change + one lost-citations digest leg, dark). Boot-log entry only; the call-time reader is aiChangeCheckLive().
   aiChangeCheck: process.env.GATE_AI_CHANGE_CHECK === 'true',
   // GATE_SAME_QUESTION_CHECK (new-blog same-question check: owner page rewrite instead of a sibling post, dark). Boot-log entry only; the call-time reader is sameQuestionCheckLive().
@@ -3871,6 +3878,8 @@ const gates = {
   // transcript goes straight into the tech's notes box. Kill switch: unset.
   // Read at CALL time so a flip needs no redeploy.
   techDictationUpload: gateEnvValue('GATE_TECH_DICTATION_UPLOAD'),
+  // GATE_DICTATION_PILOT_CAPTURE: read at CALL time via dictationPilotCaptureLive(); this entry is for logGateStatus.
+  dictationPilotCapture: dictationPilotCaptureLive(),
 
   // Agent Activity feed — the Activity tab in /admin/agents: one read-only
   // timeline built from autonomous_runs, content_email_approvals,
@@ -4732,6 +4741,8 @@ const gates = {
   // replays the Dispatch cancel handler. Ships DARK; also needs GATE_IB_CANCEL_APPOINTMENT. For logGateStatus only;
   // the canonical call-time reader is ibCancelWithEffectsLive() below.
   ibCancelWithEffects: process.env.GATE_IB_CANCEL_WITH_EFFECTS === 'true',
+  // Intelligence Bar short path for spoken commands. For logGateStatus only; the call-time reader is ibVoiceFastLive() below.
+  ibVoiceFast: process.env.GATE_IB_VOICE_FAST === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
   // visit's old and new date and Confirm runs the Dispatch board's own staff move. Ships DARK; also needs
   // GATE_ADMIN_COLLECTIVE_MOVE. For logGateStatus only; the call-time reader is ibSeriesMoveLive() below.
@@ -5309,6 +5320,12 @@ function callbackSourceTechLive() {
 // CALL time. Strict `=== 'true'`, dark in every environment. Sends nothing to a customer.
 function customerTextToVisitTechLive() {
   return process.env.GATE_CUSTOMER_TEXT_TO_VISIT_TECH === 'true';
+}
+
+// Intelligence Bar short path for spoken commands (services/intelligence-bar/voice-fast.js), read at CALL time.
+// Strict `=== 'true'`, dark in every environment: each command is a paid model call.
+function ibVoiceFastLive() {
+  return process.env.GATE_IB_VOICE_FAST === 'true';
 }
 
 // Intelligence Bar accept_estimate (services/intelligence-bar/estimate-accept-tools.js),
@@ -6873,6 +6890,7 @@ function logGateStatus() {
       : '  ↳ Lock Screen visit card allowlist configured but has no valid ids → nobody');
     if (cardAllow.invalidCount) console.log(`  ↳ Lock Screen visit card allowlist ignored ${cardAllow.invalidCount} malformed entr${cardAllow.invalidCount === 1 ? 'y' : 'ies'}`);
   }
+  if (dictationPilotCaptureLive()) console.log(`  ↳ dictation pilot capture: admin logins only, through ${process.env.GATE_DICTATION_PILOT_CAPTURE} ET`);
   const envAudit = auditGateEnv();
   if (envAudit.unknown.length) {
     console.warn(`[feature-gates] WARN unknown/retired GATE_* env var(s): ${envAudit.unknown.join(', ')}`);
@@ -7942,6 +7960,8 @@ module.exports.ibStaffAutopayOffLive = ibStaffAutopayOffLive;
 module.exports.moneyNoticeCatchupLive = moneyNoticeCatchupLive;
 // GATE_STAFF_DOC_PREFILL reader, on its own line.
 module.exports.staffDocPrefillLive = staffDocPrefillLive;
+// GATE_IB_VOICE_FAST reader, on its own line.
+module.exports.ibVoiceFastLive = ibVoiceFastLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.
 module.exports.ibAcceptEstimateLive = ibAcceptEstimateLive;
 // GATE_IB_SEND_ESTIMATE reader, on its own line.
@@ -8328,6 +8348,15 @@ module.exports.callPromiseAiNoCustomerLive = callPromiseAiNoCustomerLive;
 module.exports.planRateLedgerReconcileLive = planRateLedgerReconcileLive;
 // GATE_LEAD_DRAFT_PROPERTY_LOOKUP reader, on its own line so gate PRs never conflict.
 module.exports.leadDraftPropertyLookupLive = leadDraftPropertyLookupLive;
+// GATE_QUOTE_TOOL_TEXT_SINCE read at CALL time (owner 2026-12-21 "build quote text", DARK by default). An ISO
+// time with a zone: on from that time, for website quotes run and form drafts made after it; unset, unreadable
+// or still ahead = off. Kill = unset. What it does: services/quote-tool-text.js, quote-text-stops.js.
+function quoteToolTextSinceDate(env = process.env, now = new Date()) {
+  const since = strictIsoDate(env.GATE_QUOTE_TOOL_TEXT_SINCE);
+  return since && since.getTime() <= now.getTime() ? since : null;
+}
+module.exports.quoteToolTextSinceDate = quoteToolTextSinceDate;
+
 // GATE_WIZARD_SUPERSEDES_FORM_DRAFT reader, on its own line so gate PRs never conflict.
 module.exports.wizardSupersedesFormDraftLive = wizardSupersedesFormDraftLive;
 // GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND reader, on its own line so gate PRs never conflict.
@@ -8637,6 +8666,14 @@ function techEstimatesLive() {
 }
 // GATE_TECH_ESTIMATES reader, on its own line so gate PRs never conflict.
 module.exports.techEstimatesLive = techEstimatesLive;
+
+// GATE_TECH_BILLING read at CALL time, strict `=== 'true'`, dark (owner 2026-12-22): it records money. Off = the billing
+// routes in services/tech-billing.js stay admin only. Kill = unset.
+function techBillingLive() {
+  return process.env.GATE_TECH_BILLING === 'true';
+}
+// GATE_TECH_BILLING reader, on its own line so gate PRs never conflict.
+module.exports.techBillingLive = techBillingLive;
 
 // GATE_ROOF_ENTRY_READ read at CALL time, strict `=== 'true'`, dark (owner 2026-11-19). It has a gate because each
 // roof read is a paid vision-model call. Off = both /api/admin/roof-entry-read routes answer 404 {enabled:false} from the
@@ -9380,8 +9417,9 @@ function unifiedCardAddTriggerLive() {
   return unifiedCardAddTriggerMode() === 'live';
 }
 const STRICT_ISO_WITH_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-function unifiedCardAddSinceDate() {
-  const raw = String(process.env.GATE_UNIFIED_CARD_ADD_SINCE || '').trim();
+// A complete ISO time on a day that exists (JavaScript reads Feb 30 as Mar 2), else null.
+function strictIsoDate(value) {
+  const raw = String(value || '').trim();
   if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
   const parsed = new Date(raw);
   if (!Number.isFinite(parsed.getTime())) return null;
@@ -9389,6 +9427,9 @@ function unifiedCardAddSinceDate() {
   const check = new Date(Date.UTC(y, m - 1, d));
   if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
   return parsed;
+}
+function unifiedCardAddSinceDate() {
+  return strictIsoDate(process.env.GATE_UNIFIED_CARD_ADD_SINCE);
 }
 // GATE_UNIFIED_CARD_ADD_TRIGGER readers, on their own lines so gate PRs never conflict.
 module.exports.unifiedCardAddTriggerMode = unifiedCardAddTriggerMode;
@@ -9772,6 +9813,13 @@ function callCrmAddressLinkShadow(env = process.env) {
 module.exports.callCrmAddressLinkMode = callCrmAddressLinkMode;
 module.exports.callCrmAddressLinkLive = callCrmAddressLinkLive;
 module.exports.callCrmAddressLinkShadow = callCrmAddressLinkShadow;
+
+// GATE_CALL_NEW_NUMBER_BOOKING read at CALL time (owner 2026-12-22, DARK by default, strict 'true'; needs
+// GATE_CALL_CRM_ADDRESS_LINK=true). See server/services/call-new-number-booking.js. Kill = unset.
+function callNewNumberBookingLive(env = process.env) {
+  return env.GATE_CALL_NEW_NUMBER_BOOKING === 'true' && callCrmAddressLinkLive(env);
+}
+module.exports.callNewNumberBookingLive = callNewNumberBookingLive;
 
 // GATE_CUSTOMER_DOC_UPLOAD_EMAIL read at CALL time (owner 2026-12-15 "EMAIL TOO", DARK by default).
 // Strict 'true'. Enables the admin-only manual email endpoint POST /api/admin/customers/:customerId/documents/:docId/email
@@ -10220,3 +10268,15 @@ function rescheduleRequestBoxLive() {
 }
 // GATE_RESCHEDULE_REQUEST_BOX reader, on its own line so gate PRs never conflict.
 module.exports.rescheduleRequestBoxLive = rescheduleRequestBoxLive;
+
+// GATE_DICTATION_PILOT_CAPTURE read at CALL time (owner 2026-12-22, 7-day admin-only dictation pilot). The value is the
+// last ET calendar day it captures, so it expires by itself; anything that is not a real date reads as off.
+// Kill = unset.
+function dictationPilotCaptureLive(env = process.env, now = new Date()) {
+  const raw = String(env.GATE_DICTATION_PILOT_CAPTURE || '');
+  if (!raw) return false;
+  const { etDateString, validCalendarDate } = require('../utils/datetime-et');
+  return validCalendarDate(raw) !== null && etDateString(now) <= raw;
+}
+// GATE_DICTATION_PILOT_CAPTURE reader, on its own line so gate PRs never conflict.
+module.exports.dictationPilotCaptureLive = dictationPilotCaptureLive;

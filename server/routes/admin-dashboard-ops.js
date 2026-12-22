@@ -1,13 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
-const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
 const { paidCallbacks } = require('../services/ads/paid-callbacks');
 const { websiteLineRefusal } = require('../services/website-line-contact');
 
-router.use(adminAuthenticate, requireTechOrAdmin);
+// Office only (owner 2026-12-22): the inbox here lists every customer's texts, so a technician
+// login never reaches it, whatever GATE_STAFF_DEFAULT_DENY says. Their own inbox is Communications.
+router.use(adminAuthenticate, requireAdmin);
 
 /* ── 1. GET /inbox — last 20 inbound SMS with customer context ──
  * Reads unified `messages` since PR 2. Channel filter keeps the dashboard
@@ -195,7 +197,7 @@ router.get('/field-leads', async (req, res, next) => {
 
 // GET /api/admin/dashboard-ops/paid-callbacks — overdue call-back promises to paid ad leads. Admin only: it names
 // ad campaigns, and the router-level guard above also lets technicians in.
-router.get('/paid-callbacks', requireAdmin, async (req, res, next) => {
+router.get('/paid-callbacks', async (req, res, next) => {
   try {
     res.json({ items: await paidCallbacks(db, new Date()) });
   } catch (err) { next(err); }

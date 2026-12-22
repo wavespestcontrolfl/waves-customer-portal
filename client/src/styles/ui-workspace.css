@@ -177,6 +177,15 @@
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell { display: block; min-width: 0; padding: 0; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] { display: grid; grid-template-columns: 116px minmax(0, 1fr); column-gap: 12px; text-align: left; }
   .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label]::before { content: attr(data-label); color: var(--text-secondary, #52525b); text-align: left; }
+  /* A note, link or mark after the first line stays in the value column, not under the label. */
+  .ui-records-table > :where(table) > :where(tbody) > :where(.ui-table-row) > .ui-table-cell[data-label] > :where(*) { grid-column: 2; }
+  /* SEO tables: wrap long web addresses, keep a cell's own elements under its value, and stack address cells. */
+  .seo-page .ui-records-table > table { min-width: 0; }
+  .seo-page .ui-records-table .ui-table-cell { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .seo-page .ui-records-table .ui-table-cell .ui-control { overflow-wrap: normal; }
+  .seo-page .ui-records-table .ui-table-cell[data-label] > * { grid-column: 2; justify-self: start; }
+  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Google Canonical"], [data-label="Actual Winner"], [data-label="Target"]) { grid-template-columns: minmax(0, 1fr); }
+  .seo-page .ui-records-table .ui-table-cell:is([data-label$="URL"], [data-label="Google Canonical"], [data-label="Actual Winner"], [data-label="Target"]) > * { grid-column: 1; }
   .bid-desk-table > table > tbody > .ui-table-row > .ui-table-cell[data-label] { grid-template-columns: 88px minmax(0, 1fr); }
   .bid-desk-table > table > tbody > .ui-table-row > .bid-desk-project-cell[data-label] { display: block; }
   .bid-desk-project-cell .bid-desk-open-record { width: 100%; justify-content: flex-start; }
@@ -225,6 +234,12 @@ button.ui-mic[aria-pressed="true"] {
   background-color: var(--waves-ice, #e3f5fd) !important; color: var(--waves-ocean, #065a8c) !important;
 }
 button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Any search box makes room for the shared mic while it shows (FocusedBoxMic puts its anchor right after the box). */
+input[type="search"]:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 44px !important; }
+/* The mic sits at a search bar's right edge, so a screen's own clear button goes just left of it. */
+.ui-search + button.absolute { right: 36px !important; }
+.ui-search:has(+ button.absolute) input { padding-right: 80px !important; }
+.ui-search:has(+ button.absolute) input::-webkit-search-cancel-button { display: none; }
 
 /* Shared Waves Admin V2 dictation surfaces (light, dark, body-portaled FocusedBoxMic, and Tech Field fallbacks). */
 .waves-dictation-card {
@@ -320,3 +335,51 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 }
 @keyframes ui-talk-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
+
+/* Ask Waves: the box at the top of every admin page (GlobalCommandPalette.jsx). */
+.ask-bar {
+  box-sizing: border-box; width: 100%; max-width: 1300px; margin: 0 auto 14px;
+  border: 1px solid var(--waves-border-strong, var(--border-strong, #bfd2e2)); border-radius: 16px;
+  background-color: var(--surface-primary, #ffffff); color: var(--text-primary, #1b2c5b);
+}
+.ask-bar--active { border-color: var(--waves-ocean, #065a8c); }
+.ask-bar__line { display: flex; flex-wrap: wrap; align-items: flex-start; }
+.ask-bar__pick { display: flex; flex: 1 0 100%; gap: 4px; padding: 0 6px; }
+.ask-bar__input {
+  flex: 1 1 0; min-width: 0; min-height: 56px !important; padding: 16px 8px 16px 16px !important; box-sizing: border-box;
+  border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important;
+  color: inherit; font: 16px/24px Roboto, Arial, sans-serif !important; resize: none;
+}
+.ask-bar__input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
+.ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
+.ask-bar__mic { display: flex; }
+.ask-bar [hidden] { display: none; }
+.ask-bar button.ui-mic { position: relative; border-radius: 50% !important; }
+/* 38px circles with a 44px press area. */
+.ask-bar button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
+.ask-bar__note { padding: 0 16px 10px; font-size: 14px; }
+.ask-bar__waiting { padding: 0 16px; }
+.ask-bar__panel { padding: 10px 16px 14px; border-top: 1px solid var(--border-default, #d7e4ef); overflow-wrap: anywhere; }
+.ask-bar__title { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; font-size: 14px; }
+.ask-bar__title > span { padding-top: 6px; color: var(--text-secondary, #52637a); }
+.ask-bar__quiet {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 0 10px;
+  border: 0; border-radius: 10px; background: transparent; color: var(--waves-ocean, #065a8c);
+  font: 500 14px Roboto, Arial, sans-serif; cursor: pointer;
+}
+.ask-bar__title > .ask-bar__quiet { flex-shrink: 0; margin: -6px -10px 0 0; color: var(--text-secondary, #52637a); }
+.ask-bar__quiet:hover { background-color: var(--surface-hover, #eef5fa); }
+.ask-bar__links { display: flex; gap: 4px; padding: 0 6px 4px; }
+.ask-bar__wait { display: grid; gap: 8px; padding: 10px 0 4px; }
+.ask-bar__wait > i { height: 12px; border-radius: 6px; background-color: var(--surface-hover, #e3eef6); }
+.ask-bar__wait > i:nth-child(2) { width: 80%; }
+.ask-bar__wait > i:nth-child(3) { width: 55%; }
+@media (prefers-reduced-motion: no-preference) {
+  .ask-bar__wait { animation: ask-bar-wait 1.4s ease-in-out infinite; }
+  @keyframes ask-bar-wait { 50% { opacity: 0.45; } }
+}
+/* A page that fills the screen shares the height with the box above it, down to a floor: past that a long answer pushes it
+   down, as on every other page, and never squeezes it away. */
+.admin-main:has(> :is(.c360-workspace-page, .h-full)) { display: flex; flex-direction: column; }
+.admin-main > :is(.c360-workspace-page, .h-full) { width: 100%; min-height: 75%; }
+.admin-main > .ask-bar { flex-shrink: 0; }

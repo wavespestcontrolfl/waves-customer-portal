@@ -144,7 +144,7 @@ function renderLegacyServiceReportPdf({
     const columnWidth = (W - columnGap) / 2;
     const rightX = L + columnWidth + columnGap;
     const customerRows = [
-      { label: 'Name', value: `${service.first_name} ${service.last_name}` },
+      { label: 'Name', value: [service.first_name, service.last_name].filter(Boolean).join(' ') },
       {
         label: 'Address',
         value: formatAddress({

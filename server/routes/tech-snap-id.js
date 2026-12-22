@@ -14,6 +14,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const { rateLimitKey } = require('../middleware/rate-limit-key');
 const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
+const { ibFullAccess } = require('../services/intelligence-bar/ib-access');
 const { SNAP_ID_MODE_LIST, analyzeSnapId } = require('../services/tech-snap-id');
 
 // Shared express-rate-limit + rateLimitKey identity bucket (matches
@@ -49,11 +50,12 @@ function safeErrorCode(err) {
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 // GET /api/tech/snap-id
-router.get('/', (_req, res) => {
+router.get('/', (req, res) => {
   const enabled = Boolean(featureGates.techSnapIdLive());
   return res.json({
     enabled,
     modes: SNAP_ID_MODE_LIST,
+    canSaveExample: ibFullAccess(req),
   });
 });
 

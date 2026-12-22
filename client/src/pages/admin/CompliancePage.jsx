@@ -4,9 +4,11 @@ import { ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { ApplicationFilters, LimitsResult, OtherCustomers, WarningList, applicationDates, exportDates, useSettled } from "./compliance/ComplianceLists";
 import {
   ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle,
-  Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea,
+  Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, TablePagination, Textarea, useConfirmDialog,
   Table, TBody, TD, TH, THead, TR, UiSurface,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -15,6 +17,7 @@ import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./compliance/complianceShared";
+import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
 
 const APPLICATION_PAGE_SIZE = 25;
@@ -43,6 +46,7 @@ function DashboardTab({ token }) {
         { label: "Restricted Use Apps", value: data.restrictedUseApps },
       ]} />
     </div>
+    <WarningList warnings={data.warnings} />
     <Card className={blackoutActive ? "border-alert-fg" : undefined}>
       <CardHeader><CardTitle className={blackoutActive ? "text-alert-fg" : undefined}>
         {nitrogenTitle}
@@ -72,20 +76,18 @@ function DashboardTab({ token }) {
   </div>;
 }
 
-function limitSeverityTone(severity) {
-  if (!severity) return "neutral";
-  return severity === "hard_block" ? "alert" : "warn";
-}
-
 function ApplicationLogTab({ token }) {
-  const [filters, setFilters] = useState({ startDate: "", endDate: "", productName: "", page: 0 });
+  const [filters, setFilters] = useState({ range: "all", startDate: "", endDate: "", productName: "", page: 0 });
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
   const exportInFlight = useRef(false);
+  // One set of dates for the list and the export, so the file holds what the list shows.
+  const dates = applicationDates(filters);
+  const productName = useSettled(filters.productName);
   const qs = new URLSearchParams({
-    ...(filters.startDate && { startDate: filters.startDate }),
-    ...(filters.endDate && { endDate: filters.endDate }),
-    ...(filters.productName && { productName: filters.productName }),
+    ...(dates.startDate && { startDate: dates.startDate }),
+    ...(dates.endDate && { endDate: dates.endDate }),
+    ...(productName && { productName }),
     limit: String(APPLICATION_PAGE_SIZE), offset: String(filters.page * APPLICATION_PAGE_SIZE),
   }).toString();
   const { data, loading, error, reload } = useFetch(`${API}/applications?${qs}`, token, [qs]);
@@ -95,10 +97,8 @@ function ApplicationLogTab({ token }) {
     setExporting(true);
     setExportError("");
     try {
-      const params = new URLSearchParams({
-        ...(filters.startDate && { startDate: filters.startDate }),
-        ...(filters.endDate && { endDate: filters.endDate }),
-      }).toString();
+      const { fileName, ...range } = exportDates(dates);
+      const params = new URLSearchParams(range).toString();
       const response = await fetch(`${API}/report/export?${params}`, {
         headers: headers(token),
       });
@@ -107,8 +107,9 @@ function ApplicationLogTab({ token }) {
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "dacs-report.csv";
-      try { anchor.click(); } finally { URL.revokeObjectURL(url); }
+      anchor.download = fileName;
+      // The file is read after the click returns (the iPhone app hands it to the share sheet), so it is let go of later.
+      try { anchor.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 40000); }
     } catch (requestError) {
       setExportError(requestError.message || "Export failed. Please try again.");
     } finally {
@@ -117,36 +118,30 @@ function ApplicationLogTab({ token }) {
     }
   };
   return <div className="space-y-4">
-    <Card><CardBody className="grid gap-3 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(220px,1.5fr)_auto] xl:items-end">
-      <Field label="Start date"><Input type="date" value={filters.startDate} onChange={(event) => setFilters((current) => ({ ...current, startDate: event.target.value, page: 0 }))} /></Field>
-      <Field label="End date"><Input type="date" value={filters.endDate} onChange={(event) => setFilters((current) => ({ ...current, endDate: event.target.value, page: 0 }))} /></Field>
-      <Field label="Product name"><Input placeholder="Product name…" value={filters.productName} onChange={(event) => setFilters((current) => ({ ...current, productName: event.target.value, page: 0 }))} /></Field>
-      <Button onClick={exportCSV} loading={exporting}>Export for DACS</Button>
+    <Card><CardBody className="space-y-3">
+      <ApplicationFilters filters={filters} onChange={(patch) => setFilters((current) => ({ ...current, ...patch, page: 0 }))} />
+      <Button onClick={exportCSV} loading={exporting} className="w-full md:w-auto">Export for DACS</Button>
     </CardBody></Card>
     {exportError && <ActionFeedback error>{exportError}</ActionFeedback>}
     {error ? <ErrorState onRetry={reload}>Couldn't load applications — {error}</ErrorState> : loading ? <ActionFeedback className="min-h-16">Loading…</ActionFeedback> : <>
-      <Card><CardBody className="p-0"><Table className="min-w-[900px]">
+      <Card><CardBody className="p-0"><Table layout="records">
         <THead><TR>{["Date", "Product", "Active Ingredient", "EPA Reg #", "Rate", "Customer", "Tech", "Method"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
         <TBody>
           {data?.applications?.map((application) => <TR key={application.id}>
-            <TD className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
-            <TD className="font-medium text-zinc-900">{application.productName}</TD>
-            <TD className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
-            <TD className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
-            <TD className="u-nums">{application.applicationRate ? `${application.applicationRate} ${application.rateUnit || ""}` : "—"}</TD>
-            <TD>{application.customerName || "—"}</TD><TD>{application.techName || "—"}</TD>
-            <TD className="text-ink-secondary">{application.applicationMethod || "—"}</TD>
+            <TD data-label="Date" className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
+            <TD data-label="Product" className="font-medium text-zinc-900">{application.productName}</TD>
+            <TD data-label="Active ingredient" className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
+            <TD data-label="EPA Reg #" className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
+            <TD data-label="Rate" className="u-nums">{application.applicationRate ? `${application.applicationRate} ${application.rateUnit || ""}` : "—"}</TD>
+            <TD data-label="Customer">{application.customerName || "—"}</TD><TD data-label="Tech">{application.techName || "—"}</TD>
+            <TD data-label="Method" className="text-ink-secondary">{application.applicationMethod || "—"}</TD>
           </TR>)}
           {!data?.applications?.length && <TR><TD colSpan={8} className="py-8 text-center text-ink-secondary">No applications found</TD></TR>}
         </TBody>
       </Table></CardBody></Card>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <span className="text-ui-caption text-ink-secondary u-nums">{data?.total || 0} total records</span>
-        <div className="ui-record-actions">
-          <Button variant="ghost" disabled={filters.page === 0} onClick={() => setFilters((current) => ({ ...current, page: current.page - 1 }))}>Prev</Button>
-          <Button variant="ghost" disabled={(data?.applications?.length || 0) < APPLICATION_PAGE_SIZE} onClick={() => setFilters((current) => ({ ...current, page: current.page + 1 }))}>Next</Button>
-        </div>
-      </div>
+      <TablePagination label="Applications" itemLabel="applications" page={filters.page + 1} pageSize={APPLICATION_PAGE_SIZE}
+        total={data?.total || 0} totalPages={Math.ceil((data?.total || 0) / APPLICATION_PAGE_SIZE)}
+        onPageChange={(page) => setFilters((current) => ({ ...current, page: page - 1 }))} />
     </>}
   </div>;
 }
@@ -156,14 +151,15 @@ function ProductLimitsTab({ token }) {
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [lookupError, setLookupError] = useState(null);
-  // Only the latest Check Limits may land: an older, slower lookup must not
+  const [search, setSearch] = useState("");
+  // Only the latest check may land: an older, slower lookup must not
   // show another customer's limits as current.
   const lookupSeq = useRef(0);
   const { data: nitrogenData, loading: nitrogenLoading, error: nitrogenError, reload: reloadNitrogen } = useFetch(`${API}/nitrogen-status`, token);
-  // label: how a failure names the customer (the name when tapped in the list, the ID when typed).
-  const lookup = async (id = customerId, label = `customer ${id}`) => {
-    if (!id) return;
+  // label: how a failure names the customer.
+  const lookup = async (id, label) => {
     const seq = ++lookupSeq.current;
+    setCustomerId(id);
     setLoading(true);
     setResult(null);
     setLookupError(null);
@@ -176,49 +172,39 @@ function ProductLimitsTab({ token }) {
       if (seq === lookupSeq.current) setResult(body);
     } catch (requestError) {
       console.error(requestError);
-      if (seq === lookupSeq.current) setLookupError(`Couldn't check limits for ${label} — ${requestError.message || "request failed"}`);
+      if (seq === lookupSeq.current) setLookupError({ text: `Couldn't check limits for ${label} — ${requestError.message || "request failed"}`, retry: () => lookup(id, label) });
     }
     if (seq === lookupSeq.current) setLoading(false);
   };
-  // The result shows above the list, so a tap far down it brings the result into view.
+  // The result shows under the search box, so a tap far down a list brings it into view
+  // (on a wide screen below the page header, which stays pinned over the top of the list).
   const topRef = useRef(null);
-  const checkCustomer = (customer) => {
-    setCustomerId(customer.customerId);
-    lookup(customer.customerId, customer.customerName);
+  const check = (id, name) => {
+    lookup(id, name);
     topRef.current?.scrollIntoView?.({ block: "start" });
   };
-  return <div className="space-y-6" ref={topRef}>
-    <Card><CardBody className="flex flex-col gap-3 sm:flex-row sm:items-end">
-      <Field label="Customer ID" className="w-full max-w-md"><Input placeholder="Customer ID…" value={customerId} onChange={(event) => setCustomerId(event.target.value)} /></Field>
-      <Button onClick={() => lookup()}>Check Limits</Button>
-    </CardBody></Card>
+  // One box searches both lists: the lawn customers below (open lawn visits only) and every other customer.
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  const allLawn = nitrogenData?.customers || [];
+  const lawnCustomers = allLawn.filter((customer) => words.every((word) => `${customer.customerName} ${customer.city}`.toLowerCase().includes(word)));
+  const { results, failed } = useCustomerSuggestions(search);
+  const others = results.filter((customer) => !allLawn.some((listed) => String(listed.customerId) === String(customer.id)));
+  return <div className="space-y-6 md:scroll-mt-36" ref={topRef}>
+    <SearchInput aria-label="Search customers" value={search} onChange={(event) => setSearch(event.target.value)} />
     {loading && <ActionFeedback>Checking…</ActionFeedback>}
-    {lookupError && <ErrorState onRetry={() => lookup()}>{lookupError}</ErrorState>}
-    {result?.limits && <Card>
-      <CardHeader><CardTitle>{result.customerName}</CardTitle></CardHeader>
-      <CardBody className="p-0"><Table layout="records">
-        <THead><TR>{["Type", "Limit", "Current", "Status", "Severity", "Description"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
-        <TBody>{result.limits.map((limit, index) => <TR key={index}>
-          <TD className="font-medium text-zinc-900">{limit.limitType?.replace(/_/g, " ")}</TD>
-          <TD data-label="Limit" nums>{limit.limitValue}</TD><TD data-label="Current" nums>{limit.currentUsage}</TD>
-          <TD data-label="Status"><StatusBadge status={limit.status} /></TD>
-          {/* Only hard_block is a genuine alert. compliance.js paints everything
-              else amber, and the truthiness check was giving an informational
-              rule the reserved red treatment. */}
-          <TD data-label="Severity"><Badge tone={limitSeverityTone(limit.severity)}>{limit.severity}</Badge></TD>
-          <TD data-label="Description" className="text-ink-secondary">{limit.description}</TD>
-        </TR>)}</TBody>
-      </Table></CardBody>
-    </Card>}
+    {lookupError && <ErrorState onRetry={lookupError.retry}>{lookupError.text}</ErrorState>}
+    {result?.limits && <LimitsResult result={result} />}
+    <OtherCustomers customers={others} failed={failed} onPick={check} />
     <Card>
       <CardHeader><CardTitle>Nitrogen Status — All Lawn Customers</CardTitle></CardHeader>
-      <CardBody className={nitrogenData?.customers?.length ? "p-0" : undefined}>
+      <CardBody className={lawnCustomers.length ? "p-0" : undefined}>
         {nitrogenError ? <ErrorState onRetry={reloadNitrogen}>Couldn't load nitrogen status — {nitrogenError}</ErrorState>
           : nitrogenLoading && !nitrogenData ? <ActionFeedback>Loading lawn customers…</ActionFeedback>
-            : nitrogenData?.customers?.length ? <Table layout="records">
+            : lawnCustomers.length ? <Table layout="records">
           <THead><TR>{["Customer", "City", "Rules", "Lawn Type", "N Apps YTD", "Blackout"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
-          <TBody>{nitrogenData.customers.map((customer) => <TR key={customer.customerId}>
-            <TD><button type="button" onClick={() => checkCustomer(customer)} aria-label={`Check limits for ${customer.customerName}`}
+          <TBody>{lawnCustomers.map((customer) => <TR key={customer.customerId}>
+            <TD><button type="button" onClick={() => check(customer.customerId, customer.customerName)} aria-label={`Check limits for ${customer.customerName}`}
+              aria-current={customer.customerId === customerId ? "true" : undefined}
               className="u-focus-ring min-h-11 text-left font-medium text-[color:var(--waves-ocean)] underline underline-offset-2">{customer.customerName}</button></TD>
             <TD data-label="City" className="text-ink-secondary">{customer.city}</TD>
             <TD data-label="Rules" className="text-ink-secondary">{(customer.jurisdictions || []).map(titleCaseCounty).join(", ") || "—"}</TD>
@@ -226,7 +212,7 @@ function ProductLimitsTab({ token }) {
             <TD data-label="N Apps YTD" nums>{customer.nitrogenAppsYTD}</TD>
             <TD data-label="Blackout"><Badge tone={customer.blackoutActive ? "alert" : "neutral"}>{customer.blackoutActive ? "Active" : "Clear"}</Badge></TD>
           </TR>)}</TBody>
-        </Table> : <p className="text-ui-body text-ink-secondary">No lawn customers found</p>}
+        </Table> : <p className="text-ui-body text-ink-secondary">{allLawn.length ? "No lawn customers match the search" : "No lawn customers found"}</p>}
       </CardBody>
     </Card>
   </div>;
@@ -286,7 +272,7 @@ function TrainingLogDialog({ token, technician, onClose }) {
                 <TD data-label="Category">{day.category}</TD>
                 <TD data-label="Topics" className="text-ink-secondary">{day.topics}{day.materials ? ` (materials: ${day.materials})` : ""}</TD>
                 <TD data-label="Trainer" className="text-ink-secondary">{day.trainerName}</TD>
-                <TD className="text-right"><Button variant="ghost" disabled={saving} onClick={() => removeDay(day)}>Remove</Button></TD>
+                <TD className="text-right"><RemoveDayButton day={day} disabled={saving} onRemove={removeDay} /></TD>
               </TR>)}</TBody>
             </Table>}
           </>}
@@ -309,6 +295,16 @@ function TrainingLogDialog({ token, technician, onClose }) {
   </Dialog>;
 }
 
+// A logged day is part of the 40-hour record the rule requires: removing one asks first.
+function RemoveDayButton({ day, disabled, onRemove }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const remove = async () => {
+    const question = `Remove the ${day.category} training day of ${fmtDay(day.trainingDate)} (${day.hours} hours)?`;
+    if (await confirm(question, { title: "Remove training day", confirmLabel: "Remove day" })) onRemove(day);
+  };
+  return <><Button variant="ghost" disabled={disabled} onClick={remove}>Remove</Button>{confirmDialog}</>;
+}
+
 // The 40-hour record as a printable page (rule 5E-14.1421: keep it 2 years). The note is typed here and is not saved.
 function recordHtml(record, note) {
   const rows = record.days.map((day) => `<tr><td>${escapeHtml(fmtDay(day.trainingDate))}</td><td>${escapeHtml(day.hours)}</td><td>${escapeHtml(day.category)}</td><td>${escapeHtml(day.topics)}</td><td>${escapeHtml(day.trainerName)}</td><td>${escapeHtml(day.materials || "")}</td></tr>`).join("");
@@ -326,8 +322,11 @@ ${note ? `<h2>Course syllabus and notes</h2><p>${escapeHtml(note).replace(/\n/g,
 function TrainingRecordDialog({ token, technician, onClose }) {
   const { data, loading, error, reload } = useFetch(`${API}/licenses/${technician.id}/training-record`, token);
   const [note, setNote] = useState("");
+  const [printError, setPrintError] = useState(null);
   const print = () => {
     const win = window.open("", "_blank");
+    // A blocked page used to do nothing at all.
+    setPrintError(win ? null : "The print page did not open. Allow pop-ups for this site, or open the portal in a browser, then press Print again.");
     if (!win) return;
     win.document.open();
     win.document.write(recordHtml(data, note));
@@ -347,6 +346,7 @@ function TrainingRecordDialog({ token, technician, onClose }) {
               <p className="text-ui-body text-ink-secondary">{data.technician.name}: {data.totals.days} {data.totals.days === 1 ? "day" : "days"}, {data.totals.hours} of 40 hours.</p>
             </div>
             <Field label="Course syllabus and notes (printed, not saved)" help="Add the written course syllabus here when the daily topics do not cover it."><Textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} /></Field>
+            {printError && <ActionFeedback error>{printError}</ActionFeedback>}
           </>}
     </DialogBody>
     <DialogFooter><Button variant="ghost" onClick={onClose}>Close</Button><Button onClick={print} disabled={!data}>Print</Button></DialogFooter>
@@ -419,7 +419,8 @@ function LicensesTab({ token }) {
       headers: headers(token),
       body: JSON.stringify(form),
     });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      // A refusal carries the server's reason (a date it cannot read, a license number too long): show it, not only the status number.
+      if (!response.ok) throw new Error((await response.json().catch(() => ({})))?.error || `HTTP ${response.status}`);
       setEditing(null);
       reload();
     } catch (requestError) {
@@ -464,6 +465,7 @@ const COMPLIANCE_TABS = [
   { key: "log", label: "Applications" },
   { key: "limits", label: "Limits" },
   { key: "licenses", label: "Licenses" },
+  { key: "work-alone", label: "Work alone", adminOnly: true },
   { key: "credentials", label: "Credentials", adminOnly: true },
   { key: "field-ai", label: "Field AI", adminOnly: true },
 ];
@@ -486,11 +488,12 @@ export default function CompliancePage() {
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
-      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
+      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-7" : "grid-cols-2 lg:grid-cols-4"} />
     {tab === "dashboard" && <DashboardTab token={token} />}
     {tab === "log" && <ApplicationLogTab token={token} />}
     {tab === "limits" && <ProductLimitsTab token={token} />}
     {tab === "licenses" && <LicensesTab token={token} />}
+    {tab === "work-alone" && isAdmin && <SoloClearanceTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
     {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
     </MobileActionScope></UiSurface>;

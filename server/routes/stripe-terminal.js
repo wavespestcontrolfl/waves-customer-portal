@@ -330,17 +330,26 @@ function getHandoffSecret() {
 // Technician scope for in-person Tap to Pay collection (owner 2026-12-17):
 // locked strictly to an invoice bound to the technician's own current assigned
 // visit (matching invoice.scheduled_service_id). Other open customer invoices
-// or unlinked balances stay admin-only. Admins pass unscoped.
+// or unlinked balances stay admin-only, except the annual prepay invoice of a
+// customer on the route of a technician who handles billing (tech-billing.js,
+// owner 2026-12-22). Admins pass unscoped.
+// Which of the technician's own visits proves it: the invoice's visit, or for that
+// prepay invoice (it has no visit) any visit of the customer. Null = never collectible.
+async function collectionVisitWhere(req, invoice, conn = db) {
+  if (!invoice?.customer_id) return null;
+  if (invoice.scheduled_service_id) return { 'scheduled_services.id': invoice.scheduled_service_id, customer_id: invoice.customer_id };
+  const { techPrepayInvoice } = require('../services/tech-billing');
+  return (await techPrepayInvoice(req, invoice, conn)) ? { customer_id: invoice.customer_id } : null;
+}
+
 async function technicianMayCollectInvoice(req, invoice) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
+  const visitWhere = await collectionVisitWhere(req, invoice);
+  if (!visitWhere) return false;
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
   const assigned = await technicianCurrentVisitFilter(
     req,
-    db('scheduled_services').where({
-      'scheduled_services.id': invoice.scheduled_service_id,
-      customer_id: invoice.customer_id,
-    }),
+    db('scheduled_services').where(visitWhere),
   ).first('scheduled_services.id');
   return !!assigned;
 }
@@ -348,27 +357,9 @@ async function technicianMayCollectInvoice(req, invoice) {
 // Re-judge own-visit scope under row lock; pass { noWait: true } when holding the invoice lock.
 async function technicianMayCollectInvoiceLocked(trx, req, invoice, { noWait = false } = {}) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
-  const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
-  let query = technicianCurrentVisitFilter(
-    req,
-    trx('scheduled_services').where({
-      'scheduled_services.id': invoice.scheduled_service_id,
-      customer_id: invoice.customer_id,
-    }),
-  ).forUpdate();
-  if (noWait && typeof query.noWait === 'function') query = query.noWait();
-  try {
-    const assigned = await query.first('scheduled_services.id');
-    return !!assigned;
-  } catch (err) {
-    if (err?.code !== '55P03') throw err;
-    const busy = new Error("This invoice's visit is being edited right now — retry in a moment.");
-    busy.statusCode = 409;
-    busy.isOperational = true;
-    busy.code = 'visit_busy';
-    throw busy;
-  }
+  const visitWhere = await collectionVisitWhere(req, invoice, trx);
+  if (!visitWhere) return false;
+  return require('../services/tech-billing').lockTechVisit(trx, req, visitWhere, { noWait });
 }
 
 async function reverseHandoffCreditForAbort(invoiceId, applied, createdBy, reasonLabel) {
@@ -427,8 +418,7 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
     // undo. A miss applies nothing. Full-coverage side effects (stop dunning,
     // annual-prepay term sync) are deferred and run after commit.
     const { autoApplyAccountCreditIfEnabled, runPostFullCoverageSideEffects } = require('../services/customer-credit');
-    let handoffCreditResult = null;
-    let lockedHandoffRefusal = null;
+    let handoffCreditResult = null, lockedHandoffRefusal = null;
     const ownershipHeld = await db.transaction(async (trx) => {
       // Billing lock order (invoice → customer → visit), the order the credit
       // apply and saved-card collection take, so a concurrent collection
@@ -448,6 +438,7 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
     if (!ownershipHeld) return res.status(404).json({ error: 'Invoice not found' });
     handoffAppliedCredit = handoffCreditResult?.applied || 0;
     if (handoffCreditResult?.fullyCovered) {
+      await require('../services/tech-billing').alertTechPrepay(req, invoice, { what: 'prepay paid by account credit', did: `covered it with $${handoffAppliedCredit.toFixed(2)} of account credit` });
       try {
         await runPostFullCoverageSideEffects(invoice_id);
       } catch (e) {
@@ -876,7 +867,7 @@ router.post('/validate-handoff', async (req, res) => {
         code: 'staff_session_revoked',
       });
     }
-    const visitScopeRefusal = await terminalVisitScopeRefusal({ techRole: tech.role, technicianId: tech.id }, invoice);
+    const visitScopeRefusal = await terminalVisitScopeRefusal({ techRole: tech.role, technicianId: tech.id, technician: tech }, invoice);
     if (visitScopeRefusal) {
       auditTerminalHandoffValidate({
         tech_user_id: handoffRow.tech_user_id || null,

@@ -132,6 +132,16 @@ describe('GET /admin/tax/revenue/quarterly-estimate', () => {
     expect(queues.tax_filing_calendar).toBeUndefined();
   });
 
+  test('the estimate note says what is left out and that the payment may be overstated, with no guarantee and no database table', async () => {
+    stageRevenueWindow();
+    stage('expenses', { total: '5000' });
+    const res = await get('/admin/tax/revenue/quarterly-estimate?quarter=Q1&year=2026');
+    expect(res.body.note).toContain('Synced processing fees and equipment depreciation (which the P&L deducts) are NOT subtracted here, so the recommendation may overstate the payment.');
+    // Deductions also come from pay runs when GATE_PNL_PAY_RUN_WAGES is on, and fee reversals can
+    // make the left-out fees negative: no "only", no promise about the direction of the error.
+    expect(res.body.note).not.toMatch(/Deductions count|never underpayment|not low|-table\b|[a-z]+\.[a-z]+_[a-z_]+/);
+  });
+
   test('Q2 credits prior filed/paid 1040-ES payments against the required cumulative', async () => {
     stageRevenueWindow();
     stage('expenses', { total: '5000' });
@@ -200,6 +210,13 @@ describe('revenue basis agreement across surfaces', () => {
     expect(res.body.totalRevenue).toBe(30000);
     expect(res.body.taxCollected).toBe(700); // no longer a hard-coded null
     expect(res.body.taxOwed).toBeNull(); // still not computable from portal data
+  });
+
+  test('the reconcile note says tax collected is net of recorded refund and dispute reversals, and names no database table or column', async () => {
+    stageRevenueWindow();
+    const res = await get('/admin/tax/revenue/reconcile?month=2026-03');
+    expect(res.body.note).toContain('Tax collected is the sales tax on invoices paid this month, less any sales tax reversed by refunds or disputes recorded this month (commercial customers).');
+    expect(res.body.note).not.toMatch(/[a-z]+\.[a-z]+_[a-z_]+/);
   });
 
   test('buildPnlReport nets the same sales tax out of service revenue and discloses it', async () => {

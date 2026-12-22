@@ -443,7 +443,7 @@ export default function ContentTab({
         <Kpi label="Skipped" value={counts.skipped || 0} />
       </KpiRow>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:items-start">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)] lg:items-start">
         {/* List */}
         <ActivityList
           mobileDetailOpen={mobileDetailOpen}

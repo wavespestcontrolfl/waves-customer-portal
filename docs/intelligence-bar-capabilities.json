@@ -61,6 +61,8 @@
         "reason": "IB card transport: the waiting list asks for an ended card again (/show-again: a fresh proposal, never a commit) or drops it (/cancel-action). Exposing either as a model tool would cross the confirmation boundary; the domain action stays its own census row."
       }
     },
+    {"id":"7e2ca9a06eea4ce5f0ab2fca","module":"shared admin","ui":{"file":"client/src/components/tech/useNoticeActions.jsx","line":15,"handler":"readDay"},"operation":{"method":"GET","endpoint":"/admin/schedule","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"zqNXmke6_Y2qzU447lEqDMdaAgzLC7NVZLdkVgQANks","evidence":["client/src/components/tech/TechNoticeFeed.actions.test.jsx"],"exception":{"review":"Technician alert cards (owner 2026-12-22): the same GET /admin/schedule read the Schedule page makes, which scopes a technician to their own assigned visits.","reason":"Read-only: finds the community gate for the Map button and rereads the visit before En route. Writes nothing and claims no Intelligence Bar capability."}},
+    {"id":"e7f7acff57150257c436ef54","module":"shared admin","ui":{"file":"client/src/components/tech/useNoticeActions.jsx","line":72,"handler":"useNoticeActions"},"operation":{"method":"PUT","endpoint":"/admin/schedule/:param/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hqnH73wDUDe8A52dwgeN7jDaiyfv6K1JzDTT9vNYgns","evidence":["client/src/components/tech/TechNoticeFeed.actions.test.jsx"],"exception":{"review":"Technician alert cards (owner 2026-12-22): the same PUT /admin/schedule/:id/status the Schedule page's En route button makes, with its open-stop and offline checks run first.","reason":"The technician's own tap marks their visit En route. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"560a2fba52d1af907aa022eb","module":"shared admin","ui":{"file":"client/src/lib/quickLinkCodes.js","line":29,"handler":"customerLinkForCode"},"operation":{"method":"POST","endpoint":"/admin/communications/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"x5YnYpSPKKfYstBW_7CTSdFUI2XDdgD7C0L1V2Xkvig","exception":{"review":"Quick Links for technicians and codes (owner 2026-12-21, \"ok go, build\"): exact request reviewed with server/services/tech-quick-links.js and server/tests/tech-quick-links.test.js.","reason":"Shows one customer link as a QR code on the staff phone, on a tap. The server answers with the link alone and sends nothing. A code needs a person holding the screen, so the Intelligence Bar has no equivalent; its create_customer_link tool covers making the link."}},
     {"id":"ff21277316ddd3e63145d807","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":100,"handler":"OrderAddCard"},"operation":{"method":"GET","endpoint":"/admin/inventory/order-catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rsBuhHYCxOnuUgjs2rGrbHW_xkS_NX8jGeY08aKlAcE","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's product search for a person picking by eye (no prices, vendors or SKUs); the office assistant already searches products and stock with its own tools."}},
     {"id":"30700789c954d5a2f3ba869c","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":52,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WUix7YpIrQIQE8ooHufVtImHRQKkdjny8TPKTvzz8Yg","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's Add (office) and Ask (technician); the office assistant already has create_restock_request, which writes to the same list."}},
@@ -1238,6 +1240,26 @@
       "status": "unmapped"
     },
     {
+      "id": "06a6411755985f46c5272fbf",
+      "module": "CredentialsPage.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/CredentialsPage.jsx",
+        "line": 218,
+        "handler": "onRestore"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/credentials/:param/restore",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "QPGHHWogQAv5aXD53fcwS3F7_7Z2WWIfOjM_0lluMj4",
+      "exception": {
+        "review": "Admin audit program, compliance lane (owner 2026-12-19): Restore on an archived credential card. POST /api/admin/credentials/:id/restore (router.use adminAuthenticate + requireAdmin) clears archived_at of an archived row only, logs credential_restored, and answers 404 for a row that is not archived. Tests: server/tests/admin-credentials-route.test.js, client/src/pages/admin/CredentialsPage.test.jsx.",
+        "reason": "Restoring a public credential puts it back on service reports and the public credentials feed, so it stays an owner action on the Credentials tab; no Intelligence Bar tool is granted."
+      }
+    },
+    {
       "id": "06b2374b44df59ce22af4b84",
       "module": "shared admin",
       "ui": {
@@ -1995,6 +2017,7 @@
     {"id":"61a9392cfdc7ee8cf0f286f2","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/CertificateRecords.jsx","line":152,"handler":"RecordsDialog"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"tIx717bUDnKeJbQiML4aQc0DcwV2cdZLWHS-RiOFkkw","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"Read-only list of one staff member's certificates and course hours. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"ae94d909a2d56b51317671c3","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/complianceShared.jsx","line":17,"handler":"useFetch"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"u1IsMwiGCSVpp-KAUVj5w3mdyFbN3O5zGZnr3uOZzmc","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"The Compliance page's shared read hook, moved here from CompliancePage.jsx unchanged. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"b825025b890b70bc75428b59","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/CertificateRecords.jsx","line":61,"handler":"open"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"tCYMfxmv7AzT1OEoAIOd1qsSKIRZR4TlZ7gu2NRm7b8","exception":{"review":"Training records (owner 2026-12-21 \"yes build\"): certificates and course hours on Compliance > Licenses. The routes are admin-only.","reason":"Downloads a proof file through the existing audited Staff > Documents link. It sends nothing to a technician or a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"33a7bdab83cb5254662b2405","module":"compliance","ui":{"file":"client/src/pages/admin/compliance/SoloClearanceTab.jsx","line":52,"handler":"SoloClearanceTab"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"QWtVncCipD7P5c7LYrWfV3nBV5KbMRGYL8EMhGtuhVc","exception":{"review":"Cleared to work alone (owner 2026-12-21 \"yes build\"), Compliance > Work alone. The write is owner-account only on the server.","reason":"Read-only list of field days, certificates and clearance decisions. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {
       "id": "07938555b18a4325dd5dfb6a",
       "module": "shared admin",
@@ -11014,32 +11037,6 @@
       "status": "unmapped"
     },
     {
-      "id": "41a6a64a37adde99db6fb754",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 321,
-        "handler": "send"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/messenger/threads/:param/reply",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MzcQvd-Q2h72YhTsTMHgRTQYqkKxJeM8unXaj1Qvksk",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab Send (send): POST /admin/messenger/threads/:id/reply with the typed text. The server checks the 24-hour window from the customer's last message (409 outside_window), sends through Facebook's Send API as the page, stores the reply and marks the thread's bell Done; a refused send is 502 and writes nothing.",
-        "reason": "A staff member's own typed reply to a customer who messaged the page first, inside Meta's window; the portal writes no text of its own and sends nothing automatically. Not an Intelligence Bar capability yet, so no tool sends a Facebook reply."
-      }
-    },
-    {
       "id": "41caa186a872af3b906ae433",
       "module": "EstimatesPageV2.jsx",
       "ui": {
@@ -13800,58 +13797,6 @@
       "exception": {
         "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
         "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
-      }
-    },
-    {
-      "id": "52108f1485a46be9a5c9c85e",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 231,
-        "handler": "MessengerTabV2"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/messenger/threads/:param/read",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "YclGFNkOoGk1DRhz7PmMLovZNYnPjgxASStMjgUFfKU",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab mark read (openThread): POST /admin/messenger/threads/:id/read marks the thread's customer messages read when a staff member opens it.",
-        "reason": "Read flag only, the same as opening a text thread; sends nothing to anyone and does not close the admin bell. Not an Intelligence Bar capability yet."
-      }
-    },
-    {
-      "id": "5250e65fe7f8c319f9a79a37",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 161,
-        "handler": "MessengerTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/messenger/threads",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Ayz-VE2v_m6HJ1rwR8TjGDvmk28QV8yVV_HRZSBar-Y",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab list (loadThreads): GET /admin/messenger/threads returns the Facebook page threads (name, latest words, unread, answered, whether a reply is still allowed).",
-        "reason": "Read-only office list; sends nothing and writes nothing. Not an Intelligence Bar capability yet."
       }
     },
     {
@@ -17120,12 +17065,10 @@
       "tools": [],
       "evidence": [
         "client/src/pages/admin/CommunicationsPageV2.portal-tab.test.jsx",
-        "client/src/pages/admin/CommunicationsPageV2.messenger-tab.test.jsx",
-        "server/tests/admin-portal-inbox.test.js",
-        "server/tests/admin-messenger.test.js"
+        "server/tests/admin-portal-inbox.test.js"
       ],
       "exception": {
-        "review": "Communications page gated tab counts (CommunicationsPageV2, GATED_TABS table): one GET of each gated tab summary (/admin/portal-inbox/summary for an admin, /admin/messenger/summary for any staff role) when the page opens; enabled:true adds the tab with its count in the label. These replace the two literal Portal and Messenger summary reads with one table-driven request.",
+        "review": "Communications page gated tab counts (CommunicationsPageV2, GATED_TABS table): one GET of each gated tab summary (/admin/portal-inbox/summary and /admin/voicemail/summary, for an admin) when the page opens; enabled:true adds the tab with its count in the label. These replace the literal summary reads with one table-driven request.",
         "reason": "Read-only counts; send nothing and write nothing. The endpoint comes from a fixed in-file table, never from user input. Not an Intelligence Bar capability yet."
       }
     },
@@ -18786,6 +18729,7 @@
       "status": "unmapped"
     },
     {"id":"6f3f651853c9ebf2cbf8dd5e","module":"email","ui":{"file":"client/src/pages/admin/email/EmailComposer.jsx","line":66,"handler":"EmailComposer"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"baselineFingerprint":"im745fZbqk7cSoq4SrADD8lhA--JYqoo7stvWpnb15k","status":"reviewed_unmapped","reviewedFingerprint":"DjW14cPmgVa7318lDjNxJ0UdQ5PhMcTlYDgag0Gn41Q","baselineSource":"801b4fbf303ece9fc58f7340f10b33a29b5cfcf2","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
+    {"id":"5bf8706e47df1b67dd5137b6","module":"email","ui":{"file":"client/src/pages/admin/email/EmailSignature.jsx","line":12,"handler":"EmailSignature"},"operation":{"method":"GET","endpoint":"/admin/email/signature:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"LyEb-kEArd9okZsNnXE98p0k4YIpvKh4n7EqvZyd6Jo","exception":{"review":"Email reply redesign (owner OK 2026-12-22): source review plus route and client suites. The route is admin-only.","reason":"Read-only preview of the saved Gmail signature that every email send already appends. It changes nothing, sends nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."},"evidence":["server/tests/admin-email-send-outcomes.test.js","client/src/pages/admin/EmailPage.phone-reply.test.jsx"]},
     {
       "id": "6f4dc51489ef7a2770c9f836",
       "module": "SEOPage.jsx",
@@ -20928,32 +20872,6 @@
       },
       "baselineFingerprint": "5ceGsqzyjgVPvVAmr2la2BtvQmmq2Ipo3ZoHE8iMpLI",
       "status": "unmapped"
-    },
-    {
-      "id": "7cf63a43bae2859a6de20207",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 186,
-        "handler": "showOlder"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/messenger/threads",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "7t6D0E5jXliqMtTnnbeSjtJ0WAfX3dTB6mUsgR_KHZg",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab Show older (showOlder): GET /admin/messenger/threads?before=<last row time>&beforeId=<last row id> returns the next page of Facebook page threads.",
-        "reason": "Read-only office list page; sends nothing and writes nothing. Not an Intelligence Bar capability yet."
-      }
     },
     {
       "id": "7d0606b4304da32a3d8513b4",
@@ -23965,7 +23883,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 248,
+        "line": 214,
         "handler": "build"
       },
       "operation": {
@@ -23974,23 +23892,23 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "7SDAdioLyuPwE7cQ1A9Uzf7lZ7mnmQoSEQfZXJt3wzE",
+      "reviewedFingerprint": "EUG7utB2Hf4JosqHB1q5H6sju_4mKj4Q5tKg--urhws",
       "evidence": [
         "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
         "server/tests/photo-assessment-from-visit.db.test.js"
       ],
       "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off).",
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off). 2026-12-22 (owner \"build\"): the same button now also shows before Complete while the visit is on site; the request is unchanged.",
         "reason": "Each build runs one paid photo analysis, so it starts only on an admin's Build assessment click with the photos they picked. Nothing is sent to the customer. No assistant tool is added."
       }
     },
     {
-      "id": "3d60323c66d15d3715ffd260",
+      "id": "368caf452d9cfbedf82abd57",
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 196,
-        "handler": "useVisitAssessmentPhotos"
+        "line": 206,
+        "handler": "useVisitAssessment"
       },
       "operation": {
         "method": "GET",
@@ -24004,7 +23922,7 @@
         "server/tests/photo-assessment-from-visit.db.test.js"
       ],
       "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off).",
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off). 2026-12-22 (owner \"build\"): read when the sheet opens (useVisitAssessment) as well as on the saved view; the answer adds on_site and the assessments already built from the visit.",
         "reason": "Read-only request. It lists one Waves Assessment visit's own photos with short-lived view links so an admin can pick which to build from. Nothing is analyzed, sent or stored, and no assistant tool is added."
       }
     },
@@ -24340,6 +24258,9 @@
         "client/src/pages/admin/InventoryPage.stock-count.test.jsx"
       ]
     },
+    {"id":"0b75c0855ace0cd0c9bc556f","module":"ReviewVelocityEngine.jsx","ui":{"file":"client/src/pages/admin/ReviewVelocityEngine.jsx","line":689,"handler":"searchOutreachCandidates"},"operation":{"method":"GET","endpoint":"/admin/reviews/outreach-candidates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ESPGAttpnkJ-59-skuUG6a_W_1JkYCrt9q5NY1Lsv7w","tools":[],"evidence":["client/src/pages/admin/ReviewVelocityEngine.test.jsx"],"exception":{"review":"Staff search fixes (owner 2026-12-22): exact request reviewed; method, endpoint and auth guard unchanged.","reason":"Read only. The same outreach-candidates list the page already loads, narrowed by the typed search; it sends nothing. No Intelligence Bar capability is claimed."}},
+    {"id":"6ed88aaab674b1de8f28df34","module":"shared admin","ui":{"file":"client/src/components/schedule/MobileItemDiscountPickerSheet.jsx","line":70,"handler":"useSavedDiscounts"},"operation":{"method":"GET","endpoint":"/admin/discounts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TrldXL_EpwHCPWYUAvw-Q7hA8ZCCvZHa9eUMETC1JO0","tools":[],"evidence":["client/src/components/failedSearchNotice.test.jsx"],"exception":{"review":"Staff search fixes (owner 2026-12-22): exact request reviewed; method, endpoint and auth guard unchanged.","reason":"Read only. The same saved discounts request as before, moved into its own hook so a failed load can be shown. No Intelligence Bar capability is claimed."}},
+    {"id":"c33d18373f261130ac1a73ca","module":"AgentShadowDraftsPage.jsx","ui":{"file":"client/src/pages/admin/AgentShadowDraftsPage.jsx","line":148,"handler":"DraftList"},"operation":{"method":"GET","endpoint":"/admin/agents/shadow-drafts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"E1K7LcaTiOSgQnhQOjYX6KO5fNvKhSXlAc84TQZshbc","tools":[],"evidence":["client/src/pages/admin/AgentShadowDraftsPage.foundation.test.jsx"],"exception":{"review":"Staff search fixes (owner 2026-12-22): exact request reviewed; method, endpoint and auth guard unchanged.","reason":"Read only. The same shadow drafts list the page already loads, narrowed by the typed search. No Intelligence Bar capability is claimed."}},
     {
       "id": "9092448f9d7773c4e4a75dbc",
       "module": "shared admin",
@@ -30793,32 +30714,6 @@
       "status": "unmapped"
     },
     {
-      "id": "b7b853cf4cdc8f2ded13544c",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 225,
-        "handler": "MessengerTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/messenger/threads/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NmqDTCxRRlEB3lzyEdiLC15Kih1ZS5QdCyGJH4FZ85w",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab thread view (openThread): GET /admin/messenger/threads/:id returns one Facebook thread and its messages.",
-        "reason": "Read-only; sends nothing and writes nothing. Not an Intelligence Bar capability yet."
-      }
-    },
-    {
       "id": "b7bf760900b755c1aed56c99",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
@@ -34239,7 +34134,7 @@
         "reason": "The initial authenticated source-list GET moved from the inline Sources view into KnowledgeSources with the same response projection. Loading, error, and retry UI add no server effect; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":207,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"x-DRqbx4bGipBXKD9QRVeWAcy8KFCs0oHT0e8Z7zoBA","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only). Staff-only HR record edit on the same PUT; the Intelligence Bar does not edit technician records, and the start address is staff PII kept admin-only."}},
+    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":211,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"FsDQi1aIGL2ZmKkJoNxfrRJHSDEvCI6qFAU3xLuT_CQ","exception":{"review":"Re-reviewed 2026-12-22 for billing by a technician (#10403, GATE_TECH_BILLING, owner 2026-12-22): the PUT also carries canManageBilling, only when the admin changed the switch; covered by TimeTrackingTeam.create-estimates.test.jsx. Earlier review: Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only) and canManageBilling (whether the technician may handle billing, sent only when the switch changed). Staff-only HR record edit on the same PUT; the Intelligence Bar does not edit technician records, and the start address is staff PII kept admin-only."}},
     {
       "id": "cada7ff47949e760e729cf98",
       "module": "SEOPage.jsx",
@@ -36799,6 +36694,7 @@
         "reason": "Review-queue card action on the call pipeline advisory triage card, not a standalone customer operation: the office settles a card it is looking at; owner ruling 2026-10-08 keeps family links suggest-only."
       }
     },
+    {"id":"5f28f32b6874d659a979c0ac","module":"TriageInboxTabV2.jsx","ui":{"file":"client/src/pages/admin/TriageInboxTabV2.jsx","line":611,"handler":"settle"},"operation":{"method":"POST","endpoint":"/admin/triage/:param/settle-number","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TVPDrNIpGszyhdHlps5vYzB-W3k7fyHH9kw3oh9MWsM","exception":{"review":"New-number booking card (GATE_CALL_NEW_NUMBER_BOOKING, dark): Confirm number or Remove number on an open new_number_booking card POSTs /admin/triage/:id/settle-number, version-bound on expected_updated_at; admin only. Confirm saves the number in a service-contact slot; Remove asks first, takes the number off and keeps the visit. Neither sends a message. Covered by call-new-number-booking.db.test.js and TriageInboxTabV2.test.jsx.","reason":"Review-queue card action on the call pipeline triage card, not a standalone customer operation: the office settles a card it is looking at."}},
     {
       "id": "da7f14a0ffa65a0a112434f0",
       "module": "CustomerIntelligenceTab.jsx",
@@ -38858,7 +38754,7 @@
         "client/src/pages/admin/CommunicationsPageV2.technician-tabs.test.jsx"
       ],
       "exception": {
-        "review": "Messages page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor), 2026-12-20: one direct tab per section, Portal and Messenger included.",
+        "review": "Messages page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor), 2026-12-20: one direct tab per section, Portal included.",
         "reason": "Client page-view telemetry beacon only; not an operational action or Intelligence Bar capability."
       }
     },
@@ -43963,6 +43859,11 @@
     {"id":"eb6b394facae3d4f6741951b","module":"EstimateWalkthroughPhotosPanel.jsx","ui":{"file":"client/src/components/admin/EstimateWalkthroughPhotosPanel.jsx","line":300,"handler":"EstimateWalkthroughPhotosPanel"},"operation":{"method":"GET","endpoint":"/admin/estimates/:param/walkthrough-photos","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"S97zyRZQ1ItJWxvTmaORQkNnRkNR3-WDMyfjYLvOAg4","evidence":["client/src/components/admin/EstimateWalkthroughPhotosPanel.test.jsx","client/src/components/estimate/WalkthroughPhotosStrip.test.jsx"],"exception":{"review":"Site walkthrough photo admin uploader & caption editor (owner 2026-12-18 \"build now\"): source review, Vitest RTL tests, and desktop/mobile visual verification.","reason":"Interactive multipart photo upload, caption editing, ordering, and explicit publish controls on Admin Estimates over dark-gated /admin/estimates/:id/walkthrough-photos; no Intelligence Bar chat parity claim."}},
     {"id":"bfee0bc66f842dfc08c973de","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":41,"handler":"downloadServicePdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"gwd_XWEf0Ro71MakbUVU7DU4PayYWOJNn_Y9t91JPxc","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"A signed-in staff member explicitly selects a service and saves the matching PDF in the browser. The conversational assistant cannot initiate browser downloads."}},
     {"id":"fac70b3db68771f9f6e90720","module":"shared admin","ui":{"file":"client/src/components/protocols/ProtocolIntelligenceBar.jsx","line":30,"handler":"useLibraryData"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"OUGX_aj0IgDuzl3xwdfk6O4VdIug1dkOceFoJ8CBF9Y","evidence":["server/tests/admin-protocols-service-library.test.js","client/src/components/protocols/ProtocolGlancePanel.test.jsx"],"exception":{"review":"Technician service SOP library, read-only GET /admin/protocols/programs, December 19, 2026.","reason":"The Protocols bar reads a service list, a visit, and reviewed label sources directly. No free-form assistant tool calls or automatic prompts are added."}},
+    {"id":"7de70a99120eb461dd9a22ba","module":"shared admin","ui":{"file":"client/src/components/protocols/sopDownload.js","line":7,"handler":"downloadSopPdf"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"1xxoJH3vCuR9TWEy58mH24yU4bUaEcuW7_jTU9I-P58","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Downloads an SOP as a PDF. Moved here from ProtocolIntelligenceBar.jsx. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"198e80394825c030d8ed8a41","module":"shared admin","ui":{"file":"client/src/components/protocols/VisitSop.jsx","line":25,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/protocols/visit-sop/:param/reports","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"67WLAzKKO4WtkiesV0VmZR6nBmUg8uB0CpUOFIc_MTQ","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Reports one step of an SOP to the office with a note. It never edits an SOP. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"c315c7f1206a84883aab6d3e","module":"shared admin","ui":{"file":"client/src/components/protocols/VisitSop.jsx","line":59,"handler":"VisitSopSheet"},"operation":{"method":"GET","endpoint":"/admin/protocols/visit-sop/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"9Lq5FkegrxRUm7MIF5H_1JRhiollBrFP4I78CW2j3Vc","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Read-only SOP for one visit. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"0e1b7a8a2a535dc2d2200a56","module":"shared admin","ui":{"file":"client/src/components/protocols/SopStepReports.jsx","line":20,"handler":"close"},"operation":{"method":"POST","endpoint":"/admin/protocols/step-reports/:param/close","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"rjA4DiCuvJ95vzNoVmnPQZLcC1Eirz5SUqBfXW1b0Jo","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Closes one step report. It never edits an SOP. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
+    {"id":"47f35659a4838fb5812c17aa","module":"shared admin","ui":{"file":"client/src/components/protocols/SopStepReports.jsx","line":13,"handler":"SopStepReports"},"operation":{"method":"GET","endpoint":"/admin/protocols/step-reports","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"CyM9Q7_zzWVH95B32mcTYMAVqjImxNxAnvvzSFggPkg","exception":{"review":"SOP on the job (owner 2026-12-21 \"yes build\"): the SOP on a technician visit, \"This step is wrong\" reports and the office list. Staff only.","reason":"Read-only list of open step reports. It sends nothing to a customer, charges nothing and calls no AI. No Intelligence Bar tool is granted and this surface remains unsupported/unverified in the capability denominator."}},
     {"id":"903d9a162d45af466ff73565","module":"CommunicationsPageV2.jsx","ui":{"file":"client/src/pages/admin/CommunicationsPageV2.jsx","line":3904,"handler":"readChatPage"},"operation":{"method":"GET","endpoint":"/admin/communications/log","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"8dijs1NJInn2HlwEtr0n3ahiVwExRzho_hdKvLV6a_E","exception":{"review":"Admin audit program, 2026-12-19, Communications: traced from the search result and from Load older to GET /admin/communications/log?phone=.","reason":"Read-only request. Opening a search result reads the whole chat of that phone number, and Load older reads its next page. A later read cancels it. No text is sent and nothing is stored."}},
     {"id":"bd52c1934ec7cc32088469b2","module":"ReportArchivePanel.jsx","ui":{"file":"client/src/pages/admin/ReportArchivePanel.jsx","line":11,"handler":"fetchReports"},"operation":{"method":"GET","endpoint":"/admin/report-archive","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IO1whhB82Mi8GD9Wpc5U8P0Pcsm3TQSedSMTTzQiizw","evidence":["server/tests/admin-report-archive-route.test.js","server/tests/admin-report-archive.db.test.js","client/src/pages/admin/ReportArchivePanel.test.jsx"],"exception":{"review":"PR #9962, 2026-12-20. Schedule Reports tab: traced from the search box and Show more to the read-only GET /admin/report-archive?search=&offset=.","reason":"Read-only request. It lists completed visits that have a service report so staff can open the existing report page. Nothing is sent or stored, and no assistant tool is added."}},
     {"id":"9325fffac8e1c0f6b9892216","module":"agents","ui":{"file":"client/src/pages/admin/agents/LaneDetailSheet.jsx","line":68,"handler":"LaneDetailSheet"},"operation":{"method":"GET","endpoint":"/admin/agents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"QvTLYrHYHaeQSqrtd3YwVmLJGBYOYYmciTb8SG8V__g","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview compact lane cards and detail sheet (PR #9999): source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check. Re-keyed when the sheet's Runs button was removed: the call text is unchanged, so its reviewed fingerprint still holds.","reason":"Client-side React Router navigation from the lane detail sheet to the Agents Models tab with that lane preselected (Change model); not an HTTP API call or Intelligence Bar capability."}},
@@ -43970,6 +43871,7 @@
     {"id":"c1057763686c40a99d77c1fe","module":"agents","ui":{"file":"client/src/pages/admin/agents/AgentControlCenterTab.jsx","line":62,"handler":"useControlRead"},"operation":{"method":"GET","endpoint":"/admin/agents/control/areas","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"aTYYeRL1vhqWrc9vtCydDwUkPaUMzHZHXCzBSB9fYwM","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview areas board: source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Existing admin-only GET /admin/agents/control/areas read (per-area totals for the window), first used by the client here for the Overview areas board. Read-only, no mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."}},
     {"id":"1f2bf4c187a829644740385f","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":102,"handler":"deleteMicTestSession"},"operation":{"method":"DELETE","endpoint":"/admin/mic-test/sessions/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"oN18PP_BHS1tOHel776Eq-kwOQNcbdjpSXxfCM7WsBQ","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
     {"id":"52b0201c4e57b2d3a8628b4c","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":112,"handler":"fetchMicTestLines"},"operation":{"method":"GET","endpoint":"/admin/mic-test/lines","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"pOXeP8-tC266S0YLLwTyCrhHihU6GrcXHm35pXLNOJs","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"7354a7d169ea39a7415d5644","module":"shared admin","ui":{"file":"client/src/lib/dictationOutcome.js","line":71,"handler":"sendPilotEdits"},"operation":{"method":"POST","endpoint":"/admin/mic-test/pilot-edits","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"E8D7Y8YYex4neOQxdTFzhw4Ms61jXjFoVk7YB3-geo8","tools":[],"evidence":["client/src/lib/dictationOutcome.test.js","server/tests/dictation-pilot-capture.test.js"],"exception":{"review":"7-day admin-only dictation pilot (owner 2026-12-22), covered by dictationOutcome.test.js and dictation-pilot-capture.test.js.","reason":"Automatic background report of an admin's own edits to dictated text while GATE_DICTATION_PILOT_CAPTURE holds; not an action a person takes, so the Intelligence Bar has no equivalent."}},
     {"id":"93444dbcf06c9b02d5f20659","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":140,"handler":"useMicTestSession"},"operation":{"method":"POST","endpoint":"/admin/mic-test/sessions","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"H43ALfkJS6CoCEtmxfo_HtpoM-mSUcrjBFf0wemBmwY","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
     {"id":"c93a35daaac4ecb6c3912213","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":77,"handler":"postMicTestClip"},"operation":{"method":"POST","endpoint":"/admin/mic-test/sessions/:param/clips","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"v1JG9TjRhTSThvvff-mv5svDD2kBM1k50QUkpi4fa2E","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
     {"id":"e015ab1bf4389ad967b8babf","module":"shared admin","ui":{"file":"client/src/hooks/useReportFields.jsx","line":19,"handler":"useReportFields"},"operation":{"method":"GET","endpoint":"/admin/projects/types","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"_1L1-O1yYTUG2C7-E8hIZnN3UwxXsecX7t62azzfm2A","evidence":["client/src/hooks/useReportFields.test.jsx","client/src/pages/tech/TechHomePage.field-workspace.test.jsx","client/src/pages/admin/ProjectsPage.list.test.jsx"],"exception":{"review":"2026-12-22 Today audit: the report-fields read shared by the Forms page and Today's report overlay (moved from ProjectsPage loadTypes and TechHomePage's own loader); focused Vitest plus phone and desktop screenshots.","reason":"Read-only list of report types and their form fields, loaded so an open report can draw its fields. No write and no customer contact; nothing for the Intelligence Bar to act on."}},
@@ -43988,7 +43890,10 @@
     {"id":"2338756e8f7761257f77ebda","module":"calls","ui":{"file":"client/src/pages/admin/calls/VoicemailQueue.jsx","line":25,"handler":"useReturned"},"operation":{"method":"GET","endpoint":"/admin/voicemail/returned","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"F5LcJ7gxWe6NMtORgQtvHcnDBpJdcxak0i5lK-zWedc","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Read-only check of which listed voicemails were already returned (callback, delivered text, or answered call). No write or Intelligence Bar action."}},
     {"id":"a21b99e50b9015d8fea6ec75","module":"calls","ui":{"file":"client/src/pages/admin/calls/VoicemailQueue.jsx","line":56,"handler":"setDone"},"operation":{"method":"GET","endpoint":"/admin/voicemail/:param/done","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UL6BMqCStJo_KBCy1-hAvBCLA2TfmyAZnusWPETaG6k","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Staff Mark done / Reopen on one voicemail in the Voicemail tab: an office-only call_log stamp with no customer contact. Not offered as an Intelligence Bar write."}},
     {"id":"a2686517d9edd2c17e4d5107","module":"CallLogTabV2.jsx","ui":{"file":"client/src/pages/admin/CallLogTabV2.jsx","line":634,"handler":"useVoicemailList"},"operation":{"method":"GET","endpoint":"/admin/calls","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nEvoZu27xG13Hh-ZLWeqi0GhV-c0UnNVR5GPgIvHhrM","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Read-only 30-day voicemail list for the Voicemail tab (the existing calls read filtered to voicemail). No write or Intelligence Bar action."}},
-    {"id":"0acc1792e759e618fd850c36","module":"shared admin","ui":{"file":"client/src/components/tech/TechMowingDayCard.jsx","line":71,"handler":"handlePick"},"operation":{"method":"POST","endpoint":"/admin/lawn-assessment/mowing-day","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"2DVLk5BfT9xFZQ5DsRRzi8jMWlxkNUh7Wbk_-uDjBMM","exception":{"review":"On-site technician mowing-day capture inside FastCompleteLawnSheet (owner 2026-12-21, mow line): traced against server/routes/admin-lawn-assessment.js POST /mowing-day with technicianServicesCustomer, assertVisitStillOwned, property-preferences advisory lock, verifyVisitMatchesPrimaryHome, and compare-and-swap against overwriting customer entries; covered by server/tests/tech-mowing-day-capture.test.js and client/src/components/tech/TechMowingDayCard.test.jsx.","reason":"Field-only one-tap capture shown inside the technician Fast Complete lawn sheet only when nothing is saved under Mowing. Office/admin mowing-day edits continue through the existing Customer 360 property-preferences flow; Intelligence Bar parity is not required for this field capture shortcut."}}
+    {"id":"0acc1792e759e618fd850c36","module":"shared admin","ui":{"file":"client/src/components/tech/TechMowingDayCard.jsx","line":71,"handler":"handlePick"},"operation":{"method":"POST","endpoint":"/admin/lawn-assessment/mowing-day","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"2DVLk5BfT9xFZQ5DsRRzi8jMWlxkNUh7Wbk_-uDjBMM","exception":{"review":"On-site technician mowing-day capture inside FastCompleteLawnSheet (owner 2026-12-21, mow line): traced against server/routes/admin-lawn-assessment.js POST /mowing-day with technicianServicesCustomer, assertVisitStillOwned, property-preferences advisory lock, verifyVisitMatchesPrimaryHome, and compare-and-swap against overwriting customer entries; covered by server/tests/tech-mowing-day-capture.test.js and client/src/components/tech/TechMowingDayCard.test.jsx.","reason":"Field-only one-tap capture shown inside the technician Fast Complete lawn sheet only when nothing is saved under Mowing. Office/admin mowing-day edits continue through the existing Customer 360 property-preferences flow; Intelligence Bar parity is not required for this field capture shortcut."}},
+    {"id":"7c71bdef19cba21a9a120b99","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":30,"handler":"staffRequest"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"_e2jEX1-60NKE1i-ty1UVlDL9EzG11f4XJTRtgv6_DA","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}},
+    {"id":"ad811cc9ab374967256c9d74","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":59,"handler":"useVisitNotes"},"operation":{"method":"GET","endpoint":"/admin/schedule/:param/visit-notes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"eG9yFyWZeoB1_WNNjM3XqxVjTxzgh281ngODg-aVxGE","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}},
+    {"id":"bad2bcb58dcc8efd092561bb","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":73,"handler":"useVisitNotes"},"operation":{"method":"POST","endpoint":"/admin/schedule/:param/visit-notes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"6Lr6n-U65B77RwvvK6AYryvBFBpn1dH2_DouOE-iAvE","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

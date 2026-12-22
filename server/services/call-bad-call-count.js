@@ -40,7 +40,7 @@ const SUBJECT_ID = 'bad-call-count-weekly';
 
 const SOURCE_LABELS = {
   google_ads: 'Google Ads',
-  google_lsa: 'Local Services Ads',
+  google_lsa: 'Google LSA',
   facebook: 'Facebook Ads',
   google_business: 'Google Business Profile',
   waves_website: 'Waves website',

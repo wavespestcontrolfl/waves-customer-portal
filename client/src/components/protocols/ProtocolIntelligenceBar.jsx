@@ -3,11 +3,12 @@ import { Button, SearchInput } from "../ui";
 import React, { useEffect, useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
+import { DICTATED_EVENT } from "../../lib/dictationInsert";
 import { productLabelLink } from "../../lib/product-label";
 import { etDateString } from "../../lib/timezone";
 import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
-import DictationButton from "../tech/DictationButton";
 import ServiceSopSheet from "./ServiceSopSheet";
+import { DOWNLOAD_ERROR, downloadSopPdf } from "./sopDownload";
 
 const API = "/admin/protocols/programs?";
 const topics = ["Mix rate", "This month", "Safety", "Label"];
@@ -39,20 +40,6 @@ function useLibraryData(params) {
     return () => controller.abort();
   }, [params]);
   return params && result.params === params ? result : {};
-}
-
-async function downloadServicePdf(params) {
-  const res = await adminFetch(API + params + "&pdf=1");
-  const filename = res.headers.get("Content-Disposition")?.match(/filename="([^"]+\.pdf)"/i)?.[1];
-  if (!res.ok || !filename || !res.headers.get("Content-Type")?.startsWith("application/pdf")) throw new Error();
-  const url = URL.createObjectURL(await res.blob());
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
 const linkStyle = "pg-link inline-flex items-center min-h-[44px] font-bold underline px-1";
@@ -243,8 +230,6 @@ function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogK
   return { catalog, services, products, reference, selected, detail, params, retry: () => setReload(n => n + 1) };
 }
 
-const DOWNLOAD_ERROR = "Could not download this file. Try again.";
-
 // Same request as the PDF without pdf=1, so the screen and the file carry one revision.
 function SopViewer({ service, query, inField, busy, download, onClose, setPageMessage }) {
   const [reload, setReload] = useState(0);
@@ -288,7 +273,7 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
   }, [viewing]);
   async function download(s, query, report) {
     setBusy(s.id); report("");
-    try { await downloadServicePdf(query); }
+    try { await downloadSopPdf(API + query + "&pdf=1"); }
     catch { report(DOWNLOAD_ERROR); }
     finally { setBusy(""); }
   }
@@ -297,6 +282,20 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
       onView={e => setViewing({ service: s, query: params(s), inField: Boolean(e.currentTarget.closest(".tech-field")) })} />)}
     {viewing && <SopViewer {...viewing} {...{ busy, download }} setPageMessage={setMessage} onClose={() => setViewing(null)} />}
   </div>;
+}
+
+// Hands the box's text to `ask` when the shared in-field mic has put words in it.
+function useDictatedForm(ask) {
+  const [form, setForm] = useState(null);
+  const latest = React.useRef(ask);
+  latest.current = ask;
+  useEffect(() => {
+    if (!form) return undefined;
+    const onDictated = event => latest.current(event.target.value);
+    form.addEventListener(DICTATED_EVENT, onDictated);
+    return () => form.removeEventListener(DICTATED_EVENT, onDictated);
+  }, [form]);
+  return setForm;
 }
 
 // Inventory's ?category= link opens with that category already searched.
@@ -346,16 +345,16 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
       setMessage(""); change("");
     } else setMessage("Choose a service or product.");
   }
+  const dictatedForm = useDictatedForm(ask);
   const type = value => { change(value); setMessage(""); setAnswer({}); };
   return <div ref={top} className="protocol-glance-root space-y-3 text-[14px]">
     <Answers {...{ catalog, selected, selection, detail, topic, question, reference }} retry={retry}
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
       chooseGrass={value => { setGrass(value); reset(); }}>
-      <form data-own-mic="true" onSubmit={e => { e.preventDefault(); ask(query); }} className="w-full" aria-label="Protocol search">
+      <form ref={dictatedForm} onSubmit={e => { e.preventDefault(); ask(query); }} className="w-full" aria-label="Protocol search">
         <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="min-h-12"
-          onChange={e => type(e.target.value)}
-          mic={<DictationButton size={44} title="Dictate search" onAppend={said => { const asked = query ? query + " " + said : said; type(asked); ask(asked); }} />} />
+          onChange={e => type(e.target.value)} />
       </form>
     </Filters>
     {message && <p role="status" className="pg-muted">{message}</p>}
