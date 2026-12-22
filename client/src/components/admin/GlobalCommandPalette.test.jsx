@@ -1275,6 +1275,31 @@ describe('IB UI audit 2026-10-29 fixes', () => {
     expect(screen.queryByRole('link', { name: 'the fixture customer' })).not.toBeInTheDocument();
   });
 
+  it('a request waiting on its customer keeps its own question, never the one shown before it', async () => {
+    useIsMobile.mockReturnValue(false);
+    const waiting = { response: 'No final answer yet.', taskState: 'needs_information', receipts: [], pendingActions: [],
+      candidates: [{ customer_id: 'customer-a', label: 'Avery Sample', address: '100 Example Lane' }] };
+    fetchMock.mockImplementation(async url => {
+      if (url.endsWith('/query')) return ok({ ...waiting, taskId: 'task-own', conversationHistory: [{ role: 'user', content: 'Fixture first question' }] });
+      if (url.includes('/threads/latest')) return ok({ thread: null });
+      if (url.includes('/threads?')) return ok({ threads: [] });
+      if (url.includes('/tasks/')) return ok({ ...waiting, taskId: url.includes('/tasks/task-own') ? 'task-own' : 'task-saved' });
+      if (url.includes('/tasks?')) return ok({ tasks: [{ id: 'task-saved', state: 'needs_information', target: { target: { label: 'Fixture saved request' } } }] });
+      return ok({ actions: [] });
+    });
+    await mountAs(STAFF_A);
+    submit('Fixture first question');
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh status' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/task-own'))).toBe(true));
+    await screen.findByRole('button', { name: /Avery Sample/ });
+    expect(screen.getByText('Fixture first question')).toBeInTheDocument();
+    await openHistory(false);
+    fireEvent.click(await screen.findByRole('button', { name: /Fixture saved request/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/task-saved'))).toBe(true));
+    await screen.findByRole('button', { name: /Avery Sample/ });
+    expect(screen.queryByText('Fixture first question')).not.toBeInTheDocument();
+  });
+
   it.each([false, true])('History text is at least 14px (mobile=%s)', async mobile => {
     useIsMobile.mockReturnValue(mobile);
     fetchMock.mockImplementation(async url => {

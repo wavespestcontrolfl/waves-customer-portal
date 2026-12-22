@@ -376,7 +376,8 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
   .ask-bar__wait { animation: ask-bar-wait 1.4s ease-in-out infinite; }
   @keyframes ask-bar-wait { 50% { opacity: 0.45; } }
 }
-/* A page that fills the screen shares the height with the box above it. */
+/* A page that fills the screen shares the height with the box above it, down to a floor: past that a long answer pushes it
+   down, as on every other page, and never squeezes it away. */
 .admin-main:has(> :is(.c360-workspace-page, .h-full)) { display: flex; flex-direction: column; }
-.admin-main > :is(.c360-workspace-page, .h-full) { width: 100%; }
+.admin-main > :is(.c360-workspace-page, .h-full) { width: 100%; min-height: 75%; }
 .admin-main > .ask-bar { flex-shrink: 0; }

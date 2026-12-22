@@ -904,7 +904,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       // A loaded task replaces what is on screen, so its cards replace too.
       setPendingActions([]);
       applyServerReply(data, { fallbackTaskId: id, reload: true });
-      setQuestion((shown) => lastTurnText(data.conversationHistory, "user") || shown);
+      // A request still waiting on its customer comes back without its question: keep the one shown only when it is this request's.
+      setQuestion((shown) => lastTurnText(data.conversationHistory, "user") || (held.activeTask?.taskId === id ? shown : null));
       holdThread(data.threadId || null, data.threadSeq, taskLoadReopens(data, held, operation));
       if (!silent) setShowThreads(false);
     } catch (err) {
