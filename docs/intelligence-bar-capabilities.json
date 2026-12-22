@@ -36825,6 +36825,7 @@
         "reason": "Review-queue card action on the call pipeline advisory triage card, not a standalone customer operation: the office settles a card it is looking at; owner ruling 2026-10-08 keeps family links suggest-only."
       }
     },
+    {"id":"5f28f32b6874d659a979c0ac","module":"TriageInboxTabV2.jsx","ui":{"file":"client/src/pages/admin/TriageInboxTabV2.jsx","line":611,"handler":"settle"},"operation":{"method":"POST","endpoint":"/admin/triage/:param/settle-number","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TVPDrNIpGszyhdHlps5vYzB-W3k7fyHH9kw3oh9MWsM","exception":{"review":"New-number booking card (GATE_CALL_NEW_NUMBER_BOOKING, dark): Confirm number or Remove number on an open new_number_booking card POSTs /admin/triage/:id/settle-number, version-bound on expected_updated_at; admin only. Confirm saves the number in a service-contact slot; Remove asks first, takes the number off and keeps the visit. Neither sends a message. Covered by call-new-number-booking.db.test.js and TriageInboxTabV2.test.jsx.","reason":"Review-queue card action on the call pipeline triage card, not a standalone customer operation: the office settles a card it is looking at."}},
     {
       "id": "da7f14a0ffa65a0a112434f0",
       "module": "CustomerIntelligenceTab.jsx",
