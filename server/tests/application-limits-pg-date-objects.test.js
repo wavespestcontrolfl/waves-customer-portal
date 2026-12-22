@@ -17,7 +17,7 @@ function chain({ rows = [], first: firstVal } = {}) {
   const q = {};
   for (const m of [
     'where', 'whereIn', 'whereRaw', 'whereNull', 'whereNotNull', 'andWhere',
-    'select', 'orderBy', 'limit', 'leftJoin', 'count',
+    'select', 'orderBy', 'limit', 'leftJoin', 'count', 'whereNotIn', 'distinct',
   ]) {
     q[m] = jest.fn(() => q);
   }
@@ -164,18 +164,19 @@ describe('compliance service with pg date columns as JS Date objects', () => {
     try {
       db
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(pgDate('2026-06-01'), pgDate('2026-09-30'))] }))
+        .mockReturnValueOnce(chain({ rows: [{ customer_id: 'cust-1', service_type: 'Lawn Care' }] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-1', first_name: 'A', last_name: 'B', city: 'Sarasota', zip: '34231', lawn_type: 'St. Augustine' }] }))
         .mockReturnValueOnce(chain({ rows: [
-          { category: 'fertilizer', product_name: 'LESCO 24-0-10 Turfgrass Granular Fertilizer' },
-          { category: 'Fertilizer', product_name: 'Acme 16-4-8 Fertilizer' },
+          { customer_id: 'cust-1', category: 'fertilizer', product_name: 'LESCO 24-0-10 Turfgrass Granular Fertilizer' },
+          { customer_id: 'cust-1', category: 'Fertilizer', product_name: 'Acme 16-4-8 Fertilizer' },
           // potassium only: filed as fertilizer, puts no nitrogen down
-          { category: 'fertilizer', product_name: 'LESCO K-Flow 0-0-25 Liquid Fertilizer' },
+          { customer_id: 'cust-1', category: 'fertilizer', product_name: 'LESCO K-Flow 0-0-25 Liquid Fertilizer' },
         ] }));
 
       const status = await ComplianceService.getNitrogenStatus();
 
       expect(status.blackoutPeriods[0]).toMatchObject({ start: '2026-06-01', end: '2026-09-30' });
-      expect(status.customers[0]).toMatchObject({ county: 'sarasota_county', blackoutActive: true, nitrogenAppsYTD: 2 });
+      expect(status.customers[0]).toMatchObject({ jurisdictions: ['sarasota_county'], blackoutActive: true, nitrogenAppsYTD: 2 });
     } finally {
       jest.useRealTimers();
     }
@@ -186,12 +187,13 @@ describe('compliance service with pg date columns as JS Date objects', () => {
     try {
       db
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(pgDate('2026-06-01'), pgDate('2026-09-30'))] }))
+        .mockReturnValueOnce(chain({ rows: [{ customer_id: 'cust-4', service_type: 'Lawn Care' }] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-4', first_name: 'G', last_name: 'H', city: 'Sarasota', zip: null, lawn_type: 'Zoysia' }] }))
         .mockReturnValueOnce(chain({ rows: [] }));
 
       const status = await ComplianceService.getNitrogenStatus();
 
-      expect(status.customers[0]).toMatchObject({ county: 'sarasota_county', blackoutActive: true });
+      expect(status.customers[0]).toMatchObject({ jurisdictions: ['sarasota_county'], blackoutActive: true });
     } finally {
       jest.useRealTimers();
     }
@@ -202,6 +204,7 @@ describe('compliance service with pg date columns as JS Date objects', () => {
     try {
       db
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(null, null)] }))
+        .mockReturnValueOnce(chain({ rows: [{ customer_id: 'cust-5', service_type: 'Lawn Care' }] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-5', first_name: 'I', last_name: 'J', city: 'Sarasota', zip: '34231', lawn_type: 'Zoysia' }] }))
         .mockReturnValueOnce(chain({ rows: [] }));
       const status = await ComplianceService.getNitrogenStatus();
