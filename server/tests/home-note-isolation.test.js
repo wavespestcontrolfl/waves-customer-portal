@@ -42,3 +42,9 @@ test('the service never logs or audits the note body', () => {
   const audit = src.slice(src.indexOf('recordAuditEvent({'), src.indexOf('return { status: 200, note: text'));
   expect(audit).not.toMatch(/body/);
 });
+
+test('only the photo service touches home_note_photos, and only the two staff routes load it', () => {
+  const src = sourceFiles(SERVER).map((file) => [path.relative(SERVER, file), fs.readFileSync(file, 'utf8')]);
+  expect(src.filter(([, text]) => text.includes('home_note_photos')).map(([file]) => file)).toEqual(['services/home-note-photos.js']);
+  expect(src.filter(([, text]) => /\/home-note-photos'/.test(text)).map(([file]) => file).sort()).toEqual(['routes/admin-customers.js', 'routes/admin-schedule.js']);
+});
