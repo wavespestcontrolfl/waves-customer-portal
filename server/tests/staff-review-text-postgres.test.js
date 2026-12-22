@@ -132,6 +132,20 @@ postgres('review text from the app', () => {
     expect((await staffText.prepare(asTech(matt), { visitId: open })).cannotSend).toBeNull();
   });
 
+  test('a review text the office typed by hand counts: the technician waits 30 days, the office sees when', async () => {
+    const id = await customer();
+    const visitId = await visit(id, matt, { scheduled_date: day(-3) });
+    const typed = (daysAgo) => trx('sms_log').where({ customer_id: id }).del().then(() => add('sms_log', {
+      customer_id: id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550142', status: 'delivered',
+      message_body: 'Would you leave us a Google review?', created_at: addETDays(new Date(), -daysAgo), updated_at: addETDays(new Date(), -daysAgo),
+    }));
+    await typed(20);
+    expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toMatch(/already went out/);
+    expect(await staffText.prepare(office, { visitId })).toMatchObject({ cannotSend: null, lastAsked: expect.any(String) });
+    await typed(35);
+    expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toBeNull();
+  });
+
   test('an older visit of his own is refused; the newer one goes', async () => {
     const id = await customer();
     const older = await visit(id, matt, { scheduled_date: day(-20) });

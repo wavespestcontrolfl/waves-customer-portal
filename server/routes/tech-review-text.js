@@ -3,8 +3,7 @@ const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const featureGates = require('../config/feature-gates');
 
-// Text a review link to a known customer, and find that customer by name (GATE_STAFF_REVIEW_TEXT, owner 2026-12-21).
-// Both staff roles; services/staff-review-text.js decides whose customers a technician reaches.
+// Text a review link to a known customer (GATE_STAFF_REVIEW_TEXT). services/staff-review-text.js decides who reaches whom.
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 // Off: every path answers before any customer read. The setup read's "no" is a plain 200, so nothing logs as failed.

@@ -36,13 +36,11 @@ const pastVisits = (req) => staffPastVisitFilter(req, db('scheduled_services'), 
 const byNewest = (query) => query.orderBy('scheduled_services.scheduled_date', 'desc')
   .orderByRaw("(scheduled_services.status <> 'completed') DESC")
   .orderByRaw('scheduled_services.completed_at DESC NULLS LAST').orderBy('scheduled_services.id', 'desc');
-const visitColumns = ['id', 'customer_id', 'technician_id', 'service_type', 'scheduled_date']
-  .map((column) => `scheduled_services.${column}`);
+const visitColumns = ['id', 'customer_id', 'technician_id', 'service_type', 'scheduled_date'].map((column) => `scheduled_services.${column}`);
 
-// The visit and customer a request may act on. Out of scope answers exactly like an unknown id.
 async function resolveTarget(req, { visitId, customerId }) {
   const technician = isTechnicianRequest(req);
-  // A customer id from a technician is not read at all: the customer comes from his visit.
+  // Out of scope answers like an unknown id. A technician's customer comes from his visit; a customer id he sends is not read.
   const key = technician || visitId ? visitId : customerId;
   if (!UUID_RE.test(String(key || ''))) throw notFound();
   const visit = technician || visitId
@@ -66,20 +64,23 @@ async function visitContext(visit) {
   return { technicianId, techName: tech?.name || null, serviceRecordId: record?.id || null };
 }
 
-const lastAskAt = (customerId, since) => require('./review-ask-history')
-  .lastDeliveredAskAt(customerId, { since, includeReservations: false });
+// The newest review text of any kind, one typed by hand in Messages included.
+async function lastAskAt(customerId, since = new Date(0)) {
+  const { lastDeliveredAskAt, lastManualAskAt } = require('./review-ask-history');
+  const found = await Promise.all([lastDeliveredAskAt, lastManualAskAt].map((read) => read(customerId, { since, includeReservations: false })));
+  return found.filter(Boolean).sort((a, b) => b - a)[0] || null;
+}
 const askedOn = (at) => `${formatETDate(at)} at ${formatETTime(at)}`;
 
 // What stops a technician that does not stop the office.
 async function technicianStop(req, { visit, customer }) {
-  const day = dateOnly(visit.scheduled_date);
   const newest = await byNewest(staffPastVisitFilter({ techRole: 'admin' }, db('scheduled_services'))
     .where('scheduled_services.customer_id', customer.id)).first('scheduled_services.id', 'scheduled_services.technician_id');
   if (newest && newest.id !== visit.id) {
     return newest.technician_id === req.technicianId ? 'You have a newer visit with this customer. Send it from that one.'
       : 'Another technician has visited since. The office can send this one.';
   }
-  const asked = await lastAskAt(customer.id, parseETDateTime(`${day}T00:00:00`));
+  const asked = await lastAskAt(customer.id, new Date(Math.min(parseETDateTime(`${dateOnly(visit.scheduled_date)}T00:00:00`), Date.now() - 30 * 86400000)));
   if (asked) return `Not sent. A review text already went out ${askedOn(asked)}.`;
   // The same look back the automatic asks take: a customer who wrote in to cancel or complain hears from the office.
   const friction = await require('./review-ask-drafter').__private.checkRecentFriction(customer);
@@ -121,12 +122,6 @@ const streetName = (line) => require('../utils/address-normalizer').splitStreetL
   .match(/^\d+[a-z]?(?:-\d+)?(?: \d\/\d)? ((?:\d+(?:st|nd|rd|th) )?[a-z][a-z .'-]*)(?<! [a-df-mo-rt-vx-z])$/i)?.[1] || null;
 const shortName = (row) => `${row.first_name || ''} ${String(row.last_name || '').trim().slice(0, 1)}`.trim()
   + (String(row.last_name || '').trim() ? '.' : '');
-
-function wordingCheck(middle, draft) {
-  return require('./post-visit-followup').composerCopyViolations(middle, {
-    kind: 'review_ask', firstName: draft.firstName, techName: draft.techName || '', closing: CLOSING,
-  });
-}
 
 /** Names that match, with the visit the text would be about. No phone, email, notes or house number. */
 async function searchCustomers(req, { q }) {
@@ -217,7 +212,8 @@ async function send(req, body) {
   const draft = await loadDraft(req, body);
   if (draft.stop) throw cannotSend(draft.stop);
   if (!body.numberKey || body.numberKey !== numberKey(draft)) throw numberChanged();
-  const check = wordingCheck(body.middle, draft);
+  const check = require('./post-visit-followup').composerCopyViolations(body.middle,
+    { kind: 'review_ask', firstName: draft.firstName, techName: draft.techName || '', closing: CLOSING });
   if (!check.ok) throw new ReviewTextRefusal(422, check.errors[0]);
   const office = !isTechnicianRequest(req);
   const result = await require('./review-request').sendGatedAsk({
