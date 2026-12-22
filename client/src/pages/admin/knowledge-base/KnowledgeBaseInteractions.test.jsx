@@ -236,30 +236,96 @@ describe("Unified Knowledge interactions", () => {
 
     fireEvent.change(search, { target: { value: "rodent" } });
     fireEvent.click(toggle);
-    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "protocols" } });
+    // Search reaches the category, so Status is the one filter left.
+    expect(screen.queryByRole("combobox", { name: "Category" })).toBeNull();
     fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "flagged" } });
-    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("1");
 
     await waitFor(() => {
       const last = adminFetch.mock.calls.map(([p]) => String(p)).at(-1);
       expect(last).toContain("/admin/kb/search?q=rodent");
-      expect(last).toContain("category=protocols");
+      expect(last).not.toContain("category=");
       expect(last).toContain("status=flagged");
     });
 
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(search).toHaveValue("rodent");
-    expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("");
     expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
     await waitFor(() => {
       const last = adminFetch.mock.calls.map(([p]) => String(p)).at(-1);
       expect(last).toContain("/admin/kb/search?q=rodent");
-      expect(last).not.toContain("category=");
       expect(last).not.toContain("status=");
     });
 
+    // Ops rules have no status: nothing is left to filter, so the Filters button goes too.
     fireEvent.change(screen.getByRole("combobox", { name: "Article collection" }), { target: { value: "ops-rules" } });
     expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
+    expect(screen.getByRole("searchbox", { name: "Search knowledge base" })).toHaveValue("rodent");
+  });
+
+  it("gives a technician search alone: the Status filter never changed a technician's list", async () => {
+    adminFetch.mockResolvedValue({ entries: [ENTRY], total: 1 });
+    const phone = surface(<BrowseTab showFeedback={vi.fn()} isMobile canEdit={false} />);
+    await screen.findByRole("searchbox", { name: "Search knowledge base" });
+    expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
+    phone.unmount();
+
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit={false} />);
+    await screen.findByRole("searchbox", { name: "Search knowledge base" });
+    expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Category" })).toBeNull();
+  });
+
+  it("searches when typing pauses: one request for the word, not one per letter", async () => {
+    adminFetch.mockImplementation(async (path) => (path.startsWith("/admin/kb/search?")
+      ? { results: [ENTRY], total: 1 }
+      : { entries: [ENTRY], total: 1 }));
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    const search = await screen.findByRole("searchbox", { name: "Search knowledge base" });
+
+    for (const typed of ["r", "ro", "rod", "rode", "roden", "rodent"]) fireEvent.change(search, { target: { value: typed } });
+    expect(search).toHaveValue("rodent");
+
+    const searches = () => adminFetch.mock.calls.map(([p]) => String(p)).filter((p) => p.startsWith("/admin/kb/search?"));
+    await waitFor(() => expect(searches()).toHaveLength(1));
+    expect(searches()[0]).toContain("q=rodent&");
+  });
+
+  it("pages a search like the plain list, so a match past the first 50 stays reachable", async () => {
+    const pageTwoMatch = { ...ENTRY, id: "kb-51", title: "Fifty-first turf match" };
+    adminFetch.mockImplementation(async (path) => {
+      if (!path.startsWith("/admin/kb/search?")) return { entries: [ENTRY], total: 1 };
+      return path.includes("page=2") ? { results: [pageTwoMatch], total: 51 } : { results: [ENTRY], total: 51 };
+    });
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.change(await screen.findByRole("searchbox", { name: "Search knowledge base" }), { target: { value: "turf" } });
+
+    expect(await screen.findByText("Page 1 of 2")).toBeInTheDocument();
+    expect(screen.getByText("51 entries")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+
+    expect(await screen.findByText("Fifty-first turf match")).toBeInTheDocument();
+    const last = adminFetch.mock.calls.map(([p]) => String(p)).at(-1);
+    expect(last).toContain("/admin/kb/search?q=turf&");
+    expect(last).toContain("page=2");
+  });
+
+  it("finds an ops rule by its category, each typed word anywhere in the rule", async () => {
+    const rule = (slug, category, title) => ({
+      id: `ops-rule:${slug}`, slug, path: `wiki/${slug}.md`, category, title, content: "Synthetic rule text.", readOnly: true,
+    });
+    adminFetch.mockImplementation(async (path) => (path === "/admin/knowledge/ops-rules"
+      ? { rules: [rule("a/routing", "protocols", "Routing Rules"), rule("b/mixing", "chemicals", "Mixing Rules")] }
+      : { entries: [ENTRY], total: 1 }));
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
+    fireEvent.click(screen.getByRole("button", { name: "Ops Rules (Read-Only)" }));
+    await screen.findByRole("button", { name: /Mixing Rules/ });
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search knowledge base" }), { target: { value: "rules protocols" } });
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Mixing Rules/ })).toBeNull());
+    expect(screen.getByRole("button", { name: /Routing Rules/ })).toBeInTheDocument();
   });
 
   it("formats selected article Markdown without trapping content inside a 400px scroll box", async () => {
