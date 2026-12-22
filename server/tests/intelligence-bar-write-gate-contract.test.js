@@ -1241,7 +1241,7 @@ const UNCONFIRMED_CALLS = [
         jest.spyOn(require('../services/inspection-credit'), 'projectRedeemableOfferAmount').mockResolvedValue(0),
         jest.spyOn(require('../services/scheduling/window-rules'), 'probeSlotOverlap').mockResolvedValue([]),
       ] : [];
-    // quick_move: the sheet's options read answers one open time and its target check finds no overlap; a commit call fails the row.
+    // quick_move: the sheet's options read answers one open time and its target check finds no overlap; no linked visit; a commit call fails the row.
     const quickMoveSpies = toolName === 'quick_move'
       ? [
         jest.spyOn(require('../routes/admin-dispatch'), 'quickMoveReply').mockImplementation(async (handler) => {
@@ -1249,6 +1249,8 @@ const UNCONFIRMED_CALLS = [
           return { status: 200, json: { ok: true, service: { hasPhone: true }, sameDay: [], days: [], extraReasonsEnabled: true } };
         }),
         jest.spyOn(require('../services/rain-out'), 'checkTarget').mockResolvedValue({ ok: true, conflicts: [], routeConflicts: [] }),
+        jest.spyOn(require('../services/intelligence-bar/series-move'), 'linkedVisitRefusal').mockResolvedValue(null),
+        jest.spyOn(require('../services/rebooker'), 'previewMoveConflicts').mockResolvedValue([]),
       ] : [];
     const repriceCoverage = toolName === 'reprice_future_visits'
       ? jest.spyOn(require('../routes/admin-schedule'), 'findBillingCoveredVisits').mockResolvedValue(new Map()) : null;

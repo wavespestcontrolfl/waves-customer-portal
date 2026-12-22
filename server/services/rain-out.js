@@ -2744,7 +2744,28 @@ async function prepareNoteRungSms({ serviceId, service, target, note, reasonCode
   return { ok: true, prebuiltSms };
 }
 
-async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, roadSpender = null }) {
+// What an approved Intelligence Bar card binds the writer to (quick-move-tools.js approvedMove; in process only, no
+// request can send it): the visit's shown slot, the shown plan visits and overlaps, and a guard, all judged by the
+// rebooker under its own locks. Empty without a card: the sheet's move is unchanged. Throws when the visit now moves
+// its plan and the card said it moves alone, or the reverse.
+function cardPins(approved, wantsSeriesShift) {
+  if (!approved) return {};
+  if (Boolean(approved.occurrences) !== Boolean(wantsSeriesShift)) {
+    throw Object.assign(new Error('Cannot reschedule — appointment changed concurrently'), { statusCode: 409, isOperational: true });
+  }
+  const { scheduled_date, window_start, window_end } = approved.expect;
+  const bound = { expectConflictSnapshot: approved.conflictSnapshot, moveGuard: approved.moveGuard };
+  return {
+    // adminWindowRules: the card's plan preview judged every landing window by them, so the move does too.
+    series: { ...bound, adminWindowRules: true, expectOccurrences: approved.occurrences },
+    anchor: { scheduled_date, window_start, window_end },
+    // The card refused a grouped stop: one grouped since must miss the write, never move its partners.
+    single: { ...bound, visitPolicy: 'single' },
+    expect: approved.expect,
+  };
+}
+
+async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, roadSpender = null, approved = null }) {
   const service = await loadServiceWithCustomer(serviceId);
   if (!service) return { ok: false, reason: 'not_found' };
   if (!isValidReason(reasonCode)) return { ok: false, reason: 'bad_reason' };
@@ -3033,6 +3054,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
     // requested slot (codex #3609 r27 P1).
     let unitVisitStart = null;
     try {
+      const pins = cardPins(approved, wantsSeriesShift);
       if (wantsSeriesShift) {
         try {
           const seriesResult = await SmartRebooker.rescheduleSeries(job.id, target.date, newWindow, reasonCode, initiatedBy, {
@@ -3061,7 +3083,9 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
               scheduled_date: job.scheduled_date,
               window_start: job.window_start,
               ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
+              ...pins.anchor,
             },
+            ...pins.series,
           });
           shiftedOccurrences = Array.isArray(seriesResult?.rescheduledOccurrences)
             ? seriesResult.rescheduledOccurrences
@@ -3086,6 +3110,8 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // schedule_conflict card, marker-fenced and reconciled — never an
           // in-memory alert this pass could die before filing (codex r15).
         } catch (err) {
+          // An approved card showed the whole plan moving: never this visit alone instead.
+          if (approved) throw err;
           logger.warn(`[rain-out] collective series shift failed for ${job.id} (${err.message}) — moving the visit alone and parking the series`);
         }
       }
@@ -3120,6 +3146,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // rain-outs (requireAssignedTechnicianId null) pin no
           // technician.
           ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
+          ...pins.expect,
         };
         const moveResult = await SmartRebooker.reschedule(job.id, target.date, newWindow, reasonCode, initiatedBy, {
           allowLive: true,
@@ -3140,6 +3167,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // by design) or the sheet asked for a single move.
           seriesPolicy: 'single',
           ...(Object.keys(casPin).length ? { expect: casPin } : {}),
+          ...pins.single,
         });
         if (Array.isArray(moveResult?.warnings)) memberWarnings.push(...moveResult.warnings);
         coverMoved(moveResult, job);

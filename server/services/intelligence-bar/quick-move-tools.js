@@ -14,13 +14,15 @@
  *                   rebooker's own read-only plan preview), and whether a text goes out, with its words
  *                   (RainOut.previewMovedSms, the sheet's own text preview). `_version` hashes all of it.
  *   confirmed     → re-plans and refuses on any difference from the card (`_verified_quick_move_version`),
- *                   then runs the sheet's own commit handler ONCE, in process (admin-dispatch quickMoveReply
+ *                   binds the writer to that plan (approvedMove: slot, technician, plan visits and overlaps are
+ *                   judged again under the move's own locks), then runs the sheet's own commit handler ONCE, in process (admin-dispatch quickMoveReply
  *                   'commit' = POST /:id/rain-out as the office, scope 'job'). That handler owns every check,
  *                   the move, the text and the reminders; this module adds no writer.
  *
  * Text: OFF unless the operator asks for one in that message (notify_customer true). The sheet starts with
  * its text on, but every other bar move is silent and a spoken command must never text by surprise, so the
  * commit always sends notifyCustomer explicitly (the route treats a missing value as "text").
+ * A grouped stop, a linked second treatment or a follow-up that would move too is refused: the card shows one visit.
  * Left out on purpose: "rest of the route" (moves and texts every later stop), "let the customer pick a day",
  * the Custom reason (free text to the customer) and the no-show reason (it counts toward the missed-visit
  * outreach). Those stay on the sheet.
@@ -32,6 +34,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { ibQuickMoveLive } = require('../../config/feature-gates');
 const { etDateString, validScheduleDate, sameDayWindowElapsed, deriveWindowEnd, dateOnlyString } = require('../../utils/datetime-et');
+const SeriesMove = require('./series-move');
 
 const MAX_OPEN_TIMES = 3;
 const REASONS = {
@@ -120,10 +123,22 @@ function conflictLine(c) {
   return `This time overlaps ${who}${when}${what}`;
 }
 
+// "Running late" only moves a same-day visit LATER (the sheet's optionVisibleFor; the commit refuses target_not_later).
+function notLater(c, date, start) {
+  const current = hhmm(c.visit.window_start);
+  return c.input.reason === 'running_late' && !!current && date === dateOnlyString(c.visit.scheduled_date) && hhmm(start) <= current;
+}
+
+// The sheet's check hides its overlaps when its read fails; the commit's own probe then names them.
+function overlapLines(shown = [], probed = []) {
+  if (shown.length) return shown.map(conflictLine);
+  return probed.map((p) => conflictLine({ windowStart: p.conflict_start, windowEnd: p.conflict_end, serviceType: p.service_type }));
+}
+
 // The sheet's open times, in its order (later today, then the route-checked days): up to MAX_OPEN_TIMES.
-function openTimes(options, dateStr) {
-  return [...(options.sameDay || []), ...(options.days || [])]
-    .filter((o) => o?.date && o.window?.start && (!dateStr || o.date === dateStr))
+function openTimes(c, dateStr) {
+  return [...(c.options.sameDay || []), ...(c.options.days || [])]
+    .filter((o) => o?.date && o.window?.start && (!dateStr || o.date === dateStr) && !notLater(c, o.date, o.window.start))
     .slice(0, MAX_OPEN_TIMES)
     .map((o) => ({
       label: slotLabel(o.date, o.window.start, o.window.end), date: o.date, time: tools().clockLabel(o.window.start),
@@ -131,14 +146,19 @@ function openTimes(options, dateStr) {
     }));
 }
 
-// The later plan visits a day move shifts with this one (rain-out commit's collective anchoring), from the
-// rebooker's read-only preview; null when the move shifts no series. A plan the card cannot fully show refuses.
-async function seriesPlan(visit, target) {
+// What moves with this visit: the later plan visits of a day move (rain-out commit's collective anchoring), from the
+// rebooker's read-only preview, or this visit alone with the overlaps the commit will probe. Anything else that
+// would move and the card cannot show refuses.
+async function movePlan(visit, target) {
   const from = dateOnlyString(visit.scheduled_date);
   const moves = process.env.GATE_COLLECTIVE_SERIES_ANCHOR === 'true' && !!visit.is_recurring
     && require('../lawn-rounds').datesMoveSeries(visit, from, target.date);
-  if (!moves) return { plan: null };
-  return require('./series-move').planSeriesMove({ appointmentId: visit.id, newDate: target.date, window: target.window });
+  if (moves) return SeriesMove.planSeriesMove({ appointmentId: visit.id, newDate: target.date, window: target.window });
+  const alone = [{ id: String(visit.id), from_date: from, to_date: target.date }];
+  const linked = await SeriesMove.linkedVisitRefusal(db, [alone[0].id], alone, '');
+  if (linked) return { refusal: { code: linked.code, error: 'This visit has a linked second visit that this card cannot show. Use Quick Move on the Dispatch board.' } };
+  const snapshot = await require('../rebooker').previewMoveConflicts(visit.id, target.date, target.window, { overlapAdvisory: true });
+  return { alone: { occurrence_ids: [alone[0].id], occurrences: alone, conflict_snapshot: snapshot } };
 }
 
 // Steps 1-3: the visit, the reason, and the sheet's own options read (its refusals in its words).
@@ -147,6 +167,8 @@ async function readVisitAndOptions(c) {
   if (!REASONS[c.input.reason]) return refuse(`Pick a reason: ${Object.values(REASONS).join(', ')}.`, 'reason_required');
   c.visit = await loadVisit(c.id);
   if (!c.visit) return refuse('No visit with that id.', 'not_found');
+  // The commit moves a grouped stop as one unit, whatever the day: its other services are not on this card.
+  if (c.visit.visit_id) return refuse('This visit shares its stop with another service, so both would move. Use Quick Move on the Dispatch board.', 'grouped_visit_move_unsupported');
   const reply = await dispatch().quickMoveReply('options', { serviceId: c.id, query: { reasonCode: c.input.reason }, actorTechnicianId: c.actorId });
   if (reply.status !== 200) return refuse(reply.json?.error || `Quick Move refused (${reply.status}).`, reply.json?.code || 'quick_move_refused');
   c.options = reply.json;
@@ -167,7 +189,7 @@ function readTarget(c) {
 
 // No time named: the sheet's open times to ask from (never a card).
 function askForTime(c, dateStr) {
-  const times = openTimes(c.options, c.input.new_date == null ? null : dateStr);
+  const times = openTimes(c, c.input.new_date == null ? null : dateStr);
   if (!times.length) return refuse('The Quick Move sheet has no open time for that. Name a time.', 'time_required', { open_times: [] });
   return refuse('Which time? Ask with offer_choices, one button per open time label.', 'time_required', { open_times: times });
 }
@@ -180,6 +202,7 @@ function readTime(c, dateStr) {
   }
   const end = plusHour(win.start);
   if (!end) return refuse('That time would cross midnight. Pick an earlier start.', 'invalid_time');
+  if (notLater(c, dateStr, win.start)) return refuse('Running late can only move the visit later today. Pick a later time or another reason.', 'target_not_later');
   if (sameDayWindowElapsed(dateStr, win.start)) return refuse('That time has already passed today. Pick a later time.', 'window_elapsed');
   if (dateStr === dateOnlyString(c.visit.scheduled_date) && win.start === hhmm(c.visit.window_start)) {
     return refuse('The visit is already at that time.', 'same_slot');
@@ -194,11 +217,12 @@ async function readEffects(c) {
     serviceId: c.id, target: c.target, reasonCode: c.input.reason, caller: { isAdmin: true, technicianId: c.actorId },
   });
   if (!check.ok) return refuse(`The Quick Move check refused that time (${check.reason}).`, check.reason);
-  c.conflicts = (check.conflicts || []).map(conflictLine);
   c.shiftWarning = check.shiftWarning ? `${check.shiftWarning} Shift hours alone do not block this move.` : null;
-  const series = await seriesPlan(c.visit, c.target);
-  if (series.refusal) return refuse(String(series.refusal.error || '').replace(/ Nothing was (proposed|moved)\.?$/, ''), series.refusal.code || 'plan_move_unsupported');
-  c.series = series.plan;
+  const moves = await movePlan(c.visit, c.target);
+  if (moves.refusal) return refuse(String(moves.refusal.error || '').trim().replace(/ Nothing was (proposed|moved)\.?$/, ''), moves.refusal.code || 'plan_move_unsupported');
+  c.series = moves.plan || null;
+  c.bound = moves.plan || moves.alone;
+  c.conflicts = overlapLines(check.conflicts, moves.alone?.conflict_snapshot);
   c.sms = null;
   if (c.notify) {
     if (!c.options.service?.hasPhone) return refuse('This customer has no phone number on file, so no text can go. Ask again without a text.', 'no_phone');
@@ -219,13 +243,14 @@ function pinsFor(c) {
   return {
     visit: {
       id: String(v.id), status: v.status, date: dateOnlyString(v.scheduled_date), start: hhmm(v.window_start), end: hhmm(v.window_end),
-      technician_id: v.technician_id ? String(v.technician_id) : null, visit_id: v.visit_id ? String(v.visit_id) : null,
+      technician_id: v.technician_id ? String(v.technician_id) : null, service_type: v.service_type || null,
     },
     reason: c.input.reason,
     target: c.target,
     conflicts: c.conflicts,
     shift_warning: c.shiftWarning,
-    series: c.series ? require('./series-move').seriesPlanFingerprint(c.series) : null,
+    series: c.series ? SeriesMove.seriesPlanFingerprint(c.series) : null,
+    probed: c.bound.conflict_snapshot,
     notify: c.notify,
     sms: c.sms,
   };
@@ -251,19 +276,38 @@ function cardFor(c) {
     notifies_customer: c.notify,
     customer_text: c.sms,
     _version: hashOf(pinsFor(c)),
-    // The exact target the commit books (inside the hashed pins).
-    _target: c.target,
   };
 }
 
-// The full card, the open times to ask from, or { error, code } the model relays. Reads only.
+// What the commit is bound to: the card's plan, judged again by the rebooker under its own locks (rain-out.js cardPins).
+function approvedMove(c) {
+  const v = c.visit;
+  const linked = SeriesMove.linkedVisitGuard(c.bound);
+  return {
+    expect: {
+      status: v.status, scheduled_date: dateOnlyString(v.scheduled_date), window_start: v.window_start ?? null, window_end: v.window_end ?? null,
+      technician_id: v.technician_id ?? null, service_type: v.service_type ?? null, visit_id: null,
+    },
+    occurrences: c.series ? c.series.occurrences : null,
+    conflictSnapshot: c.bound.conflict_snapshot,
+    moveGuard: async (move) => {
+      if (String(move.service?.technician_id || '') !== String(v.technician_id || '')) {
+        throw Object.assign(new Error('The visit has another technician now.'), { statusCode: 409, isOperational: true });
+      }
+      await linked(move);
+    },
+  };
+}
+
+// The full card (with its reads in `c`), the open times to ask from, or { error, code } the model relays. Reads only.
 async function planQuickMove(input, actionContext = {}) {
   const c = {
     input, id: String(input.appointment_id || '').trim().toLowerCase(), notify: input.notify_customer === true,
     actorId: actionContext?.technicianId || null,
   };
-  if (!c.id) return refuse('appointment_id is required.', 'invalid_input');
-  return (await firstRefusal(c)) || cardFor(c);
+  if (!c.id) return { card: refuse('appointment_id is required.', 'invalid_input') };
+  const refusal = await firstRefusal(c);
+  return refusal ? { card: refusal } : { c, card: cardFor(c) };
 }
 
 // Card lines (authorization-contract.js reads these for the curated card).
@@ -277,11 +321,11 @@ function cardLines(preview) {
   for (const o of preview.overlaps || []) lines.push({ kind: 'operational', text: `⚠️ ${o}. The move still saves, as on the Quick Move sheet.` });
   if (preview.shift_warning) lines.push({ kind: 'operational', text: `⚠️ ${preview.shift_warning}` });
   if (preview.series_move) {
-    for (const l of require('./series-move').seriesCardLines(preview.series_move)) {
+    for (const l of SeriesMove.seriesCardLines(preview.series_move)) {
       // The Quick Move texts per the line below, not per the plan move's own silent line.
       if (!/^No customer text is sent/.test(l.text)) lines.push({ kind: 'operational', text: l.text });
     }
-    lines.push({ kind: 'operational', text: 'If the plan cannot shift as shown, only this visit moves and the office gets a schedule conflict card for the plan, as on the Quick Move sheet.' });
+    lines.push({ kind: 'operational', text: 'If the plan cannot shift exactly as shown, nothing moves.' });
   }
   if (preview.notify_customer) {
     lines.push({ kind: 'comms', text: `Text to the customer: "${preview.customer_text}"` });
@@ -292,11 +336,17 @@ function cardLines(preview) {
   return lines;
 }
 
+// The writer refused (4xx: its transaction rolled back), or failed without saying so: unknown.
+function notMoved(first) {
+  if (!(first.statusCode >= 400 && first.statusCode < 500)) return UNKNOWN;
+  return refuse(`The visit did not move (${first.error || 'refused'}). Ask again for a fresh card.`, 'not_moved', { preview_changed: first.statusCode === 409 });
+}
+
 // What Confirm answers once the handler ran; a reply the bar cannot read is unknown, never done.
 function movedResult(plan, json) {
   const first = Array.isArray(json?.results) ? json.results.find((r) => String(r.id) === plan.appointment_id) : null;
   if (!first) return UNKNOWN;
-  if (!first.ok) return refuse(`The Quick Move did not move the visit (${first.error || first.reason || 'refused'}).`, first.error || 'not_moved');
+  if (!first.ok) return notMoved(first);
   const warnings = movedWarnings(first, json);
   const texted = first.smsSent === true;
   logger.info(`[intelligence-bar:quick-move] ${plan.appointment_id}: moved, texted=${texted}`);
@@ -329,12 +379,12 @@ function textOutcome(plan, first, texted) {
 async function verifiedPlan(input, actionContext) {
   const pinned = input._verified_quick_move_version;
   if (!pinned) return { refusal: { error: 'Use the confirmation card to approve this Quick Move. Nothing was moved.' } };
-  const plan = await planQuickMove(input, actionContext);
+  const { c, card: plan } = await planQuickMove(input, actionContext);
   if (plan.error) return { refusal: { ...plan, preview_changed: true } };
   if (plan._version !== pinned) {
     return { refusal: { error: 'The visit, its time, an overlap, the plan or the text changed after the card was shown. Nothing was moved. Ask again for a fresh card.', preview_changed: true } };
   }
-  return { plan };
+  return { plan, c };
 }
 
 function handlerRefusal(reply) {
@@ -343,7 +393,7 @@ function handlerRefusal(reply) {
 }
 
 async function commit(input, actionContext) {
-  const { plan, refusal } = await verifiedPlan(input, actionContext);
+  const { plan, c, refusal } = await verifiedPlan(input, actionContext);
   if (refusal) return refusal;
   let reply;
   try {
@@ -351,13 +401,14 @@ async function commit(input, actionContext) {
       serviceId: plan.appointment_id,
       actorTechnicianId: actionContext?.technicianId || null,
       // notifyCustomer is ALWAYS sent: the route reads a missing value as "text the customer".
-      body: { reasonCode: input.reason, scope: 'job', target: plan._target, notifyCustomer: plan.notify_customer === true },
+      body: { reasonCode: input.reason, scope: 'job', target: c.target, notifyCustomer: plan.notify_customer === true },
+      approvedMove: approvedMove(c),
     });
   } catch (err) {
     logger.error(`[intelligence-bar:quick-move] commit interrupted for ${plan.appointment_id}: ${err?.code || err?.name || 'error'}`);
     return UNKNOWN;
   }
-  if (reply.status !== 200) return handlerRefusal(reply);
+  if (reply.status !== 200 && !reply.json?.results?.length) return handlerRefusal(reply);
   return movedResult(plan, reply.json);
 }
 
@@ -367,7 +418,7 @@ async function executeQuickMoveTool(toolName, input = {}, actionContext = {}) {
   try {
     if (toolName !== 'quick_move') return { error: `Unknown tool: ${toolName}` };
     // Only /confirm-action sets confirmed (route-derived, never a model param).
-    if (input.confirmed !== true) return await planQuickMove(input, actionContext);
+    if (input.confirmed !== true) return (await planQuickMove(input, actionContext)).card;
     if (!ibQuickMoveLive()) return { error: 'Quick Move from the bar is turned off (GATE_IB_QUICK_MOVE). Nothing was moved.', code: 'gate_off' };
     return await commit(input, actionContext);
   } catch (err) {

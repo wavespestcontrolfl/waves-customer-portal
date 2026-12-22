@@ -48,6 +48,7 @@ jest.mock('../services/rain-out', () => ({
 }));
 
 const SeriesMove = require('../services/intelligence-bar/series-move');
+const Rebooker = require('../services/rebooker');
 const { executeQuickMoveTool, QUICK_MOVE_TOOLS } = require('../services/intelligence-bar/quick-move-tools');
 const AuthorizationContract = require('../services/intelligence-bar/authorization-contract');
 const { WRITE_TWO_STEP_TOOL_NAMES } = require('../services/intelligence-bar/write-gates');
@@ -90,6 +91,8 @@ beforeEach(() => {
     ],
     extraReasonsEnabled: true,
   };
+  jest.spyOn(SeriesMove, 'linkedVisitRefusal').mockResolvedValue(null);
+  jest.spyOn(Rebooker, 'previewMoveConflicts').mockResolvedValue([]);
   mockEngine.getOptions.mockReset().mockImplementation(async () => options);
   mockEngine.checkTarget.mockReset().mockImplementation(async () => ({ ok: true, conflicts: [], routeConflicts: [] }));
   mockEngine.previewMovedSms.mockReset().mockImplementation(async () => ({ ok: true, previewBody: 'Hi Robin, Waves moved your Quarterly Pest Control Service to tomorrow due to rain.' }));
@@ -173,6 +176,47 @@ describe('the card', () => {
   });
 });
 
+describe('only what the card shows moves', () => {
+  test.each([
+    ['a one-time visit on another day', {}, INPUT],
+    ['a plan visit later today', { is_recurring: true, recurring_pattern: 'quarterly' }, { ...INPUT, new_date: etToday, time: '11:00 PM' }],
+  ])('guard: a grouped stop refuses before any card: %s', async (_label, visit, input) => {
+    seed({ ...visit, visit_id: '00000000-0000-0000-0000-0000000c0009' });
+    const out = await propose(input);
+    expect(out.code).toBe('grouped_visit_move_unsupported');
+    expect(out.preview).toBeUndefined();
+  });
+
+  test('guard: a linked second treatment or follow-up that would move too refuses before any card', async () => {
+    SeriesMove.linkedVisitRefusal.mockResolvedValue({ error: 'A linked visit would shift.', code: 'linked_follow_up_move_unsupported' });
+    expect(await propose()).toMatchObject({ code: 'linked_follow_up_move_unsupported', error: 'This visit has a linked second visit that this card cannot show. Use Quick Move on the Dispatch board. Nothing was moved.' });
+  });
+
+  test('the sheet\'s overlap read failed (it shows none): the commit\'s own probe names the overlap', async () => {
+    Rebooker.previewMoveConflicts.mockResolvedValue([{ conflict_id: 'x', conflict_start: '10:00', conflict_end: '11:00', service_type: 'Lawn Care' }]);
+    expect((await propose()).overlaps).toEqual(['This time overlaps another appointment, 10:00 AM-11:00 AM (lawn care)']);
+  });
+});
+
+describe('running late moves a visit later only', () => {
+  const late = { appointment_id: VISIT_ID, reason: 'running_late' };
+
+  test('guard: an open time at or before the current start today is not offered', async () => {
+    seed({ window_start: '14:00:00', window_end: '15:00:00' });
+    options.sameDay = ['13:00', '14:00', '16:00'].map((start) => ({ date: etToday, window: { start, end: '17:00' } }));
+    expect((await propose(late)).open_times.map((t) => t.time)).toEqual(['4:00 PM', '10:00 AM', '8:00 AM']);
+    // Rain may pull it earlier, as on the sheet.
+    expect((await propose({ ...late, reason: 'weather_rain' })).open_times[0].time).toBe('1:00 PM');
+  });
+
+  test('guard: a named earlier time today refuses before any card; another day may be earlier', async () => {
+    seed({ window_start: '14:00:00', window_end: '15:00:00' });
+    const out = await propose({ ...late, time: '1:00 PM' });
+    expect(out.code).toBe('target_not_later');
+    expect((await propose({ ...late, new_date: TOMORROW, time: '8:00 AM' })).preview).toBe(true);
+  });
+});
+
 describe('the text', () => {
   test('guard: no text unless asked: the handler hands the engine notifyCustomer false', async () => {
     const card = await propose();
@@ -207,6 +251,32 @@ describe('Confirm', () => {
     const out = await propose(confirmed(card));
     expect(out.preview_changed).toBe(true);
     expect(mockEngine.commit).not.toHaveBeenCalled();
+  });
+
+  test('guard: the handler hands the engine what the card was approved on, and no request body can', async () => {
+    const card = await propose();
+    await propose(confirmed(card));
+    expect(mockEngine.commit.mock.calls[0][0].approved).toMatchObject({
+      expect: { status: 'confirmed', scheduled_date: etToday, window_start: '09:00:00', window_end: '10:00:00', technician_id: TECH_ID, visit_id: null },
+      occurrences: null, conflictSnapshot: [], moveGuard: expect.any(Function),
+    });
+    seed();
+    mockEngine.commit.mockClear();
+    await require('../routes/admin-dispatch').quickMoveReply('commit', {
+      serviceId: VISIT_ID, body: { reasonCode: 'weather_rain', target: { date: TOMORROW, window: { start: '10:00', end: '11:00' } }, notifyCustomer: false, approved: {}, approvedMove: {} },
+    });
+    expect(mockEngine.commit.mock.calls[0][0].approved).toBeNull();
+  });
+
+  test('the writer refusing under its locks says nothing moved; a fault says unknown', async () => {
+    const card = await propose();
+    const failed = (statusCode) => async ({ serviceId }) => ({ ok: false, reason: 'x', movedCount: 0, results: [{ id: serviceId, ok: false, error: 'appointment changed concurrently', statusCode }] });
+    mockEngine.commit.mockImplementation(failed(409));
+    const out = await propose(confirmed(card));
+    expect(out).toMatchObject({ code: 'not_moved', preview_changed: true });
+    expect(out.error).toMatch(/Nothing was moved\.$/);
+    mockEngine.commit.mockImplementation(failed(500));
+    expect(await propose(confirmed(card))).toMatchObject({ outcome_unknown: true });
   });
 
   test('a new overlap since the card refuses', async () => {

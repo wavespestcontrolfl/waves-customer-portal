@@ -5980,6 +5980,8 @@ async function rainOutCommit(req, res) {
       requireAssignedTechnicianId: req.techRole !== 'admin' ? req.technicianId : null,
       // Save road buy: only an admin's Quick Move buys road times.
       ...(req.techRole === 'admin' && req.technicianId ? { roadSpender: req.technicianId } : {}),
+      // Set by quickMoveReply only (an approved card); an HTTP request has no such property.
+      approved: req.approvedMove,
     });
 
     if (!result.ok) {
@@ -6038,8 +6040,9 @@ async function rainOutCommit(req, res) {
 
 // The Quick Move handlers above, run in process for the Intelligence Bar (quick-move-tools.js) as the office:
 // { status, json } exactly as the route would answer. `handler` is 'options' or 'commit'. A thrown error
-// propagates to the caller (the route would hand it to the error middleware).
-async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actorTechnicianId = null }) {
+// propagates to the caller (the route would hand it to the error middleware). `approvedMove` binds a commit to the
+// card the operator confirmed (rain-out.js cardPins).
+async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actorTechnicianId = null, approvedMove = null }) {
   const run = { options: rainOutOptions, commit: rainOutCommit }[handler];
   if (!run) throw new Error(`unknown Quick Move handler: ${handler}`);
   const reply = { status: 200, json: undefined };
@@ -6047,7 +6050,7 @@ async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actor
     status(code) { reply.status = code; return res; },
     json(payload) { reply.json = payload; return res; },
   };
-  await run({ params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId }, res);
+  await run({ params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId, approvedMove }, res);
   return reply;
 }
 
