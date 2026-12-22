@@ -1,0 +1,71 @@
+const { addressKey } = require('../services/customer-properties');
+jest.mock('../services/tree-shrub-completion-defaults', () => ({ ...jest.requireActual('../services/tree-shrub-completion-defaults'), filterTreeShrubDefaults: jest.fn() }));
+const { filterTreeShrubDefaults } = require('../services/tree-shrub-completion-defaults');
+const { dosePlanForCard } = require('../services/tree-shrub-dose-plan');
+
+const CARDS = [
+  { id: 'snap', name: 'Snapshot 2.5TG' }, { id: 'palm', name: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)' },
+  { id: 'orn', name: 'LESCO 13-0-13 60% PolyPlus Landscape' }, { id: 'dipel', name: 'DiPel PRO DF' },
+  { id: 'snap', name: 'Snapshot 2.5TG', addOnKey: 'area_addon_bed_pre_emergent' },
+];
+const FACTS = { serviceId: 'visit-1', serviceLine: 'tree_shrub' };
+const VISIT = { id: 'visit-1', customer_id: 'c1', property_id: 'p1', scheduled_date: '2026-12-22' };
+const home = (extra = {}) => ({ id: 'p1', customer_id: 'c1', address_line1: '100 Fixture St', city: 'Sarasota', zip: '34231', ...extra });
+const measured = (property, saved) => ({ ...property, service_area_measurements: { addressKey: addressKey(property), ...saved } });
+
+// Every read answers from one table of fixtures; a chain method returns the chain.
+function makeDb(property) {
+  const rows = { scheduled_services: [VISIT], customer_properties: property ? [property] : [] };
+  return Object.assign((table) => {
+    const result = rows[String(table).split(' ')[0]] || [];
+    const chain = new Proxy(() => chain, { get: (_t, key) => {
+      if (key === 'then') return (ok, no) => Promise.resolve(result).then(ok, no);
+      if (key === 'first') return async () => result[0];
+      return () => chain;
+    } });
+    return chain;
+  }, { raw: (sql) => sql });
+}
+const planFor = async (property, facts = FACTS) => (await dosePlanForCard(facts, CARDS, makeDb(property))).treeShrubPlan;
+const dose = (plan, id) => plan.doses.find((row) => row.productId === id);
+
+beforeEach(() => filterTreeShrubDefaults.mockReset().mockResolvedValue({ entries: [], holds: [] }));
+
+test('works out the pounds and level scoops for the beds and palms, never rounding up', async () => {
+  const plan = await planFor(measured(home({ bed_sqft: 1200 }), { palms: { small: 1, medium: 2, large: 1 } }));
+  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', basis: 'beds', lb: 4.1, scoops: 4, skip: null });
+  expect(dose(plan, 'orn')).toMatchObject({ lb: 9, scoops: 9 });
+  expect(dose(plan, 'palm')).toMatchObject({ basis: 'palms', lb: 4.5, scoops: 4.5 });
+  expect(plan.doses).toHaveLength(3);
+  expect(plan.beds).toEqual({ sqft: 1200, confirmed: false });
+});
+
+test('a reviewed bed size is confirmed', async () => {
+  const saved = { areas: { beds: { sqft: 800, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 't1' } } };
+  expect((await planFor(measured(home({ bed_sqft: 800 }), saved))).beds).toEqual({ sqft: 800, confirmed: true });
+});
+
+test('gives no amount without a bed size or palm sizes, and passes the count on file', async () => {
+  const plan = await planFor(measured(home(), { estimateSizing: { palmCount: 6 } }));
+  expect(dose(plan, 'snap')).toEqual({ productId: 'snap', basis: 'beds', skip: null });
+  expect(dose(plan, 'palm')).toEqual({ productId: 'palm', basis: 'palms', skip: null });
+  expect(plan).toMatchObject({ palms: null, palmsOnFile: 6, beds: { sqft: null, confirmed: false } });
+});
+
+test('a product that is not due says why, judged at the visit property', async () => {
+  filterTreeShrubDefaults.mockResolvedValue({ entries: [], holds: [{ name: CARDS[1].name, reason: 'The last palm feeding was less than three months ago.' }] });
+  const plan = await planFor(home());
+  expect(dose(plan, 'palm').skip).toBe('The last palm feeding was less than three months ago.');
+  expect(dose(plan, 'snap').skip).toBeNull();
+  expect(filterTreeShrubDefaults.mock.calls[0][0]).toMatchObject({ scheduled: { property_id: 'p1' }, zone: 'sarasota_venice' });
+});
+
+test('an unreadable history says to check, never that a product is due', async () => {
+  filterTreeShrubDefaults.mockRejectedValue(new Error('down'));
+  expect((await planFor(home())).doses.every((row) => /check before applying/.test(row.skip))).toBe(true);
+});
+
+test('adds nothing to another service, or without a property', async () => {
+  expect(await planFor(home(), { ...FACTS, serviceLine: 'lawn' })).toBeUndefined();
+  expect(await planFor(null)).toBeUndefined();
+});
