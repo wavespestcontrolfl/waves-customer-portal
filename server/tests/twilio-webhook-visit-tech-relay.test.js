@@ -191,7 +191,7 @@ describe('a known customer\'s text to an office line (GATE_CUSTOMER_TEXT_TO_VISI
 
     expect(res.statusCode).toBe(200);
     expect(relayCustomerTextToVisitTech).toHaveBeenCalledTimes(1);
-    expect(relayCustomerTextToVisitTech).toHaveBeenCalledWith({ from: CUSTOMER_CELL, body: 'The gate is open', mediaCount: 0 });
+    expect(relayCustomerTextToVisitTech).toHaveBeenCalledWith({ from: CUSTOMER_CELL, body: 'The gate is open', mediaCount: 0, messageSid: expect.any(String) });
     // The office path is unchanged: the inbox row is still written.
     expect(recordTouchpoint).toHaveBeenCalledTimes(1);
   });
@@ -259,7 +259,7 @@ describe('a known customer\'s text to an office line (GATE_CUSTOMER_TEXT_TO_VISI
     mockCustomersRows = [KNOWN];
     const res = await receive('Yes', { from: CUSTOMER_CELL });
     expect(res.statusCode).toBe(200);
-    expect(relayCustomerTextToVisitTech).toHaveBeenCalledWith({ from: CUSTOMER_CELL, body: 'Yes', mediaCount: 0 });
+    expect(relayCustomerTextToVisitTech).toHaveBeenCalledWith({ from: CUSTOMER_CELL, body: 'Yes', mediaCount: 0, messageSid: expect.any(String) });
   });
 
   test('gate on: a staff sender is not relayed', async () => {
@@ -283,6 +283,9 @@ describe('a known customer\'s text to an office line (GATE_CUSTOMER_TEXT_TO_VISI
     }
     expect(relayCustomerTextToVisitTech).not.toHaveBeenCalled();
     expect(require('../services/tech-line').notifyTechLineText).toHaveBeenCalledTimes(1);
+    expect(require('../services/tech-line').notifyTechLineText).toHaveBeenCalledWith(expect.objectContaining({ messageSid: expect.any(String) }));
+    expect(require('../services/notification-triggers').triggerNotification)
+      .toHaveBeenCalledWith('sms_reply', expect.anything(), expect.objectContaining({ techLine: TECH_LINE }));
   });
 
   test('gate on: a relay failure is logged and the webhook still answers 200', async () => {

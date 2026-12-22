@@ -289,7 +289,7 @@ describe("AdminCommandHeader heading hierarchy", () => {
     const navs = container.querySelectorAll("nav");
     expect(navs).toHaveLength(2);
     expect(navs[1]).toHaveAttribute("aria-label", "Pricing section");
-    expect(navs[1]).toHaveClass("border-t");
+    expect(navs[1]).toHaveClass("ui-workspace-subnav");
     expect(screen.getByRole("button", { name: "Logic" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Brackets" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: "Margins" })).not.toHaveAttribute("aria-current");

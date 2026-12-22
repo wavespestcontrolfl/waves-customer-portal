@@ -4,21 +4,7 @@ A running log of design and architectural decisions for the Waves Portal. Each e
 
 **Why this file exists:** six months from now, when someone asks "why are all our buttons uppercase?" or "why is there no dark mode?", this file is the answer. Without it, the decision gets re-litigated every time a new pair of eyes looks at the system.
 
-**Format:** append new entries at the bottom. Never edit or delete old entries — if a decision is reversed, add a new entry explaining the reversal. The log is immutable.
-
-**Entry template:**
-
-```
-## [Date] — [Short title of decision]
-
-**Decision:** [one-sentence statement of what was decided]
-
-**Context:** [what was the question or situation]
-
-**Reasoning:** [why this choice over alternatives]
-
-**Revisit if:** [what would prompt reconsideration]
-```
+**This file is closed.** It holds decisions through Dec 23, 2026. A new decision gets its own file in [`docs/design/decisions/`](decisions/README.md), which has the rule and the template. `npm run check:domain-rules` fails on an entry dated 2026-12-24 or later here. Never edit or delete the entries below; if one is reversed, add a new file that explains the reversal.
 
 ---
 
@@ -3760,6 +3746,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, refresh timing, the run link in the address, the lock and exclusion controls, and the dry-run disclosure about audit records and geocoding.
 **Revisit if** Auto-Dispatch returns to the visible tab row.
 
+## 2026-12-22 — Section rows: the Taxes look on every desktop page
+
+**Decision** The owner picked the Taxes section row for every lane: a white card, blue text and a blue underline in place of the tinted tray and filled box. `admin-waves.css` applies it to `ui-workspace-nav`; a second row closes the same card.
+**Retained** Phone section rows, tab keys, counts, URLs and requests. Record-level `Tabs` and filter chips are unchanged.
+
 ## 2026-12-22 — Agents Drafts: phone-first look
 
 **Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.
@@ -3771,6 +3762,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
+
+## 2026-12-22 — Quotes leads: one list, stages found by search
+
+**Decision** The owner asked for the List and Board buttons and the stage row (Open, All, New, Estimate sent and the rest) to go, because the top of Quotes was too messy. Leads is always the list and opens on open leads. Typing a stage, such as "estimate sent" or "lost", finds it through the existing search, which looks at every stage. The drag board is removed; a lead's stage changes from its row.
+**Retained** Endpoints, the row's stage picker, sort, paging, and links that name a stage or source. A stage from a link shows as text with a way to clear it.
 
 ## 2026-12-22 — Agents Shadow: every write asks first
 
