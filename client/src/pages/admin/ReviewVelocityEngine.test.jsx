@@ -415,4 +415,25 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(await screen.findByText(/Couldn't search all customers: Synthetic outage/)).toBeInTheDocument();
     expect(screen.queryByText("No customers match your filters")).not.toBeInTheDocument();
   });
+
+  it("Pipeline search drops an earlier found customer the server no longer returns", async () => {
+    const far = { ...customer, id: "customer-901", name: "Harper Faraway", firstName: "Harper" };
+    let eligible = true;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("outreach-candidates?search=")) return response({ customers: eligible ? [far] : [] });
+      if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
+      return response({ items: [] });
+    }));
+    render(<ReviewVelocityEngine />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    await screen.findByText("Taylor Example");
+    const search = screen.getByRole("searchbox", { name: "Search customers" });
+    fireEvent.change(search, { target: { value: "harper" } });
+    expect(await screen.findByText("Harper Faraway")).toBeInTheDocument();
+    eligible = false;
+    fireEvent.change(search, { target: { value: "harper f" } });
+    expect(await screen.findByText("No customers match your filters")).toBeInTheDocument();
+    expect(screen.queryByText("Harper Faraway")).not.toBeInTheDocument();
+  });
 });

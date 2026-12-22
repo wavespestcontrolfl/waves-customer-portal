@@ -28,10 +28,15 @@ export default function useOutreachPipeline({ customers, search, location, filte
 
   const list = useMemo(() => {
     const hits = new Set((rows || []).map((c) => c.id));
+    const loaded = new Set(customers.map((c) => c.id));
+    // Only loaded rows match here. A customer found earlier must be in the
+    // server's current answer, or one no longer eligible would stay listed.
+    const matches = (c) => hits.has(c.id)
+      || (loaded.has(c.id) && matchesRecordQuery([c.name, c.addr, c.lastSvc], text, { phones: [c.phone] }));
     const inFilter = FILTERS[filter] || ((c) => c.stage === filter);
     return (text ? known : customers)
       .filter((c) => !c.suppressed && (location === "all" || c.gbpId === location) && inFilter(c))
-      .filter((c) => !text || hits.has(c.id) || matchesRecordQuery([c.name, c.addr, c.lastSvc], text, { phones: [c.phone] }))
+      .filter((c) => !text || matches(c))
       .sort((a, b) => b.score - a.score);
   }, [customers, known, rows, text, location, filter]);
 
