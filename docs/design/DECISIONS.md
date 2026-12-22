@@ -3734,6 +3734,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
 **Revisit if** the messages push the visit note too far down on a phone.
 
+## 2026-12-21 — Service SOPs open on screen as well as download
+
+**Decision** Each available row in Service SOPs has View beside Download. View opens the whole SOP in the shared `Sheet` (`ServiceSopSheet`): revision, effective date, safety, steps, if-needed steps, notes, and products with label and SDS links. Download PDF sits at the top of the sheet, not in a fixed footer, so a phone keeps its full height for reading.
+**Why** The owner asked for both a download and a pop-up to view. Reading an SOP meant saving a file first.
+**Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
+**Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
+
 ## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
 
 **Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
@@ -3752,3 +3759,15 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** The direct-link Auto-Dispatch tab moves from its own inline styles to the shared admin components. Recent runs opens with five runs plus the linked one, because a phone stacks up to 50 runs above the decisions. The policy text folds under "Current policy". A search box covers the loaded decisions and hides rows without unmounting them, so a failed save stays with its visit.
 **Retained** Endpoints, payloads, refresh timing, the run link in the address, the lock and exclusion controls, and the dry-run disclosure about audit records and geocoding.
 **Revisit if** Auto-Dispatch returns to the visible tab row.
+
+## 2026-12-22 — Agents Drafts: phone-first look
+
+**Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.
+**Retained** Endpoints, payloads, the 30-second refresh and its guards, the lock on every card while one action runs, paging, both links, and the confirmation before every send or reject.
+**Next** Shadow and Dispatch, one pull request each.
+
+## 2026-12-22 — Agents Shadow: phone-first look
+
+**Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
+**Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
+**Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.

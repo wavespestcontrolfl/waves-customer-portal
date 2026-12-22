@@ -601,4 +601,4 @@ async function executeGithubOpsTool(toolName, input = {}) {
   }
 }
 
-module.exports = { GITHUB_OPS_TOOLS, executeGithubOpsTool };
+module.exports = { GITHUB_OPS_TOOLS, executeGithubOpsTool, githubGet, repoPath };

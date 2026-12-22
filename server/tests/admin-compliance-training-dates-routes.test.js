@@ -46,6 +46,7 @@ const calls = {};
 function table(name, result) { tables[name] = result; calls[name] = []; }
 db.mockImplementation((name) => builder(tables[name], calls[name] || (calls[name] = [])));
 db.raw = jest.fn((sql) => ({ raw: sql }));
+db.fn = { now: () => 'now()' };
 
 let server;
 let base;
@@ -62,6 +63,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   for (const key of Object.keys(tables)) delete tables[key];
   for (const key of Object.keys(calls)) delete calls[key];
+  table('technician_certificates', []);
+  table('technician_course_hours', []);
 });
 
 async function call(method, path, body, token = 'admin') {
@@ -215,6 +218,71 @@ describe('training dates and training days', () => {
   ])('a technician (not an admin) is refused on %s %s', async (method, path, body) => {
     const { status } = await call(method, path, body, 'tech');
     expect(status).toBe(403);
+    expect(db).not.toHaveBeenCalled();
+  });
+});
+
+describe('certificates and course hours', () => {
+  const DOC = '44444444-4444-4444-8444-444444444444';
+  const certificate = (over = {}) => ({ kind: 'certified_operator', county: null, categories: ['GHP'], issued_on: '2026-06-30', expires_on: '2027-06-30', proof_document_id: '', ...over });
+  const course = (over = {}) => ({ course_date: '2026-10-01', hours: 2, credit: 'Core', provider: 'Test provider', subject: 'Label law', proof_document_id: '', ...over });
+
+  test.each([
+    ['an unknown field', certificate({ number: 'X' }), 'Only certificate fields may be sent'],
+    ['an unknown kind', certificate({ kind: 'drone' }), /^kind must be one of/],
+    ['a county card without a county', certificate({ kind: 'county_fertilizer', categories: [] }), /^county must be one of/],
+    ['a county on another kind', certificate({ county: 'Manatee' }), /^county must be one of/],
+    ['an unknown category', certificate({ categories: ['Rodent'] }), /^categories must be from/],
+    ['categories on a fertilizer certificate', certificate({ kind: 'fertilizer' }), 'Only an operator certificate has categories'],
+    ['a future issue date', certificate({ issued_on: '2999-01-01', expires_on: null }), 'issued_on cannot be in the future'],
+    ['an expiry before the issue date', certificate({ expires_on: '2026-01-01' }), 'expires_on must be after issued_on'],
+    ['an impossible expiry', certificate({ expires_on: '2027-02-30' }), /^expires_on must be a valid/],
+  ])('PUT certificates refuses %s before any query', async (_label, body, message) => {
+    const { status, json } = await call('PUT', `/licenses/${TECH}/certificates`, body);
+    expect(status).toBe(400);
+    expect(json.error).toEqual(typeof message === 'string' ? message : expect.stringMatching(message));
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    ['a future class', course({ course_date: '2999-01-01' }), 'course_date cannot be in the future'],
+    ['an unknown credit', course({ credit: 'Rodent' }), /^credit must be one of/],
+    ['no hours', course({ hours: 0 }), /^hours must be more than 0/],
+    ['no provider', course({ provider: ' ' }), /^provider .* are required/],
+  ])('POST courses refuses %s before any query', async (_label, body, message) => {
+    const { status, json } = await call('POST', `/licenses/${TECH}/courses`, body);
+    expect(status).toBe(400);
+    expect(json.error).toEqual(typeof message === 'string' ? message : expect.stringMatching(message));
+    expect(db).not.toHaveBeenCalled();
+  });
+
+  test('a proof file must be one of this person\'s own documents', async () => {
+    table('technicians', { id: TECH });
+    table('company_documents', undefined);
+    const { status, json } = await call('POST', `/licenses/${TECH}/courses`, course({ proof_document_id: DOC }));
+    expect(status).toBe(400);
+    expect(json.error).toMatch(/must be one of this person's documents/);
+    expect(calls.company_documents[0]).toEqual(['where', [{ technician_id: TECH, is_archived: false }]]);
+    expect(calls.technician_course_hours).toEqual([]);
+  });
+
+  test('a saved course closes settled reminders; the same course again answers 409', async () => {
+    table('technicians', { id: TECH });
+    table('technician_course_hours', [{ id: DAY }]);
+    expect((await call('POST', `/licenses/${TECH}/courses`, course())).status).toBe(201);
+    expect(runTechnicianTrainingReminders).toHaveBeenCalledWith({ technicianId: TECH, closeOnly: true });
+    table('technician_course_hours', []);
+    expect((await call('POST', `/licenses/${TECH}/courses`, course())).status).toBe(409);
+  });
+
+  test.each([
+    ['GET', `/licenses/${TECH}/certificates`, undefined],
+    ['PUT', `/licenses/${TECH}/certificates`, certificate()],
+    ['DELETE', `/licenses/${TECH}/certificates/${DAY}`, undefined],
+    ['POST', `/licenses/${TECH}/courses`, course()],
+    ['DELETE', `/licenses/${TECH}/courses/${DAY}`, undefined],
+  ])('a technician (not an admin) is refused on %s %s', async (method, path, body) => {
+    expect((await call(method, path, body, 'tech')).status).toBe(403);
     expect(db).not.toHaveBeenCalled();
   });
 });

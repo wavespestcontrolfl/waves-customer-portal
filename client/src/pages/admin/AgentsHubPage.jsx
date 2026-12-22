@@ -174,9 +174,9 @@ export default function AgentsHubPage() {
         ) : tab === TABS.DISPATCH ? (
           <AutoDispatchPage />
         ) : tab === TABS.DRAFTS ? (
-          <PendingDraftsTab embedded />
+          <PendingDraftsTab />
         ) : tab === TABS.SHADOW ? (
-          <AgentShadowDraftsPage embedded />
+          <AgentShadowDraftsPage />
         ) : tab === TABS.MODELS ? (
           <AgentModelsTab />
         ) : (
