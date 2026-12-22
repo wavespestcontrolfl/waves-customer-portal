@@ -80,7 +80,7 @@ it('shows the Schedule C lines, the tax, the carryovers, the warnings and each c
   expect(screen.getByText(/Set aside about \$2,912.29 a month/)).toBeInTheDocument();
   await waitFor(() => expect(screen.getByTestId('source-nol')).toHaveTextContent(`Default: $26,000.00 from the ${YEAR - 1} filed return`));
   expect(screen.getByLabelText('Net operating loss carried in')).toHaveValue('');
-  expect(screen.getByLabelText('Net operating loss carried in')).toHaveAttribute('placeholder', expect.stringContaining('default $26,000.00'));
+  expect(screen.getByLabelText('Net operating loss carried in')).toHaveAttribute('placeholder', 'Default $26,000.00');
   expect(screen.getByTestId('source-sec179')).toHaveTextContent(`Your number. Clear the box to use the default: $700.00 from the ${YEAR - 1} filed return.`);
   expect(screen.getByLabelText('Section 179 carried in')).toHaveValue('1500');
   expect(screen.getByTestId('source-qbi_loss')).toHaveTextContent('Default: $0.00 (no filed return for last year)');
@@ -175,7 +175,7 @@ it('a failed save leaves the year dirty and Mark filed disabled', async () => {
 it('a filed year shows its date, locks the form, and Unmark filed posts to unfile', async () => {
   detail = { ...detail, row: { ...baseRow, status: 'filed', filed_on: '2026-04-10' } };
   render(<ReturnTab />);
-  await screen.findByText('Filed 2026-04-10');
+  await screen.findByText('Filed Apr 10, 2026');
   expect(screen.getByLabelText('Other income')).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Save year' })).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();

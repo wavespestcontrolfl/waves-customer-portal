@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <AgentShadowDraftsPage> — Shadow Drafts tab inside /admin/agents.
  *
@@ -9,6 +10,7 @@
  * Tier 1 admin surface using the shared comfortable foundation.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ActionSlider from "../../components/admin/ActionSlider";
 import {
   ActionFeedback,
   Badge,
@@ -19,8 +21,10 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  SearchInput,
   UiSurface,
 } from "../../components/ui";
+import StatusStrip from "./agents/StatusStrip";
 import { adminFetch } from "../../utils/admin-fetch";
 
 const VERDICT_TONES = {
@@ -35,6 +39,17 @@ const VERDICT_TONES = {
 
 function intentLabel(intent) {
   return String(intent || "GENERAL").replace(/_/g, " ");
+}
+
+// Search covers the loaded drafts: who wrote, what was said and the verdict.
+function matchesSearch(draft, query) {
+  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const { verdict, humanReplyText, notes } = draft.judgment || {};
+  const hay = [
+    draft.customerName, intentLabel(draft.intent), draft.inboundMessage, draft.draftResponse,
+    VERDICT_TONES[verdict]?.label, humanReplyText, notes,
+  ].join(" ").toLowerCase();
+  return words.every((word) => hay.includes(word));
 }
 
 function Chip({ children, tone }) {
@@ -58,7 +73,7 @@ function Bubble({ label, text }) {
   return (
     <div className="min-w-0">
       <div className="mb-1 text-14 font-medium text-ink-secondary">{label}</div>
-      <div className="whitespace-pre-wrap break-words rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-body text-zinc-800">
+      <div className="whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-ui-body text-zinc-800">
         {text || <span className="text-ink-secondary">(no reply)</span>}
       </div>
     </div>
@@ -87,16 +102,18 @@ function DraftCard({ draft }) {
   const tone = judgment ? VERDICT_TONES[judgment.verdict] || VERDICT_TONES.human_no_reply : null;
   return (
     <Card className="p-4 space-y-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-14 font-medium text-zinc-900">{draft.customerName || "Unknown customer"}</span>
-        <Chip>{intentLabel(draft.intent)}</Chip>
-        {draft.schedulingIntent && <Chip>scheduling</Chip>}
-        {tone
-          ? <Chip tone={tone}>{tone.label}</Chip>
-          : draft.draftTrigger === "post_visit_closeout"
-            ? <Chip>Post-visit revision</Chip>
-            : <Chip>Awaiting judge</Chip>}
-        <span className="ml-auto text-ui-caption text-ink-secondary u-nums">{timeLabel(draft.createdAt)}</span>
+      <div>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="min-w-0 text-16 font-semibold text-zinc-900 [overflow-wrap:anywhere]">{draft.customerName || "Unknown customer"}</span>
+          <Chip>{intentLabel(draft.intent)}</Chip>
+          {draft.schedulingIntent && <Chip>scheduling</Chip>}
+          {tone
+            ? <Chip tone={tone}>{tone.label}</Chip>
+            : draft.draftTrigger === "post_visit_closeout"
+              ? <Chip>Post-visit revision</Chip>
+              : <Chip>Awaiting judge</Chip>}
+        </div>
+        <div className="mt-0.5 text-14 text-ink-secondary u-nums">{timeLabel(draft.createdAt)}</div>
       </div>
 
       <div className="grid gap-3 lg:grid-cols-3">
@@ -124,12 +141,26 @@ function DraftCard({ draft }) {
   );
 }
 
+function DraftList({ loading, drafts, query }) {
+  if (loading) return <ActionFeedback>Loading shadow drafts...</ActionFeedback>;
+  if (!drafts.length) {
+    return (
+      <ActionFeedback>
+        No shadow drafts yet. They appear as customers text the location numbers; the judge scores each one nightly at 3:55am ET once the 24-hour human-reply window closes.
+      </ActionFeedback>
+    );
+  }
+  const visible = drafts.filter((draft) => matchesSearch(draft, query));
+  if (!visible.length) return <ActionFeedback>No loaded drafts match your search.</ActionFeedback>;
+  return <div className="space-y-3">{visible.map((draft) => <DraftCard key={draft.id} draft={draft} />)}</div>;
+}
+
 function IntentScoreCard({ row }) {
   const safePct = row.safeReply?.rate != null ? Math.round(row.safeReply.rate * 100) : null;
   const handlePct = row.autoHandle?.share != null ? Math.round(row.autoHandle.share * 100) : null;
   return (
     <Card className="p-3">
-      <div className="mb-2 break-words text-14 font-medium text-zinc-900">{intentLabel(row.intent)}</div>
+      <div className="mb-2 break-words text-14 font-medium text-zinc-900 first-letter:uppercase">{intentLabel(row.intent)}</div>
       <div className="flex flex-wrap gap-2 text-ui-caption text-ink-secondary u-nums">
         <span><strong className="font-medium text-zinc-900">{row.drafts}</strong> drafts</span>
         <span><strong className="font-medium text-zinc-900">{row.judged}</strong> judged</span>
@@ -156,7 +187,7 @@ const MODE_TONES = {
   shadow: { label: "Shadow" },
   suggest: { label: "Suggest" },
   auto_send: { label: "Auto-send" },
-  locked: { label: "Escalation — always shadow", alert: true },
+  locked: { label: "Escalation: always shadow" },
 };
 
 // One step DOWN the ladder shadow → suggest → auto_send, or shadow → suggest
@@ -263,10 +294,13 @@ function GraduationNote({ g }) {
   );
 }
 
+// [count, shown even at zero]
+const SUGGEST_COUNTS = [["suggested", true], ["pending", false], ["accepted", true], ["corrected", true], ["ignored", true], ["expired", false]];
+
 function IntentModeCard({ row, busy, onToggle, onPromote, autoSendGateOff }) {
   const tone = row.locked ? MODE_TONES.locked : MODE_TONES[row.mode] || MODE_TONES.shadow;
   const s = row.suggest || {};
-  const hasHistory = (s.suggested || 0) > 0;
+  const hasHistory = s.suggested > 0;
   const laneUi = autoSendUi(row);
   // Most intents promote from suggest; the fixed-copy gratitude lane promotes
   // directly from shadow. The server re-checks eligibility (409 if it slipped).
@@ -276,41 +310,24 @@ function IntentModeCard({ row, busy, onToggle, onPromote, autoSendGateOff }) {
   return (
     <Card className="p-3 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="break-words text-14 font-medium text-zinc-900">{intentLabel(row.intent)}</span>
+        <span className="break-words text-14 font-medium text-zinc-900 first-letter:uppercase">{intentLabel(row.intent)}</span>
         <Chip tone={tone}>{tone.label}</Chip>
-        {showToggle && (
-          <Button
-            type="button"
-            disabled={busy}
-            onClick={() => onToggle(row)}
-            loading={busy}
-            className="ml-auto"
-          >
-            {toggle.label}
-          </Button>
-        )}
       </div>
       {hasHistory && (
         <div className="flex flex-wrap gap-2 text-ui-caption text-ink-secondary u-nums">
-          <span><strong className="font-medium text-zinc-900">{s.suggested}</strong> suggested</span>
-          {s.pending ? <span><strong className="font-medium text-zinc-900">{s.pending}</strong> pending</span> : null}
-          <span><strong className="font-medium text-zinc-900">{s.accepted || 0}</strong> accepted</span>
-          <span><strong className="font-medium text-zinc-900">{s.corrected || 0}</strong> corrected</span>
-          <span><strong className="font-medium text-zinc-900">{s.ignored || 0}</strong> ignored</span>
-          {s.expired ? <span><strong className="font-medium text-zinc-900">{s.expired}</strong> expired</span> : null}
+          {SUGGEST_COUNTS.filter(([key, always]) => always || s[key]).map(([key]) => (
+            <span key={key}><strong className="font-medium text-zinc-900">{s[key] || 0}</strong> {key}</span>
+          ))}
         </div>
       )}
       {!row.locked && row.graduation && <GraduationNote g={row.graduation} />}
-      {canPromote && (
-        <Button
-          type="button"
-          disabled={busy}
-          onClick={(event) => onPromote(row, event.currentTarget)}
-          loading={busy}
-        >
-          Enable auto-send
-        </Button>
-      )}
+      <ActionSlider
+        label={`${intentLabel(row.intent)} actions`}
+        actions={[
+          showToggle && { key: "toggle", label: toggle.label, disabled: busy, loading: busy, onClick: () => onToggle(row) },
+          canPromote && { key: "promote", label: "Enable auto-send", disabled: busy, loading: busy, onClick: (event) => onPromote(row, event.currentTarget) },
+        ]}
+      />
       {(canPromote || row.mode === "auto_send") && autoSendGateOff && (
         <ActionFeedback error>
           {laneUi.gateOff}
@@ -343,17 +360,12 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
   })();
   return (
     <section className="space-y-3">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <h2 className="text-18 font-medium text-zinc-900">Voice profile</h2>
-        <div className="text-ui-body text-ink-secondary">
-          Distilled daily from real Waves calls + texts. Green profiles auto-apply to the phone agent; exceptions park here. Style only, never facts.
-        </div>
-      </div>
+      <h2 className="text-18 font-medium text-zinc-900">Voice profile</h2>
       <Card className="p-4 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-14 font-medium text-zinc-900 u-nums">v{row.version}</span>
           {pending ? (
-            <Badge tone="alert">Exception — review needed</Badge>
+            <Badge tone="warn">Review needed</Badge>
           ) : (
             <Badge tone="neutral">
               {row.reviewed_by === "auto:distiller" ? "Live (auto-approved)" : `Approved${row.reviewed_by ? ` by ${row.reviewed_by}` : ""}`}
@@ -365,6 +377,7 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
           <Button
             type="button"
             onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
             variant="ghost"
             className="ml-auto"
           >
@@ -375,25 +388,13 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
           {row.profile_text}
         </div>
         {pending && (
-          <div className="ui-record-actions">
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={(event) => onReview(pending, "approve", event.currentTarget)}
-              loading={busy}
-            >
-              Approve — make this the live voice
-            </Button>
-            <Button
-              type="button"
-              disabled={busy}
-              onClick={(event) => onReview(pending, "reject", event.currentTarget)}
-              loading={busy}
-              variant="ghost"
-            >
-              Reject
-            </Button>
-          </div>
+          <ActionSlider
+            label="Voice profile review"
+            actions={[
+              { key: "approve", label: "Approve", disabled: busy, loading: busy, onClick: (event) => onReview(pending, "approve", event.currentTarget) },
+              { key: "reject", label: "Reject", quiet: true, disabled: busy, loading: busy, onClick: (event) => onReview(pending, "reject", event.currentTarget) },
+            ]}
+          />
         )}
       </Card>
       {/* The LIVE profile's revoke is rendered independently of any pending
@@ -413,7 +414,7 @@ function VoiceProfileSection({ profiles, busy, onReview }) {
             loading={busy}
             variant="ghost"
           >
-            Revoke — back to base voice
+            Revoke
           </Button>
         </div>
       )}
@@ -467,25 +468,21 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
   if (!exam) return null;
   const runs = exam.runs || [];
   const runsById = new Map(runs.map((r) => [r.id, r]));
-  const inFlight = runs.find((r) => r.status === "running") || null;
+  const inFlight = runs.find((r) => r.status === "running");
   // A failed run keeps every result already paid for — offer to resume it
   // instead of re-billing a fresh run. Only current-version failures (per leg,
   // because Gemini carries a distinct systemInstruction channel tag): the
   // server refuses stale-version resumes (one run = one drafter version).
   const expectedVersionForLeg = (leg) => exam.currentVersionsByLeg?.[leg] ?? exam.currentVersion;
   const resumableFailure = !inFlight
-    ? runs.find((r) => r.status === "failed" && r.promptVersion === expectedVersionForLeg(r.providerLeg)) || null
+    ? runs.find((r) => r.status === "failed" && r.promptVersion === expectedVersionForLeg(r.providerLeg))
     : null;
   const items = exam.items || { active: 0, total: 0 };
+  const gateOff = exam.gateEnabled === false;
   return (
     <section className="space-y-3">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <h2 className="text-18 font-medium text-zinc-900">Sealed exam</h2>
-        <div className="text-ui-body text-ink-secondary">
-          A locked set of real past texts (with that day&apos;s facts frozen) the drafter never trains on. Each run replays the whole set on one provider and compares against the last examined version.
-        </div>
-      </div>
-      {exam.gateEnabled === false && (
+      <h2 className="text-18 font-medium text-zinc-900">Sealed exam</h2>
+      {gateOff && (
         <ActionFeedback error>
           GATE_SMS_SEALED_EVAL is off — sealing and exam runs are disabled until the gate is enabled.
         </ActionFeedback>
@@ -497,47 +494,39 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
           {exam.examRequiredForGraduation && (
             <Chip>Required for graduation</Chip>
           )}
-          <div className="ml-auto flex flex-wrap gap-2">
-            <Button
-              type="button"
-              disabled={busy || exam.gateEnabled === false}
-              onClick={onSeal}
-            >
-              Top up sealed items
-            </Button>
-            {inFlight ? (
-              <Button
-                type="button"
-                disabled={busy}
-                onClick={() => onResume(inFlight)}
-              >
-                Resume stalled run
-              </Button>
-            ) : (
-              <>
-                {resumableFailure && (
-                  <Button
-                    type="button"
-                    disabled={busy || exam.gateEnabled === false}
-                    onClick={() => onResume(resumableFailure)}
-                  >
-                    Resume failed run ({LEG_LABELS[resumableFailure.providerLeg] || resumableFailure.providerLeg})
-                  </Button>
-                )}
-                {Object.entries(LEG_LABELS).map(([leg, label]) => (
-                  <Button
-                    key={leg}
-                    type="button"
-                    disabled={busy || exam.gateEnabled === false || !items.active}
-                    onClick={(event) => onRun(leg, event.currentTarget)}
-                  >
-                    Run exam — {label}
-                  </Button>
-                ))}
-              </>
-            )}
-          </div>
         </div>
+        <ActionSlider
+          label="Sealed exam actions"
+          actions={[
+            { key: "seal", label: "Top up", "aria-label": "Top up sealed items", disabled: busy || gateOff, onClick: onSeal },
+            inFlight && { key: "resume-stalled", label: "Resume stalled run", disabled: busy, onClick: () => onResume(inFlight) },
+            resumableFailure && {
+              key: "resume-failed",
+              label: "Resume failed run",
+              "aria-label": `Resume failed run (${LEG_LABELS[resumableFailure.providerLeg] || resumableFailure.providerLeg})`,
+              disabled: busy || gateOff,
+              onClick: () => onResume(resumableFailure),
+            },
+          ]}
+        />
+        {!inFlight && (
+          <div>
+            <div className="mb-1 text-14 font-medium text-ink-secondary">Run exam on</div>
+            <div role="group" aria-label="Run exam on" className="flex gap-2 u-mobile-slider">
+              {Object.entries(LEG_LABELS).map(([leg, label]) => (
+                <Button
+                  key={leg}
+                  className="shrink-0 whitespace-nowrap"
+                  aria-label={`Run exam — ${label}`}
+                  disabled={busy || gateOff || !items.active}
+                  onClick={(event) => onRun(leg, event.currentTarget)}
+                >
+                  {label.replace(" leg", "")}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
         {/* Latest complete run per leg for the current version — the headline. */}
         {Object.entries(exam.legs || {}).some(([, r]) => r) ? (
           Object.entries(exam.legs).map(([leg, run]) => (run ? <SealedRunRow key={leg} run={run} runsById={runsById} /> : null))
@@ -575,8 +564,8 @@ function ProposalCard({ proposal, busy, onReview, currentVersion }) {
     <Card className="p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-14 font-medium text-zinc-900">{cellLabel(proposal.surface, proposal.failure_mode)}</span>
-        <Badge tone={pending ? "alert" : "neutral"}>
-          {pending ? "Proposed patch — review" : `Accepted${proposal.reviewed_by ? ` by ${proposal.reviewed_by}` : ""}`}
+        <Badge tone={pending ? "warn" : "neutral"}>
+          {pending ? "Proposed patch" : `Accepted${proposal.reviewed_by ? ` by ${proposal.reviewed_by}` : ""}`}
         </Badge>
         {targetVersion && (
           <Badge tone={staleVersion ? "alert" : "neutral"}>
@@ -587,6 +576,7 @@ function ProposalCard({ proposal, busy, onReview, currentVersion }) {
         <Button
           type="button"
           onClick={() => setExpanded((v) => !v)}
+          aria-expanded={expanded}
           variant="ghost"
           className="ml-auto"
         >
@@ -597,26 +587,20 @@ function ProposalCard({ proposal, busy, onReview, currentVersion }) {
         {proposal.proposal}
       </div>
       {pending && (
-        <div className="ui-record-actions">
-          <Button
-            type="button"
-            disabled={busy || staleVersion}
-            title={staleVersion ? `Written for ${targetVersion}; the live prompt is ${currentVersion}. Dismiss it or wait for a replacement.` : undefined}
-            onClick={(event) => onReview(proposal, "accept", event.currentTarget)}
-            loading={busy}
-          >
-            Accept — worth building (ships as a new prompt version)
-          </Button>
-          <Button
-            type="button"
-            disabled={busy}
-            onClick={(event) => onReview(proposal, "dismiss", event.currentTarget)}
-            loading={busy}
-            variant="ghost"
-          >
-            Dismiss
-          </Button>
-        </div>
+        <ActionSlider
+          label="Patch proposal review"
+          actions={[
+            {
+              key: "accept",
+              label: "Accept",
+              disabled: busy || staleVersion,
+              loading: busy,
+              title: staleVersion ? `Written for ${targetVersion}; the live prompt is ${currentVersion}. Dismiss it or wait for a replacement.` : undefined,
+              onClick: (event) => onReview(proposal, "accept", event.currentTarget),
+            },
+            { key: "dismiss", label: "Dismiss", quiet: true, disabled: busy, loading: busy, onClick: (event) => onReview(proposal, "dismiss", event.currentTarget) },
+          ]}
+        />
       )}
     </Card>
   );
@@ -629,12 +613,7 @@ function PathologySection({ data, busy, onReview }) {
   if (!cells.length && !proposals.length) return null;
   return (
     <section className="space-y-3">
-      <div className="flex flex-wrap items-baseline gap-2">
-        <h2 className="text-18 font-medium text-zinc-900">Failure pathology</h2>
-        <div className="text-ui-body text-ink-secondary">
-          Every unsafe draft is filed by where the fix lives and what it invented. Recurring cells earn a proposed patch below — nothing applies without you.
-        </div>
-      </div>
+      <h2 className="text-18 font-medium text-zinc-900">Failure pathology</h2>
       {data.gateEnabled === false && (
         <ActionFeedback error>
           GATE_SMS_PATHOLOGY_LEDGER is off — the ledger shows history but no new failures are being classified.
@@ -660,7 +639,7 @@ function PathologySection({ data, busy, onReview }) {
   );
 }
 
-export default function AgentShadowDraftsPage({ embedded = false }) {
+export default function AgentShadowDraftsPage() {
   const [data, setData] = useState(null);
   const [scores, setScores] = useState(null);
   const [modes, setModes] = useState(null);
@@ -672,6 +651,7 @@ export default function AgentShadowDraftsPage({ embedded = false }) {
   const [examBusy, setExamBusy] = useState(false);
   const [pathologyBusy, setPathologyBusy] = useState(false);
   const [intentFilter, setIntentFilter] = useState("");
+  const [query, setQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [errorRetry, setErrorRetry] = useState(null);
@@ -1053,24 +1033,18 @@ export default function AgentShadowDraftsPage({ embedded = false }) {
   }, [modes, promoteToAutoSendNow, requestConfirmation]);
 
   const intents = useMemo(() => (scores?.intents || []).map((row) => row.intent), [scores]);
-  const drafts = data?.drafts || [];
 
   return (
-    <UiSurface density="comfortable" className="min-h-full space-y-5 text-zinc-800">
+    <UiSurface density="comfortable" className="min-h-full space-y-5 pb-6 text-zinc-800">
       {error && <ActionFeedback error onRetry={errorRetry || undefined}>{error}</ActionFeedback>}
 
       {(modes?.intents || []).length > 0 && (
         <section className="space-y-3">
-          <div className="flex flex-wrap items-baseline gap-2">
-            <h2 className="text-18 font-medium text-zinc-900">Intent graduation</h2>
-            <p className="text-ui-body text-ink-secondary">
-              Suggest surfaces the draft as an Agent Review card in the comms composer — a human still reads, edits, and sends.
-            </p>
-          </div>
+          <h2 className="text-18 font-medium text-zinc-900">Intent graduation</h2>
           {modes.gateEnabled === false && (
             <ActionFeedback error>GATE_SMS_SUGGEST_MODE is off — suggest flips are saved but take effect once the gate is enabled.</ActionFeedback>
           )}
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {modes.intents.map((row) => (
               <IntentModeCard
                 key={row.intent}
@@ -1089,38 +1063,28 @@ export default function AgentShadowDraftsPage({ embedded = false }) {
       <SealedExamSection exam={exam} busy={examBusy} onSeal={sealItems} onRun={runExam} onResume={resumeExam} />
 
       {(scores?.intents || []).length > 0 && (
-        <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-          {scores.intents.slice(0, 8).map((row) => <IntentScoreCard key={row.intent} row={row} />)}
-        </div>
+        <section className="space-y-3">
+          <h2 className="text-18 font-medium text-zinc-900">Intent scores</h2>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            {scores.intents.slice(0, 8).map((row) => <IntentScoreCard key={row.intent} row={row} />)}
+          </div>
+        </section>
       )}
 
       <PathologySection data={pathology} busy={pathologyBusy} onReview={reviewProposal} />
 
-      <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Draft intent">
-        <Button type="button" onClick={() => setIntentFilter("")} aria-pressed={intentFilter === ""}>
-          All intents
-        </Button>
-        {intents.map((intent) => (
-          <Button
-            key={intent}
-            type="button"
-            onClick={() => setIntentFilter(intent === intentFilter ? "" : intent)}
-            aria-pressed={intentFilter === intent}
-          >
-            {intentLabel(intent)}
-          </Button>
-        ))}
-      </div>
-
-      {loading && !data ? (
-        <ActionFeedback>Loading shadow drafts...</ActionFeedback>
-      ) : drafts.length ? (
-        <div className="space-y-3">{drafts.map((draft) => <DraftCard key={draft.id} draft={draft} />)}</div>
-      ) : (
-        <ActionFeedback>
-          No shadow drafts yet. They appear as customers text the location numbers; the judge scores each one nightly at 3:55am ET once the 24-hour human-reply window closes.
-        </ActionFeedback>
-      )}
+      <section className="space-y-3">
+        <h2 className="text-18 font-medium text-zinc-900">Drafts</h2>
+        <SearchInput aria-label="Search drafts" value={query} onChange={(e) => setQuery(e.target.value)} />
+        <StatusStrip
+          label="Draft intent"
+          value={intentFilter}
+          onChange={(intent) => setIntentFilter(intent === intentFilter ? "" : intent)}
+          chips={[{ key: "", label: "All intents" }, ...intents.map((intent) => ({ key: intent, label: intentLabel(intent) }))]}
+          alertKeys={[]}
+        />
+        <DraftList loading={loading && !data} drafts={data?.drafts || []} query={query} />
+      </section>
 
       <ShadowConfirmationDialog
         confirmation={confirmation}
