@@ -13,6 +13,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { requireSavedGmailSignatureHtml } = require('./send-message');
+const { loadForward } = require('./forward-original');
 
 const MAX_ATTEMPTS = 3;
 const RETRY_GAP_SECONDS = 60;
@@ -108,7 +109,7 @@ async function claimNext(conn = db, tried = []) {
         AND (claimed_at IS NULL OR claimed_at <= now() - interval '${RETRY_GAP_SECONDS} seconds')
       ORDER BY send_at LIMIT 1 FOR UPDATE SKIP LOCKED
     )
-    RETURNING id, to_address, subject, body_html, thread_id, reply_email_id, send_at, attempts`, [`{${tried.join(',')}}`]);
+    RETURNING id, to_address, cc_address, bcc_address, forward_email_id, subject, body_html, thread_id, reply_email_id, send_at, attempts`, [`{${tried.join(',')}}`]);
   return rows[0] || null;
 }
 
@@ -141,8 +142,9 @@ async function sendOne(row, { conn = db, gmail = require('./gmail-client') } = {
   let result;
   try {
     const signedHtml = await requireSavedGmailSignatureHtml(row.body_html, gmail, logger, `scheduled:${row.id}`);
+    const forward = await loadForward(row.forward_email_id, gmail, conn);
     result = await gmail.sendMessage(row.to_address, row.subject, signedHtml, row.thread_id || null, await sourceMessageId(row, conn),
-      { timeoutMs: SEND_TIMEOUT_MS, beforeSend: () => holdClaim(row, conn) });
+      { timeoutMs: SEND_TIMEOUT_MS, beforeSend: () => holdClaim(row, conn), cc: row.cc_address, bcc: row.bcc_address, forward });
   } catch (err) {
     // Another sweep settled the row first: nothing was sent, nothing to write.
     if (err.code === 'claim_lost') return 'claim_lost';

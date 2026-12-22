@@ -60,7 +60,10 @@ export default function ScheduledEmails({ scheduled, editor, mailbox }) {
         : <ul className="m-0 list-none p-0">{scheduled.emails.map((row) => <li key={row.id} className="flex flex-wrap items-start justify-between gap-3 border-b-hairline border-zinc-200 p-4 last:border-b-0">
           <div className="min-w-0 flex-1 break-words">
             <p className="m-0 font-medium">To: {row.to}</p>
+            {row.cc && <p className="m-0 mt-1 text-ink-secondary">Cc: {row.cc}</p>}
+            {row.bcc && <p className="m-0 mt-1 text-ink-secondary">Bcc: {row.bcc}</p>}
             <p className="m-0 mt-1">{row.subject || "(no subject)"}</p>
+            {row.forwardEmailId && <p className="m-0 mt-1 text-ink-secondary">Forwards an email with its attachments</p>}
             <p className="m-0 mt-1 truncate text-ink-secondary">{String(row.draftText || "").split("\n")[0]}</p>
             <p className={["failed", "outcome_unknown"].includes(row.status) || row.mayHaveSent ? "m-0 mt-1 text-alert-fg" : "u-nums m-0 mt-1 text-ink-secondary"}>
               {statusText(row)}

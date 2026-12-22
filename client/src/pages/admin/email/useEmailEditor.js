@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useState } from "react";
 import {
+  EMPTY_COMPOSE,
   loadEmailDrafts,
   setEmailSending,
   subscribeEmailDrafts,
   updateEmailDrafts,
   updateEmailSendAttempt,
 } from "../../../lib/emailDrafts";
+import { composePayload, composeReady, copiesPrint, filledCopies, forwardDraft, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
 import { replyAddress } from "./replyAddress";
 import { formatSendAt } from "./scheduleSend";
@@ -41,6 +43,13 @@ function replySubject(subject) {
   const raw = String(subject || "").trim();
   return /^re:/i.test(raw) ? raw : `Re: ${raw}`;
 }
+
+// What a reply sends, now or later. The server adds the source Message-ID
+// (In-Reply-To / References) from the replyEmailId row.
+const replyPayload = (email, copies, text) => ({
+  to: replyAddress(email), ...copies, subject: replySubject(email.subject), body: text,
+  threadId: email.gmail_thread_id, replyEmailId: email.id,
+});
 
 // The composer and reply boxes are plain textareas, but the server sends the
 // body as text/html. Escape the four HTML-significant characters before
@@ -129,13 +138,15 @@ function queuedMessage(status, sendAt, cleared) {
 }
 
 // The sent reply as the conversation shows it until the mail sync brings Gmail's own copy.
-function sentReplyRow(email, messageId, text) {
+function sentReplyRow(email, messageId, text, copies) {
   return {
     id: `sent:${messageId}`,
     gmail_id: messageId,
     gmail_thread_id: email.gmail_thread_id,
     from_name: "You",
     to_address: replyAddress(email),
+    cc_address: copies.cc,
+    bcc_address: copies.bcc,
     body_text: text,
     received_at: new Date().toISOString(),
   };
@@ -143,10 +154,11 @@ function sentReplyRow(email, messageId, text) {
 
 // The fingerprint a may-have-sent guard keeps of its email: recipient,
 // subject and text for a new email, the text alone for a reply (its
-// recipient and subject come from the conversation).
+// recipient and subject come from the conversation), and any Cc, Bcc and
+// forwarded email.
 function emailPrint(email, reply = Boolean(email.replyEmailId)) {
   const subject = String(email.subject || "").trim();
-  return fingerprint(JSON.stringify(reply ? [email.draftText || ""] : [String(email.to || "").trim(), subject === "(no subject)" ? "" : subject, email.draftText || ""]));
+  return fingerprint(JSON.stringify([...(reply ? [email.draftText || ""] : [String(email.to || "").trim(), subject === "(no subject)" ? "" : subject, email.draftText || ""]), ...copiesPrint(email)]));
 }
 
 // FNV-1a, enough to tell "the same email at the same time" from another one.
@@ -293,11 +305,11 @@ export default function useEmailEditor(userId) {
     // Removed only while it is still that email's text (compared by a
     // fingerprint: storage never holds the email); newer edits stay.
     const current = replyId
-      ? { draftText: draftSession.drafts.replies[replyId] || "" }
-      : { to: draftSession.drafts.compose.to, subject: draftSession.drafts.compose.subject, draftText: draftSession.drafts.compose.body };
+      ? { draftText: draftSession.drafts.replies[replyId] || "", ...draftSession.drafts.copies[replyId] }
+      : { to: draftSession.drafts.compose.to, subject: draftSession.drafts.compose.subject, draftText: draftSession.drafts.compose.body, ...filledCopies(draftSession.drafts.compose), forward: draftSession.drafts.compose.forward };
     if (emailPrint(current, Boolean(replyId)) !== entry.textPrint) { say("Marked as sent. Your newer edits stay in the draft."); return; }
-    if (replyId) setReplyDraft(replyId, "");
-    else { setComposeForm(() => ({ to: "", subject: "", body: "" })); setShowCompose(false); }
+    if (replyId) setReplyDraft(replyId, "", null);
+    else { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }
     say("Marked as sent. The draft was removed so it is not sent twice.");
   };
 
@@ -306,14 +318,14 @@ export default function useEmailEditor(userId) {
   // whether it removed the draft.
   const withdrawIfQueued = (replyId, row) => {
     if (replyId) {
-      if ((draftSession.drafts.replies[replyId] || "") !== row.draftText) return false;
-      setReplyDraft(replyId, "");
+      if (!sameCopies(draftSession.drafts.copies[replyId], row) || (draftSession.drafts.replies[replyId] || "") !== row.draftText) return false;
+      setReplyDraft(replyId, "", null);
       return true;
     }
     const current = draftSession.drafts.compose;
     const subject = current.subject.trim() || "(no subject)";
-    if (current.body !== row.draftText || current.to.trim() !== row.to || subject !== row.subject) return false;
-    setComposeForm(() => ({ to: "", subject: "", body: "" }));
+    if (!sameCopies(current, row) || current.body !== row.draftText || current.to.trim() !== row.to || subject !== row.subject) return false;
+    setComposeForm(() => EMPTY_COMPOSE);
     setShowCompose(false);
     return true;
   };
@@ -323,22 +335,29 @@ export default function useEmailEditor(userId) {
   };
   const clearDraftResult = useCallback(() => setDraftResult(null), []);
   const changeDrafts = (update) => updateEmailDrafts(draftSession, update);
-  const setReplyDraft = (id, text) => {
+  const setReplyDraft = (id, text, copies) => {
     // A new or discarded draft in this conversation must not sit under an
     // older "Reply sent." banner that reads as if the new text went out.
     setSendFeedback(feedbackFor(id));
     // The store's answer: { saved } for this write, or null if it was refused.
-    return changeDrafts((current) => ({
-      ...current,
-      replies: { ...current.replies, [id]: text },
-    }));
+    // An emptied reply keeps its Cc and Bcc; discarding passes none.
+    return changeDrafts((current) => withReply(current, id, text, copies === undefined ? current.copies[id] : copies));
   };
+  const setReplyCopies = (id, copies) => setReplyDraft(id, draftSession.drafts.replies[id] || "", copies);
   const setComposeForm = (update) => {
     setSendFeedback((current) => ({ ...current, compose: null }));
     return changeDrafts((current) => ({
       ...current,
       compose: update(current.compose),
     }));
+  };
+  const setComposeCopies = (copies) => setComposeForm(({ cc, bcc, ...rest }) => ({ ...rest, ...copies }));
+  // Never over a new email in progress: that one opens instead, and says why.
+  const openForward = (message) => {
+    const blocked = Object.values(draftSession.drafts.compose).some(Boolean);
+    if (!blocked) setComposeForm(() => forwardDraft(message));
+    setShowCompose(true);
+    if (blocked) setSendFeedback(feedbackFor(null, "This email is still in progress. Send or discard it, then tap Forward again.", true));
   };
   const hasComposeDraft = Object.values(composeForm).some(Boolean);
   const hasDrafts =
@@ -353,7 +372,7 @@ export default function useEmailEditor(userId) {
     if (draftSession.attempts[key]) return;
     if (!setEmailSending(draftSession, kind, true)) return;
     setSendFeedback(feedbackFor(replyId));
-    const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, replyId };
+    const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, copies: filledCopies(payload), replyId };
     if (!updateEmailSendAttempt(draftSession, key, attempt)) {
       setEmailSending(draftSession, kind, false);
       setSendFeedback(feedbackFor(replyId, "Send was not started because its recovery record could not be saved.", true));
@@ -411,30 +430,17 @@ export default function useEmailEditor(userId) {
     const text = drafts.replies[email?.id] || "";
     if (!email || !text.trim() || replyBusy() || scheduleUnconfirmed(email.id)) return;
     const revision = nextReplyRevision(draftSession, email.id);
+    const copies = filledCopies(drafts.copies[email.id]);
     await sendEmail(
       "reply",
-      {
-        to: replyAddress(email),
-        subject: replySubject(email.subject),
-        body: text,
-        threadId: email.gmail_thread_id,
-        // The server adds the source Message-ID (In-Reply-To / References)
-        // from this row, as it does for a scheduled reply.
-        replyEmailId: email.id,
-      },
+      replyPayload(email, copies, text),
       text,
       email.id,
       async (messageId) => {
         const submittedCurrent = (draftSession.replyRevisions[email.id] || 0) === revision;
-        changeDrafts((current) => ({
-          ...current,
-          replies: {
-            ...current.replies,
-            [email.id]: submittedCurrent ? "" : current.replies[email.id],
-          },
-        }));
+        if (submittedCurrent) changeDrafts((current) => withReply(current, email.id, ""));
         const clearedRevision = draftSession.replyRevisions[email.id] || 0;
-        await onSent(email, sentReplyRow(email, messageId, text));
+        await onSent(email, sentReplyRow(email, messageId, text, copies));
         // The thread refresh can be slow; a reply typed during it is newer too.
         return submittedCurrent && (draftSession.replyRevisions[email.id] || 0) === clearedRevision;
       },
@@ -442,21 +448,17 @@ export default function useEmailEditor(userId) {
   };
 
   const handleComposeSend = async (onSent) => {
-    if (!composeForm.to.trim() || !composeForm.body.trim() || scheduleUnconfirmed()) return;
+    if (!composeReady(composeForm) || scheduleUnconfirmed()) return;
     await sendEmail(
       "compose",
-      {
-        to: composeForm.to.trim(),
-        subject: composeForm.subject.trim() || "(no subject)",
-        body: composeForm.body,
-      },
+      { ...composePayload(composeForm), subject: composeForm.subject.trim() || "(no subject)" },
       composeForm,
       null,
       async () => {
         // Only clear the submitted snapshot; edits can outlive this component.
         const submittedCurrent = draftSession.drafts.compose === composeForm;
         if (submittedCurrent) {
-          setComposeForm(() => ({ to: "", subject: "", body: "" }));
+          setComposeForm(() => EMPTY_COMPOSE);
           setShowCompose(false);
         }
         const cleared = draftSession.drafts.compose;
@@ -530,14 +532,14 @@ export default function useEmailEditor(userId) {
   };
 
   const handleComposeSchedule = (sendAt, onScheduled) => {
-    if (!composeForm.to.trim() || !composeForm.body.trim()) return undefined;
-    const payload = { to: composeForm.to.trim(), subject: composeForm.subject.trim(), body: composeForm.body };
+    if (!composeReady(composeForm)) return undefined;
+    const payload = composePayload(composeForm);
     return scheduleEmail("compose", payload, null, sendAt, () => {
       // Compared by value: an edit changed back to the queued text is still
       // the queued email and must not stay behind as a sendable copy.
       const current = draftSession.drafts.compose;
-      if (current.to.trim() !== payload.to || current.subject.trim() !== payload.subject || current.body !== payload.body) return false;
-      setComposeForm(() => ({ to: "", subject: "", body: "" }));
+      if (!sameCopies(current, payload) || current.to.trim() !== payload.to || current.subject.trim() !== payload.subject || current.body !== payload.body) return false;
+      setComposeForm(() => EMPTY_COMPOSE);
       setShowCompose(false);
       return true;
     }, onScheduled);
@@ -547,12 +549,9 @@ export default function useEmailEditor(userId) {
     const text = drafts.replies[email?.id] || "";
     if (!email || !text.trim() || draftSession.sending.reply || shared.scheduling) return undefined;
     nextReplyRevision(draftSession, email.id);
-    return scheduleEmail("reply", {
-      to: replyAddress(email), subject: replySubject(email.subject), body: text,
-      threadId: email.gmail_thread_id, replyEmailId: email.id,
-    }, email.id, sendAt, () => {
+    return scheduleEmail("reply", replyPayload(email, filledCopies(drafts.copies[email.id]), text), email.id, sendAt, () => {
       if (draftSession.drafts.replies[email.id] !== text) return false;
-      setReplyDraft(email.id, "");
+      setReplyDraft(email.id, "", null);
       return true;
     }, onScheduled);
   };
@@ -573,8 +572,8 @@ export default function useEmailEditor(userId) {
     // Sent-folder check as an unconfirmed schedule request. A guard that
     // cannot survive a reload is no guard, so the draft does not open.
     if (draft.mayHaveSent && !rememberUncertain(slotOf(draft.replyEmailId), { ...MAY_HAVE_SENT, rowId: draft.id, own: true, textPrint: emailPrint(draft) })) return { opened: false };
-    if (draft.replyEmailId) return { opened: true, saved: setReplyDraft(draft.replyEmailId, draft.draftText)?.saved === true };
-    const written = setComposeForm(() => ({ to: draft.to, subject: draft.subject === "(no subject)" ? "" : draft.subject, body: draft.draftText }));
+    if (draft.replyEmailId) return { opened: true, saved: setReplyDraft(draft.replyEmailId, draft.draftText, restoredCopies(draft))?.saved === true };
+    const written = setComposeForm(() => ({ to: draft.to, subject: draft.subject === "(no subject)" ? "" : draft.subject, body: draft.draftText, ...restoredCopies(draft), ...(draft.forwardEmailId && { forward: { id: draft.forwardEmailId } }) }));
     setShowCompose(true);
     return { opened: true, saved: written?.saved === true };
   };
@@ -586,11 +585,10 @@ export default function useEmailEditor(userId) {
     // checking Sent. An empty search result never releases a send automatically.
     if (outcome === "sent") {
       changeDrafts(current => key === "compose" ? { ...current, compose:
-        ["to", "subject", "body"].every(field => current.compose[field] === attempt.snapshot[field])
-          ? { to: "", subject: "", body: "" } : current.compose,
-      } : { ...current, replies: { ...current.replies,
-        [attempt.replyId]: current.replies[attempt.replyId] === attempt.snapshot ? "" : current.replies[attempt.replyId],
-      } });
+        ["to", "subject", "body"].every(field => current.compose[field] === attempt.snapshot[field]) && sameCopies(current.compose, attempt.snapshot)
+          ? EMPTY_COMPOSE : current.compose,
+      } : current.replies[attempt.replyId] === attempt.snapshot && sameCopies(current.copies[attempt.replyId], attempt.copies)
+        ? withReply(current, attempt.replyId, "") : current);
       if (!draftSession.saved) return;
     }
     if (updateEmailSendAttempt(draftSession, key, null, attempt.id)) {
@@ -628,6 +626,9 @@ export default function useEmailEditor(userId) {
     composeForm,
     setComposeForm,
     setReplyDraft,
+    setReplyCopies,
+    setComposeCopies,
+    openForward,
     showCompose,
     setShowCompose,
     sending: sending.reply,

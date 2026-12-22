@@ -6365,7 +6365,7 @@
       "module": "EstimatesPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 1777,
+        "line": 2775,
         "handler": "EstimatePipelineViewV2"
       },
       "operation": {
@@ -6373,8 +6373,12 @@
         "endpoint": "/admin/estimates",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "eh9SAbroEZXWFeL9jffcPEh61HC3d1oN38tLwrSyDlM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "-4RMYsB7UWOmHWzuPwPYSipZvWjV5UVFO8clWrWMd8k",
+      "exception": {
+        "review": "New estimate for this customer: opens the estimate builder.",
+        "reason": "Renumbered when the totals read moved to its own function; the action did not change. It only opens a screen and sends no request."
+      }
     },
     {"id":"e9ad8e6616deddbd5d793a6b","module":"EstimatesPageV2.jsx","ui":{"file":"client/src/pages/admin/EstimatesPageV2.jsx","line":4539,"handler":"useDeleteDraftEstimate"},"operation":{"method":"DELETE","endpoint":"/admin/estimates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qOaxA9ZaOqK2TOzzr5FPUqcOb_-MbFw8pf7qrgT028g","exception":{"review":"PR #10397 phone quote switches. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff Delete draft action (DELETE /admin/estimates/:id), moved unchanged out of the desktop and phone quote lists into one shared handler. It still asks for confirmation first; no Intelligence Bar support is claimed."}},
     {"id":"6cb14fa52b83ff643892dea1","module":"estimateRowActions.jsx","ui":{"file":"client/src/pages/admin/estimateRowActions.jsx","line":79,"handler":"useEstimateToggles"},"operation":{"method":"PATCH","endpoint":"/admin/estimates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"4ExUyMlErb56yF8SD6Pllz2gxPt6lGGPmDhK3gdPKlU","exception":{"review":"PR #10397 phone quote switches. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff switches (PATCH /admin/estimates/:id with isPriority, showOneTimeOption or billByInvoice), moved from the desktop quote table into one handler the phone list also uses. Turning invoice mode on still asks for confirmation first; no Intelligence Bar support is claimed."}},
@@ -19923,7 +19927,7 @@
       "module": "EstimatesPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 2414,
+        "line": 3037,
         "handler": "EstimatePipelineViewV2"
       },
       "operation": {
@@ -19931,8 +19935,12 @@
         "endpoint": "/admin/estimates",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "-4RMYsB7UWOmHWzuPwPYSipZvWjV5UVFO8clWrWMd8k",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "DAj5bxppzMjZP25zE0hnAd1hEW8rZ63jDSftR7IZxIY",
+      "exception": {
+        "review": "Edit estimate: opens the estimate builder.",
+        "reason": "Renumbered when the totals read moved to its own function; the action did not change. It only opens a screen and sends no request."
+      }
     },
     {
       "id": "76fe64fd49c371c314ed0f4a",
@@ -41798,22 +41806,6 @@
         "review": "PR #6511 (lawn-reclaimed-water-n-20261023): owner 2026-10-23 \"do whatever is going to make the grass look its best\"; shipped dark, gate since removed",
         "reason": "Office sets a service address reclaimed-water answer (Automatic/Yes/No) in Customer 360; it changes planned lawn nitrogen, so it stays an audited operator action (editManualProperty), not an Intelligence Bar capability; no tool is granted."
       }
-    },
-    {
-      "id": "f642153ad50aac5d3412abb8",
-      "module": "EstimatesPageV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 2655,
-        "handler": "EstimatePipelineViewV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/estimates",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "DAj5bxppzMjZP25zE0hnAd1hEW8rZ63jDSftR7IZxIY",
-      "status": "unmapped"
     },
     {
       "id": "f64b85e7d571f86159a2306d",

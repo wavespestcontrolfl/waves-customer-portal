@@ -48,6 +48,7 @@ const {
   buildExistingCustomerLeadUpdates,
   createLeadCustomer,
 } = require('../services/lead-webhook-intake');
+const { checkWalkupScan, ringWalkupScanReview, stampWalkupScan, walkupScanNote } = require('../services/walkup-scan-credit');
 const {
   blockIfAutomatedEstimateDuplicate,
   systemWriteFields,
@@ -469,9 +470,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
     const walkupTech = await resolveWalkupTech(walkupTechId);
-    const walkupTechNote = walkupTech
-      ? `Walk-up QR scanned on site with ${walkupTech.name}`
-      : '';
+    const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
     // 360 notes and the new-lead bell.
@@ -538,7 +537,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       }
     }
 
-    let customer;
+    let customer, account; // account: only for a customer this form creates
     let isNewCustomer = false;
 
     if (existing) {
@@ -599,8 +598,10 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           metadata: { leadSource, formId, address: normalizedAddress },
         },
       });
-      customer = created.customer;
+      ({ customer, account } = created);
     }
+    const scan = await checkWalkupScan({ walkupTech, account, leadSource, customerId: customer.id, phoneFormatted, email, fullAddress, zip: normalizedAddress.zip });
+    await ringWalkupScanReview(scan, { customerId: customer.id, firstName, lastName });
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
       intake,
@@ -1000,7 +1001,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           service_interest: serviceInterest || null,
           service_key: leadServiceKey,
           ...(declaredUrgency ? { urgency: declaredUrgency } : {}),
-          extracted_data: JSON.stringify(webhookStage),
+          extracted_data: JSON.stringify(stampWalkupScan(webhookStage, scan, { customerId: customer.id, draftEstimateId: createdEstimateId })),
           first_contact_at: new Date(),
           first_contact_channel: 'form',
           status: 'new',
@@ -1036,7 +1037,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       await createLeadDraftEstimate();
       await linkLeadToDraftEstimate(leadRecord, linkableLeadEstimateId());
     }
-    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook');
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(linkableLeadEstimateId(), 'lead-webhook', { walkupScan: scan });
 
     // Enroll in the local new_lead automation sequence (SendGrid-backed).
     // Moved here (was originally right after the auto-reply block, before
@@ -1237,7 +1238,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
             }
             await refreshLeadTriageDraftEstimate({
               createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-              intake, customer, body, phone: phoneFormatted, isNewCustomer,
+              intake, customer, body, phone: phoneFormatted, isNewCustomer, scan,
             });
             await db('lead_activities').insert({
               lead_id: leadRecord.id,
@@ -2376,6 +2377,7 @@ async function ringCustomerQuoteFormAlert(customer, { current, serviceInterest }
 module.exports = router;
 module.exports.flushPendingLeadFallbacks = flushPendingLeadFallbacks;
 module.exports._test = {
+  refreshLeadTriageDraftEstimate,
   leadCommercialSignalFromReadiness,
   commercialLeadFields,
   buildExistingCustomerLeadUpdates,
@@ -2422,7 +2424,7 @@ module.exports._test = {
 
 async function refreshLeadTriageDraftEstimate({
   createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-  intake, customer, body, phone, isNewCustomer,
+  intake, customer, body, phone, isNewCustomer, scan,
 }) {
   if (!createdEstimateId || !triageServiceInterestUpdate) return;
   const triageReadiness = buildLeadTriageReadiness({
@@ -2433,12 +2435,13 @@ async function refreshLeadTriageDraftEstimate({
     customer, body, readiness: triageReadiness,
     measurements: await pendingLeadMeasurements(createdEstimateId),
   });
-  await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
+  const totals = draftTotalsInsertFields(triageDraftEstimate);
+  const written = await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
     dbi('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
     createdEstimateServiceInterest,
   ).update({
     service_interest: triageServiceInterestUpdate,
-    ...draftTotalsInsertFields(triageDraftEstimate),
+    ...totals,
     pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
     ...systemWriteFields(dbi, triageDraftEstimate?.estimateData || {
       automation: {
@@ -2447,4 +2450,11 @@ async function refreshLeadTriageDraftEstimate({
       },
     }),
   }));
+  // A scan credits the draft once it has a price, never the empty one: Sold by on an empty draft would stop the
+  // website price page from replacing it (untouchedWebFormShells). `written` is a row count, or an outcome object when a
+  // newer website quote kept this draft from being written.
+  const priced = [totals.monthly_total, totals.annual_total, totals.onetime_total].some((amount) => amount > 0);
+  if (scan && written === 1 && priced) {
+    await require('../services/estimate-sold-by').autoFillSoldByBestEffort(createdEstimateId, 'lead-triage', { walkupScan: scan });
+  }
 }

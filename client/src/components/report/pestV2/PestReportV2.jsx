@@ -16,6 +16,7 @@ import { useState, useEffect, useId, useRef } from 'react';
 import { COLORS, FONTS } from '../../../theme-brand';
 import TracedTreatmentZoneMap from '../TracedTreatmentZoneMap';
 import ReportText from '../ReportSections';
+import { staffViewTokens } from '../panels/reportPanelUtils';
 import ForecastComparison from '../ForecastComparison';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import {
@@ -292,7 +293,8 @@ function PestPressureRating({ metric, token, live, onRefreshed, onSettled }) {
   if (submitted) {
     return <div style={{ marginTop: 12, fontSize: 14, color: COLORS.glassNavy, fontWeight: 600 }}>Thanks — your input helps us calibrate your protection plan.</div>;
   }
-  if (!metric.rating || !token || !live) return null;
+  // The rating is the customer's own and is taken once, so staff are not offered it.
+  if (!metric.rating || !token || !live || staffViewTokens.has(token)) return null;
   const submit = async (n) => {
     if (busy) return;
     setBusy(true);

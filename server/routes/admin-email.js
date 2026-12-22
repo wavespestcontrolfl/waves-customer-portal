@@ -9,6 +9,7 @@ const { executeAutoAction } = require('../services/email/email-actions');
 const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage, hasVisibleSignatureContent } = require('../services/email/send-message');
+const { copyRecipients } = require('../services/email/copy-recipients');
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
@@ -57,7 +58,7 @@ const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') =
 const SEARCH_WORD_REGEX_SQL = "regexp_replace(regexp_replace(?::text, '^%|%$', '', 'g'), '([.+*\\?()[\\]{}|^$])', '\\\\\\1', 'g')";
 const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_archived OR ${hasLabelSql('SENT')})
   AND emails.body_html ~* ('(^|>)[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*($|<(\\?!/style))'))`;
-const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
+const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address', 'cc_address',
   'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
   'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id', 'label_ids'];
 // One read gives the page and the count: a search reads every message, so it must not run twice.
@@ -184,6 +185,7 @@ router.get('/oauth/status', async (req, res) => {
     const state = await db('email_sync_state').first();
     res.json({
       connected,
+      address: gmailClient.ownAddress(),
       lastSync: state?.last_sync_at,
       emailsSynced: state?.emails_synced || 0,
       lastError: state?.errors,
@@ -425,8 +427,10 @@ async function sourceMessageId(replyEmailId, threadId) {
 // compose_email card.
 router.post('/send', async (req, res) => {
   try {
-    const { to, subject, body, threadId, replyEmailId } = req.body;
-    if (!to || !body) return res.status(400).json({ status: 'failed', error: 'to and body required' });
+    const { to, subject, body, threadId, replyEmailId, forwardEmailId } = req.body;
+    if (!to || !(body || forwardEmailId)) return res.status(400).json({ status: 'failed', error: 'to and body required' });
+    const { error: copyError, cc, bcc } = copyRecipients(req.body);
+    if (copyError) return res.status(400).json({ status: 'failed', error: copyError });
 
     const rawKey = req.get?.('X-Idempotency-Key') || req.headers?.['x-idempotency-key'] || req.body?.idempotencyKey;
     const idempotencyKey = typeof rawKey === 'string' && /^[\w:-]{8,128}$/.test(rawKey.trim()) ? rawKey.trim() : null;
@@ -436,7 +440,7 @@ router.post('/send', async (req, res) => {
     // rules). The page sends the replied-to row's id; the header comes from
     // the stored row, as the scheduled send resolves it.
     const inReplyTo = req.body.inReplyTo || (replyEmailId ? await sourceMessageId(replyEmailId, threadId) : undefined);
-    const { status, json } = await sendEmailMessage({ to, subject, body, threadId, inReplyTo, idempotencyKey });
+    const { status, json } = await sendEmailMessage({ to, cc, bcc, subject, body, threadId, inReplyTo, idempotencyKey, forwardEmailId });
     res.status(status).json(json);
   } catch (err) {
     // A malformed body (no req.body) is the only way here: sendEmailMessage answers its own failures.
@@ -451,6 +455,9 @@ router.post('/send', async (req, res) => {
 
 const SCHEDULE_ET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isUuid = (value) => typeof value === 'string' && UUID_RE.test(value);
+const textOf = (value) => (typeof value === 'string' ? value : '');
+const isClientKey = (value) => typeof value === 'string' && /^[\w-]{8,64}$/.test(value);
 const SCHEDULE_MAX_DAYS = 366;
 const CANCELLABLE = ['scheduled', 'failed', 'outcome_unknown'];
 const CANCELLED_DAYS = 30;
@@ -459,8 +466,8 @@ const SENT_CHECK_NOT_SENT = 'Office check: not in the Gmail Sent folder';
 const CANCELLED_LIST_CAP = 100;
 const { OUTCOME_UNKNOWN_ERRORS } = require('../services/email/scheduled-email-sender');
 const scheduledView = (row) => ({
-  id: row.id, to: row.to_address, subject: row.subject, draftText: row.draft_text, threadId: row.thread_id,
-  replyEmailId: row.reply_email_id, sendAt: row.send_at, status: row.status, sentAt: row.sent_at,
+  id: row.id, to: row.to_address, cc: row.cc_address || '', bcc: row.bcc_address || '', subject: row.subject, draftText: row.draft_text, threadId: row.thread_id,
+  replyEmailId: row.reply_email_id, forwardEmailId: row.forward_email_id, sendAt: row.send_at, status: row.status, sentAt: row.sent_at,
   // Gmail may have accepted it (outcome_unknown, or cancelled from there):
   // its restored draft must wait for the office's Sent-folder check.
   mayHaveSent: OUTCOME_UNKNOWN_ERRORS.includes(row.last_error),
@@ -501,18 +508,18 @@ async function consumeFailedRetry(known) {
 // "Back to draft" restores. A repeated `clientKey` returns the first row.
 router.post('/schedule', async (req, res) => {
   try {
-    const { to, subject, body, draftText, threadId, replyEmailId, sendAt, clientKey } = req.body || {};
+    const { to, subject, body, draftText, threadId, replyEmailId, forwardEmailId, sendAt, clientKey } = req.body || {};
     const trimmedTo = typeof to === 'string' ? to.trim() : '';
-    if (!trimmedTo || !body || !draftText) return res.status(400).json({ error: 'to, body and draftText required' });
-    if (replyEmailId != null && replyEmailId !== '' && (typeof replyEmailId !== 'string' || !UUID_RE.test(replyEmailId))) {
-      return res.status(400).json({ error: 'replyEmailId must be a valid UUID' });
+    if (!trimmedTo || !(forwardEmailId || (body && draftText))) return res.status(400).json({ error: 'to, body and draftText required' });
+    if ([replyEmailId, forwardEmailId].some((id) => id && !isUuid(id))) {
+      return res.status(400).json({ error: 'replyEmailId and forwardEmailId must be valid UUIDs' });
     }
-    if (typeof clientKey !== 'string' || !/^[\w-]{8,64}$/.test(clientKey)) return res.status(400).json({ error: 'clientKey required' });
+    if (!isClientKey(clientKey)) return res.status(400).json({ error: 'clientKey required' });
     // A retried request finds its first row before any time check: by the
     // retry the chosen time may be under a minute away, or already sent.
     const known = await db('scheduled_emails').where({ client_key: clientKey }).first();
     if (known) return res.json({ success: true, scheduled: scheduledView(await consumeFailedRetry(known)) });
-    const { when, error } = scheduleTimeError(sendAt);
+    const { when, cc, bcc, error } = { ...scheduleTimeError(sendAt), ...copyRecipients(req.body) };
     if (error) {
       // The refusal voids the key in the same step, so a first request
       // still on its way cannot queue under it later; then the browser may
@@ -522,8 +529,8 @@ router.post('/schedule', async (req, res) => {
       return res.status(400).json({ error, keyChecked: true });
     }
     const [row] = await db('scheduled_emails').insert({
-      to_address: trimmedTo, subject: String(subject || '').trim() || '(no subject)', body_html: body, draft_text: draftText,
-      thread_id: threadId || null, reply_email_id: replyEmailId || null, send_at: when, created_by: req.technicianId || null, client_key: clientKey,
+      to_address: trimmedTo, cc_address: cc, bcc_address: bcc, subject: String(subject || '').trim() || '(no subject)', body_html: textOf(body), draft_text: textOf(draftText),
+      thread_id: threadId || null, reply_email_id: replyEmailId || null, forward_email_id: forwardEmailId, send_at: when, created_by: req.technicianId || null, client_key: clientKey,
     }).onConflict('client_key').ignore().returning('*');
     const saved = row || await db('scheduled_emails').where({ client_key: clientKey }).first();
     res.json({ success: true, scheduled: scheduledView(saved) });
@@ -554,7 +561,7 @@ async function voidClientKey(clientKey, createdBy) {
 // left by a request the gate refused can always be settled.
 router.post('/schedule/reconcile', async (req, res) => {
   const clientKey = req.body?.clientKey;
-  if (typeof clientKey !== 'string' || !/^[\w-]{8,64}$/.test(clientKey)) return res.status(400).json({ error: 'clientKey required' });
+  if (!isClientKey(clientKey)) return res.status(400).json({ error: 'clientKey required' });
   try {
     const { voided, known } = await voidClientKey(clientKey, req.technicianId);
     if (voided) return res.json({ success: true, scheduled: null });

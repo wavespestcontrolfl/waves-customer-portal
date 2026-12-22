@@ -14,7 +14,6 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
   if (!isAdminRole || !svc?.id || !contact?.phone) return null;
   return {
     customer: { id: null, firstName: contact.name || 'On-site contact', lastName: '', phone: contact.phone },
-    greetingFirstName: null,
     onSiteVisitId: svc.id,
     subtitle: [contact.roleLabel || 'On-site contact', svc.serviceType || svc.service_type].filter(Boolean).join(' · '),
   };
@@ -129,7 +128,6 @@ export function JobOnSiteContact({ job, contact, nameButtons = false }) {
           customer={{ id: null, firstName: contact.name, lastName: '', phone: contact.phone }}
           subtitle={[contact.roleLabel || 'On-site contact', job.service_type].filter(Boolean).join(' · ')}
           onSiteVisitId={job.id}
-          quickReplies={null}
           layout="sheet"
           isAdmin
           markReadOnOpen

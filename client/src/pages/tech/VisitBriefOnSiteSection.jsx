@@ -4,7 +4,6 @@ import BeforeYouGoBox from '../../components/schedule/BeforeYouGoBox';
 import { JobOnSiteContact, resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { useConfirmDialog } from '../../components/ui';
-import { formatETTime } from '../../lib/timezone';
 import { TERMINAL_STATUSES } from './routeStops';
 
 const memberServiceLabel = (m) => m.serviceTypeDisplay || m.serviceType || m.service_type || '';
@@ -46,10 +45,6 @@ const ONSITE_CARD = { marginBottom: 12, padding: '12px 14px', borderRadius: 14, 
 const CALL_LOCK_MS = 45000;
 const LINE_TEXT_MAX = 600;
 const noteStyle = { fontSize: 13, color: CARD.muted, margin: '6px 0 0' };
-const setTextBtnStyle = {
-  minHeight: 40, padding: '6px 10px', borderRadius: 4, border: `1px solid ${CARD.borderStrong}`,
-  background: CARD.surface, color: CARD.text, fontSize: 13, cursor: 'pointer',
-};
 
 function OnSiteTextCompose({ line, contactName, onSend, onClose, onBusyChange }) {
   const [body, setBody] = useState('');
@@ -95,94 +90,15 @@ function OnSiteTextCompose({ line, contactName, onSend, onClose, onBusyChange })
   );
 }
 
-function OnSiteSetTextReply({ request, visitIds, contactName, refreshKey }) {
-  const [tick, setTick] = useState(0);
-  const [state, setState] = useState({ data: null, error: '' });
-  const idsKey = visitIds.join(',');
-  useEffect(() => {
-    let live = true;
-    request(`/tech/line/replies?scheduledServiceIds=${encodeURIComponent(idsKey)}&target=onsite`)
-      .then((data) => { if (live) setState({ data, error: '' }); })
-      .catch((err) => { if (live) setState({ data: null, error: String(err?.message || err).slice(0, 160) }); });
-    return () => { live = false; };
-  }, [request, idsKey, refreshKey, tick]);
-  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, marginLeft: 8 }}>Check again</button>;
-  if (state.error) return <p role="alert" style={{ ...noteStyle, color: CARD.amber }}>Couldn&apos;t check for a reply.{again}</p>;
-  const d = state.data;
-  if (!d?.setText) return null;
-  const sent = `${d.setText.label || 'Set text'} sent ${formatETTime(d.setText.sentAt)}.`;
-  if (d.ambiguous) return <p data-testid="onsite-set-text-reply" style={noteStyle}>{sent} A reply can&apos;t be matched to one visit — check your texts.</p>;
-  if (!d.reply) return <p data-testid="onsite-set-text-reply" style={noteStyle}>{sent} No reply yet.{again}</p>;
-  const photos = d.reply.mediaCount > 0 ? ` (${d.reply.mediaCount} photo${d.reply.mediaCount === 1 ? '' : 's'})` : '';
-  return (
-    <div data-testid="onsite-set-text-reply" style={{ marginTop: 6, padding: 8, borderRadius: 4, border: `1px solid ${CARD.border}`, background: CARD.surface }}>
-      <div style={{ fontSize: 13, color: CARD.muted }}>Reply from {contactName} · {formatETTime(d.reply.receivedAt)}{photos}</div>
-      <p style={{ fontSize: 14, color: CARD.text, margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>{d.reply.body}</p>
-      <div style={{ marginTop: 6 }}>{again}</div>
-    </div>
-  );
-}
-
-function OnSiteSetTexts({ line, service, visitIds, contactName, request, onBusyChange, confirm }) {
-  const [sends, setSends] = useState(0);
-  const [state, setState] = useState({ busyKind: '', sent: '', error: '' });
-  const sendLockRef = useRef(false);
-  const options = Array.isArray(line?.setTexts) ? line.setTexts : [];
-  if (!options.length || TERMINAL_STATUSES.has(service.status)) return null;
-  async function send(option) {
-    if (state.busyKind || sendLockRef.current) return;
-    sendLockRef.current = true;
-    try {
-      const ok = await confirm(`Text ${contactName} (on-site) "${option.label}" from ${line.line.formatted}?`, {
-        title: 'Send on-site text?',
-        confirmLabel: 'Send text',
-      });
-      if (!ok) return;
-      setState({ busyKind: option.kind, sent: '', error: '' });
-      onBusyChange?.(true);
-      try {
-        const out = await request('/tech/line/set-text', {
-          method: 'POST',
-          body: JSON.stringify({ scheduledServiceId: service.id, kind: option.kind, target: 'onsite' }),
-        });
-        setState({ busyKind: '', sent: out?.body || option.label, error: '' });
-        setSends((n) => n + 1);
-      } catch (err) {
-        setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
-      } finally {
-        onBusyChange?.(false);
-      }
-    } finally {
-      sendLockRef.current = false;
-    }
-  }
-  return (
-    <div data-testid="onsite-set-text-row" style={{ marginTop: 8 }}>
-      <div style={{ fontSize: 12, color: CARD.muted, marginBottom: 4 }}>Quick access texts to on-site</div>
-      <div className="u-scroll-strip" style={{ display: 'flex', gap: 6 }}>
-        {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
-            {state.busyKind === o.kind ? 'Sending…' : o.label}
-          </button>
-        ))}
-      </div>
-      {state.sent && <p role="status" style={{ ...noteStyle, color: CARD.text }}>Sent: {state.sent}</p>}
-      {state.error && <p role="alert" style={{ ...noteStyle, color: CARD.red }}>{state.error}</p>}
-      <OnSiteSetTextReply request={request} visitIds={visitIds} contactName={contactName} refreshKey={sends} />
-    </div>
-  );
-}
-
 function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, request, onEntryBusy, confirm }) {
-  const { contact, service, visitIds, serviceLabels } = entry;
+  const { contact, service, serviceLabels } = entry;
   const [composeOpen, setComposeOpen] = useState(false);
   const [textBusy, setTextBusy] = useState(false);
-  const [presetBusy, setPresetBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
   const callLockTimer = useRef(null);
   const callLockRef = useRef(false);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  const busy = textBusy || presetBusy || callState.busy;
+  const busy = textBusy || callState.busy;
   useEffect(() => { onEntryBusy(entry.key, busy); }, [entry.key, busy, onEntryBusy]);
   useEffect(() => () => onEntryBusy(entry.key, false), [entry.key, onEntryBusy]);
 
@@ -243,7 +159,6 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
               onBusyChange={setTextBusy}
             />
           )}
-          <OnSiteSetTexts line={line} service={service} visitIds={visitIds} contactName={contact.name} request={request} onBusyChange={setPresetBusy} confirm={confirm} />
         </>
       )}
     </div>
@@ -252,7 +167,7 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
 
 /**
  * Tech Today single-visit on-site contact card. Never renders raw phone digits
- * or personal tel:/sms: links; Call, Text, and Set Texts route strictly through
+ * or personal tel:/sms: links; Call and Text route strictly through
  * /api/tech/line/* with target='onsite' when the tech holds a Waves line.
  */
 function OnSiteContactCard({ service, services, line, lineUnknown, request, onBusyChange }) {
