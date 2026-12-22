@@ -208,10 +208,10 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     // Journal Entries tab paginates past the initial 50 entries so older entries can be inspected & reversed
     fireEvent.click(screen.getByRole("button", { name: "Journal" }));
     expect(await screen.findByText("Latest Nov Entry")).toBeTruthy();
-    expect(screen.getByText(/Showing 1–1 of 120/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(screen.getByText("1–50 of 120 entries")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
     expect(await screen.findByText("Older June Entry")).toBeTruthy();
-    expect(screen.getByText(/Showing 51–51 of 120/)).toBeTruthy();
+    expect(screen.getByText("51–100 of 120 entries")).toBeTruthy();
   });
 
   it("switches from Profit & Loss to Balance Sheet without crashing and ignores stale responses", async () => {
