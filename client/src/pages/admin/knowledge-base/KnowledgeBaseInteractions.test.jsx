@@ -8,6 +8,7 @@ import { UiSurface } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { HealthCheck } from "../knowledge/KnowledgeReader";
 import BrowseTab from "./BrowseTab";
+import { ARTICLE_VIEWS } from "./config";
 import CreateTab from "./CreateTab";
 
 vi.mock("../../../utils/admin-fetch", () => ({
@@ -31,6 +32,24 @@ const ENTRY = {
 // The article list guards unsaved typing against leaving the page, which needs the router.
 function surface(child) {
   return render(<MemoryRouter><UiSurface density="comfortable">{child}</UiSurface></MemoryRouter>);
+}
+
+// The page owns the collection and shows it as its header's second row. This stands in for
+// that row: a tap asks the tab first, as the page does.
+function Articles({ view: firstView = "written", ...props }) {
+  const [view, setView] = React.useState(firstView);
+  const leaveRef = React.useRef(null);
+  const show = (key) => (leaveRef.current ? leaveRef.current(() => setView(key)) : setView(key));
+  return (
+    <>
+      <nav aria-label="Article collection">
+        {ARTICLE_VIEWS.map(({ key, label }) => (
+          <button key={key} type="button" aria-current={view === key ? "page" : undefined} onClick={() => show(key)}>{label}</button>
+        ))}
+      </nav>
+      <BrowseTab {...props} view={view} leaveGuardRef={leaveRef} />
+    </>
+  );
 }
 
 describe("Unified Knowledge interactions", () => {
@@ -66,9 +85,8 @@ describe("Unified Knowledge interactions", () => {
     surface(<BrowseTab showFeedback={showFeedback} isMobile={false} canEdit />);
 
     fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
-    const toggle = screen.getByRole("button", { name: "Visible to techs" });
-    expect(toggle).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(toggle);
+    // The button names what a press does; the "Office only" tag says how it stands.
+    fireEvent.click(screen.getByRole("button", { name: "Show to techs" }));
 
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(
       `/admin/kb/${ENTRY.id}`,
@@ -81,9 +99,11 @@ describe("Unified Knowledge interactions", () => {
     surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit={false} />);
     fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
     expect(screen.getByText("Entry content")).toBeInTheDocument();
-    for (const name of ["Edit", "Verify", "Flag", "Delete", "Visible to techs", "Hide from techs"]) {
+    for (const name of ["Edit", "Verify", "Flag", "Delete", "Show to techs", "Hide from techs"]) {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
+    // Every article a technician can open is one shown to techs, so the tag would say nothing.
+    expect(screen.queryByText("Techs")).not.toBeInTheDocument();
   });
 
   it("shows code-owned Ops Rules and Cited Research as read-only without edit actions", async () => {
@@ -106,10 +126,10 @@ describe("Unified Knowledge interactions", () => {
       return { entries: [ENTRY], total: 1 };
     });
 
-    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
 
-    fireEvent.click(screen.getByRole("button", { name: "Ops Rules (Read-Only)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
     fireEvent.click(await screen.findByRole("button", { name: /Routing Rules/ }));
 
     expect(screen.getByText(/Tested in code/i)).toBeInTheDocument();
@@ -129,18 +149,63 @@ describe("Unified Knowledge interactions", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    const deletion = screen.getByRole("dialog", { name: "Delete this knowledge base entry?" });
-    expect(deletion).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    // The question names the article, and the yellow button names the action.
+    const deletion = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(within(deletion).getByText('Delete "Rodent exclusion protocol"?')).toBeInTheDocument();
+    fireEvent.click(within(deletion).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(adminFetch.mock.calls.some(([, options]) => options?.method === "DELETE")).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Delete this knowledge base entry?" }))
-      .getByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete article" }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith(
       `/admin/kb/${ENTRY.id}`,
       { method: "DELETE" },
     ));
+    // Deleted: the article closes.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull());
+  });
+
+  it("names an article in plain words: category, confidence, a state other than active, when it was verified", async () => {
+    const rows = [
+      ENTRY,
+      { ...ENTRY, id: "kb-2", title: "Flagged SOP", category: "sops", confidence: "very_high", status: "flagged", last_verified_at: "2026-12-19T15:00:00Z", verified_by: "waves", visible_to_techs: true },
+      { ...ENTRY, id: "kb-3", title: "Captured note", category: "business-strategy", confidence: "unverified", status: "archived", tags: [] },
+    ];
+    adminFetch.mockResolvedValue({ entries: rows, total: 3 });
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    const row = async (title) => within(await screen.findByRole("button", { name: title }));
+
+    // Active is the normal state: it is not written out. The date says what it is the date of.
+    const plain = await row(/Rodent exclusion protocol/);
+    for (const text of ["Protocols", "Medium confidence", "Office only", "Not verified"]) expect(plain.getByText(text)).toBeInTheDocument();
+    expect(plain.queryByText(/active/i)).toBeNull();
+    const flagged = await row(/Flagged SOP/);
+    for (const text of ["SOPs", "Very high confidence", "Flagged", "Techs", "Verified 12/19/2026"]) expect(flagged.getByText(text)).toBeInTheDocument();
+    const captured = await row(/Captured note/);
+    for (const text of ["Business strategy", "Unverified", "Archived"]) expect(captured.getByText(text)).toBeInTheDocument();
+
+    // The open article: the same words, tags as one plain line, no stored source key.
+    fireEvent.click(screen.getByRole("button", { name: /Rodent exclusion protocol/ }));
+    const header = within(screen.getByRole("button", { name: "Close entry details" }).parentElement);
+    for (const text of ["Protocols", "Medium confidence", "Office only"]) expect(header.getByText(text)).toBeInTheDocument();
+    expect(screen.getByText("Tags:").nextSibling).toHaveTextContent("rodent");
+    expect(screen.queryByText(/src:/)).toBeNull();
+    expect(screen.queryByText("#rodent")).toBeNull();
+  });
+
+  it("keeps the article's actions on one named row, Delete as the quiet one", async () => {
+    adminFetch.mockResolvedValue({ entries: [ENTRY], total: 1 });
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+
+    const actions = within(screen.getByRole("group", { name: "Article actions" })).getAllByRole("button");
+    expect(actions.map((button) => button.textContent)).toEqual(["Edit", "Show to techs", "Verify", "Flag", "Delete"]);
+    expect(actions.map((button) => button.className.includes("ui-btn-primary"))).toEqual([true, true, true, true, false]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const editing = within(screen.getByRole("group", { name: "Editing actions" })).getAllByRole("button");
+    expect(editing.map((button) => button.textContent)).toEqual(["Save", "Cancel"]);
   });
 
   it("guards create against two synchronous submissions and defaults visible_to_techs to false", async () => {
@@ -206,11 +271,11 @@ describe("Unified Knowledge interactions", () => {
       if (path === "/admin/kb/gone") throw new Error("Not found");
       return { entries: [ENTRY], total: 1 };
     });
-    const { unmount } = surface(<BrowseTab showFeedback={showFeedback} isMobile={false} canEdit initialView="lawn-archive" openId="kb-9" />);
+    const { unmount } = surface(<BrowseTab showFeedback={showFeedback} isMobile={false} canEdit view="lawn-archive" openId="kb-9" />);
 
     expect(await screen.findByRole("button", { name: "Close entry details" })).toBeInTheDocument();
     expect(screen.getByText("Article from a health issue")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Archived Lawn Notes" })).toHaveAttribute("aria-pressed", "true");
+    expect(adminFetch).toHaveBeenCalledWith(expect.stringContaining("source=lawn-archive"));
     expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
     unmount();
 
@@ -227,19 +292,19 @@ describe("Unified Knowledge interactions", () => {
       if (path === "/admin/kb/kb-9") return new Promise((resolve) => { answer = () => resolve({ entry: named, audits: [] }); });
       return Promise.resolve({ entries: [ENTRY], total: 1 });
     });
-    const { unmount } = surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit initialView="lawn-archive" openId="kb-9" />);
+    const { unmount } = surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit view="lawn-archive" openId="kb-9" />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
 
     // Another collection before the answer: the late article does not open under it.
-    fireEvent.click(screen.getByRole("button", { name: "Ops Rules (Read-Only)" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Ops Rules (Read-Only)" })).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Ops rules" })).toHaveAttribute("aria-current", "page"));
     await act(async () => { answer(); });
     expect(screen.queryByText("Article from a health issue")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
     unmount();
 
     // A row opened and closed before the answer: the list stays the list.
-    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit initialView="lawn-archive" openId="kb-9" />);
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit view="lawn-archive" openId="kb-9" />);
     fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
     fireEvent.click(screen.getByRole("button", { name: "Close entry details" }));
     await act(async () => { answer(); });
@@ -268,22 +333,22 @@ describe("Unified Knowledge interactions", () => {
     expect(await screen.findByText("Rodent exclusion protocol")).toBeInTheDocument();
   });
 
-  it("uses MobileListFilters beside search on phones and preserves create and typed search on clear", async () => {
+  it("uses MobileListFilters beside search on phones and preserves typed search on clear and across collections", async () => {
     adminFetch.mockImplementation(async (path) => {
       if (path === "/admin/knowledge/ops-rules") return { rules: [], total: 0 };
       if (path.startsWith("/admin/kb/search?")) return { results: [ENTRY], total: 1 };
       return { entries: [ENTRY], total: 1 };
     });
-    const onOpenCreate = vi.fn();
-    surface(<BrowseTab showFeedback={vi.fn()} isMobile canEdit onOpenCreate={onOpenCreate} />);
+    surface(<Articles showFeedback={vi.fn()} isMobile canEdit />);
 
     const search = await screen.findByRole("searchbox", { name: "Search knowledge base" });
     const toggle = screen.getByRole("button", { name: "Filters" });
     expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(toggle).toHaveAttribute("aria-expanded", "false");
 
-    fireEvent.click(screen.getByRole("button", { name: "New article" }));
-    expect(onOpenCreate).toHaveBeenCalledTimes(1);
+    // New article and the collections sit in the page header: the list repeats neither.
+    expect(screen.queryByRole("button", { name: "New article" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Article collection" })).toBeNull();
 
     fireEvent.change(search, { target: { value: "rodent" } });
     fireEvent.click(toggle);
@@ -309,7 +374,7 @@ describe("Unified Knowledge interactions", () => {
     });
 
     // Ops rules have no status: nothing is left to filter, so the Filters button goes too.
-    fireEvent.change(screen.getByRole("combobox", { name: "Article collection" }), { target: { value: "ops-rules" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
     expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search knowledge base" })).toHaveValue("rodent");
@@ -369,9 +434,9 @@ describe("Unified Knowledge interactions", () => {
     adminFetch.mockImplementation(async (path) => (path === "/admin/knowledge/ops-rules"
       ? { rules: [rule("a/routing", "protocols", "Routing Rules"), rule("b/mixing", "chemicals", "Mixing Rules")] }
       : { entries: [ENTRY], total: 1 }));
-    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
-    fireEvent.click(screen.getByRole("button", { name: "Ops Rules (Read-Only)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
     await screen.findByRole("button", { name: /Mixing Rules/ });
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search knowledge base" }), { target: { value: "rules protocols" } });
@@ -396,12 +461,12 @@ describe("Unified Knowledge interactions", () => {
     expect(screen.queryByRole("button", { name: "Flag" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
     expect(await screen.findByText(/12\/22\/2026 by waves/)).toBeInTheDocument();
-    expect(detail().getByText("high")).toBeInTheDocument();
-    expect(detail().queryByText("flagged")).toBeNull();
+    expect(detail().getByText("High confidence")).toBeInTheDocument();
+    expect(detail().queryByText("Flagged")).toBeNull();
 
     fireEvent.click(await screen.findByRole("button", { name: "Flag" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Flag" })).toBeNull());
-    expect(detail().getByText("flagged")).toBeInTheDocument();
+    expect(detail().getByText("Flagged")).toBeInTheDocument();
   });
 
   it("runs one write per article at a time: the other buttons wait for the answer", async () => {
@@ -415,7 +480,7 @@ describe("Unified Knowledge interactions", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
 
     fireEvent.click(screen.getByRole("button", { name: "Verify" }));
-    for (const name of ["Edit", "Visible to techs", "Flag", "Delete"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    for (const name of ["Edit", "Show to techs", "Flag", "Delete"]) expect(screen.getByRole("button", { name })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Flag" }));
     expect(adminFetch.mock.calls.filter(([, options]) => options?.method)).toHaveLength(1);
 
@@ -423,10 +488,10 @@ describe("Unified Knowledge interactions", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Flag" })).toBeEnabled());
   });
 
-  it("asks before unsaved typing is dropped: Back to list, another row, another collection", async () => {
+  it("asks before unsaved typing is dropped: closing the article, another row, another collection", async () => {
     const other = { ...ENTRY, id: "kb-2", title: "Second article" };
     adminFetch.mockResolvedValue({ entries: [ENTRY, other], total: 2 });
-    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
     const content = () => screen.getByRole("textbox", { name: "Content" });
     const startTyping = () => {
@@ -438,13 +503,14 @@ describe("Unified Knowledge interactions", () => {
     for (const leave of [
       () => fireEvent.click(screen.getByRole("button", { name: /Second article/ })),
       () => fireEvent.click(screen.getByRole("button", { name: "Close entry details" })),
-      () => fireEvent.click(screen.getByRole("button", { name: "Archived Lawn Notes" })),
+      () => fireEvent.click(screen.getByRole("button", { name: "Lawn notes" })),
     ]) {
       leave();
       expect(await screen.findByText("Leave without saving your changes?")).toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
       await waitFor(() => expect(screen.queryByText("Leave without saving your changes?")).toBeNull());
       expect(content()).toHaveValue("Half-written change");
+      expect(screen.getByRole("button", { name: "Written" })).toHaveAttribute("aria-current", "page");
     }
 
     fireEvent.click(screen.getByRole("button", { name: /Second article/ }));
