@@ -9,6 +9,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const migration = require('../models/migrations/20261222150000_tools_uniforms_ai_cost_lines');
+const { SYSTEM_ACCOUNTS } = require('../services/accounting/coa-seed');
 const { syncSubledgersToGl } = require('../services/accounting/sync-bridge');
 
 jest.setTimeout(60000);
@@ -24,6 +25,11 @@ postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
   const linked = () => trx('gl_accounts as a').join('expense_categories as c', 'c.id', 'a.expense_category_id').whereIn('a.code', CODES)
     .orderBy('a.code').select('a.code', 'a.name', 'a.is_system', 'a.schedule_c_line', 'a.form_1120s_line', 'c.name as category', 'c.irs_line');
 
+  const handMade = (code, over = {}) => trx('gl_accounts').insert({
+    code, name: SYSTEM_ACCOUNTS.find((a) => a.code === code).name, account_type: 'expense', sub_type: 'operating_expense', normal_balance: 'debit', is_system: false, ...over,
+  });
+  const receiptLabel = async () => (await trx('vendor_email_domains').where({ domain: 'anthropic.com' }).first()).expense_category;
+
   beforeAll(() => {
     const url = new URL(process.env.DATABASE_URL);
     const privateQa = process.env.WAVES_DATABASE_ENVIRONMENT === 'test' && /^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname);
@@ -38,40 +44,42 @@ postgres('tools, uniforms and AI cost lines (real PostgreSQL)', () => {
     trx = await database.transaction();
     await trx('gl_accounts').whereIn('code', CODES).del();
     await trx('expense_categories').whereIn('name', NAMES).del();
-    for (const [code, name] of [['6410', 'Hand-made tools account'], ['6420', 'Hand-made uniforms account']]) {
-      await trx('gl_accounts').insert({ code, name, account_type: 'expense', sub_type: 'operating_expense', normal_balance: 'debit', is_system: false });
-    }
+    await trx('vendor_email_domains').where({ domain: 'anthropic.com' }).del();
+    await trx('vendor_email_domains').insert({ domain: 'anthropic.com', vendor_name: 'Anthropic', expense_category: 'Software & Services' });
+    await handMade('6410');
+    await handMade('6420');
   });
 
   afterEach(async () => { if (trx) await trx.rollback(); });
   afterAll(async () => { if (database) await database.destroy(); });
 
   test('adopts the hand-made accounts, adds the AI one, and links each category once', async () => {
-    await trx('vendor_email_domains').where({ domain: 'anthropic.com' }).del();
-    await trx('vendor_email_domains').insert({ domain: 'anthropic.com', vendor_name: 'Anthropic', expense_category: 'Software & Services' });
     await migration.up(trx);
     await migration.up(trx);
 
     expect(await linked()).toEqual([
       { code: '6355', name: 'AI Tools & Usage', is_system: true, schedule_c_line: '27a', form_1120s_line: '19', category: 'AI Tools', irs_line: '27a' },
-      { code: '6410', name: 'Hand-made tools account', is_system: true, schedule_c_line: '22', form_1120s_line: '19', category: 'Tools & Equipment', irs_line: '22' },
-      { code: '6420', name: 'Hand-made uniforms account', is_system: true, schedule_c_line: '27a', form_1120s_line: '19', category: 'Uniforms', irs_line: '27a' },
+      { code: '6410', name: 'Small Tools, Spray Rig & Field Equipment', is_system: true, schedule_c_line: '22', form_1120s_line: '19', category: 'Tools & Equipment', irs_line: '22' },
+      { code: '6420', name: 'Uniforms & Branded Field Apparel', is_system: true, schedule_c_line: '27a', form_1120s_line: '19', category: 'Uniforms', irs_line: '27a' },
     ]);
     expect(await trx('expense_categories').whereIn('name', NAMES)).toHaveLength(3);
-    expect((await trx('vendor_email_domains').where({ domain: 'anthropic.com' }).first()).expense_category).toBe('AI Tools');
+    expect(await receiptLabel()).toBe('AI Tools');
   });
 
   test.each([
     ['linked to another category', async () => ({ expense_category_id: (await trx('expense_categories').insert({ name: 'Synthetic own line', irs_line: '22', sort_order: 99 }).returning('id'))[0].id })],
     ['switched off', async () => ({ active: false })],
     ['that is not an expense', async () => ({ account_type: 'asset' })],
+    ['named for something else', async () => ({ name: 'Synthetic other account' })],
   ])('leaves alone a hand-made account %s, whether or not the category exists', async (_name, used) => {
-    await trx('gl_accounts').whereIn('code', ['6410', '6420']).update(await used());
+    await handMade('6355');
+    await trx('gl_accounts').whereIn('code', CODES).update(await used());
     await trx('expense_categories').insert({ name: 'Uniforms', irs_line: '27a', sort_order: 98 });
-    const before = await trx('gl_accounts').whereIn('code', ['6410', '6420']).orderBy('code');
+    const before = await trx('gl_accounts').whereIn('code', CODES).orderBy('code');
     await migration.up(trx);
-    expect(await trx('gl_accounts').whereIn('code', ['6410', '6420']).orderBy('code')).toEqual(before);
-    expect(await trx('expense_categories').where({ name: 'Tools & Equipment' })).toEqual([]);
+    expect(await trx('gl_accounts').whereIn('code', CODES).orderBy('code')).toEqual(before);
+    expect(await trx('expense_categories').whereIn('name', ['Tools & Equipment', 'AI Tools'])).toEqual([]);
+    expect(await receiptLabel()).toBe('Software & Services');
   });
 
   test('a category someone already made under nearly that name takes the exact name and keeps its own account', async () => {
