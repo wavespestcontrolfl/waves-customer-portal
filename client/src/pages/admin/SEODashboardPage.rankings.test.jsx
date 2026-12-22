@@ -112,3 +112,14 @@ it("filters by the stored service category and labels the pills", async () => {
   expect(screen.getByText("ants near me")).toBeInTheDocument();
   expect(screen.getByText("St Augustine fertilizer")).toBeInTheDocument();
 });
+
+it("says which keywords Google's AI answer cites us for", async () => {
+  await renderRankings([
+    { keyword: "cited keyword", currentPosition: 3, delta: 0, aiOverviewCited: true, history: [] },
+    { keyword: "uncited keyword", currentPosition: 5, delta: 0, aiOverviewCited: false, history: [] },
+  ]);
+  const cited = (keyword) => screen.getAllByText(keyword).find((el) => el.closest("tr")).closest("tr").querySelector('[data-label="AI cited"]');
+  expect(screen.getByRole("columnheader", { name: "AI cited" })).toBeInTheDocument();
+  expect(cited("cited keyword")).toHaveTextContent("Yes");
+  expect(cited("uncited keyword")).toHaveTextContent("—");
+});
