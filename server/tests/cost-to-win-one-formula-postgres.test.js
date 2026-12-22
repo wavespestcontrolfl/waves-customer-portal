@@ -1,8 +1,8 @@
 // Real migrated PostgreSQL, synthetic records, rolled back after every test.
 // Runs in the existing DB-gated CI step or against a local disposable database.
 //
-// Dashboard plan step 2 (owner 2026-12-20): "Cost to win a customer: all paid
-// marketing in the last 90 days, over the customers it won." The scorecard's
+// Cost to win a plan customer (owner 2026-12-22): all paid marketing in the last
+// 90 days, over the plan customers it won. One-time customers are left out. The scorecard's
 // feed, the Leads page and the Intelligence Bar must read that one figure, and a
 // customer a free source won must never lower it. The "By service line" card does
 // not split it by line.
@@ -88,20 +88,21 @@ postgres('one cost to win a customer, against migrated PostgreSQL', () => {
     const campaign = randomUUID();
     await trx('ad_campaigns').insert({ id: campaign, campaign_name: 'Fixture search', platform: 'google_ads' });
     await trx('ad_performance_daily').insert({ campaign_id: campaign, date: dayFromToday(-10), cost: 300 });
-    const [paid, free] = [await customer(), await customer()];
+    const [paid, oneTime, free] = [await customer(), await customer(), await customer()];
     await trx('ad_service_attribution').insert([
-      { lead_source: 'google_ads', funnel_stage: 'completed', customer_id: paid, lead_date: dayFromToday(-20), completed_revenue: 400, gross_profit: 200 },
-      { lead_source: 'organic', funnel_stage: 'completed', customer_id: free, lead_date: dayFromToday(-20), completed_revenue: 900, gross_profit: 500 },
+      { lead_source: 'google_ads', funnel_stage: 'completed', customer_id: paid, is_recurring: true, lead_date: dayFromToday(-20), completed_revenue: 400, gross_profit: 200 },
+      { lead_source: 'google_ads', funnel_stage: 'completed', customer_id: oneTime, is_recurring: false, lead_date: dayFromToday(-20), completed_revenue: 250, gross_profit: 90 },
+      { lead_source: 'organic', funnel_stage: 'completed', customer_id: free, is_recurring: true, lead_date: dayFromToday(-20), completed_revenue: 900, gross_profit: 500 },
     ]);
 
-    // $300 of paid marketing won one customer. The organic customer cost nothing and is left out.
-    expect((await capitalAllocationFor('quarter')).headline).toMatchObject({ blendedCac: 300, blendedCustomers: 1, paidSpend: 300 });
+    // $300 of paid marketing won one plan customer; the one-time customer does not halve it. The organic customer cost nothing and is left out.
+    expect((await capitalAllocationFor('quarter')).headline).toMatchObject({ blendedCac: 300, blendedPlanCustomers: 1, blendedLtv: 200, paidSpend: 300 });
     const scorecardFeed = await (await fetch(`${base}/ads/capital-allocation?period=quarter`)).json();
     expect(scorecardFeed.headline.blendedCac).toBe(300);
     const leadsPage = await (await fetch(`${base}/leads/analytics/overview`)).json();
     expect(leadsPage.cpa).toBe(300);
     const bar = await executeLeadsTool('get_lead_overview', { days: 30 });
-    expect(bar.cost_to_win_a_customer).toMatchObject({ amount: 300, paid_marketing_spend: 300, customers_won_by_paid_marketing: 1 });
+    expect(bar.cost_to_win_a_customer).toMatchObject({ amount: 300, paid_marketing_spend: 300, plan_customers_won_by_paid_marketing: 1 });
     const byLine = await (await fetch(`${base}/dashboard/service-lines?period=mtd`)).json();
     expect(byLine.lines.length).toBeGreaterThan(0);
     expect(byLine.lines.every((line) => !('cac' in line))).toBe(true);
@@ -130,7 +131,7 @@ postgres('one cost to win a customer, against migrated PostgreSQL', () => {
     expect(channels[0]).toMatchObject({ leads: 2, planCustomers: 1, profitAfterCost: 904, costPerPlanCustomer: 296, closeRate: 50, partialCost: true });
     expect(channels[1]).toMatchObject({ leads: 3, customers: 2, planCustomers: 1, profitAfterCost: 700, costPerPlanCustomer: 300, closeRate: 33.3, partialCost: false });
     expect(channels[2]).toMatchObject({ leads: 1, customers: 0, profitAfterCost: 0, costPerPlanCustomer: null, closeRate: 0 });
-    expect(headline).toMatchObject({ blendedCustomers: 3, paidSpend: 595.7, blendedCac: 199 });
+    expect(headline).toMatchObject({ blendedPlanCustomers: 2, paidSpend: 595.7, blendedCac: 298, blendedLtv: 1050 });
     const feed = await (await fetch(`${base}/ads/capital-allocation?period=quarter`)).json();
     expect(feed.channels.map((c) => c.sourceKey)).toEqual(['google_business', 'google_ads', 'facebook_organic']);
   });

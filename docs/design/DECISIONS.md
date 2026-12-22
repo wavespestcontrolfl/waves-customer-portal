@@ -3793,3 +3793,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
 **Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
 **Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.
+
+## 2026-12-22 — Dashboard numbers: cost to win and kept count plan customers only
+
+**Decision** The one cost to win a customer is now all paid marketing in the last 90 days over the plan customers it won, on the scorecard, the Leads page and the Intelligence Bar. The first-year profit beside it counts the same plan customers. The scorecard's kept row reads "Plan revenue kept": of what plans were worth a month 12 months ago, the share still on a plan.
+**Why** The owner is moving to a short dashboard of growth numbers (approved 2026-12-22). One-time customers made winning a customer look cheaper and keeping one look easier than they are.
+**Supersedes** The 2026-12-20 cost over every customer won.
+**Retained** The Retention section's tile still counts every customer over the chosen dates. Plan rates are today's or the one saved at cancellation, so price changes are not counted.
+**Revisit if** plan rates are stored by month far enough back to read 12 months of real history.
