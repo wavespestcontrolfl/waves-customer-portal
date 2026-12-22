@@ -856,6 +856,22 @@ const TRIGGER_REGISTRY = {
       link: p.emailId ? `/admin/email?id=${p.emailId}` : '/admin/email',
     }),
   },
+  // Fired INSTEAD of customer_email_received when a sender-verified customer
+  // reply clearly accepts their ONE open estimate (owner 2026-12-21).
+  // Never auto-accepts, books, bills, or messages the customer.
+  estimate_email_accepted: {
+    label: 'Estimate accepted by email',
+    category: 'estimate_email_accepted',
+    priority: 'high',
+    group: 'Estimates',
+    rule: { area: 'Estimates', severity: 'needs-you', who: 'person', doneWhen: 'estimate_email_accepted_handled', closedBy: 'server/services/admin-alert-relevance.js' },
+    pushTag: (p, dedupeKey) => `waves-customer_email_received-${p.emailId || dedupeKey || crypto.randomUUID()}`,
+    build: (p) => ({
+      title: `${p.fromName || 'Customer'} accepted estimate${p.estimateSlug ? ` ${p.estimateSlug}` : ''} by email`,
+      body: `Reply: "${redactSensitiveText(p.snippet || p.subject || '').slice(0, 90)}" — review and schedule manually.`,
+      link: p.estimateId ? `/admin/estimates?estimateId=${p.estimateId}` : '/admin/estimates',
+    }),
+  },
   // Fired 2 minutes after an inbound call from a customer on file ends with
   // no human/AI answer and no voicemail (missed-call-bell.js). Voicemails
   // ring through customer_voicemail_callback instead.

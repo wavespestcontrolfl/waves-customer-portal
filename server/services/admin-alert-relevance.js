@@ -1032,6 +1032,7 @@ async function loadSubjects(rows, conn = db) {
   }
   await loadQuoteHandoffs(rows, data, conn);
   await loadUnfinishedBookings(rows, data, conn);
+  await loadEstimateEmailAcceptances(rows, data, conn);
   await loadBounceRecords(rows, data, conn);
   if (visitIds.length) {
     // The service date as text: a DATE parsed to a JS Date lands at the
@@ -1539,11 +1540,57 @@ function portalItemAnswered(s) {
   return reason || null;
 }
 
+// Non-assessment live bookings per customer (latest created_at) — used by
+// estimate_email_accepted auto-close so a free Waves Assessment never closes
+// an email-acceptance alert, while a booked paid job closes it.
+async function paidBookedVisitsByCustomer(conn, customerIds) {
+  if (!customerIds.length) return new Map();
+  const { excludeAssessmentBookings } = require('./assessment-booking');
+  const booked = await excludeAssessmentBookings(
+    whereLiveBooking(conn('scheduled_services').leftJoin('services', 'services.id', 'scheduled_services.service_id').whereIn('scheduled_services.customer_id', customerIds), 'scheduled_services'),
+    'scheduled_services',
+    'services',
+  ).groupBy('scheduled_services.customer_id').select('scheduled_services.customer_id').max('scheduled_services.created_at as latest_created_at');
+  return new Map(booked.map((r) => [String(r.customer_id), r.latest_created_at]));
+}
+
+function estimateEndedReason(row) {
+  if (row.accepted_at || row.status === 'accepted') return 'Estimate was accepted';
+  if (row.status === 'declined') return 'Estimate was declined';
+  return row.archived_at ? 'Estimate was archived' : null;
+}
+
+const bellMetaValue = (meta, key) => meta.payload?.[key] ?? meta[key];
+
+async function loadEstimateEmailAcceptances(rows, data, conn) {
+  const bells = rows.filter((row) => row.category === 'estimate_email_accepted')
+    .map((row) => ({ row, meta: parseMeta(row.metadata) }));
+  if (!bells.length) return;
+  const pick = (key) => [...new Set(bells.map(({ meta }) => uuidOrNull(bellMetaValue(meta, key))).filter(Boolean))];
+  const estimateIds = pick('estimateId');
+  const estimates = estimateIds.length ? await conn('estimates').whereIn('id', estimateIds).select('id', 'accepted_at', 'status', 'archived_at') : [];
+  const estimateEnded = new Map(estimates.map((r) => [String(r.id), estimateEndedReason(r)]).filter(([, reason]) => reason));
+  const booked = await paidBookedVisitsByCustomer(conn, pick('customerId'));
+  for (const { row, meta } of bells) {
+    const ended = estimateEnded.get(String(uuidOrNull(bellMetaValue(meta, 'estimateId')) || ''));
+    if (ended) { data.bookingMovedOn.set(String(row.id), ended); continue; }
+    const visitAt = booked.get(String(uuidOrNull(bellMetaValue(meta, 'customerId')) || ''));
+    const bellAt = bellMetaValue(meta, 'receivedAt') || row.created_at;
+    if (visitAt && bellAt && new Date(visitAt).getTime() > new Date(bellAt).getTime()) {
+      data.bookingMovedOn.set(String(row.id), 'A job was booked');
+    }
+  }
+}
+
 // An unfinished-booking bell: finished once the estimate was accepted, declined or
 // archived, or a visit was booked for the customer after the drop-off (loadUnfinishedBookings, bookingBoundaryAt).
 // A person's contact after the drop-off closes it too, by the portal request class's contactRule (portalItemAnswered).
 function unfinishedBookingSettled(s) {
   return isUnfinishedBookingBell(s.meta) ? s.bookingMovedOn : null;
+}
+
+function estimateEmailAcceptedSettled(s) {
+  return s.row?.category === 'estimate_email_accepted' ? s.bookingMovedOn : null;
 }
 
 // A text-note bell (sms-operational-actions.js recordMessageOperations, doneWhen 'text_note_checked'; owner
@@ -1806,6 +1853,11 @@ const CLASSES = [
   { // termite-quote-rescue-alerts.js — viewed 2+ times with 0 follow-up; settles on quote close or person contact.
     key: 'termite_hot_unfollowed', categories: ['estimate'], prefix: 'termite-quote-hot-unfollowed:', doneWhen: 'termite_hot_quote_followed_up',
     rule: termiteHotClosed, contact: 'customer', contactRule: termiteHotAnswered, rearm: false,
+  },
+  { // estimate-email-acceptance.js — customer accepted their one open estimate by email.
+    // Closes when the estimate is accepted, declined, archived, or a paid job is booked.
+    key: 'estimate_email_accepted', categories: ['estimate_email_accepted'], doneWhen: 'estimate_email_accepted_handled',
+    rule: estimateEmailAcceptedSettled, rearm: false,
   },
   { // portal-unfinished-bookings.js — a customer opened the card step of an estimate our office sent and left.
     // Closed by a person's contact with that customer after the drop-off (an estimate with no customer on file by the
