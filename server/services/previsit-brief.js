@@ -1155,45 +1155,49 @@ const FLAG_LABELS = {
 const flagDetail = (f) => f.detail || FLAG_LABELS[f.type] || 'check the account';
 const flagLine = (f) => (FLAG_LABELS[f.type] ? `${FLAG_LABELS[f.type]}: ${f.detail}` : f.detail);
 
+function briefPriorities({ flags, visit, lastVisit }) {
+  const priorities = (flags || [])
+    .filter((f) => f.severity === 'high')
+    .slice(0, 2)
+    .map((f) => `Account flag: ${flagDetail(f)}`);
+  if (visit.newCustomer) priorities.push('First visit — walk the property and set expectations');
+  if (!priorities.length && lastVisit) {
+    priorities.push(`Continue ${lastVisit.serviceType || 'service'} program from ${lastVisit.date || 'last visit'}`);
+  }
+  return priorities;
+}
+
+function briefWatchItems(flags, sinceLastVisit) {
+  return [
+    sinceLastVisit?.activityLine,
+    sinceLastVisit?.actionLine,
+    ...(flags || []).filter((f) => f.severity !== 'high' && f.detail).map(flagLine),
+  ].filter(Boolean);
+}
+
+function briefLastVisit(lastVisit, sinceLastVisit) {
+  if (!lastVisit) return null;
+  const line = `${lastVisit.serviceType || 'Visit'} on ${lastVisit.date || 'unknown date'}.`;
+  return sinceLastVisit?.pressureLine ? `${line} ${sinceLastVisit.pressureLine}.` : line;
+}
+
+function briefOpenScope({ sourceEstimate, pendingEstimate }) {
+  const parts = [];
+  if (sourceEstimate) {
+    const tier = sourceEstimate.tier ? `, ${sourceEstimate.tier}` : '';
+    parts.push(`Booked from estimate (${sourceEstimate.status || 'status unknown'}${tier}).`);
+  }
+  if (pendingEstimate) parts.push(`Open estimate pending (${pendingEstimate.tier || 'untiered'}).`);
+  return parts.join(' ') || null;
+}
+
 // The always-safe brief body: deterministic facts, no prose generation.
-function templateBriefBody(grounding) {
-  const { llmFacts, sinceLastVisit } = grounding;
-  const priorities = [];
-  const highFlags = (llmFacts.flags || []).filter((f) => f.severity === 'high');
-  for (const f of highFlags.slice(0, 2)) {
-    priorities.push(`Account flag: ${flagDetail(f)}`);
-  }
-  if (llmFacts.visit.newCustomer) priorities.push('First visit — walk the property and set expectations');
-  if (!priorities.length && llmFacts.lastVisit) {
-    priorities.push(`Continue ${llmFacts.lastVisit.serviceType || 'service'} program from ${llmFacts.lastVisit.date || 'last visit'}`);
-  }
-
-  const watchItems = [];
-  if (sinceLastVisit?.activityLine) watchItems.push(sinceLastVisit.activityLine);
-  if (sinceLastVisit?.actionLine) watchItems.push(sinceLastVisit.actionLine);
-  for (const f of (llmFacts.flags || [])) {
-    if (f.severity !== 'high' && f.detail) watchItems.push(flagLine(f));
-  }
-
-  const lastVisitSummaryParts = [];
-  if (llmFacts.lastVisit) {
-    lastVisitSummaryParts.push(`${llmFacts.lastVisit.serviceType || 'Visit'} on ${llmFacts.lastVisit.date || 'unknown date'}.`);
-    if (sinceLastVisit?.pressureLine) lastVisitSummaryParts.push(sinceLastVisit.pressureLine + '.');
-  }
-
-  const openScopeParts = [];
-  if (llmFacts.openScope.sourceEstimate) {
-    openScopeParts.push(`Booked from estimate (${llmFacts.openScope.sourceEstimate.status || 'status unknown'}${llmFacts.openScope.sourceEstimate.tier ? `, ${llmFacts.openScope.sourceEstimate.tier}` : ''}).`);
-  }
-  if (llmFacts.openScope.pendingEstimate) {
-    openScopeParts.push(`Open estimate pending (${llmFacts.openScope.pendingEstimate.tier || 'untiered'}).`);
-  }
-
+function templateBriefBody({ llmFacts, sinceLastVisit }) {
   return {
-    priorities: sanitizeList(priorities, 3),
-    watch_items: sanitizeList(watchItems, 6),
-    last_visit_summary: lastVisitSummaryParts.join(' ') || null,
-    open_scope: openScopeParts.join(' ') || null,
+    priorities: sanitizeList(briefPriorities(llmFacts), 3),
+    watch_items: sanitizeList(briefWatchItems(llmFacts.flags, sinceLastVisit), 6),
+    last_visit_summary: briefLastVisit(llmFacts.lastVisit, sinceLastVisit),
+    open_scope: briefOpenScope(llmFacts.openScope),
     customer_context: null,
   };
 }
