@@ -62,6 +62,11 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/tech-visit-texts.js',
+    snippet: "const others = await conn('sms_log').where({ direction: 'inbound', from_phone: from })",
+    reason: "isPieceOfNumber: inbound-only, and a send reservation is always an outbound row. It answers yes or no; no message is shown.",
+  },
+  {
     file: 'services/spoken-alerts.js',
     snippet: "const query = db('sms_log as s')",
     reason: 'speakableTexts: inbound-only (s.direction inbound), and a send reservation is always an outbound row. Only the message id and a topic code are kept; it presents rows to nobody.',

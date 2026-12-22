@@ -74,4 +74,11 @@ describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
   ])('keeps non-billing operational text (%s) visible to technicians', (_label, row) => {
     expect(isTechnicianHiddenBillingMessage(row)).toBe(false);
   });
+
+  test('a card number sent in parts is left out of a technician\'s Messages; one gate code stays', () => {
+    const { messagesForTechnician } = router._techBillingPrivacy;
+    const msg = (id, body, minute, over = {}) => ({ id, body, direction: 'inbound', message_type: 'inbound', conversation_id: 'c-1', created_at: `2026-12-22T15:${minute}:00Z`, ...over });
+    const rows = [msg(1, '4242', '01'), msg(2, '4242', '02'), msg(3, 'See you soon', '03'), msg(4, '4521', '04', { conversation_id: 'c-2' }), msg(5, '4521', '59')];
+    expect(messagesForTechnician(rows).map((row) => row.id)).toEqual([3, 4, 5]);
+  });
 });

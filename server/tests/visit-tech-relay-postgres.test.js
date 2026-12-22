@@ -64,6 +64,7 @@ postgres('visit tech relay (real Postgres)', () => {
   afterAll(async () => {
     if (made.techIds.length) await db('tech_notifications').whereIn('technician_id', made.techIds).del();
     if (made.visitIds.length) await db('scheduled_services').whereIn('id', made.visitIds).del();
+    if (made.customerIds.length) await db('sms_log').whereIn('customer_id', made.customerIds).del();
     if (made.customerIds.length) await db('customers').whereIn('id', made.customerIds).del();
     if (made.techIds.length) await db('technicians').whereIn('id', made.techIds).del();
     await db.destroy();
@@ -246,6 +247,15 @@ postgres('visit tech relay (real Postgres)', () => {
     const both = await db('tech_notifications').where({ technician_id: hire.id });
     expect(both).toHaveLength(2);
     expect(JSON.stringify([both, sendToAdminUser.mock.calls])).not.toContain('mailed a check');
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
+
+    // A card number sent in parts: the second numbers-only text within half an hour is hidden, against the real table.
+    const said = (message_body, twilio_sid) => db('sms_log').insert({ customer_id: customer.id, direction: 'inbound', from_phone: phone, to_phone: '+19413187612', message_body, twilio_sid, status: 'received', message_type: 'inbound' });
+    await said('4242', 'SM-part-1');
+    await relay.relayCustomerTextToVisitTech({ from: phone, body: '4242', messageSid: 'SM-part-1' });
+    expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: '4242' }));
+    await said('5353', 'SM-part-2');
+    await relay.relayCustomerTextToVisitTech({ from: phone, body: '5353', messageSid: 'SM-part-2' });
     expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
   });
 });

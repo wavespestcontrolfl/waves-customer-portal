@@ -333,7 +333,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
   if (!tech) return false;
   const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply });
   // The technician's Messages hides money and card texts (owner 2026-11-29); the card and the lock screen do too.
-  const text = require('./tech-visit-texts').textForTechnician(body, tech.role);
+  const text = await require('./tech-visit-texts').incomingTextForTechnician(db, { from, body, messageSid }, tech.role);
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
   try {

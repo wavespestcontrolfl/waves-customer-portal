@@ -119,6 +119,11 @@ function isTechnicianHiddenBillingMessage(row) {
   return Boolean(body) && require('../services/tech-visit-texts').isBillingBody(body);
 }
 
+function messagesForTechnician(rows) {
+  const pieces = require('../services/tech-visit-texts').numberPieceIds(rows);
+  return rows.filter((row) => !pieces.has(row.id) && !isTechnicianHiddenBillingMessage(row));
+}
+
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 const ADMIN_PHONE_RAW = '9415993489';
@@ -2657,7 +2662,7 @@ router.get('/log', async (req, res, next) => {
       ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
     const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: isTechnicianRequest(req), excludePhones: ADMIN_PHONES, logger });
-    const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
+    const rows = isTechnicianRequest(req) ? messagesForTechnician(rawRows) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
       if (priorOutboundBodies.has(String(row.id))) {
@@ -5245,6 +5250,6 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 router._pickedSender = pickedSender;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
-router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
+router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage, messagesForTechnician };
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;

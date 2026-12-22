@@ -166,7 +166,7 @@ function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
   const clean = sanitizeNotificationValue(payload);
   // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a billing text.
-  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey)) return { ...clean, billing: isBillingText(payload?.message) };
+  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey)) return { ...clean, billing: payload?.billing === true || isBillingText(payload?.message) };
   return clean;
 }
 
@@ -1831,7 +1831,7 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // A text about money or a card rings no technician: its words are the office's (owner 2026-11-29).
 async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
   if (triggerKey !== 'sms_reply') return users;
-  if (isBillingText(payload?.message)) return users.filter((u) => u.role !== 'technician');
+  if (payload?.billing === true || isBillingText(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');

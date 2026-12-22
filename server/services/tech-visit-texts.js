@@ -151,6 +151,38 @@ function isBillingBody(body) {
 const BILLING_NOTE = 'A billing message. The office has it.';
 const textForTechnician = (body, role) => (role !== 'admin' && isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
 
+// A card number can come as several short texts, and no one of them reads as a card. So a numbers-only text near another
+// numbers-only text from the same phone is a billing text too; one alone (a gate code) is not.
+const NUMBERS_NEAR_MS = 30 * 60 * 1000;
+function isNumbersOnly(body) {
+  const text = normalizedBody(body).trim();
+  return /^[\d\s./#*-]+$/.test(text) && text.replace(/\D/g, '').length >= 3;
+}
+
+// The incoming text, checked against the sender's other recent texts. A failed read counts as a piece.
+async function isPieceOfNumber(conn, { from, body, messageSid }) {
+  if (!isNumbersOnly(body)) return false;
+  try {
+    const others = await conn('sms_log').where({ direction: 'inbound', from_phone: from })
+      .where('created_at', '>=', new Date(Date.now() - NUMBERS_NEAR_MS))
+      .whereRaw('twilio_sid IS DISTINCT FROM ?', [messageSid || null]).select('message_body');
+    return others.some((row) => isNumbersOnly(row.message_body));
+  } catch {
+    return true;
+  }
+}
+
+async function incomingTextForTechnician(conn, text, role) {
+  return role !== 'admin' && await isPieceOfNumber(conn, text) ? BILLING_NOTE : textForTechnician(text.body, role);
+}
+
+// The same rule on a list of messages: the ids of every numbers-only text with another one near it in its thread.
+function numberPieceIds(rows) {
+  const pieces = rows.filter((row) => row.direction === 'inbound' && isNumbersOnly(row.body));
+  const near = (a, b) => a !== b && a.conversation_id === b.conversation_id && Math.abs(new Date(a.created_at) - new Date(b.created_at)) <= NUMBERS_NEAR_MS;
+  return new Set(pieces.filter((row) => pieces.some((other) => near(row, other))).map((row) => row.id));
+}
+
 function parseMetadata(value) {
   if (!value) return {};
   if (typeof value === 'object') return value;
@@ -409,4 +441,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieceIds, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };

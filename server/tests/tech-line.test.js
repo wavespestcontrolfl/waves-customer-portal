@@ -164,6 +164,33 @@ describe('notifyTechLineText', () => {
     expect(JSON.parse(inserted[0].payload).body).toBe('A billing message. The office has it.');
   });
 
+  describe('a card number sent in parts', () => {
+    const cardFor = async (body, { earlier = [], role, fails = false } = {}) => {
+      const inserted = [];
+      const read = { where: () => read, whereRaw: () => read, select: async () => { if (fails) throw new Error('pg down'); return earlier.map((message_body) => ({ message_body })); } };
+      db.mockImplementation((table) => {
+        if (table === 'sms_log') return read;
+        return table === 'tech_notifications' ? chain({ inserted }) : chain({ first: { ...HOLDER, ...(role ? { role } : {}) } });
+      });
+      await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body, messageSid: 'SM-2' });
+      return [JSON.parse(inserted[0].payload).body, PushService.sendToAdminUser.mock.calls.at(-1)[1].body];
+    };
+    const NOTE = 'A billing message. The office has it.';
+
+    test('a numbers-only text after another one is hidden on the card and the banner', async () => {
+      expect(await cardFor('4242', { earlier: ['4242'] })).toEqual([NOTE, NOTE]);
+      expect(await cardFor('4242', { earlier: ['hello', '4242-4242'] })).toEqual([NOTE, NOTE]);
+    });
+    test('one gate code alone, or after a plain text, shows', async () => {
+      expect(await cardFor('4521')).toEqual(['4521', '4521']);
+      expect(await cardFor('4521', { earlier: ['Here is the gate code'] })).toEqual(['4521', '4521']);
+    });
+    test('a failed read hides it; an admin on the line still reads it', async () => {
+      expect(await cardFor('4242', { fails: true })).toEqual([NOTE, NOTE]);
+      expect(await cardFor('4242', { earlier: ['4242'], role: 'admin' })).toEqual(['4242', '4242']);
+    });
+  });
+
   test('an admin who holds a line reads the billing text itself, on the card and the banner', async () => {
     const inserted = [];
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: { ...HOLDER, role: 'admin' } })));
