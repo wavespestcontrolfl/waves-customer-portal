@@ -25672,8 +25672,8 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for Floratam/Bitterblue St. Augustine; 50-85\u00b0F only",
-  speedzone: "kills broadleaf weeds — NOT for Floratam/Bitterblue St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",
   "k-flow 0-0-25":
@@ -25764,19 +25764,19 @@ const PRODUCT_DESCRIPTIONS = {
 const TRACK_SAFETY_RULES = {
   st_augustine: [
     "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: verify cultivar; apply only 50\u201385\u00b0F; NOT during spring green-up or fall transition",
+    "No SpeedZone on any St. Augustine lawn (Waves rule)",
     "Hold PGR/hot herbicide on stressed turf",
     "N blackout Jun 1 \u2013 Sep 30",
   ],
   A_St_Aug_Sun: [
     "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: verify cultivar; apply only 50\u201385\u00b0F; NOT during spring green-up or fall transition",
+    "No SpeedZone on any St. Augustine lawn (Waves rule)",
     "Hold PGR/hot herbicide on stressed turf",
     "N blackout Jun 1 \u2013 Sep 30",
   ],
   B_St_Aug_Shade: [
     "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: verify cultivar; apply only 50\u201385\u00b0F; NOT during spring green-up or fall transition",
+    "No SpeedZone on any St. Augustine lawn (Waves rule)",
     "Hold PGR/hot herbicide on stressed turf",
     "N blackout Jun 1 \u2013 Sep 30",
   ],

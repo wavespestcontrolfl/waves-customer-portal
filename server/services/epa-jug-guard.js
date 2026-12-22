@@ -35,9 +35,15 @@ const DETERMINISTIC_LABEL_WARNINGS = Object.freeze([
   },
   {
     match: SPEEDZONE_RE,
-    when: ({ serviceType, grassType }) => String(serviceType || '').toLowerCase().includes('lawn') || String(grassType || '').toLowerCase().includes('augustine'),
+    when: ({ grassType }) => String(grassType || '').toLowerCase().includes('augustine'),
+    severity: 'mismatch',
+    warning: 'Waves rule: SpeedZone does not go on any St. Augustine lawn, whatever the variety. Do not mix it for this stop.',
+  },
+  {
+    match: SPEEDZONE_RE,
+    when: ({ serviceType, grassType }) => String(serviceType || '').toLowerCase().includes('lawn') && !String(grassType || '').toLowerCase().includes('augustine'),
     severity: 'caution',
-    warning: 'Lawn label check: SpeedZone Southern is restricted to 50-85 F (and prohibited on St. Augustine during spring green-up or fall transition). Use Celsius WG in heat where labeled.',
+    warning: 'Lawn label check: SpeedZone Southern is restricted to 50-85 F and never goes on St. Augustine (Waves rule). Use Celsius WG in heat where labeled.',
   },
   {
     match: /2,4-d|trimec|weed\s*b\s*gon|quicksilver|msma/i,

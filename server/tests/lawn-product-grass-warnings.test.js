@@ -82,7 +82,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(ctx.rules, 'Fusilade II Post Emergent Liquid Herbicide')[0]).toMatch(/injure Zoysia if used alone.*2\(ee\)/i);
   });
 
-  test('St. Augustine warns on Drive XLR8, Monument, Tribute Total, Segment II, SpeedZone Floratam/Bitterblue cultivars, Recognition/Fusilade, and mixed patches', () => {
+  test('St. Augustine warns on Drive XLR8, Monument, Tribute Total, Segment II, SpeedZone, Recognition/Fusilade, and mixed patches', () => {
     const clean = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: [] });
     expect(matchMessages(clean.rules, 'Celsius WG')).toEqual([]);
     expect(matchMessages(clean.rules, 'Blindside Herbicide')).toEqual([]);
@@ -90,8 +90,8 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(clean.rules, 'Drive XLR8 Post Emergent Liquid Herbicide')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Monument 75WG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'Tribute Total WDG')[0]).toMatch(/St\. Augustine/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/Floratam, Bitterblue, or other improved St\. Augustine varieties.*50–85°F.*<40°F.*10 days/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam, Bitterblue, or other improved St\. Augustine varieties.*50–85°F.*<40°F.*10 days/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/do NOT spray on any St\. Augustine lawn/i);
+    expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/do NOT spray on any St\. Augustine lawn/i);
     expect(matchMessages(clean.rules, 'SpeedZone Broadleaf')).toEqual([]);
     expect(matchMessages(clean.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/ProVista/i);
 
@@ -139,7 +139,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
       expect(matchMessages(ctx.rules, 'Atrazine 4L')[0]).toMatch(/Check grass first/i);
       expect(matchMessages(ctx.rules, 'Drive XLR8')[0]).toMatch(/Check grass first/i);
       expect(matchMessages(ctx.rules, 'Recognition')[0]).toMatch(/Fusilade II on Bermudagrass/i);
-      expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/Floratam, Bitterblue, or other improved St\. Augustine varieties/i);
+      expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/NOT for any St\. Augustine/i);
       expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
       expect(matchMessages(ctx.rules, 'Headway G')[0]).toMatch(/Headway G \(granular\) on Bermudagrass.*3 lb/i);
       expect(matchMessages(ctx.rules, 'Dismiss 64 oz')[0]).toMatch(/85°F/i);

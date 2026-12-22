@@ -83,17 +83,20 @@ const PRODUCT_GRASS_RULES = Object.freeze([
     key: 'speedzone_southern',
     shortName: 'SpeedZone Southern',
     pattern: 'speed\\s*zone\\s+southern',
-    restrictOn: Object.freeze(['carpetgrass']),
-    cautionOn: Object.freeze(['st_augustine', 'bermuda', 'zoysia', 'bahia']),
+    // Owner 2026-12-22: no SpeedZone on any St. Augustine. The label bans only some varieties; the Waves rule is stricter.
+    restrictOn: Object.freeze(['st_augustine', 'carpetgrass']),
+    cautionOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
     restrictedMessage: 'SpeedZone Southern / EW: NOT labeled for carpetgrass (severe turf injury). Do not spray on carpetgrass patches.',
-    cautionMessage: 'SpeedZone Southern / EW: NOT on Floratam, Bitterblue, or other improved St. Augustine varieties — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
+    restrictedByGrass: Object.freeze({
+      st_augustine: 'SpeedZone Southern / EW: do NOT spray on any St. Augustine lawn, whatever the variety (Waves rule).',
+    }),
+    cautionMessage: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     cautionByGrass: Object.freeze({
-      st_augustine: 'SpeedZone Southern / EW: NOT on Floratam, Bitterblue, or other improved St. Augustine varieties — verify cultivar, apply only 50–85°F, do not apply if <40°F is forecast within 10 days, and avoid spring green-up or fall transition.',
       bermuda: 'SpeedZone Southern / EW: apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
       zoysia: 'SpeedZone Southern / EW: verify cultivar, apply only 50–85°F, avoid heat-stressed turf, and do not apply if <40°F is forecast within 10 days.',
       bahia: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     }),
-    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for Floratam, Bitterblue, or other improved St. Augustine varieties or carpetgrass, requires 50–85°F only, no <40°F within 10 days, and no green-up/fall transition sprays.',
+    unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for any St. Augustine (Waves rule) or carpetgrass, and requires 50–85°F only, no <40°F within 10 days.',
   }),
   Object.freeze({
     key: 'recognition',
@@ -250,7 +253,7 @@ const BRIEF_LINES_BY_GRASS = Object.freeze({
     heading: 'St. Augustine on file',
     lines: Object.freeze([
       'Do not spray Drive XLR8, Monument, Tribute Total, or Segment II on St. Augustine.',
-      'SpeedZone Southern / EW: NOT on Floratam, Bitterblue, or other improved St. Augustine varieties; 50–85°F only (none if <40°F within 10 days), never at green-up or fall transition. Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
+      'Do NOT spray SpeedZone Southern / EW on any St. Augustine lawn, whatever the variety (Waves rule). Recognition / Fusilade II: never on ProVista, Captiva, or Seville.',
     ]),
   }),
   unknown: Object.freeze({

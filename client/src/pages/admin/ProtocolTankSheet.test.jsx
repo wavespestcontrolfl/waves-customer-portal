@@ -650,7 +650,7 @@ describe("110-gallon tank reference", () => {
   });
 
   it("keeps product-specific and general fertilizer safety rules visible above the collapsed seasonal and county rules disclosure", () => {
-    const productRuleA = "SpeedZone: verify cultivar; apply only 50–85°F; NOT during spring green-up or fall transition";
+    const productRuleA = "SpeedZone: apply only 50–85°F";
     const productRuleB = "Celsius WG: MAX 3 apps/year/property";
     const mixedFertRule = "Fertilizer safety: deflector shield on the spreader; keep a 10 ft fertilizer-free band from any water body. In North Port keep 25 ft from wetlands; Manatee BMP decal on the vehicle.";
     const seasonalRuleA = "N blackout Jun 1 – Sep 30";

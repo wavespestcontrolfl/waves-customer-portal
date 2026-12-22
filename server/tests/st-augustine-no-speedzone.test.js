@@ -1,0 +1,67 @@
+// Owner 2026-12-22: "No SpeedZone on any St. Augustine, and take it out of that plan." Bermuda, zoysia and bahia keep theirs.
+const { lawn } = require('../config/protocols.json');
+const v13 = require('../config/lawn-protocol-v13.json');
+const { activeGrassProductRules, grassBriefWarnings } = require('../services/lawn-product-grass-warnings');
+const { evaluateEpaJugMatch } = require('../services/epa-jug-guard');
+
+const SPEEDZONE = /speed\s*zone/i;
+const treatmentLines = (program) => program.visits.flatMap((visit) => [visit.primary, visit.secondary].flatMap((text) => String(text || '').split('\n')));
+const messageFor = (grassType, name) => activeGrassProductRules({ grassType, otherGrasses: [] }).rules
+  .filter((rule) => new RegExp(rule.pattern, 'i').test(name)).map((rule) => rule.message).join(' ');
+
+describe('no SpeedZone on St. Augustine', () => {
+  test.each([['protocols.json', lawn.st_augustine], ['lawn-protocol-v13.json', v13.st_augustine]])('%s: no St. Augustine visit names it as a treatment', (_file, program) => {
+    expect(program.visits).toHaveLength(12);
+    expect(treatmentLines(program).filter((line) => SPEEDZONE.test(line))).toEqual([]);
+  });
+
+  test('every other mention in the St. Augustine plan is the ban itself', () => {
+    const { notes, visits, site_condition_rules: rules } = lawn.st_augustine;
+    const mentions = [...notes, ...Object.values(rules), ...visits.map((visit) => visit.notes)].filter((text) => SPEEDZONE.test(text));
+    expect(mentions.length).toBeGreaterThan(0);
+    for (const text of mentions) expect(text).toMatch(/^(⚠ )?No SpeedZone on any variety of this grass/);
+  });
+
+  // 2 x 0.085 oz per 1,000 sq ft is the label's yearly 0.17 oz, and both months carry K-Flow (Celsius never mixes with fertilizer).
+  test('April and September name no replacement, so scheduled Celsius stays at January and July', () => {
+    const scheduled = lawn.st_augustine.visits.filter((visit) => /celsius/i.test(visit.primary)).map((visit) => visit.month);
+    expect(scheduled).toEqual(['Jan', 'Jul']);
+    const open = lawn.st_augustine.visits.filter((visit) => ['Apr', 'Sep'].includes(visit.month));
+    expect(open).toHaveLength(2);
+    for (const visit of open) expect(`${visit.primary}\n${visit.secondary}`).not.toMatch(/celsius/i);
+  });
+
+  test.each([
+    ['bermuda', ['Jan', 'Mar', 'Apr', 'Sep', 'Oct', 'Nov']],
+    ['zoysia', ['Jan', 'Apr', 'Jul', 'Sep', 'Oct', 'Nov']],
+    ['bahia', ['Jan', 'Mar', 'Apr', 'Jul', 'Sep', 'Nov']],
+  ])('%s still names SpeedZone in the same months', (track, months) => {
+    expect(lawn[track].visits.filter((visit) => SPEEDZONE.test(`${visit.primary}\n${visit.secondary}`)).map((visit) => visit.month)).toEqual(months);
+  });
+
+  test.each(['SpeedZone Southern', 'SpeedZone Southern EW'])('%s: the technician warning bans it on St. Augustine and does not offer a variety check', (name) => {
+    expect(messageFor('st_augustine', name)).toMatch(/do NOT spray on any St\. Augustine/);
+    expect(messageFor('st_augustine', name)).not.toMatch(/cultivar|Floratam|50–85/i);
+    expect(messageFor(null, name)).toMatch(/NOT for any St\. Augustine/);
+    expect(messageFor('bermuda', name)).toMatch(/50–85°F/);
+    expect(messageFor('zoysia', name)).toMatch(/50–85°F/);
+    expect(messageFor('bahia', name)).toMatch(/50–85°F/);
+  });
+
+  test('the visit brief line bans it on St. Augustine', () => {
+    const line = grassBriefWarnings({ grassType: 'st_augustine' }).lines.find((text) => SPEEDZONE.test(text));
+    expect(line).toMatch(/Do NOT spray SpeedZone Southern \/ EW on any St\. Augustine/);
+    expect(line).toMatch(/Recognition \/ Fusilade II: never on ProVista, Captiva, or Seville/);
+  });
+
+  test('the jug photo check calls it a mismatch on St. Augustine and keeps the temperature caution elsewhere', () => {
+    const check = (grassType) => evaluateEpaJugMatch({ productName: 'SpeedZone Southern', extractedText: 'EPA Reg. No. 2217-835', serviceType: 'lawn', grassType, protocols: { lawn } });
+    expect(check('st_augustine').status).toBe('mismatch');
+    expect(check('st_augustine').warnings.join(' ')).toMatch(/SpeedZone does not go on any St\. Augustine lawn/);
+    expect(check('st_augustine').warnings.join(' ')).not.toMatch(/50-85 F/);
+    for (const grass of ['bermuda', 'zoysia', 'bahia']) {
+      expect(check(grass).status).toBe('caution');
+      expect(check(grass).warnings.join(' ')).toMatch(/50-85 F/);
+    }
+  });
+});
