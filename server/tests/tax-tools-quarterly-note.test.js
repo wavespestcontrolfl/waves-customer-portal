@@ -5,9 +5,9 @@ jest.mock('../services/pnl-report', () => ({ computeQuarterlyEstimate: jest.fn(a
 
 const { executeTaxTool } = require('../services/intelligence-bar/tax-tools');
 
-test('the quarterly estimate note says what is left out, with no database table and no claim about where deductions come from', async () => {
+test('the quarterly estimate note says what is left out and that the payment may be overstated, with no database table and no guarantee', async () => {
   const result = await executeTaxTool('get_quarterly_estimate', { quarter: 'Q1' });
-  expect(result.note).toContain('Synced processing fees and equipment depreciation are NOT subtracted, so on that count the figure runs high, not low.');
+  expect(result.note).toContain('Synced processing fees and equipment depreciation are NOT subtracted, so the figure may overstate the payment.');
   // Deductions also come from pay runs when GATE_PNL_PAY_RUN_WAGES is on, so the note must not say "only".
-  expect(result.note).not.toMatch(/Deductions count|-table\b/);
+  expect(result.note).not.toMatch(/Deductions count|errs toward|not low|-table\b/);
 });
