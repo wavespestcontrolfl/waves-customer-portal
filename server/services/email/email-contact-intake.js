@@ -17,7 +17,7 @@ const {
   nanpNationalDigits,
 } = require('../../utils/phone');
 const { domainFromAddress, normalizeAddress } = require('./spam-blocker');
-const { heardAboutFromReader } = require('../heard-about');
+const { heardAboutFillIfEmpty } = require('../heard-about');
 
 // Labels that describe a phone type or conjunction rather than a person's name.
 const GENERIC_PHONE_LABELS = new Set([
@@ -410,12 +410,10 @@ function buildLeadBackfillPatch(liveLead, parsed) {
 async function backfillLeadBlankFieldsInTrx(trx, liveLead, email, parsed, opts = {}) {
   if (!liveLead || !canBackfillExistingRecord(email, opts)) return liveLead;
   if (!senderMatchesRecordAndExtraction(email, liveLead.email, parsed.extractedEmail)) return liveLead;
-  const patch = {
-    ...buildLeadBackfillPatch(liveLead, parsed),
-    ...await heardAboutFromReader(trx, liveLead, parsed.heardAbout),
-  };
-  if (!Object.keys(patch).length) return liveLead;
-  await trx('leads').where({ id: liveLead.id }).update({ ...patch, updated_at: new Date() });
+  const patch = buildLeadBackfillPatch(liveLead, parsed);
+  const heard = heardAboutFillIfEmpty(trx, { heardAbout: parsed.heardAbout });
+  if (!Object.keys(patch).length && !heard.heard_about) return liveLead;
+  await trx('leads').where({ id: liveLead.id }).update({ ...patch, ...heard, updated_at: new Date() });
   return { ...liveLead, ...patch };
 }
 

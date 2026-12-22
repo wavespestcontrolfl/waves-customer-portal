@@ -58,17 +58,10 @@ function heardAboutFromBody(body) {
   };
 }
 
-// True when staff ever set or cleared the box on this lead. The PUT route's
-// history row is the record: only it writes a heard_about key. For use inside
-// an UPDATE of `leads`, so the check and the write are one statement.
-const STAFF_EDITED_HEARD_ABOUT_SQL = `EXISTS (SELECT 1 FROM lead_activities
-  WHERE lead_activities.lead_id = leads.id AND jsonb_exists(lead_activities.metadata::jsonb, 'heard_about'))`;
-const FILLABLE_SQL = `COALESCE(heard_about, '') = '' AND NOT ${STAFF_EDITED_HEARD_ABOUT_SQL}`;
-
 // SQL fragments for the "never overwrite a recorded answer" UPDATE: the
-// answer lands only while the row's heard_about is empty/NULL and staff never
-// cleared it, and the prompt rides the same condition so a stored answer never
-// gains a mismatched prompt.
+// answer lands only while the row's heard_about is NULL. '' means staff cleared
+// the box, and that stays. The prompt rides the same condition so a stored
+// answer never gains a mismatched prompt.
 // UPDATE right-hand sides read the row's OLD values, so both columns see the
 // same pre-write state in one statement. Returns plain field updates for a knex
 // `.update()`; pass the knex instance as `db`. Empty object when nothing to
@@ -76,9 +69,9 @@ const FILLABLE_SQL = `COALESCE(heard_about, '') = '' AND NOT ${STAFF_EDITED_HEAR
 function heardAboutFillIfEmpty(db, { heardAbout, heardAboutPrompt } = {}) {
   if (!heardAbout) return {};
   return {
-    heard_about: db.raw(`CASE WHEN ${FILLABLE_SQL} THEN ?::text ELSE heard_about END`, [heardAbout]),
+    heard_about: db.raw('CASE WHEN heard_about IS NULL THEN ?::text ELSE heard_about END', [heardAbout]),
     heard_about_prompt: db.raw(
-      `CASE WHEN ${FILLABLE_SQL} THEN ?::text ELSE heard_about_prompt END`,
+      'CASE WHEN heard_about IS NULL THEN ?::text ELSE heard_about_prompt END',
       [heardAboutPrompt || null],
     ),
   };
@@ -119,44 +112,34 @@ function heardAboutFromCallReferral(text) {
 }
 
 // ── Staff edits (the "How did you find us?" box on a lead) ────────────────
-// The value a lead save carries: a listed answer, null for a cleared box, or
-// undefined when the save does not touch it. Anything else is refused.
-function heardAboutFromStaff(body) {
-  const raw = body?.heard_about;
-  if (raw === undefined) return undefined;
-  if (raw === null || raw === '') return null;
-  if (typeof raw === 'string' && HEARD_ABOUT_OPTIONS.has(raw)) return raw;
-  throw Object.assign(new Error('Choose an answer from the list'), { statusCode: 400, isOperational: true });
-}
-
-// The columns a staff answer changes. The follow-up ("What did you ask it?")
-// belongs to the old answer, so it goes when the answer changes.
+// The columns a save changes, for a lead read under its row lock. A cleared box
+// is stored as '' (NULL = never answered), so no text, call, email or form puts
+// the answer back. The follow-up ("What did you ask it?") belongs to the old
+// answer and goes with it.
 function staffHeardAboutUpdate(body, lead) {
-  const answer = heardAboutFromStaff(body);
-  if (answer === undefined || answer === (lead.heard_about || null)) return {};
+  const raw = body?.heard_about;
+  if (raw === undefined) return {};
+  const answer = raw === null ? '' : raw;
+  if (answer !== '' && !(typeof answer === 'string' && HEARD_ABOUT_OPTIONS.has(answer))) {
+    throw Object.assign(new Error('Choose an answer from the list'), { statusCode: 400, isOperational: true });
+  }
+  if (answer === (lead.heard_about || '')) return {};
   return { heard_about: answer, heard_about_prompt: null };
 }
 
 const heardAboutLabel = (value) => HEARD_ABOUT_LABELS[value] || value || 'blank';
 const heardAboutHistory = (before, after) => `How they found us: ${heardAboutLabel(before)} → ${heardAboutLabel(after)}`;
 
-// The columns a call, text or email reader may fill on a lead: its answer, unless the
-// lead already has one or staff ever set or cleared the box (a clear must not
-// come back when the same message is read again). Lead history is the record
-// of a staff edit; readers never write heard_about into it.
-async function heardAboutFromReader(conn, lead, answer) {
-  if (!answer || lead?.heard_about) return {};
-  if (!lead?.id) return { heard_about: answer };
-  const staffEdit = await conn('lead_activities').where({ lead_id: lead.id })
-    .whereRaw("jsonb_exists(metadata::jsonb, 'heard_about')").first('id');
-  return staffEdit ? {} : { heard_about: answer };
-}
+// Undoing a rejected call never removes an answer staff picked, even when it is
+// the same answer the call wrote. Lead history is the record of a staff edit.
+// For an UPDATE of `leads` that already holds the row lock.
+const STAFF_EDITED_HEARD_ABOUT_SQL = `EXISTS (SELECT 1 FROM lead_activities
+  WHERE lead_activities.lead_id = leads.id AND jsonb_exists(lead_activities.metadata::jsonb, 'heard_about'))`;
 
 module.exports = {
   STAFF_EDITED_HEARD_ABOUT_SQL,
   staffHeardAboutUpdate,
   heardAboutHistory,
-  heardAboutFromReader,
   HEARD_ABOUT_LABELS,
   HEARD_ABOUT_OPTIONS,
   HEARD_ABOUT_PROMPT_MAX,

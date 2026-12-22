@@ -65,12 +65,15 @@ test('a changed answer drops the old follow-up and history names both answers an
   });
 });
 
-test('a cleared answer is saved as NULL and stays on record as a staff edit', async () => {
+test('a cleared answer is saved as empty, not NULL, and stays on record as a staff edit', async () => {
   prime(lead({ heard_about: 'yelp' }));
   expect((await send('PUT', '/lead-1', { heard_about: '' })).status).toBe(200);
-  expect(saved.update.heard_about).toBeNull();
+  expect(saved.update.heard_about).toBe('');
   expect(saved.activities[0].description).toBe('How they found us: Yelp → blank');
-  expect(JSON.parse(saved.activities[0].metadata)).toHaveProperty('heard_about', null);
+  expect(JSON.parse(saved.activities[0].metadata)).toHaveProperty('heard_about', '');
+  prime(lead());
+  expect((await send('PUT', '/lead-1', { heard_about: '' })).status).toBe(200);
+  expect(saved.update).not.toHaveProperty('heard_about');
 });
 
 test('an unlisted answer is refused, and other edits leave the answer alone', async () => {

@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFromCallReferral, heardAboutFromReader } = require('./heard-about');
+const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -6827,11 +6827,12 @@ const FILL_ONLY_LEAD_FIELDS = ['phone', 'first_name', 'last_name', 'email', 'add
 
 function dropFilledLeadColumns(leadUpdates, lockedLead) {
   if (!lockedLead || !leadUpdates) return leadUpdates;
-  const stillEmpty = (v) => v === null || v === undefined || v === '';
+  // heard_about '' = staff cleared it, and it stays cleared (heard-about.js).
+  const stillEmpty = (v, f) => v === null || v === undefined || (v === '' && f !== 'heard_about');
   let out = leadUpdates;
   for (const f of FILL_ONLY_LEAD_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(out, f)) continue;
-    if (stillEmpty(lockedLead[f])) continue;
+    if (stillEmpty(lockedLead[f], f)) continue;
     if (out === leadUpdates) out = { ...leadUpdates };
     delete out[f];
   }
@@ -19027,13 +19028,11 @@ const CallRecordingProcessor = {
           // channel). Read from V2 directly in every mode, like the quote
           // signals: it is a standalone attribute with no V1 counterpart,
           // so there is no V1 field it could be glued onto.
-          // Never puts back an answer staff cleared. Only the id is passed: an answer
-          // already on the lead can be this call's own, needed again by resupply below.
-          const { heard_about: callHeardAbout } = await heardAboutFromReader(db, { id: leadId }, heardAboutFromCallReferral(
+          const callHeardAbout = heardAboutFromCallReferral(
             v2Result?.status === 'valid' && isV2Extraction(v2Result.extraction)
               ? v2Result.extraction?.customer_history?.referral_source
               : null,
-          ));
+          );
           if (leadAddressShape.unitConflict && !bridgeNeedsConfirmation.includes('address_unit_conflict')) {
             bridgeNeedsConfirmation.push('address_unit_conflict');
           }

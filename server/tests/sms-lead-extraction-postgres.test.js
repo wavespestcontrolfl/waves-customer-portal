@@ -298,14 +298,13 @@ postgres('text-thread lead reader', () => {
     [lead] = await leads();
     expect(lead.heard_about).toBe('yelp');
 
-    await trx('leads').where({ id: lead.id }).update({ heard_about: null });
-    await trx('lead_activities').insert({ lead_id: lead.id, activity_type: 'updated', metadata: JSON.stringify({ heard_about: null }) });
+    await trx('leads').where({ id: lead.id }).update({ heard_about: '' });
     await text('Mornings are best', { minutesAgo: 8 });
     modelSays(answer({ referral_source: 'my neighbor' }));
     await sweep();
     expect(dispatchWithFallback).toHaveBeenCalledTimes(3);
     [lead] = await leads();
-    expect(lead.heard_about).toBeNull();
+    expect(lead.heard_about).toBe('');
   });
 
   test('nothing said about how they found us stays empty', async () => {

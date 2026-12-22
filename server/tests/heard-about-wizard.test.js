@@ -78,9 +78,9 @@ describe('shared heard-about module', () => {
     const fakeDb = { raw: jest.fn((sql, bindings) => ({ sql, bindings })) };
     const out = heardAboutFillIfEmpty(fakeDb, { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' });
     expect(Object.keys(out).sort()).toEqual(['heard_about', 'heard_about_prompt']);
-    expect(out.heard_about.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' AND NOT EXISTS [\s\S]+ THEN \?::text ELSE heard_about END/);
+    expect(out.heard_about.sql).toMatch(/WHEN heard_about IS NULL THEN \?::text ELSE heard_about END/);
     expect(out.heard_about.bindings).toEqual(['chatgpt']);
-    expect(out.heard_about_prompt.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' AND NOT EXISTS [\s\S]+ THEN \?::text ELSE heard_about_prompt END/);
+    expect(out.heard_about_prompt.sql).toMatch(/WHEN heard_about IS NULL THEN \?::text ELSE heard_about_prompt END/);
     expect(out.heard_about_prompt.bindings).toEqual(['ants']);
     expect(heardAboutFillIfEmpty(fakeDb, { heardAbout: 'yelp', heardAboutPrompt: null }).heard_about_prompt.bindings).toEqual([null]);
   });
@@ -101,6 +101,11 @@ describe('wizard routes wire the answer into the lead writes (source pins)', () 
     expect(lookup).toMatch(/\.\.\.heardAboutFillIfEmpty\(db, wizardHeardAbout\),/);
     expect(lookup).toMatch(/heard_about: wizardHeardAbout\.heardAbout,\s+heard_about_prompt: wizardHeardAbout\.heardAboutPrompt,/);
   });
+});
+
+test('a website form attaching to a call lead fills the answer only when the lead has none', () => {
+  const webhook = fs.readFileSync(path.join(__dirname, '../routes/lead-webhook.js'), 'utf8');
+  expect(webhook).toMatch(/const buildPrefillAttachFields = [\s\S]{0,1500}\.\.\.heardAboutFillIfEmpty\(db, \{ heardAbout, heardAboutPrompt \}\),/);
 });
 
 const SKIP = !process.env.DATABASE_URL;
@@ -133,10 +138,10 @@ const { randomUUID } = require('crypto');
     expect(out).toMatchObject({ first_name: 'Pat Two', heard_about: 'chatgpt', heard_about_prompt: 'best pest control' });
   });
 
-  test('an empty-string answer counts as empty', async () => {
+  test('an answer staff cleared never comes back', async () => {
     const row = await seed({ heard_about: '' });
-    const [out] = await apply(row.id, { heardAbout: 'yelp', heardAboutPrompt: null });
-    expect(out).toMatchObject({ heard_about: 'yelp', heard_about_prompt: null });
+    const [out] = await apply(row.id, { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' });
+    expect(out).toMatchObject({ first_name: 'Pat Two', heard_about: '', heard_about_prompt: null });
   });
 
   test('a recorded answer and its prompt are never overwritten', async () => {
@@ -148,19 +153,9 @@ const { randomUUID } = require('crypto');
     expect(out2).toMatchObject({ heard_about: 'other_ai', heard_about_prompt: 'first prompt' });
   });
 
-  test('an answer staff cleared never comes back, and another lead is not affected', async () => {
-    const [cleared, other] = [await seed(), await seed()];
-    await database('lead_activities').insert([
-      { lead_id: cleared.id, metadata: JSON.stringify({ heard_about: null }) },
-      { lead_id: other.id, metadata: JSON.stringify({ city: 'Example City' }) },
-    ]);
-    const heard = { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' };
-    expect((await apply(cleared.id, heard))[0]).toMatchObject({ first_name: 'Pat Two', heard_about: null, heard_about_prompt: null });
-    expect((await apply(other.id, heard))[0]).toMatchObject({ heard_about: 'chatgpt', heard_about_prompt: 'ants' });
-  });
-
   test('undoing a call puts the old answer back, unless staff picked the same answer themselves', async () => {
-    const { stampedLeadRestoreSql } = require('../services/call-recording-processor')._test;
+    const { stampedLeadRestoreSql, dropFilledLeadColumns } = require('../services/call-recording-processor')._test;
+    expect(dropFilledLeadColumns({ heard_about: 'yelp', city: 'Venice' }, { heard_about: '', city: '' })).toEqual({ city: 'Venice' });
     const [byCall, byStaff] = [await seed({ heard_about: 'yelp' }), await seed({ heard_about: 'yelp' })];
     await database('lead_activities').insert({ lead_id: byStaff.id, metadata: JSON.stringify({ heard_about: 'yelp' }) });
     await database.raw(`UPDATE leads SET ${stampedLeadRestoreSql('heard_about')}`, ['yelp', null]);
