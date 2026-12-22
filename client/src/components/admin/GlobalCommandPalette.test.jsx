@@ -739,6 +739,7 @@ describe('auto-growing composer', () => {
       addPhoto();
       expect(area.getByRole('status')).toHaveTextContent('Waves AI is busy');
       expect(box).toHaveValue('Smith');
+      await waitFor(() => expect(finish).toBeTypeOf('function'));
       await act(async () => finish('data:image/jpeg;base64,QUJD'));
       expect(await screen.findByRole('button', { name: 'Remove fixture-first.png' })).toBeInTheDocument();
       addPhoto();
