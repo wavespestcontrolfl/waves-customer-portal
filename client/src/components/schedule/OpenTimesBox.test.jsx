@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // The open-times box (owner 2026-10-25, layout A): only open times, 15 dates,
-// Best / Soonest, parts of the day, the Date field searches, tech pick.
+// Best / Soonest, the Date field searches, tech pick.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import OpenTimesBox, { addsPhrase, openTimesRows, arrivesAtWindowEnd, END_OF_WINDOW_TAG } from './OpenTimesBox';
@@ -29,11 +29,11 @@ const rowTexts = () => screen.queryAllByTestId('open-time-row').map((row) => row
 
 describe('openTimesRows', () => {
   it('Best: the best hour of each date, least added drive first, the sooner date on a tie', () => {
-    const { rows } = openTimesRows(DAYS, { mode: 'best', band: 'any', techId: '', focusDate: null });
+    const { rows } = openTimesRows(DAYS, { mode: 'best', techId: '', focusDate: null });
     expect(rows.map((h) => `${h.date.slice(8)} ${h.start}`)).toEqual(['02 08:00', '05 10:00', '01 14:00', '04 17:00']);
   });
   it('Soonest: the same rows in date order; a closed day never lists', () => {
-    const { rows } = openTimesRows(DAYS, { mode: 'soonest', band: 'any', techId: '', focusDate: null });
+    const { rows } = openTimesRows(DAYS, { mode: 'soonest', techId: '', focusDate: null });
     expect(rows.map((h) => h.date.slice(8))).toEqual(['01', '02', '04', '05']);
   });
   it('lists at most 15 dates', () => {
@@ -41,24 +41,18 @@ describe('openTimesRows', () => {
       const date = `2035-02-${String(i + 1).padStart(2, '0')}`;
       return day(date, [hour(date, '09:00', i)]);
     });
-    expect(openTimesRows(many, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows).toHaveLength(15);
-  });
-  it('a part of the day keeps only its start hours', () => {
-    const { rows } = openTimesRows(DAYS, { mode: 'best', band: 'evening', techId: '', focusDate: null });
-    expect(rows.map((h) => h.start)).toEqual(['17:00']);
-    expect(openTimesRows(DAYS, { mode: 'best', band: 'morning', techId: '', focusDate: null }).rows.map((h) => h.start))
-      .toEqual(['08:00', '10:00', '09:00']);
+    expect(openTimesRows(many, { mode: 'best', techId: '', focusDate: null }).rows).toHaveLength(15);
   });
   it('an outdoor job: a wet hour (rain tier 2) sorts after the dry ones', () => {
     const wet = [day('2035-01-01', [hour('2035-01-01', '09:00', 1, { rainTier: 2 }), hour('2035-01-01', '15:00', 9, { rainTier: 0 })])];
-    expect(openTimesRows(wet, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((h) => h.start)).toEqual(['15:00']);
+    expect(openTimesRows(wet, { mode: 'best', techId: '', focusDate: null }).rows.map((h) => h.start)).toEqual(['15:00']);
   });
   it('Best dates prefer a matching-family day within <= 3 min while keeping displayed drive minutes, rain priority, and > 3 min drive wins', () => {
     const mixed = [
       day('2035-01-01', [hour('2035-01-01', '09:00', 10, { serviceFamilyScore: -1.5 })]), // eff 11.5
       day('2035-01-02', [hour('2035-01-02', '09:00', 12, { serviceFamilyScore: 1.5 })]),  // eff 10.5
     ];
-    const { rows } = openTimesRows(mixed, { mode: 'best', band: 'any', techId: '', focusDate: null });
+    const { rows } = openTimesRows(mixed, { mode: 'best', techId: '', focusDate: null });
     expect(rows.map((h) => h.date)).toEqual(['2035-01-02', '2035-01-01']);
     // Displayed drive minutes stay raw (12 min, never distorted by tie-break).
     expect(addsPhrase(rows[0])).toBe('adds ~12 min');
@@ -68,7 +62,7 @@ describe('openTimesRows', () => {
       day('2035-01-01', [hour('2035-01-01', '09:00', 8, { serviceFamilyScore: -1.5 })]),
       day('2035-01-02', [hour('2035-01-02', '09:00', 12, { serviceFamilyScore: 1.5 })]),
     ];
-    expect(openTimesRows(wider, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((h) => h.date))
+    expect(openTimesRows(wider, { mode: 'best', techId: '', focusDate: null }).rows.map((h) => h.date))
       .toEqual(['2035-01-01', '2035-01-02']);
 
     // Rain tier still beats family tie-break.
@@ -76,29 +70,29 @@ describe('openTimesRows', () => {
       day('2035-01-01', [hour('2035-01-01', '09:00', 10, { rainTier: 0, serviceFamilyScore: -1.5 })]),
       day('2035-01-02', [hour('2035-01-02', '09:00', 12, { rainTier: 1, serviceFamilyScore: 1.5 })]),
     ];
-    expect(openTimesRows(rainy, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((h) => h.date))
+    expect(openTimesRows(rainy, { mode: 'best', techId: '', focusDate: null }).rows.map((h) => h.date))
       .toEqual(['2035-01-01', '2035-01-02']);
   });
   it('a last-resort day lists only when no other day has an open time', () => {
     const sunday = day('2035-01-07', [hour('2035-01-07', '10:00', 1)], { last_resort: true });
-    expect(openTimesRows([...DAYS.slice(0, 2), sunday], { mode: 'best', band: 'any', techId: '', focusDate: null }).rows
+    expect(openTimesRows([...DAYS.slice(0, 2), sunday], { mode: 'best', techId: '', focusDate: null }).rows
       .map((h) => h.date.slice(8))).toEqual(['02', '01']);
-    expect(openTimesRows([day('2035-01-01', []), sunday], { mode: 'best', band: 'any', techId: '', focusDate: null }).rows
+    expect(openTimesRows([day('2035-01-01', []), sunday], { mode: 'best', techId: '', focusDate: null }).rows
       .map((h) => h.date.slice(8))).toEqual(['07']);
   });
   it('one day: its every open time, Best by added drive or Soonest by the clock', () => {
-    expect(openTimesRows(DAYS, { mode: 'best', band: 'any', techId: '', focusDate: '2035-01-01' }).rows.map((h) => h.start)).toEqual(['14:00', '09:00']);
-    expect(openTimesRows(DAYS, { mode: 'soonest', band: 'any', techId: '', focusDate: '2035-01-01' }).rows.map((h) => h.start)).toEqual(['09:00', '14:00']);
-    expect(openTimesRows(DAYS, { mode: 'best', band: 'any', techId: '', focusDate: '2035-01-07' })).toEqual({ rows: [], empty: 'No open times this day' });
+    expect(openTimesRows(DAYS, { mode: 'best', techId: '', focusDate: '2035-01-01' }).rows.map((h) => h.start)).toEqual(['14:00', '09:00']);
+    expect(openTimesRows(DAYS, { mode: 'soonest', techId: '', focusDate: '2035-01-01' }).rows.map((h) => h.start)).toEqual(['09:00', '14:00']);
+    expect(openTimesRows(DAYS, { mode: 'best', techId: '', focusDate: '2035-01-07' })).toEqual({ rows: [], empty: 'No open times this day' });
   });
   it('a day nobody could check says so, not that it has no open times', () => {
     // A far day whose lookup failed, and a route the engine could not verify (under way, a stop with no location).
     const days = [...DAYS, { date: '2035-02-20', status: 'unchecked', hours: [] }, { date: '2035-01-06', status: 'unverified', hours: [] }];
     for (const focusDate of ['2035-02-20', '2035-01-06']) {
-      expect(openTimesRows(days, { mode: 'best', band: 'any', techId: '', focusDate })).toEqual({ rows: [], empty: 'Could not check this day' });
+      expect(openTimesRows(days, { mode: 'best', techId: '', focusDate })).toEqual({ rows: [], empty: 'Could not check this day' });
     }
     // A full day stays a day with no open times.
-    expect(openTimesRows(days, { mode: 'best', band: 'any', techId: '', focusDate: '2035-01-03' }).empty).toBe('No open times this day');
+    expect(openTimesRows(days, { mode: 'best', techId: '', focusDate: '2035-01-03' }).empty).toBe('No open times this day');
   });
   it('the number: "~" for the model, none for a road time, and no number for an unpriced route', () => {
     expect(addsPhrase(hour('2035-01-01', '09:00', 7.4))).toBe('adds ~7 min');
@@ -151,16 +145,13 @@ describe('the box', () => {
     expect(screen.getAllByTestId('open-time-row')).toHaveLength(8);
     expect(toggle.textContent).toBe('Show fewer dates');
   });
-  it('Best and Soonest sit at the top; parts of the day filter the list and use a 2x2 grid on narrow widths', () => {
+  it('Best and Soonest sit at the top, with no part-of-day filter', () => {
     render(<OpenTimesBox availability={answer()} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
-    const bandGroup = screen.getByRole('group', { name: 'Part of the day' });
-    expect(bandGroup.getAttribute('data-layout')).toBe('2x2');
-    expect(bandGroup.style.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))');
+    expect(screen.getAllByRole('button').slice(0, 2).map((b) => b.textContent)).toEqual(['Best', 'Soonest']);
+    expect(screen.queryByRole('group', { name: 'Part of the day' })).toBeNull();
     expect(screen.getByTestId('open-times-box').style.background).toContain('var(--surface-primary');
     fireEvent.click(screen.getByRole('button', { name: 'Soonest' }));
     expect(rowTexts().map((t) => t.slice(0, 9))).toEqual(['Mon Jan 1', 'Tue Jan 2', 'Thu Jan 4', 'Fri Jan 5']);
-    fireEvent.click(screen.getByRole('button', { name: 'Afternoon' }));
-    expect(rowTexts()).toEqual(['Mon Jan 1 · 2 PMadds ~7 minFixture Tech']);
   });
   it('a row fills the fields and shows its day; "All dates" goes back', () => {
     const onPick = vi.fn();

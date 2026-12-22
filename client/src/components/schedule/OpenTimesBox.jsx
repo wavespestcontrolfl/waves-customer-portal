@@ -8,7 +8,7 @@
 //      dates on phones), fixed 4-column alignment at 560px+.
 //   4. #1 Best row highlighted in Waves Blue (#065A8C) + one "Far stop" note
 //      when every shown option adds over 30 min (no all-amber row wash).
-//   5. Best / Soonest + part-of-day filter + Date field search + Tech pick.
+//   5. Best / Soonest + Date field search + Tech pick.
 // Warn-only: tapping a row only fills fields (onPick), never saves.
 
 import { useEffect, useRef, useState } from 'react';
@@ -22,13 +22,6 @@ const WIDE_BREAKPOINT = 560;
 // with no map location). Neither is a day with no open times.
 const NOT_CHECKED = new Set(['unchecked', 'unverified']);
 const FAR_MINUTES = 30;
-// Start hours in each part of the day (owner mock 2026-10-24).
-const BANDS = [
-  ['any', 'Any time', null],
-  ['morning', 'Morning', [8, 11]],
-  ['afternoon', 'Afternoon', [12, 15]],
-  ['evening', 'Evening', [16, 19]],
-];
 
 const finite = (v) => (Number.isFinite(v) ? v : Infinity);
 const FAMILY_TIE_MAX = 1.5;
@@ -56,13 +49,6 @@ export function addsPhrase(hour) {
   return `adds ${isEstimate(hour) ? '~' : ''}${Math.max(0, Math.round(hour.detourMinutes))} min`;
 }
 
-function inBand(hour, band) {
-  const range = BANDS.find(([key]) => key === band)?.[2];
-  if (!range) return true;
-  const h = parseInt(String(hour.start).slice(0, 2), 10);
-  return h >= range[0] && h <= range[1];
-}
-
 // Every technician the answer covers, in the order they first appear.
 function techsOf(days) {
   const seen = new Map();
@@ -75,8 +61,8 @@ function techsOf(days) {
 }
 
 /** The rows on screen: { rows, empty } for the all-dates list or one day. */
-export function openTimesRows(days, { mode, band, techId, focusDate }) {
-  const options = (day) => (day.closed ? [] : day.hours.filter((hour) => (!techId || String(hour.technicianId) === String(techId)) && inBand(hour, band)));
+export function openTimesRows(days, { mode, techId, focusDate }) {
+  const options = (day) => (day.closed ? [] : day.hours.filter((hour) => !techId || String(hour.technicianId) === String(techId)));
   if (focusDate) {
     const day = days.find((d) => d.date === focusDate);
     if (NOT_CHECKED.has(day?.status)) return { rows: [], empty: 'Could not check this day' };
@@ -135,12 +121,6 @@ const segWrap = {
   display: 'grid', gridTemplateColumns: '1fr 1fr', width: '100%', gap: 4,
   background: SURFACE_PAGE, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: 4,
 };
-const bandWrapStyle = (isWide) => ({
-  display: 'grid',
-  gridTemplateColumns: isWide ? 'repeat(4, minmax(0, 1fr))' : 'repeat(2, minmax(0, 1fr))',
-  width: '100%', gap: 4,
-  background: SURFACE_PAGE, border: `1px solid ${BORDER_DEFAULT}`, borderRadius: 10, padding: 4,
-});
 const segBtn = (on) => ({
   minHeight: 44, border: `1px solid ${on ? ICE_BORDER : 'transparent'}`, borderRadius: 8,
   fontFamily: 'inherit', fontSize: 14, fontWeight: on ? 600 : 500, cursor: 'pointer', padding: '0 8px',
@@ -169,12 +149,12 @@ function rowBaseStyle({ current, isBest, takeable }) {
   };
 }
 
-function noteElements({ hour, focusDate, isBest, band }) {
+function noteElements({ hour, focusDate, isBest }) {
   const items = [];
   if (isBest) {
     items.push(
       <span key="best" style={{ fontWeight: 700, color: OCEAN }}>
-        {band === 'any' ? 'Best route' : 'Shortest in filter'}
+        Best route
       </span>,
     );
   }
@@ -217,8 +197,8 @@ function joinInline(parts) {
   return out;
 }
 
-function OpenTimeRow({ hour, focusDate, isWide, isBest, band, current, far, takeable, onTake }) {
-  const notes = noteElements({ hour, focusDate, isBest, band });
+function OpenTimeRow({ hour, focusDate, isWide, isBest, current, far, takeable, onTake }) {
+  const notes = noteElements({ hour, focusDate, isBest });
   const addsColor = current || isBest ? OCEAN : TEXT_PRIMARY;
   const addsWeight = current || isBest ? 700 : 500;
   const muted = TEXT_SECONDARY;
@@ -299,17 +279,12 @@ function useIsWideBox(ref) {
   return isWide;
 }
 
-function OpenTimesControls({ mode, setMode, band, setBand, isWide, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, focusMowTag, onAllDates }) {
+function OpenTimesControls({ mode, setMode, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, focusMowTag, onAllDates }) {
   return (
     <>
       <div role="group" aria-label="Order" style={segWrap}>
         <button type="button" aria-pressed={mode === 'best'} style={segBtn(mode === 'best')} onClick={() => setMode('best')}>Best</button>
         <button type="button" aria-pressed={mode === 'soonest'} style={segBtn(mode === 'soonest')} onClick={() => setMode('soonest')}>Soonest</button>
-      </div>
-      <div role="group" aria-label="Part of the day" data-layout={isWide ? '4-col' : '2x2'} style={bandWrapStyle(isWide)}>
-        {BANDS.map(([key, label]) => (
-          <button key={key} type="button" aria-pressed={band === key} style={segBtn(band === key)} onClick={() => setBand(key)}>{label}</button>
-        ))}
       </div>
       {showTech && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 8, color: TEXT_SECONDARY }}>
@@ -352,12 +327,12 @@ function focusDayDetails(days, focusDate) {
   return { found: Boolean(day), alreadyLate: Boolean(day?.alreadyLate), mowTag: mowTagFor(day?.mow) };
 }
 
-function computeOpenTimesView({ availability, mode, band, techId, focusDate, showAll, techPick }) {
+function computeOpenTimesView({ availability, mode, techId, focusDate, showAll, techPick }) {
   const days = availability.days || [];
   const techs = techsOf(days);
   const showTech = techPick && techs.length > 1;
   const activeTech = showTech && techs.some((tech) => String(tech.id) === String(techId)) ? techId : '';
-  const { rows, empty } = openTimesRows(days, { mode, band, techId: activeTech, focusDate });
+  const { rows, empty } = openTimesRows(days, { mode, techId: activeTech, focusDate });
   const visibleRows = focusDate || showAll ? rows : rows.slice(0, INITIAL_VISIBLE);
   const hiddenCount = focusDate ? 0 : Math.max(0, rows.length - INITIAL_VISIBLE);
   const allFar = rows.length > 0 && rows.every((h) => Number.isFinite(h.detourMinutes) && h.detourMinutes > FAR_MINUTES);
@@ -377,7 +352,6 @@ export default function OpenTimesBox({
   availability, currentDate, currentStart, currentTechnicianId, onPick, techPick = false, style,
 }) {
   const [mode, setMode] = useState('best');
-  const [band, setBand] = useState('any');
   const [techId, setTechId] = useState('');
   const [focusDate, setFocusDate] = useState(null);
   const [showAll, setShowAll] = useState(false);
@@ -396,7 +370,7 @@ export default function OpenTimesBox({
       </div>
     );
   }
-  const view = computeOpenTimesView({ availability, mode, band, techId, focusDate, showAll, techPick });
+  const view = computeOpenTimesView({ availability, mode, techId, focusDate, showAll, techPick });
   const pick = availability.stale ? undefined : onPick;
   const take = (hour) => {
     if (!pick) return;
@@ -407,7 +381,7 @@ export default function OpenTimesBox({
   return (
     <div ref={boxRef} data-testid="open-times-box" style={{ ...card, fontSize: 14, opacity: availability.stale ? 0.6 : 1, ...style }}>
       <OpenTimesControls
-        mode={mode} setMode={setMode} band={band} setBand={setBand} isWide={isWide}
+        mode={mode} setMode={setMode}
         showTech={view.showTech} techs={view.techs} activeTech={view.activeTech} setTechId={setTechId}
         focusDate={focusDate} focusAlreadyLate={view.focusAlreadyLate} focusMowTag={view.focusMowTag} onAllDates={() => setFocusDate(null)}
       />
@@ -425,7 +399,7 @@ export default function OpenTimesBox({
           return (
             <div role="listitem" key={`${hour.date}-${hour.start}-${hour.technicianId || ''}`}>
               <OpenTimeRow
-                hour={hour} focusDate={focusDate} isWide={isWide} isBest={isBest} band={band}
+                hour={hour} focusDate={focusDate} isWide={isWide} isBest={isBest}
                 current={current} far={far} takeable={!!pick && !current} onTake={take}
               />
             </div>

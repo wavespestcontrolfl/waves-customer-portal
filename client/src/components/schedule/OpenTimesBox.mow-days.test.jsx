@@ -42,9 +42,9 @@ describe('OpenTimesBox mowing-day tags and ordering', () => {
       { date: '2035-01-02', status: 'open', mow: 'day', hours: [slot('2035-01-02', '09:00', { detourMinutes: 1, mow: 'day' })] },
       { date: '2035-01-03', status: 'open', hours: [slot('2035-01-03', '09:00', { detourMinutes: 12 })] },
     ];
-    expect(openTimesRows(days, { mode: 'best', band: 'any', techId: '', focusDate: null }).rows.map((r) => r.date))
+    expect(openTimesRows(days, { mode: 'best', techId: '', focusDate: null }).rows.map((r) => r.date))
       .toEqual(['2035-01-03', '2035-01-02', '2035-01-01']);
-    expect(openTimesRows(days, { mode: 'soonest', band: 'any', techId: '', focusDate: null }).rows.map((r) => r.date))
+    expect(openTimesRows(days, { mode: 'soonest', techId: '', focusDate: null }).rows.map((r) => r.date))
       .toEqual(['2035-01-01', '2035-01-02', '2035-01-03']);
 
     const onPick = vi.fn();
