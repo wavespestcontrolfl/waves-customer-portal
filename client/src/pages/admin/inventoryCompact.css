@@ -15,7 +15,7 @@
 .inv-compact .inv-search-clear { position: absolute; top: 0; right: 2px; min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 14px; }
 .inv-compact .inv-product-form { padding: 16px; scroll-margin-top: 170px; outline: none; }
 .inv-compact .inv-tabs-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; margin-top: 2px; border-bottom: 1px solid var(--border-default); }
-.inv-compact .inv-tab-btn { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.inv-compact .inv-tab-btn { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
 .inv-compact .inv-tab-btn:hover { color: var(--waves-navy); }
 .inv-compact .inv-tab-shortcut { color: var(--waves-ocean); }
 .inv-compact .inv-tab-active { color: var(--waves-ocean); border-bottom-color: var(--waves-ocean); font-weight: 600; }

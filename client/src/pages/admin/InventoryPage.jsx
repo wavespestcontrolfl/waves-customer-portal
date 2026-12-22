@@ -2328,7 +2328,7 @@ function RestockRequestsTab({
     setReceivingId(request.id);
     setAlreadyCounted((open) => open && { ...open, error: null });
     try {
-      await adminFetch(`/admin/inventory/restock-requests/${request.id}/action`, {
+      const data = await adminFetch(`/admin/inventory/restock-requests/${request.id}/action`, {
         method: "POST",
         body: JSON.stringify({
           action,
@@ -2341,14 +2341,7 @@ function RestockRequestsTab({
         }),
       });
       setAlreadyCounted(null);
-      showToast(
-        {
-          receive: "Stock received.",
-          mark_ordered: "Marked as bought.",
-          close_counted: "Closed. Stock was not changed.",
-          cancel: "Taken off the list.",
-        }[action],
-      );
+      showToast(actionDone(action, data));
       setReceiveDrafts(({ [request.id]: _sent, ...others }) => others);
       setOrdersRefreshId((n) => n + 1);
       onUpdate?.();
@@ -2464,6 +2457,16 @@ function RestockRequestsTab({
   );
 }
 
+function actionDone(action, data) {
+  return {
+    receive: "Stock received.",
+    // The invoice can get here before anyone taps Bought: then the line is done.
+    mark_ordered: data?.request?.status === "received" ? "Already in stock. Off the list." : "Marked as bought.",
+    close_counted: "Closed. Stock was not changed.",
+    cancel: "Taken off the list.",
+  }[action];
+}
+
 function emptyListText(canAuthor, requestId) {
   if (requestId) return canAuthor ? "Request not found." : "This request is not in your list.";
   return canAuthor ? "Nothing to buy." : "No asks yet.";
@@ -2479,6 +2482,13 @@ function requestSummary(request, canAuthor) {
   return [request.amountText, canAuthor && who, request.createdAt && shortDay(request.createdAt)].filter(Boolean).join(" \u00b7 ");
 }
 
+// What an invoice already brought for this line. All of it, but on the very day it was added, may have been bought
+// before anyone asked: only the office can say.
+function cameInText({ cameIn, status }, canAuthor) {
+  const what = `${cameIn.amountText} came in ${formatETDateOnly(cameIn.on, { month: "short", day: "numeric" })}.`;
+  return canAuthor && cameIn.enough && status === "open" ? `${what} If that was it, tap Bought.` : what;
+}
+
 // One line of the list: the product, how much and who asked, with the one usual action beside it. The office taps the
 // line for the rare ones (receive by hand, close, cancel); a technician's line has nothing more to open.
 function RestockRequestRow({
@@ -2490,9 +2500,11 @@ function RestockRequestRow({
     <span className="min-w-0">
       <span className="block font-semibold line-clamp-2">{request.shortName || request.productName}</span>
       <span className="block font-normal text-ink-secondary u-nums">{requestSummary(request, canAuthor)}</span>
+      {request.cameIn && <span className="block font-normal text-ink-secondary u-nums">{cameInText(request, canAuthor)}</span>}
     </span>
   );
   const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
+  const stateDay = request.boughtAt || request.closedAt;
   return (
     <li className="inv-line items-center">
       {canAuthor ? (
@@ -2501,7 +2513,7 @@ function RestockRequestRow({
       {toBuy ? (
         <Button variant="primary" disabled={busy} aria-label={`Bought ${request.shortName || request.productName}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>
       ) : (
-        <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{request.boughtAt ? ` ${shortDay(request.boughtAt)}` : ""}</span>
+        <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{stateDay ? ` ${shortDay(stateDay)}` : ""}</span>
       )}
       {canAuthor && open && (
         <div className="col-span-full grid gap-2 py-2">

@@ -68,6 +68,30 @@ describe('the office', () => {
     await waitFor(() => expect(posts(`/restock-requests/${ASK}/action`)).toEqual([{ action: 'mark_ordered' }]));
   });
 
+  it('says what an invoice already brought, and what to do about it', async () => {
+    const cameIn = { amountText: '1 \u00d7 16 fl oz', on: '2026-12-21', enough: false };
+    data.requests = [
+      request({ cameIn }),
+      request({ id: 'r-2', shortName: 'Synthetic dust', cameIn: { ...cameIn, enough: true } }),
+      request({ id: 'r-3', shortName: 'Synthetic gel', status: 'ordered', boughtAt: '2026-12-21T15:00:00.000Z', cameIn }),
+    ];
+    mount('admin');
+    const list = await screen.findByRole('list', { name: 'To buy' });
+    const [short, sameDay, bought] = within(list).getAllByRole('listitem');
+    expect(short).toHaveTextContent('1 \u00d7 16 fl oz came in Dec 21.');
+    expect(short).not.toHaveTextContent('tap Bought');
+    expect(sameDay).toHaveTextContent('1 \u00d7 16 fl oz came in Dec 21. If that was it, tap Bought.');
+    expect(bought).toHaveTextContent('came in Dec 21.Bought Dec 21');
+  });
+
+  it('Bought after the invoice already added the stock says the line is done', async () => {
+    data.requests = [request()];
+    onPost = () => reply({ success: true, request: { id: ASK, status: 'received' } });
+    mount('admin');
+    fireEvent.click(await screen.findByRole('button', { name: 'Bought Synthetic bait' }));
+    expect(await screen.findByText('Already in stock. Off the list.')).toBeInTheDocument();
+  });
+
   it('a notice link opens its own request with the rare actions showing', async () => {
     data.requests = [request()];
     mount('admin', `/admin/inventory?tab=restock&requestId=${ASK}`);
@@ -115,6 +139,19 @@ describe('a technician', () => {
     expect(await screen.findByText('Asked. The office sees it now.')).toBeInTheDocument();
     // The box clears, so the next ask starts from the usual products.
     expect(screen.getByLabelText('Search products')).toHaveValue('');
+  });
+
+  it('sees what came in and when an ask was closed, with nothing to tap', async () => {
+    data.requests = [
+      request({ cameIn: { amountText: '1 \u00d7 16 fl oz', on: '2026-12-21', enough: true } }),
+      request({ id: 'r-2', shortName: 'Synthetic dust', status: 'received', closedAt: '2026-12-22T15:00:00.000Z' }),
+    ];
+    mount('technician');
+    const asks = await screen.findByRole('list', { name: 'My asks' });
+    expect(within(asks).getAllByRole('listitem').map((li) => li.textContent)).toEqual([
+      'Synthetic bait2 \u00d7 16 fl oz \u00b7 Dec 211 \u00d7 16 fl oz came in Dec 21.Asked',
+      'Synthetic dust2 \u00d7 16 fl oz \u00b7 Dec 21Received Dec 22',
+    ]);
   });
 
   it('a size that changed on file is shown, and the next tap sends the new one', async () => {

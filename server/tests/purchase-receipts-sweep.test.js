@@ -229,7 +229,7 @@ describe('processReceiptEmail', () => {
     expect(options).toMatchObject({
       bell: true, dedupeKey: 'purchase-receipt:line-1', trx: 'trx-stub', link: '/admin/inventory?tab=products',
       // Close as already counted, never receive: receiving the request would add the delivery a second time.
-      detail: 'Amazon delivery logged: Taurus SC +156 fl oz (2 × 78 fl oz) A restock request for Taurus SC is still open. If this delivery covers it, choose Close, already counted on the Restock tab (or ask the Intelligence Bar to close it as already counted); receiving it would add the stock again. Cancel it only if the vendor cancelled the order.',
+      detail: 'Amazon delivery logged: Taurus SC +156 fl oz (2 × 78 fl oz) A restock request for Taurus SC is still open. If this delivery covers it, choose Close, already counted on the Order tab (or ask the Intelligence Bar to close it as already counted); receiving it would add the stock again. Cancel it only if the vendor cancelled the order.',
       metadata: {
         emailId: 'e1', productId: 'p1', receivedQty: 156, receivedUnit: 'fl_oz', area: 'Inventory', severity: 'needs-you', who: 'person',
         subject: { type: 'check', id: 'purchase-receipt:line-1' }, doneWhen: 'restock_request_closed',
@@ -433,7 +433,7 @@ describe('SiteOne invoices in the sweep', () => {
 
   test('a reconciled invoice records its lines by invoice number: zero lines skipped, returns held', async () => {
     mockState.siteOneEmails = [siteOneEmail];
-    mockState.siteOneInvoice = { number: '900000001-001', problem: null, lines, purchaseOrder: 'WAVES-AB12CD34' };
+    mockState.siteOneInvoice = { number: '900000001-001', problem: null, lines, purchaseOrder: 'WAVES-AB12CD34', purchasedOn: '2026-09-26' };
     mockState.outcomes = [
       { status: 'logged', product: taurus, receivedQty: 78, receivedUnit: 'fl_oz', hasOpenRestockRequest: false, lineId: 'line-s1' },
       { status: 'unmatched', inserted: true, product: null, lineId: 'line-s3' },
@@ -445,8 +445,8 @@ describe('SiteOne invoices in the sweep', () => {
       { vendor: 'siteone', orderNumber: '900000001-001', shipmentKey: '900000001-001', lineNo: 1, holdAs: undefined },
       { vendor: 'siteone', orderNumber: '900000001-001', shipmentKey: '900000001-001', lineNo: 3, holdAs: 'returned' },
     ]);
-    // The invoice's printed PO rides on every line, for the restock-request close.
-    expect(calls.map(({ purchaseOrder }) => purchaseOrder)).toEqual(['WAVES-AB12CD34', 'WAVES-AB12CD34']);
+    // The invoice's printed PO and day ride on every line, for the restock-request close.
+    expect(calls.map(({ purchaseOrder, purchasedOn }) => [purchaseOrder, purchasedOn])).toEqual([['WAVES-AB12CD34', '2026-09-26'], ['WAVES-AB12CD34', '2026-09-26']]);
     // A plain logged line is information only: no notification.
     expect(notify).not.toHaveBeenCalled();
     expect(mockNotifyAdmin).not.toHaveBeenCalled();

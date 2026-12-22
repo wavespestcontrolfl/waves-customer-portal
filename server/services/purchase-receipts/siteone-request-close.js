@@ -1,6 +1,8 @@
 /**
- * purchase-receipts/siteone-request-close.js — the ONE place the receipt lane
- * writes a product_restock_requests row (see receipt-processor.js's header).
+ * purchase-receipts/siteone-request-close.js — closes the auto-order robot's
+ * own request from its SiteOne invoice. The other place the receipt lane writes
+ * a product_restock_requests row is order-list-close.js, which never touches a
+ * request with an automatic order behind it.
  *
  * The auto-order robot places a SiteOne order for an automatic request and
  * leaves the request 'ordered'. When the invoice for that order is logged
@@ -176,4 +178,4 @@ async function closeRequestCoveredByLine(trx, args) {
   return candidate.id;
 }
 
-module.exports = { closeRequestCoveredByLine, isRobotOrderedRequest, ledgerPlacedBefore, lineCoversOrder, purchaseOrderMatches, REQUEST_HELD };
+module.exports = { closeRequestCoveredByLine, isRobotOrderedRequest, ledgerPlacedBefore, lineCoversOrder, purchaseOrderMatches, REQUEST_HELD, LOCK_NOT_AVAILABLE };
