@@ -86,7 +86,7 @@ const receivable = {
   amount: 120,
   dueDate: "2026-08-01",
   daysOverdue: 39,
-  bucket: "30",
+  bucket: "days_60",
 };
 const bankRow = {
   id: "bank-example",
@@ -405,9 +405,9 @@ function fixtures(state) {
         summary: {
           total: 120,
           current: 0,
-          over30: 120,
-          over60: 0,
-          over90: 0,
+          days_30: 0,
+          days_60: 120,
+          days_90: 0, over_90: 0,
           count: 1,
         },
         invoices: state.empty ? [] : [receivable],

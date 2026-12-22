@@ -4,7 +4,8 @@
 //
 // Computes the last N closed months (default 24; the current, unfinished month is never written) with the same
 // service the 2nd-of-the-month cron uses (services/monthly-financial-snapshot.js) and prints one line per month.
-// DRY RUN by default: nothing is written. `--apply` upserts the rows (one per month, a re-run replaces them).
+// DRY RUN by default: nothing is written. `--apply` upserts the rows (one per month, a re-run replaces them, except that a
+// month before the last closed one keeps its stored prepaid owed and autopay share).
 // Reads the expenses ledger, service_records, the P&L inputs, company_financials, plan members and annual-prepay terms;
 // sends nothing to anyone. A dash means NULL: the figure could not be worked out (for example, no single owner login).
 // Older months use today's autopay state and today's prepay coverage status (no history of either is kept).

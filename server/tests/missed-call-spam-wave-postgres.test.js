@@ -14,6 +14,8 @@ jest.mock('../models/db', () => {
   return proxy;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// Never waited for, so it would outlive the suite's connection.
+jest.mock('../services/spoken-alerts', () => ({ noteMissedCall: jest.fn(async () => {}) }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));
 const GBP_LINE = '+19413840224';
 const OFFICE_LINE = '+19412975749';

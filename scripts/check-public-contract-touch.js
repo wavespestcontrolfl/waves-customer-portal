@@ -13,6 +13,7 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const acorn = require('acorn');
+const { reportOutcome } = require('./lib/check-outcome');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const ALLOWLIST_REL = 'server/config/public-route-allowlist.json';
@@ -530,6 +531,7 @@ function main() {
     opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(`[public-contract] note: ${e.message} — skipping.`);
+    reportOutcome('crashed', e.message);
     return 0;
   }
 
@@ -544,16 +546,19 @@ function main() {
     }).split('\n').map((s) => s.trim()).filter(Boolean);
   } catch (e) {
     console.error(`[public-contract] note: git diff failed (${e.message}) — skipping.`);
+    reportOutcome('skipped', 'git could not compare the commit with the base');
     return 0;
   }
 
   if (!changed.some((f) => SERVER_JS_RE.test(f))) {
     console.error('[public-contract] OK: no changed server JS files.');
+    reportOutcome('none');
     return 0;
   }
   const contractsExistsAtHead = gitBlobSet(opts.head, CONTRACTS_DOC).has(CONTRACTS_DOC);
   if (contractsExistsAtHead && changed.includes(CONTRACTS_DOC)) {
     console.error('[public-contract] OK: public-route-contracts.md updated.');
+    reportOutcome('ran', 'contract doc updated');
     return 0;
   }
 
@@ -574,6 +579,7 @@ function main() {
   );
   if (violations.length === 0) {
     console.error('[public-contract] OK: no undocumented public-route contract touches.');
+    reportOutcome('ran', 'passed');
     return 0;
   }
 
@@ -582,6 +588,7 @@ function main() {
     console.error(`[public-contract]   ${v.file} (routes: ${v.owners.join(', ')})  detail: ${v.sample}`);
   }
   console.error(`[public-contract] Update ${CONTRACTS_DOC} in the same PR (or bypass with SKIP_PUBLIC_CONTRACT_CHECK=1).`);
+  reportOutcome('blocked', `${violations.length} public route file(s) changed without the contract doc`);
   return 1;
 }
 

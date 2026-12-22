@@ -502,6 +502,8 @@ async function uploadStagedServicePhotoBuffer({
   }
 }
 
+const visitConflict = (message, code) => Object.assign(new Error(message), { statusCode: 409, code, isOperational: true });
+
 // One commit boundary for field-photo uploads. Locking scheduled_services
 // before deciding between staging and service_photos closes both races that
 // matter here: completion cannot pass the upload while it is staging, and a
@@ -512,6 +514,7 @@ async function uploadServicePhotoForVisit({
   actor,
   expectedVisit,
   expectedServiceRecordId,
+  openVisitOnly = false,
   buffer,
   originalName,
   mimeType,
@@ -550,9 +553,7 @@ async function uploadServicePhotoForVisit({
       });
     }
     if (servicePhotoVisitChanged(expected, visit)) {
-      throw Object.assign(new Error('This visit changed since the photo was selected. Reopen it and review the current visit.'), {
-        statusCode: 409, code: 'visit_identity_changed', isOperational: true,
-      });
+      throw visitConflict('This visit changed since the photo was selected. Reopen it and review the current visit.', 'visit_identity_changed');
     }
 
     const serviceRecordQuery = trx('service_records').where({
@@ -562,9 +563,11 @@ async function uploadServicePhotoForVisit({
     if (!expectedServiceRecordId) serviceRecordQuery.orderBy('created_at', 'desc');
     const serviceRecord = await serviceRecordQuery.first('id');
     if (expectedServiceRecordId && !serviceRecord) {
-      throw Object.assign(new Error('The completion record changed since photo recovery was saved.'), {
-        statusCode: 409, code: 'visit_identity_changed', isOperational: true,
-      });
+      throw visitConflict('The completion record changed since photo recovery was saved.', 'visit_identity_changed');
+    }
+    // A glasses photo that nobody has looked at must not land on a finished report.
+    if (openVisitOnly && (serviceRecord || visit.status === 'completed')) {
+      throw visitConflict('This visit is completed. Open its photos to add this one.', 'visit_completed');
     }
     if (serviceRecord) {
       const photo = await uploadServicePhotoBuffer({

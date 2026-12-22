@@ -356,6 +356,7 @@ async function runLeadDraftPropertyLookup({ estimateId, address, rebuild, conn =
       monthly_total: draft.monthly || null,
       annual_total: draft.annual || null,
       onetime_total: draft.oneTimeTotal || null,
+      show_one_time_option: draft.showOneTimeOption === true,
       // Same stamp as the webhook's insert: an engine-generated price is
       // SERVER, a parked draft stays unstamped (the auto-send lane fails
       // closed on anything but SERVER).

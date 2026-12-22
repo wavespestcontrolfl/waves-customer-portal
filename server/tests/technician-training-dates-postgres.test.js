@@ -151,6 +151,82 @@ describeDb('Technician training dates (PostgreSQL)', () => {
     });
   });
 
+  describe('certificates and course hours', () => {
+    const certificatesMigration = require('../models/migrations/20261222030000_technician_certificates');
+    const operator = (over = {}) => ({ kind: 'certified_operator', categories: ['GHP', 'L&O'], issued_on: null, expires_on: '2026-11-30', ...over });
+    const course = (over = {}) => ({ course_date: '2026-10-02', hours: 2, credit: 'Core', provider: 'Fixture provider', subject: 'Label law', ...over });
+
+    test('down removes only its two tables, and up restores them (idempotent)', async () => {
+      await certificatesMigration.down(mockPg);
+      expect(await mockPg.schema.hasTable('technician_certificates')).toBe(false);
+      expect(await mockPg.schema.hasTable('technician_training_days')).toBe(true);
+      await certificatesMigration.up(mockPg);
+      await certificatesMigration.up(mockPg);
+      expect(await mockPg.schema.hasTable('technician_course_hours')).toBe(true);
+    });
+
+    test('save, save again (one row per kind and county), count hours, refuse another person\'s proof, delete', async () => {
+      const id = await employee({ hire_date: null });
+      const other = await employee();
+      const [doc] = await mockPg('company_documents').insert({ title: 'Fixture proof', file_name: 'p.pdf', s3_key: 'k', technician_id: other }).returning('id');
+      const url = `/licenses/${id}`;
+      expect((await call('PUT', `${url}/certificates`, operator({ proof_document_id: doc.id }))).status).toBe(400);
+      expect((await call('PUT', `${url}/certificates`, operator())).status).toBe(200);
+      expect((await call('PUT', `${url}/certificates`, operator({ expires_on: '2027-06-30' }))).status).toBe(200);
+      for (const county of ['Manatee', 'Sarasota']) expect((await call('PUT', `${url}/certificates`, { kind: 'county_fertilizer', county })).status).toBe(200);
+      for (const credit of ['Core', 'GHP']) expect((await call('POST', `${url}/courses`, course({ credit }))).status).toBe(201);
+      expect((await call('POST', `${url}/courses`, course())).status).toBe(409);
+
+      const { body } = await call('GET', `${url}/certificates`);
+      expect(body.certificates.map((c) => [c.kind, c.county, c.expiresOn])).toEqual([['certified_operator', null, '2027-06-30'], ['county_fertilizer', 'Manatee', null], ['county_fertilizer', 'Sarasota', null]]);
+      expect(body.certificates[0].hours).toMatchObject({ missing: 2, met: false, lines: [{ label: 'Core', have: 2 }, { label: 'GHP', have: 2 }, { label: 'L&O', have: 0 }] });
+      expect(body.courses).toHaveLength(2);
+      const listed = (await call('GET', '/licenses')).body.technicians.find((t) => t.id === id);
+      expect(listed.certificates).toHaveLength(3);
+
+      // The proof counts only while the file is still this person's own.
+      const [own] = await mockPg('company_documents').insert({ title: 'Own proof', file_name: 'o.pdf', s3_key: 'k2', technician_id: id }).returning('id');
+      const proofs = async () => { const { body: b } = await call('GET', `${url}/certificates`); return [b.certificates[0].proofDocumentId, b.courses.find((c) => c.credit === 'L&O').proofDocumentId]; };
+      expect((await call('PUT', `${url}/certificates`, operator({ expires_on: '2027-06-30', proof_document_id: own.id }))).status).toBe(200);
+      expect((await call('POST', `${url}/courses`, course({ credit: 'L&O', proof_document_id: own.id }))).status).toBe(201);
+      expect(await proofs()).toEqual([own.id, own.id]);
+      await mockPg('company_documents').where({ id: own.id }).update({ technician_id: other });
+      expect(await proofs()).toEqual([null, null]);
+
+      expect((await call('DELETE', `/licenses/${other}/certificates/${body.certificates[0].id}`)).status).toBe(404);
+      expect((await call('DELETE', `${url}/certificates/${body.certificates[0].id}`)).status).toBe(200);
+      expect((await call('DELETE', `${url}/courses/${body.courses[0].id}`)).status).toBe(200);
+    });
+
+    test('the expiry rings one bell even with no hire date, and a renewed expiry closes it', async () => {
+      const id = await employee({ hire_date: null });
+      await call('PUT', `/licenses/${id}/certificates`, operator());
+      const run = () => reminders.runTechnicianTrainingReminders({ today: '2026-11-10' });
+      expect(await run()).toMatchObject({ raised: 1 });
+      expect(await run()).toMatchObject({ raised: 0 });
+      expect((await bells(id)).map((b) => [b.metadata.deadline, b.metadata.stage, b.done_at])).toEqual([['certified_operator', 'd30', null]]);
+      await call('PUT', `/licenses/${id}/certificates`, operator({ expires_on: '2099-11-30' }));
+      expect((await bells(id)).every((b) => b.done_at)).toBe(true);
+    });
+
+    test('hours logged after the bell rang change its words, and it stays one bell that does not ring again', async () => {
+      const id = await employee({ hire_date: null });
+      await call('PUT', `/licenses/${id}/certificates`, operator({ categories: ['GHP'] }));
+      const run = (extra = {}) => reminders.runTechnicianTrainingReminders({ today: '2026-11-10', ...extra });
+      expect(await run()).toMatchObject({ raised: 1 });
+      expect((await bells(id))[0].body).toContain('4 course hours are still missing');
+      await mockPg('notifications').whereRaw("metadata->>'technicianId' = ?", [id]).update({ read_at: new Date() });
+      for (const credit of ['Core', 'GHP']) {
+        await mockPg('technician_course_hours').insert({ technician_id: id, course_date: '2026-10-02', provider: 'Fixture provider', subject: 'Label law', credit, hours: 2 });
+      }
+      expect(await run({ technicianId: id, closeOnly: true })).toMatchObject({ raised: 0, closed: 0 });
+      const after = await bells(id);
+      expect(after).toHaveLength(1);
+      expect(after[0].body).toContain('the course hours are logged');
+      expect(after[0].read_at).not.toBeNull();
+    });
+  });
+
   describe('daily sweep', () => {
     test('rings once per technician and deadline, dedupes a second run, escalates a stage, and closes when the date is entered', async () => {
       const id = await employee({ hire_date: '2026-10-01' });
