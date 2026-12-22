@@ -50,10 +50,10 @@ const sections = () => within(screen.getByRole("navigation", { name: "Messages s
   .getAllByRole("button").map((button) => button.textContent.trim());
 
 describe("Communications tabs by role", () => {
-  it("gives a technician three direct tabs: SMS, Messenger and Promises", async () => {
+  it("gives a technician two direct tabs: SMS and Promises", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Messenger", "Promises"]);
+    expect(sections()).toEqual(["SMS", "Promises"]);
   });
 
   it("opens an old #tab=emergency link without loading or marking SMS read, and keeps an SMS draft across tab switches", async () => {
@@ -91,7 +91,7 @@ describe("Communications tabs by role", () => {
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Messenger", "Queue", "Promises", "Text templates", "Email templates", "Automations", "Routing"]);
+    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Queue", "Promises", "Text templates", "Email templates", "Automations", "Routing"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });

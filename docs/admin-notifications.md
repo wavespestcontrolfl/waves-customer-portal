@@ -616,11 +616,10 @@ older app version still rings. A Sound switch set to off now holds on iOS too: `
 for a `silent` push. A new alert type gets a sound by adding a line to the map and a file to the app.
 
 Bell-only kinds that also push (owner 2026-11-03, "ok add", choices A and B): three
-kinds of alert reached only the portal bell and now also send a phone banner when a write rings. A: `sms_operational_followup`
+kinds of alert reached only the portal bell and then also sent a phone banner when a write rings. A: `sms_operational_followup`
 (a text follow-up due) and `call_commitment_overdue` (a promise to a caller overdue) push only from 7:00 AM up to 9:00 PM
 Eastern, judged when the banner is sent; outside those hours the bell row stays and no banner goes (the 8 AM summary banner
-covers them). B: the Facebook message bell (`messenger_reply`, one standing bell per thread) pushes at any hour, like a
-text. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
+covers them). B, the Facebook message bell, was removed with the Messenger inbox on 2026-12-22. `NotificationService.notifyAdmin` calls `bannerAfterWrite` in `server/services/bell-banners.js` once per write; a banner
 goes only for a fresh unread row or a refresh that rang again, never for a repeat, a withheld bell, an Activity-only row (the
 call-commitment backlog summary) or a row routed to Claude's queue, and only after the row commits (a rollback sends
 nothing; a write inside a nested transaction waits for the outermost commit). It goes out through `triggerNotification` with

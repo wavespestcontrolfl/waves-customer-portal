@@ -1249,7 +1249,6 @@ app.use('/api/admin/review-requests', adminReviewRequestRoutes);
 app.use('/api/admin/requests', require('./routes/admin-requests'));
 app.use('/api/admin/portal-inbox', require('./routes/admin-portal-inbox'));
 app.use('/api/admin/voicemail', require('./routes/admin-voicemail'));
-app.use('/api/admin/messenger', require('./routes/admin-messenger'));
 app.use('/api/admin/wiki', require('./routes/admin-wiki'));
 app.use('/api/admin/health', require('./routes/admin-health'));
 app.use('/api/admin/timetracking', require('./routes/admin-timetracking'));

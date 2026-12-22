@@ -10939,32 +10939,6 @@
       "status": "unmapped"
     },
     {
-      "id": "41a6a64a37adde99db6fb754",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 321,
-        "handler": "send"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/messenger/threads/:param/reply",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MzcQvd-Q2h72YhTsTMHgRTQYqkKxJeM8unXaj1Qvksk",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab Send (send): POST /admin/messenger/threads/:id/reply with the typed text. The server checks the 24-hour window from the customer's last message (409 outside_window), sends through Facebook's Send API as the page, stores the reply and marks the thread's bell Done; a refused send is 502 and writes nothing.",
-        "reason": "A staff member's own typed reply to a customer who messaged the page first, inside Meta's window; the portal writes no text of its own and sends nothing automatically. Not an Intelligence Bar capability yet, so no tool sends a Facebook reply."
-      }
-    },
-    {
       "id": "41caa186a872af3b906ae433",
       "module": "EstimatesPageV2.jsx",
       "ui": {
@@ -13725,58 +13699,6 @@
       "exception": {
         "review": "docs/design/admin-financial-ui-request-census-2026-09-09.md#invoices; PR #4323 focused tests and synthetic browser workflow evidence",
         "reason": "The request/export call has an identical normalized AST to main 82c09751c; only source formatting changed during the shared-control migration. Endpoints, methods and payloads are unchanged. Intelligence Bar parity remains unverified."
-      }
-    },
-    {
-      "id": "52108f1485a46be9a5c9c85e",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 231,
-        "handler": "MessengerTabV2"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/messenger/threads/:param/read",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "YclGFNkOoGk1DRhz7PmMLovZNYnPjgxASStMjgUFfKU",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab mark read (openThread): POST /admin/messenger/threads/:id/read marks the thread's customer messages read when a staff member opens it.",
-        "reason": "Read flag only, the same as opening a text thread; sends nothing to anyone and does not close the admin bell. Not an Intelligence Bar capability yet."
-      }
-    },
-    {
-      "id": "5250e65fe7f8c319f9a79a37",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 161,
-        "handler": "MessengerTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/messenger/threads",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Ayz-VE2v_m6HJ1rwR8TjGDvmk28QV8yVV_HRZSBar-Y",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab list (loadThreads): GET /admin/messenger/threads returns the Facebook page threads (name, latest words, unread, answered, whether a reply is still allowed).",
-        "reason": "Read-only office list; sends nothing and writes nothing. Not an Intelligence Bar capability yet."
       }
     },
     {
@@ -17045,12 +16967,10 @@
       "tools": [],
       "evidence": [
         "client/src/pages/admin/CommunicationsPageV2.portal-tab.test.jsx",
-        "client/src/pages/admin/CommunicationsPageV2.messenger-tab.test.jsx",
-        "server/tests/admin-portal-inbox.test.js",
-        "server/tests/admin-messenger.test.js"
+        "server/tests/admin-portal-inbox.test.js"
       ],
       "exception": {
-        "review": "Communications page gated tab counts (CommunicationsPageV2, GATED_TABS table): one GET of each gated tab summary (/admin/portal-inbox/summary for an admin, /admin/messenger/summary for any staff role) when the page opens; enabled:true adds the tab with its count in the label. These replace the two literal Portal and Messenger summary reads with one table-driven request.",
+        "review": "Communications page gated tab counts (CommunicationsPageV2, GATED_TABS table): one GET of each gated tab summary (/admin/portal-inbox/summary and /admin/voicemail/summary, for an admin) when the page opens; enabled:true adds the tab with its count in the label. These replace the literal summary reads with one table-driven request.",
         "reason": "Read-only counts; send nothing and write nothing. The endpoint comes from a fixed in-file table, never from user input. Not an Intelligence Bar capability yet."
       }
     },
@@ -20853,32 +20773,6 @@
       },
       "baselineFingerprint": "5ceGsqzyjgVPvVAmr2la2BtvQmmq2Ipo3ZoHE8iMpLI",
       "status": "unmapped"
-    },
-    {
-      "id": "7cf63a43bae2859a6de20207",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 186,
-        "handler": "showOlder"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/messenger/threads",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "7t6D0E5jXliqMtTnnbeSjtJ0WAfX3dTB6mUsgR_KHZg",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab Show older (showOlder): GET /admin/messenger/threads?before=<last row time>&beforeId=<last row id> returns the next page of Facebook page threads.",
-        "reason": "Read-only office list page; sends nothing and writes nothing. Not an Intelligence Bar capability yet."
-      }
     },
     {
       "id": "7d0606b4304da32a3d8513b4",
@@ -30718,32 +30612,6 @@
       "status": "unmapped"
     },
     {
-      "id": "b7b853cf4cdc8f2ded13544c",
-      "module": "MessengerTabV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/MessengerTabV2.jsx",
-        "line": 225,
-        "handler": "MessengerTabV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/messenger/threads/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NmqDTCxRRlEB3lzyEdiLC15Kih1ZS5QdCyGJH4FZ85w",
-      "tools": [],
-      "evidence": [
-        "client/src/pages/admin/MessengerTabV2.test.jsx",
-        "server/tests/admin-messenger.test.js",
-        "server/tests/messenger-inbox-postgres.test.js"
-      ],
-      "exception": {
-        "review": "Communications Messenger tab thread view (openThread): GET /admin/messenger/threads/:id returns one Facebook thread and its messages.",
-        "reason": "Read-only; sends nothing and writes nothing. Not an Intelligence Bar capability yet."
-      }
-    },
-    {
       "id": "b7bf760900b755c1aed56c99",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
@@ -38783,7 +38651,7 @@
         "client/src/pages/admin/CommunicationsPageV2.technician-tabs.test.jsx"
       ],
       "exception": {
-        "review": "Messages page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor), 2026-12-20: one direct tab per section, Portal and Messenger included.",
+        "review": "Messages page rendered-tab usage beacon (useRenderedTabBeacon with usageLeafFor), 2026-12-20: one direct tab per section, Portal included.",
         "reason": "Client page-view telemetry beacon only; not an operational action or Intelligence Bar capability."
       }
     },

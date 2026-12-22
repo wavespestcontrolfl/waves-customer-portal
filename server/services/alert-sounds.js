@@ -14,7 +14,6 @@
 const ALERT_SOUNDS = Object.freeze({
   sms_reply: 'waves-text.caf',
   portal_ask: 'waves-text.caf',
-  messenger_reply: 'waves-text.caf',
   appointment_reschedule_intent: 'waves-text.caf',
   customer_missed_call: 'waves-missed-call.caf',
   promise_chaser: 'waves-missed-call.caf',

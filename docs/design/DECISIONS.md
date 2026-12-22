@@ -3765,3 +3765,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
+
+## 2026-12-22 — Messenger tab removed from Communications
+
+**Decision** The Messenger tab, its API, the 3-minute Facebook poll and the Facebook message bell are removed. Portal and Queue now sit side by side.
+**Context** Owner 2026-12-22: nobody messages the Facebook page. The tab held two threads: the owner's own and a designer's sales pitch.
+**Retained** The stored Facebook conversations and messages, and the Facebook token (posting, engagement and token health use it).
+**Revisit if** customers start messaging the page; until then those messages are answered in Facebook.
