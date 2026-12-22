@@ -369,7 +369,7 @@ export default function useEmailEditor(userId) {
     setShowCompose(true);
     if (blocked) setSendFeedback(feedbackFor(null, "This email is still in progress. Send or discard it, then tap Forward again.", true));
   };
-  const hasComposeDraft = Object.values(composeForm).some(Boolean);
+  const hasComposeDraft = composeStarted(draftSession);
   const hasDrafts = hasComposeDraft || Object.values(drafts.replies).some(Boolean);
   const storageError = !saved;
   const recoveryNotice = storageError
