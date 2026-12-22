@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 // Taxes page behaviour (admin audit 2026-12-19): the open tab lives in the
 // address, Custom P&L never asks the server without both dates, the three add
-// forms say what is missing beside their Save button, and Revenue shows only
-// the boxes the server fills.
+// forms say what is missing beside their Save button, Revenue shows only the
+// boxes the server fills, and the export shortcut sits on the Overview only.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -84,6 +84,19 @@ it('a reload on any tab comes back to that tab, and a tab name the page does not
 
   open('/admin/tax?tab=constructor');
   expect(await screen.findByText('Upcoming deadlines')).toBeInTheDocument();
+});
+
+// The shortcut is a second door to Compliance > Exports. On every other tab it
+// sat above the tab's own action (Add equipment, Add expense) or did nothing.
+it('the Export tax package shortcut shows on the Overview only, and opens Exports', async () => {
+  open('/admin/tax');
+  fireEvent.click(await screen.findByRole('button', { name: 'Export tax package' }));
+  expect(window.location.search).toBe('?tab=exports');
+  expect(await screen.findByRole('button', { name: 'Download ZIP' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Export tax package' })).not.toBeInTheDocument();
+
+  fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Overview' }));
+  expect(await screen.findByRole('button', { name: 'Export tax package' })).toBeInTheDocument();
 });
 
 it('Custom P&L opens on this year so far and never asks the server while a date is empty', async () => {
