@@ -108,13 +108,13 @@ function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, 
   );
 }
 
-function TodayExtraReports({ buyerView, opsScoreboard, arDays, pending, onRetry }) {
+function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
   const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
   const opsSub = opsScoreboard?.window && `${day(opsScoreboard.window.from)} to ${day(opsScoreboard.window.to)}`;
   return (
     <FoldCard title="Weekly & buyer numbers" folded>
       <div className="space-y-3">
-        <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} arDays={arDays} />
+        <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} />
         <ChartCard title="Weekly ops scoreboard" sub={opsSub}>
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
             <OpsScoreboardCard data={opsScoreboard} />
@@ -198,7 +198,6 @@ export default function TodaySection({
       <TodayExtraReports
         buyerView={buyerView}
         opsScoreboard={opsScoreboard}
-        arDays={kpis?.ar?.days}
         pending={pending}
         onRetry={onRetry}
       />

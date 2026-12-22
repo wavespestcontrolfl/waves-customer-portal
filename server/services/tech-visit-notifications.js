@@ -39,8 +39,9 @@
  * connections and needed timeouts no bound could size.
  *
  * Not covered here (deliberately): route-order shuffles (whole tech-day
- * rewrites, see route-reorder.js's zero-communication note) and series-scope
- * moves (rescheduleSeries) — both would fan out one card per stop.
+ * rewrites, see route-reorder.js's zero-communication note) — one card per
+ * stop. A series move (rescheduleSeries) writes one card, for the visit that
+ * was moved; its later visits get none.
  */
 const db = require('../models/db');
 const logger = require('./logger');

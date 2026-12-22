@@ -3385,9 +3385,24 @@ class SmartRebooker {
   // move commits, the day-14 bell of a released hold closes.
   async rescheduleSeries(serviceId, newDate, newWindow, reason, initiatedBy, options = {}) {
     const releasing = await require('./visit-hold').guardHeldMove(serviceId, { releaseHold: options.releaseHold === true });
-    const moved = await this.rescheduleSeriesCore(serviceId, newDate, newWindow, reason, initiatedBy, options);
+    const { anchorBefore, ...moved } = await this.rescheduleSeriesCore(serviceId, newDate, newWindow, reason, initiatedBy, options);
     if (releasing) await require('./visit-hold').closeHoldBell(serviceId, 'released');
+    if (anchorBefore) this.notifyTechAfterSeriesMove({ service: anchorBefore, moved, initiatedBy, options });
     return moved;
+  }
+
+  // A whole-plan move tells the technician about the ONE visit that was moved, as a single move does (owner 2026-12-21:
+  // 152 plan moves since Oct 2 told nobody). Its later visits are weeks out and get no card. A replayed move and a grouped
+  // stop's outer call carry no anchorBefore, so one move is one notice. anchorBefore is the visit as the move's own locked
+  // read found it: the technician who holds it now gets the notice.
+  notifyTechAfterSeriesMove({ service, moved, initiatedBy, options }) {
+    const anchor = (moved.rescheduledOccurrences || []).find((occ) => String(occ.id) === String(service.id));
+    if (!anchor) return;
+    const committedTechId = Object.prototype.hasOwnProperty.call(options, 'technicianId') ? options.technicianId : service.technician_id;
+    this.notifyTechAfterSingleMove({
+      serviceId: service.id, service, updates: { window_start: anchor.windowStart, window_end: anchor.windowEnd },
+      newDateStr: dateOnly(anchor.date), committedTechId: committedTechId || null, initiatedBy, options,
+    });
   }
 
   async rescheduleSeriesCore(serviceId, newDate, newWindow, reason, initiatedBy, options = {}) {
@@ -5465,7 +5480,7 @@ class SmartRebooker {
         dates: seriesChangeDates,
       });
     }
-    return { ...committedResult, originalDate: service.scheduled_date, seriesMoveId };
+    return { ...committedResult, originalDate: service.scheduled_date, seriesMoveId, anchorBefore: moveRows.filter((r) => r.anchor).map((r) => ({ id: r.id, ...r.before }))[0] };
   }
 
   // Read-only: where the NEXT plan visit lands for each candidate anchor

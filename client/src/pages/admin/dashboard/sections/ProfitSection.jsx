@@ -12,7 +12,7 @@ import { KpiStrip, KpiTile } from "../KpiTile";
 import EbitdaBridgeCard from "../EbitdaBridgeCard";
 import OfficeCostPerStopCard from "../OfficeCostPerStopCard";
 import CrossSellCard from "../CrossSellCard";
-import WorkAndRoutesCard from "../WorkAndRoutesCard";
+import OwnerRelianceCard from "../OwnerRelianceCard";
 import MarginByLineBars from "../MarginByLineBars";
 
 function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
@@ -20,12 +20,12 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
   return (
     <>
       <KpiTile
-        label="Gross Margin"
+        label="Job Margin"
         metricKey="gross_margin"
         targets={kpiTargets}
         history={kpiHistory}
         value={f.grossMarginWeighted != null ? `${Math.round(f.grossMarginWeighted)}%` : "—"}
-        sub={f.grossMarginAvg != null ? `per-job avg ${Math.round(f.grossMarginAvg)}%` : "revenue-weighted"}
+        sub={`${f.jobsDone} completed`}
         chart={{ kind: "gauge", value: f.grossMarginWeighted, max: 100 }}
       />
       <KpiTile
@@ -77,7 +77,7 @@ function serviceMixSub(mix) {
   return `${mix.total_services || 0} completed services${suffix}`;
 }
 
-// PROFIT: are the jobs profitable (gross margin, productivity), and is the company profitable after marketing and
+// PROFIT: are the jobs profitable (job margin, productivity), and is the company profitable after marketing and
 // overhead (the bridge)? The two stand side by side and never mix.
 export default function ProfitSection({
   kpis,
@@ -134,14 +134,14 @@ export default function ProfitSection({
         </DashboardFeed>
       </ChartCard>
 
-      <ChartCard title="Work and routes" className="mb-4 md:mb-5">
-        <DashboardFeed {...feed("opsMetrics", opsMetrics, "work and routes")}>
-          <WorkAndRoutesCard data={opsMetrics} />
+      <ChartCard title="Owner reliance" className="mb-4 md:mb-5">
+        <DashboardFeed {...feed("opsMetrics", opsMetrics, "owner reliance")}>
+          <OwnerRelianceCard data={opsMetrics} />
         </DashboardFeed>
       </ChartCard>
 
-      <FoldCard title="Margin by service line" sub={`${revenueOverview?.period?.label || "this month"} · target ${targetPct}%`}>
-        <DashboardFeed {...feed("revenueOverview", revenueOverview, "margin by service line")}>
+      <FoldCard title="Job margin by service line" sub={`${revenueOverview?.period?.label || "this month"} · target ${targetPct}%`}>
+        <DashboardFeed {...feed("revenueOverview", revenueOverview, "job margin by service line")}>
           <MarginByLineBars byServiceLine={revenueOverview?.byServiceLine} targetPct={targetPct} />
         </DashboardFeed>
       </FoldCard>

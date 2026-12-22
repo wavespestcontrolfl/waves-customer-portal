@@ -18,26 +18,22 @@ jest.mock('../models/db', () => {
 jest.mock('../utils/datetime-et', () => ({ etDateString: () => '2026-06-21' }));
 
 const ar = require('../services/payer-ar');
+const { agingBucketFor } = require('../utils/aging-buckets');
 
 beforeEach(() => { mockRows = []; });
 
-describe('bucketForDaysPastDue', () => {
-  test('maps day-counts to buckets', () => {
-    expect(ar.bucketForDaysPastDue(-5)).toBe('current');
-    expect(ar.bucketForDaysPastDue(0)).toBe('current');
-    expect(ar.bucketForDaysPastDue(1)).toBe('b1_15');
-    expect(ar.bucketForDaysPastDue(15)).toBe('b1_15');
-    expect(ar.bucketForDaysPastDue(16)).toBe('b16_30');
-    expect(ar.bucketForDaysPastDue(30)).toBe('b16_30');
-    expect(ar.bucketForDaysPastDue(31)).toBe('b31_45');
-    expect(ar.bucketForDaysPastDue(45)).toBe('b31_45');
-    expect(ar.bucketForDaysPastDue(46)).toBe('b45_plus');
+describe('the shared aging split', () => {
+  test.each([
+    [-5, 'current'], [0, 'current'], [1, 'days_30'], [30, 'days_30'], [31, 'days_60'], [60, 'days_60'],
+    [61, 'days_90'], [90, 'days_90'], [91, 'over_90'], [400, 'over_90'],
+  ])('%i days past due is %s', (days, key) => {
+    expect(agingBucketFor(days)).toBe(key);
   });
 });
 
 describe('ageStatement', () => {
   test('keys days-past-due on the statement due_date (ET)', () => {
-    expect(ar.ageStatement({ due_date: '2026-06-01' })).toMatchObject({ days_past_due: 20, overdue: true, aging_bucket: 'b16_30' });
+    expect(ar.ageStatement({ due_date: '2026-06-01' })).toMatchObject({ days_past_due: 20, overdue: true, aging_bucket: 'days_30' });
     expect(ar.ageStatement({ due_date: '2026-07-01' })).toMatchObject({ days_past_due: -10, overdue: false, aging_bucket: 'current' });
     expect(ar.ageStatement({ due_date: '2026-06-21' })).toMatchObject({ days_past_due: 0, overdue: false, aging_bucket: 'current' });
   });
@@ -58,8 +54,8 @@ describe('summarize', () => {
     expect(s.past_due_total).toBe(300);   // only the two overdue
     expect(s.statement_count).toBe(3);
     expect(s.oldest_days_past_due).toBe(81);
-    expect(s.buckets.b16_30).toMatchObject({ count: 1, total: 100 });
-    expect(s.buckets.b45_plus).toMatchObject({ count: 1, total: 200 });
+    expect(s.buckets.days_30).toMatchObject({ count: 1, total: 100 });
+    expect(s.buckets.days_90).toMatchObject({ count: 1, total: 200 });
     expect(s.buckets.current).toMatchObject({ count: 1, total: 50 });
     expect(s.by_terms.net30).toMatchObject({ count: 2, total: 300 });
     expect(s.by_terms.net15).toMatchObject({ count: 1, total: 50 });
@@ -82,7 +78,7 @@ describe('payerArForPayer', () => {
     const res = await ar.payerArForPayer(9);
     expect(res.summary.outstanding_total).toBe(140);
     expect(res.statements).toHaveLength(2);
-    expect(res.statements[0]).toMatchObject({ id: 1, overdue: true, aging_bucket: 'b16_30' });
+    expect(res.statements[0]).toMatchObject({ id: 1, overdue: true, aging_bucket: 'days_30' });
     expect(res.statements[1]).toMatchObject({ id: 2, overdue: false });
   });
 

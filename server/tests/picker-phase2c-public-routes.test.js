@@ -320,7 +320,7 @@ describe('Phase 2C-2 (P1-19): IPv6 /64 + zero-JWT rate-limit key on all five pub
 
   test.each([
     ['../routes/estimate-slots-public', 5, null],
-    ['../routes/reschedule-public', 3, 3],
+    ['../routes/reschedule-public', 3, 4],
     ['../routes/reservice-public', 4, null],
     ['../routes/inspection-public', 3, 3],
     ['../routes/estimate-assessment-public', 1, 3],

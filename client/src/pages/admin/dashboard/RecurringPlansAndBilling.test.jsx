@@ -43,7 +43,7 @@ describe("RecurringPlansToggleCard", () => {
     snapshotStart: "2026-06-01",
   };
 
-  it("defaults to All recurring plans (clearly labeled distinct from MRR) and toggles to Monthly dues (MRR)", () => {
+  it("defaults to All recurring plans (clearly labeled distinct from MRR) and toggles to Monthly dues", () => {
     render(
       <RecurringPlansToggleCard
         recurringPlansBridge={recurringPlansBridge}
@@ -75,9 +75,9 @@ describe("RecurringPlansToggleCard", () => {
     expect(months.getByRole("tab", { name: "Nov ’26" })).toHaveAttribute("aria-selected", "true");
     expect(rowsText()).toEqual(["Added plans (5)+$300", "Lost plans (1)−$80"]);
 
-    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
-    expect(screen.getByText("MRR trend")).toBeInTheDocument();
-    expect(screen.getByText("MRR bridge")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues" }));
+    expect(screen.getByText("Monthly dues trend")).toBeInTheDocument();
+    expect(screen.getByText("Monthly dues movement")).toBeInTheDocument();
   });
 
   it("keeps a card that was opened on a phone open when the scope changes", () => {
@@ -85,8 +85,8 @@ describe("RecurringPlansToggleCard", () => {
     const { container } = render(<MemoryRouter><RecurringPlansToggleCard recurringPlansBridge={recurringPlansBridge} mrrTrend={{ trend: [] }} mrrBridge={{ months: [] }} /></MemoryRouter>);
     const movement = container.querySelectorAll("details")[1];
     movement.open = true;
-    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
-    expect(within(movement).getByText("MRR bridge")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues" }));
+    expect(within(movement).getByText("Monthly dues movement")).toBeInTheDocument();
     expect(movement).toBeInTheDocument();
     expect(movement.open).toBe(true);
     vi.unstubAllGlobals();

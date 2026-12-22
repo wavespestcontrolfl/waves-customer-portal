@@ -34,3 +34,11 @@ it("keeps the leaderboard off with 3 technicians when no visit is complete yet",
   mount(3, { leaderboard: [] });
   expect(screen.queryByText("Tech leaderboard")).not.toBeInTheDocument();
 });
+
+it("names the job-by-job margin apart from the books' gross margin", () => {
+  mount(2, { financial: { activeTechs: 2, grossMarginWeighted: 61.6, jobsDone: 9 } });
+  expect(screen.getByText("Job Margin")).toBeInTheDocument();
+  expect(screen.getByText("62%")).toBeInTheDocument();
+  expect(screen.getByText("Job margin by service line")).toBeInTheDocument();
+  expect(screen.queryByText(/gross margin/i)).not.toBeInTheDocument();
+});

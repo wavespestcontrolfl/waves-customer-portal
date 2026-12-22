@@ -36,6 +36,7 @@ import {
   Sparkline,
 } from './chartPrimitives';
 import useIsMobile from '../../hooks/useIsMobile';
+import { AGING_LABELS } from '../../lib/aging-buckets';
 
 export {
   CHART_INK,
@@ -362,17 +363,10 @@ const serviceOutcome = ({ sent, won, lost, open }) => [
 
 // Open invoices by age, green for current to red for the oldest, which are the hardest to collect.
 const agingTone = (redPct) => `color-mix(in srgb, ${CHART_ALERT} ${redPct}%, ${CHART_WARN})`;
-const AGING_BUCKETS = [
-  { key: 'current', label: 'Current', fill: CHART_SUCCESS },
-  { key: 'days_30', label: '1–30 days', fill: CHART_PRIMARY },
-  { key: 'days_60', label: '31–60 days', fill: CHART_WARN },
-  { key: 'days_90', label: '61–90 days', fill: agingTone(35) },
-  { key: 'days_120', label: '91–120 days', fill: agingTone(70), severe: true },
-  { key: 'days_120_plus', label: '121+ days', fill: CHART_ALERT, severe: true },
-];
+const AGING_FILLS = { current: CHART_SUCCESS, days_30: CHART_PRIMARY, days_60: CHART_WARN, days_90: agingTone(50), over_90: CHART_ALERT };
 
 export function AgingBar({ aging = {}, totalOutstanding, totalOverdue }) {
-  const buckets = AGING_BUCKETS.map((b) => ({ ...b, amount: aging[b.key] || 0 }));
+  const buckets = AGING_LABELS.map(([key, label]) => ({ key, label, fill: AGING_FILLS[key], amount: aging[key] || 0 }));
   const total = buckets.reduce((sum, b) => sum + b.amount, 0);
   if (total === 0) return <EmptyState>No outstanding invoices</EmptyState>;
   return (
@@ -394,14 +388,14 @@ export function AgingBar({ aging = {}, totalOutstanding, totalOverdue }) {
           <div key={b.key} style={{ width: `${(b.amount / total) * 100}%`, background: b.fill }} />
         ))}
       </div>
-      <ul className="m-0 mt-4 grid list-none grid-cols-3 gap-3 p-0 md:grid-cols-6">
+      <ul className="m-0 mt-4 grid list-none grid-cols-2 gap-3 p-0 md:grid-cols-5">
         {buckets.map((b) => (
           <li key={b.key} className="min-w-0">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: b.fill }} />
               <span className="whitespace-nowrap">{b.label}</span>
             </div>
-            <div className={cn('u-nums mt-1 font-medium', b.severe && b.amount > 0 ? 'text-alert-fg' : 'text-zinc-900')}>
+            <div className={cn('u-nums mt-1 font-medium', b.key === 'over_90' && b.amount > 0 ? 'text-alert-fg' : 'text-zinc-900')}>
               {fmtMoneyCompact(b.amount)}
             </div>
           </li>

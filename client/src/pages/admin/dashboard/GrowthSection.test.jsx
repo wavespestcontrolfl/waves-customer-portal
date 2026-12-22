@@ -29,7 +29,7 @@ it('keeps independent growth panels usable when the main feed fails', () => {
   for (const label of ['Sales capture', 'Lead → Booked', 'Marketing attribution', 'Estimate funnel', 'By service line']) {
     expect(screen.getByText(label)).toBeInTheDocument();
   }
-  expect(screen.queryByText('Revenue this month')).not.toBeInTheDocument();
+  expect(screen.queryByText('Active Customers')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(retry).toHaveBeenCalledOnce();
 });
@@ -40,7 +40,7 @@ it('labels retained growth and channel data as stale without removing it', () =>
   mount({ data, onRetry: retry, errors: { data: error, leadFunnel: error },
     leadFunnel: { sources: [{ sourceKey: 'paid', source: 'Paid search', leads: 3, completed: 1 }], totals: { leads: 3, completed: 1 } },
   });
-  expect(screen.getByText('Revenue this month')).toBeInTheDocument();
+  expect(screen.getByText('Active Customers')).toBeInTheDocument();
   expect(screen.getByText('Paid search')).toBeInTheDocument();
   const alerts = screen.getAllByRole('alert');
   expect(alerts).toHaveLength(2);
@@ -65,16 +65,23 @@ it('says a marketing card is unavailable, with a retry, instead of showing an em
   expect(retry).toHaveBeenCalledOnce();
 });
 
-it('leads with recurring revenue from every plan customer, then monthly dues, and a dash rather than $0 without plans', () => {
+it('shows recurring revenue from every plan customer, and a dash rather than $0 without plans', () => {
   mount({ data: { ...data, recurringPlans: { customers: 233, monthly: 12482.5 } } });
-  const order = screen.getAllByText(/^(Recurring revenue a month|Monthly dues)$/).map((el) => el.textContent);
-  expect(order).toEqual(['Recurring revenue a month', 'Monthly dues']);
   expect(screen.getByText('$12,483')).toBeInTheDocument();
   expect(screen.getByText('233 plan customers')).toBeInTheDocument();
-  expect(screen.queryByText('MRR')).not.toBeInTheDocument();
   cleanup();
   mount({ data });
   expect(screen.getByText('Recurring revenue a month')).toBeInTheDocument();
   expect(screen.queryByText(/^0 plan customers$/)).not.toBeInTheDocument();
   expect(screen.queryByText('$0')).not.toBeInTheDocument();
+});
+
+it('shows this month\'s revenue once, on the revenue card, and leaves monthly dues to the Retention tab', () => {
+  const compare = { deltas: { revenue: -12.5 }, against: { label: 'Last month to date', series: [] }, period: { series: [] } };
+  mount({ data, compare });
+  expect(screen.getByText('$123 · ↓ 12.5% vs last month to date')).toBeInTheDocument();
+  expect(screen.queryByText('Monthly dues')).not.toBeInTheDocument();
+  cleanup();
+  mount({ data });
+  expect(screen.getByText('$123 · vs same days last month')).toBeInTheDocument();
 });

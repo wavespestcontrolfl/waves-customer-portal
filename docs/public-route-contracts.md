@@ -1406,6 +1406,14 @@ browsers never trigger it on a page open. Answers that changed:
 - The free assessment answers `gone`, and the estimate page and gone-quiet email omit it, when the estimate is for
   rodent work only and the customer is not an active WaveGuard member (owner 2026-12-02: the $75 inspection applies).
 
+Reschedule page follow-up (owner 2026-12-21; the box and its route need `GATE_RESCHEDULE_REQUEST_BOX`, the sweep has no gate; `services/reschedule-follow-up.js`): `GET
+/api/public/reschedule/:token` adds `canAsk` (always false with the gate off; else true while the visit is open, also when only the office can move it).
+`POST /api/public/reschedule/:token/request` takes `{ message }` (1 to 500 characters) and answers `{ success: true }`
+only after the office alert row is written. It never changes the visit and sends no text or email. Errors: `400` (no or
+long message), `404` (unknown token or gate off), `409` (finished, cancelled, started or inactive), `429` (three messages in 24
+hours for the visit, or the route's own limiter of 10 a minute); gate off answers 404 before any limiter, `503` (alert not written). Every 15 minutes a sweep records one office
+alert per visit when a plan customer last opened the page 2 to 24 hours ago and neither they nor the office moved it.
+
 Reschedule GET `nextVisit` (owner 2026-10-09; `GATE_RESCHEDULE_NEXT_VISIT_DATE`,
 dark, read at call time in `routes/reschedule-public.js`): `GET
 /api/public/reschedule/:token` may carry `nextVisit: { currentDate, byDate }`.

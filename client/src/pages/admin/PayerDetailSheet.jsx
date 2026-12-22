@@ -30,6 +30,7 @@ import {
   Field,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { AGING_LABELS } from "../../lib/aging-buckets";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import ActionSlider from "../../components/admin/ActionSlider";
 
@@ -633,13 +634,7 @@ function ArSummary({ summary }) {
     return <p className="text-ui-body text-ink-secondary py-2">No outstanding balance.</p>;
   }
   const buckets = summary.buckets || {};
-  const rows = [
-    ["Current", buckets.current],
-    ["1–15 days", buckets.b1_15],
-    ["16–30 days", buckets.b16_30],
-    ["31–45 days", buckets.b31_45],
-    ["46+ days", buckets.b45_plus],
-  ];
+  const rows = AGING_LABELS.map(([key, label]) => [label, buckets[key]]);
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-4">

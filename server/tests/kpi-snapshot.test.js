@@ -30,7 +30,7 @@ function fixedKpis() {
   return {
     period: 'mtd',
     service: { completionRate: 92, callbackRate: 3.4 },
-    quality: { csatAvg: '8.7', csatResponses: 12, nps: 70 },
+    quality: { csatAvg: '8.7', csatResponses: 12, ratedHighPct: 70 },
     financial: {
       revPerJob: 245.5, rpmh: 110, grossMargin: 64, grossMarginWeighted: 64, grossMarginAvg: 66,
       stopsPerHour: 2.3, utilization: 78,

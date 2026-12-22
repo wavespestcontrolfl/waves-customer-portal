@@ -212,7 +212,7 @@ function applyEmailBellMatch(q, emailId, gmailId) {
 async function hasPriorBellForEmail({ emailId, gmailId }) {
   if (!emailId && !gmailId) return false;
   const row = await db('notifications').where({ recipient_type: 'admin' })
-    .whereIn('category', ['inbound_email', 'new_lead']).where((q) => applyEmailBellMatch(q, emailId, gmailId)).first('id');
+    .whereIn('category', ['inbound_email', 'new_lead', 'estimate']).where((q) => applyEmailBellMatch(q, emailId, gmailId)).first('id');
   return Boolean(row);
 }
 
@@ -254,9 +254,23 @@ async function ringClaimedEmailBell(email, { fromName, customerId = null, reason
   const { triggerNotification } = require('../notification-triggers');
   const payload = buildEmailBellPayload(email, { fromName, customerId, reason, senderAddress });
   const dedupeKey = emailBellDedupeKey(email);
+  let acceptedMatch = null;
+  try {
+    const { detectEstimateEmailAcceptance } = require('../estimate-email-acceptance');
+    acceptedMatch = await detectEstimateEmailAcceptance(db, email, { customerId });
+  } catch (_) { acceptedMatch = null; }
   let stats = null;
   try {
-    stats = await triggerNotification('customer_email_received', payload, dedupeKey ? { dedupeKey } : undefined);
+    stats = acceptedMatch
+      ? await triggerNotification('estimate_email_accepted', {
+        ...payload,
+        snippet: acceptedMatch.snippet,
+        estimateId: acceptedMatch.estimate.id,
+        estimateSlug: acceptedMatch.estimate.estimate_slug || null,
+        customerId: customerId || acceptedMatch.estimate.customer_id || null,
+        receivedAt: acceptedMatch.receivedAt,
+      }, dedupeKey ? { dedupeKey } : undefined)
+      : await triggerNotification('customer_email_received', payload, dedupeKey ? { dedupeKey } : undefined);
   } finally {
     await finalizeBellClaim(emailId, { lease, reason, delivered: isBellDelivered(stats), nowMs });
   }

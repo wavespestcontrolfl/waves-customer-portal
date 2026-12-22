@@ -304,7 +304,7 @@ const plural = (n, s = 's') => (n === 1 ? '' : s);
 
 async function collectOverdue60Alert(alerts, failures) {
   // 1. Invoices 60+ days overdue: the aging card's own read, so this row is
-  //    always the sum of its 61-90, 91-120 and 121+ buckets.
+  //    always the sum of its 61-90 and over-90 buckets.
   try {
     const balances = await executeDashboardTool('get_outstanding_balances', {});
     if (balances.error) throw new Error(balances.error);

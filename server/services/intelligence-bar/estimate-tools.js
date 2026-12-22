@@ -10,6 +10,7 @@
  */
 
 const db = require('../../models/db');
+const { endOfETDayAfterDays } = require('../../utils/datetime-et');
 const logger = require('../logger');
 const crypto = require('crypto');
 const {
@@ -2164,8 +2165,7 @@ async function createPendingEstimate(input) {
   // Old `name-slug-${4 bytes}` format was guessable.
   const crypto = require('crypto');
   const token = crypto.randomBytes(16).toString('hex');
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + 7);
+  const expiresAt = endOfETDayAfterDays(new Date(), 7);
 
   const serviceInterest = priced.engine_input?.services
     ? Object.keys(priced.engine_input.services)
@@ -3444,7 +3444,7 @@ async function persistNewAgentDraft(input, preview, actionContext, accountPricin
 
     const payload = agentEstimatePayload(lockedInput, preview, {}, accountPricing);
     const token = crypto.randomBytes(16).toString('hex');
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const expiresAt = endOfETDayAfterDays(new Date(), 7);
     const [estimate] = await trx('estimates').insert({
       estimate_data: JSON.stringify(payload.data),
       ...payload.fields,

@@ -68,7 +68,7 @@ async function main() {
             recentApplications: [{ id: 'application-1', date: '2026-09-10', product: 'Synthetic treatment', customer: 'Example customer', tech: 'Fixture technician' }] };
         } else if (url.pathname === '/api/admin/compliance-v2/nitrogen-status') {
           body = { activeBlackoutCount: 1, blackoutPeriods: [{ jurisdiction: 'manatee_county', start: '2026-06-01', end: '2026-09-30' }],
-            customers: [{ customerId: 'customer-1', customerName: 'Example lawn customer', city: 'Bradenton', county: 'manatee_county', lawnType: 'St. Augustine', nitrogenAppsYTD: 2, blackoutActive: true }] };
+            customers: [{ customerId: 'customer-1', customerName: 'Example lawn customer', city: 'Bradenton', jurisdictions: ['manatee_county'], lawnType: 'St. Augustine', nitrogenAppsYTD: 2, blackoutActive: true }] };
         } else if (url.pathname === '/api/admin/compliance-v2/applications') {
           report.requests.push(requestRecord);
           body = { total: 1, applications: [{ id: 'application-1', applicationDate: '2026-09-10', productName: 'Synthetic treatment', activeIngredient: 'Example ingredient', epaRegNumber: '100-TEST', applicationRate: '1.5', rateUnit: 'oz/gal', customerName: 'Example customer', techName: 'Fixture technician', applicationMethod: 'spot treatment' }] };
