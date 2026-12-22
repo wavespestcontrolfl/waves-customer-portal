@@ -1,0 +1,56 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import FieldNotices from "./FieldNotices";
+
+const answers = {};
+const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
+const show = () => render(
+  <MemoryRouter initialEntries={["/admin/dispatch"]}><Routes>
+    <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
+      <Route path="/admin/dispatch" element={<FieldNotices />} /><Route path="*" element={null} />
+    </Route>
+  </Routes></MemoryRouter>,
+);
+
+beforeEach(() => {
+  for (const key of Object.keys(answers)) delete answers[key];
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const key = Object.keys(answers).find((k) => String(url).includes(k));
+    return new Response(JSON.stringify(key ? answers[key] : {}), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+});
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("shows a text to the technician's line, a due truck check, a document to sign and last week's hours", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n1", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
+    payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
+  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  answers["/staff-documents/availability"] = { available: true };
+  answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }] };
+  answers["/timetracking/pending-signoff"] = { pending: true, weekStart: "2026-12-14", weekly: { week_start: "2026-12-14", total_shift_minutes: 2400 } };
+  show();
+  expect(await screen.findByText("Gate is open")).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Check truck" })).toHaveAttribute("href", "/admin/today/truck-check");
+  expect(await screen.findByRole("link", { name: "Open Handbook" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Sign Timecard" })).toBeInTheDocument();
+});
+
+it("opens the visit an arrival warning is about", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 } }] };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
+  expect(await screen.findByText("/admin/today?alertVisit=visit-9")).toBeInTheDocument();
+});
+
+it("takes no space when nothing waits", async () => {
+  const { container } = show();
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 50));
+  expect(container.querySelector(".tf-landing-notices")).toBeEmptyDOMElement();
+});

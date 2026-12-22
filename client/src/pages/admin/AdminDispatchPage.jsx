@@ -35,6 +35,7 @@ import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
+const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 
@@ -177,6 +178,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
+      {verifiedRole === "technician" && tab === TABS.SCHEDULE && <Suspense fallback={null}><FieldNotices /></Suspense>}
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
