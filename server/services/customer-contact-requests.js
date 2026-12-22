@@ -145,6 +145,11 @@ async function withdrawRequest(db, req, visitId, body) {
   const visit = await scopedVisit(db, req, visitId);
   if (!visit) throw visitRefusal(req);
   await db.transaction(async (trx) => {
+    // Still their visit, with the same customer, once the rows are held: the customer first, then the visit.
+    await liveCustomer(trx, visit.customer_id).forShare().first('id');
+    const held = await Scope.lockOwnedLiveVisit(trx, req, visitId, ['id', 'customer_id'], { allowCompleted: true });
+    if (!await scopedVisit(trx, req, visitId)) throw visitRefusal(req);
+    if (String(held.customer_id) !== String(visit.customer_id)) throw refuse(409, 'This visit now belongs to another customer. Reload it.', { code: 'customer_changed' });
     const [row] = await closeRequests(trx, { id: body?.requestId, customer_id: visit.customer_id, requested_by: req.technicianId }, 'withdrawn', {
       actorId: req.technicianId, resolution: 'Closed: the person who asked took it back',
     });
@@ -162,8 +167,12 @@ async function planFor(db, requestId, includeEmail) {
   const row = await openRequest(db, { id: requestId });
   if (!row) throw refuse(409, CLOSED, { code: 'request_closed' });
   const plan = await previewAdd(row.customer_id, personOf(row, includeEmail));
-  return { row, plan };
+  const customer = plan.error ? null : await liveCustomer(db, row.customer_id).first();
+  if (!plan.error && !customer) throw changedSince();
+  return { row, plan, losses: customer ? lossLines(customer) : [] };
 }
+// What an approval was shown: the contacts and what they would become, and who loses texts or sign-in.
+const versionOf = ({ plan, losses }) => digest([plan._version, losses]);
 
 // Who on file loses what when the save clears the consent stamp, by the senders' and the sign-in check's own rules: a
 // contact the office verified keeps app sign-in, and one who had no texts or sign-in loses neither.
@@ -181,41 +190,46 @@ function lossLines(customer) {
   }).filter(Boolean);
 }
 
-function effectLines(plan, customer) {
+function effectLines(plan, losses) {
   const lines = plan.effects.map((line) => line.text);
   const clears = lines.findIndex((line) => line.startsWith('Clears the consent'));
-  if (clears >= 0) lines.splice(clears, 1, ...lossLines(customer));
+  if (clears >= 0) lines.splice(clears, 1, ...losses);
   // The list after the change and the bar's own undo hint say nothing the panel does not already show.
   return [...lines.filter((line) => !/^(To undo|Contacts on )/.test(line)), 'This does not give the new contact app sign-in. The account holder confirms that in the app.'];
 }
 
 /** What approving would do. `version` pins it: approval refuses if anything it was built from has changed. */
 async function previewApproval(db, requestId, { includeEmail = false } = {}) {
-  const { row, plan } = await planFor(db, requestId, includeEmail);
+  const planned = await planFor(db, requestId, includeEmail);
+  const { row, plan, losses } = planned;
   const request = { id: row.id, customerId: row.customer_id, name: row.name, phone: row.phone, email: row.email, relationship: row.relationship };
   if (plan.error) return { request, problem: plan.error };
-  const customer = await liveCustomer(db, row.customer_id).first();
-  if (!customer) throw changedSince();
-  return { request, effects: effectLines(plan, customer), version: digest(plan._version) };
+  return { request, effects: effectLines(plan, losses), version: versionOf(planned) };
 }
 
 const changedSince = () => refuse(409, 'Something on this account changed, so nothing was saved. Check it again.', { code: 'preview_changed' });
 
+// The save's own form of the same refusal: it rolls the save back.
+const previewChanged = () => Object.assign(new Error(CLOSED), { statusCode: 409, isOperational: true, code: 'preview_changed' });
+
 // Runs inside the save's transaction, on the locked customer row: the plan is re-derived there, then the request is closed.
-function approveInSave(req, { row, plan, person, emailSaved }) {
+function approveInSave(req, { row, plan, losses, person, emailSaved }) {
   const recheck = lockedPlanCheck({ customer_id: row.customer_id, action: 'add', ...person }, plan._version);
   return async (trx) => {
     await recheck(trx);
+    const customer = await liveCustomer(trx, row.customer_id).first();
+    if (digest(lossLines(customer)) !== digest(losses)) throw previewChanged();
     const [closed] = await closeRequests(trx, { id: row.id, customer_id: row.customer_id }, 'approved', { actorId: req.technicianId, resolution: 'Done: the contact was approved and saved' });
-    if (!closed) throw Object.assign(new Error(CLOSED), { statusCode: 409, isOperational: true, code: 'preview_changed' });
+    if (!closed) throw previewChanged();
     await audit(trx, req, 'approved', closed, { email_saved: emailSaved });
   };
 }
 
 async function approveRequest(db, req, requestId, { version, includeEmail = false } = {}) {
-  const { row, plan } = await planFor(db, requestId, includeEmail);
+  const planned = await planFor(db, requestId, includeEmail);
+  const { row, plan, losses } = planned;
   if (plan.error) throw refuse(409, plan.error);
-  if (digest(plan._version) !== version) throw changedSince();
+  if (versionOf(planned) !== version) throw changedSince();
   const person = personOf(row, includeEmail);
   try {
     const reply = await require('../routes/admin-customers').setServiceContactsFromBar({
@@ -223,7 +237,7 @@ async function approveRequest(db, req, requestId, { version, includeEmail = fals
       slots: plan._version.body,
       roles: plan._version.roles,
       actor: { technicianId: req.technicianId },
-      verifyPlan: approveInSave(req, { row, plan, person, emailSaved: Boolean(person.email) }),
+      verifyPlan: approveInSave(req, { row, plan, losses, person, emailSaved: Boolean(person.email) }),
     });
     if (reply.status !== 200) throw refuse(409, String(reply.json?.message || reply.json?.error || 'The contact could not be saved.'));
   } catch (err) {

@@ -154,6 +154,15 @@ jest.setTimeout(30000);
       expect(await effects({ GATE_CONTACT_LOGIN: 'true' }, { service_contacts_consent_at: null })).not.toContain('Lee Sample will');
     });
 
+    test('an approval is refused when who loses what changed after the check', async () => {
+      await effects({ GATE_CONTACT_LOGIN: 'true' });
+      const { id } = await requestRow();
+      const { version } = await Requests.previewApproval(trx, id);
+      await trx('customers').where({ id: customerId }).update({ service_preferences: JSON.stringify({ unconsented_slot_phone_keys: ['9415550177'] }) });
+      expect(await refused(Requests.approveRequest(trx, admin(), id, { version }))).toMatchObject({ status: 409, body: { code: 'preview_changed' } });
+      expect((await requestRow()).status).toBe('open');
+    });
+
     test('a contact the office verified keeps sign-in, and one held out of texts loses none', async () => {
       const gates = { GATE_CONTACT_LOGIN: 'true', GATE_CONTACT_FULL_ACCESS: 'true' };
       const verified = { service_preferences: JSON.stringify({ admin_verified_login_phone_keys: ['9415550177'] }) };
@@ -184,6 +193,21 @@ jest.setTimeout(30000);
     const seen = await Requests.withdrawRequest(trx, tech(), visitId, { requestId: again.request.id });
     expect(seen).toMatchObject({ request: null, canAsk: true });
     expect((await customer()).service_contact_name || null).toBeNull();
+  });
+
+  test('a request cannot be taken back once the visit is someone else\'s, even when that lands during the tap', async () => {
+    await ask();
+    const { id } = await requestRow();
+    const Scope = require('../services/technician-visit-scope');
+    const lockVisit = Scope.lockOwnedLiveVisit;
+    const lock = jest.spyOn(Scope, 'lockOwnedLiveVisit').mockImplementation(async (conn, ...rest) => {
+      await conn('scheduled_services').where({ id: visitId }).update({ technician_id: otherTechId });
+      return lockVisit(conn, ...rest);
+    });
+    try {
+      expect(await refused(Requests.withdrawRequest(trx, tech(), visitId, { requestId: id }))).toMatchObject({ status: 403 });
+    } finally { lock.mockRestore(); }
+    expect(await requestRow()).toMatchObject({ status: 'open', phone: '+19415550142' });
   });
 
   test('a merged or archived customer: the ask is closed with its bell, and one on an archived customer cannot be approved', async () => {
