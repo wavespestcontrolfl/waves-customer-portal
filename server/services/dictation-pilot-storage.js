@@ -40,10 +40,10 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 
 // What a person SAYS, which the shared contact redactor (written forms) does not know: digits one at a
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
-// number, and "name at gmail dot com".
-const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,4})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,4})){1,}\b/gi;
-const SAID_EMAIL_RE = /\b[\w.+-]+\s+at\s+[\w-]+\s+dot\s+(?:com|net|org|edu|gov|us)\b/gi;
-const LOCAL_PHONE_RE = /^\d{3}[\s.-]+\d{4}$/;
+// number, and "name at gmail dot com" or "name at gmail.com".
+const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
+const SAID_EMAIL_RE = /\b[\w.+-]+\s+at\s+[\w-]+(?:\s+dot\s+|\.)(?:com|net|org|edu|gov|us)\b/gi;
+const LOCAL_PHONE_RE = /^\d{3}[\s.,-]*\d{4}$/;
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
   const digits = parts.join('').length;
@@ -142,7 +142,8 @@ async function savePilotClip(input, deps = {}) {
 function withPilotClip(req, payload, clip, deps = {}) {
   try {
     if (req?.techRole !== 'admin' || featureGates.dictationPilotCaptureLive?.() !== true) return payload;
-    if (!(deps.bucket || config.s3?.bucket)) return payload;
+    // The 7-day deletion is a cron job: nothing is captured while cron jobs are off.
+    if (!(deps.bucket || config.s3?.bucket) || !featureGates.isEnabled('cronJobs')) return payload;
     const pilotClipId = crypto.randomUUID();
     const warn = (err) => logger.warn(`[dictation-pilot] clip save failed id=${pilotClipId} code=${err?.name || err?.code || 'error'}`);
     savePilotClip({

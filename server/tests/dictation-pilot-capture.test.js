@@ -43,7 +43,7 @@ const express = require('express');
 const config = require('../config');
 const logger = require('../services/logger');
 const { transcribeVisitClip } = require('../services/fast-complete-voice-fill');
-const { dictationPilotCaptureLive } = require('../config/feature-gates');
+const featureGates = require('../config/feature-gates');
 const dispatch = require('../routes/admin-dispatch');
 
 const CLIP = '11111111-1111-4111-8111-111111111111';
@@ -70,6 +70,7 @@ afterAll(async () => {
 });
 beforeEach(() => {
   jest.clearAllMocks();
+  jest.spyOn(featureGates, 'isEnabled').mockRestore();
   mockRole = 'admin';
   process.env.GATE_SERVER_DICTATION = 'true';
   process.env.GATE_DICTATION_PILOT_CAPTURE = '2999-12-31';
@@ -104,7 +105,7 @@ const postEdit = (body = {}) => fetch(`${base}/admin/mic-test/pilot-edits`, {
 });
 
 describe('the gate', () => {
-  const at = (value, iso) => dictationPilotCaptureLive({ GATE_DICTATION_PILOT_CAPTURE: value }, new Date(iso));
+  const at = (value, iso) => featureGates.dictationPilotCaptureLive({ GATE_DICTATION_PILOT_CAPTURE: value }, new Date(iso));
   test('holds through the end of its Eastern day and turns itself off after', () => {
     expect(at('2026-12-29', '2026-12-22T12:00:00Z')).toBe(true);
     expect(at('2026-12-29', '2026-12-30T04:59:59Z')).toBe(true);
@@ -141,6 +142,7 @@ describe('capture on the two dictation routes', () => {
     ['a technician login', () => { mockRole = 'technician'; }],
     ['an expired date', () => { process.env.GATE_DICTATION_PILOT_CAPTURE = '2026-01-01'; }],
     ['no gate', () => { delete process.env.GATE_DICTATION_PILOT_CAPTURE; }],
+    ['cron jobs (and so the 7-day deletion) off', () => { jest.spyOn(featureGates, 'isEnabled').mockImplementation((name) => name !== 'cronJobs'); }],
     ['no bucket', () => { config.s3.bucket = undefined; }],
   ])('%s saves nothing and gets the plain answer', async (_name, arrange) => {
     arrange();
