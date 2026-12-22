@@ -147,9 +147,9 @@ function isBillingBody(body) {
   return hasMoneyWords(text) || hasCardCredentials(text) || PAYMENT_PHRASES.test(text) || CHECK_TENDERED.test(text) || FOREIGN_MONEY_WORDS.test(text);
 }
 
-// What a technician reads in place of such a text.
+// What a technician reads in place of such a text. An admin who holds a technician line reads the text itself.
 const BILLING_NOTE = 'A billing message. The office has it.';
-const textForTechnician = (body) => (isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
+const textForTechnician = (body, role) => (role !== 'admin' && isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
 
 function parseMetadata(value) {
   if (!value) return {};
