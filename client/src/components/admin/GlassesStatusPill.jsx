@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
-import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import ActionSlider from './ActionSlider';
+import { lazyPanel } from '../LazyPanel';
 import { Glasses, MapPin, ShieldAlert, Video, Camera, Volume2, Briefcase } from 'lucide-react';
 import {
   checkGlassesCapability, clearGlassesLastSeen, getGlassesStatus,
@@ -9,7 +10,7 @@ import {
 } from '../../native/wavesAdminGlasses';
 import { useCurrentGlassesVisit, useStopPhotoUploads } from '../../hooks/useGlassesStopPhotos';
 
-const GlassesPurposePhotos = lazy(() => import('../tech/GlassesPurposePhotos'));
+const GlassesPurposePhotos = lazyPanel(() => import('../tech/GlassesPurposePhotos'), { dialog: 'Glasses photos' });
 
 const formatBatteryLabel = (s) => (!s?.connected ? 'Pair' : (typeof s.batteryPercent === 'number' ? `${s.batteryPercent}%` : 'Ready'));
 
