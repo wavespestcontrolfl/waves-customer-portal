@@ -3746,3 +3746,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner asked for the tiers section to go, fewer integration tabs, and accurate gates. A switch wrote `true` to `GATE_CARD_ASK_RETURNING_ONETIME`, which its reader ignores, and skipped the shadow or pilot step on the other three.
 **Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
 **Revisit if** the owner wants to pick a gate's mode from Settings.
+
+## 2026-12-22 — Agents Shadow: phone-first look
+
+**Decision** The six exam buttons, which wrapped onto eight rows with their neighbors on a phone, become one swipe row under "Run exam on". Card actions use `ActionSlider` with one-word labels where the confirmation already explains the effect. The four introductory paragraphs are gone. The intent filter is a chip row instead of yellow buttons, because it selects and does not act. "Escalation: always shadow" is a plain tag and pending reviews are amber, so red means a failure or a warning. A search box covers the loaded drafts. The score cards have a heading.
+**Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
+**Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
