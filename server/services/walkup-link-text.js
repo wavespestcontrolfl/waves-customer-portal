@@ -66,6 +66,8 @@ async function deliver(id, phone) {
       consentBasis: { status: 'transactional_allowed', source: 'walkup_link_text' },
       entryPoint: 'walkup_link_text',
       metadata: { original_message_type: MESSAGE_TYPE, walkup_link_text_id: id },
+      // Again at the last step: they may have turned texts off since the first look.
+      preDispatchCheck: async () => (await holderTurnedTextsOff(phone) ? { ok: false, code: 'SMS_OPTED_OUT', reason: 'texts are off' } : { ok: true }),
     });
   } catch (err) {
     logger.warn(`[walkup-link-text] send failed: ${err.code || err.name || 'error'}`);
@@ -85,8 +87,9 @@ async function sendLink(staff, { phone: typed }) {
     await settle(id, { outcome: 'sent', sent_at: new Date() });
     return { sent: true };
   }
-  // Proved unsent: the number may try again. No clear answer: the claim stays and nothing is sent twice.
-  if (result.sent || result.deliveryOutcome === 'not_sent') await settle(id, { outcome: 'failed' });
+  // Proved unsent (texting switched off answers sent with no outcome): the number may try again. No clear answer: the
+  // claim stays and nothing is sent twice.
+  if (result.deliveryOutcome === 'not_sent' || (result.sent && !result.deliveryOutcome)) await settle(id, { outcome: 'failed' });
   throw cannotText();
 }
 

@@ -93,6 +93,7 @@ test('claims a row under the phone lock, sends the offer and stamps the real sid
   expect(mockSend.mock.calls[0][0]).toEqual({
     to: '+19415550142',
     body: offer('Maria'),
+    preDispatchCheck: expect.any(Function), // walkup-link-text-postgres
     channel: 'sms',
     audience: 'lead',
     purpose: 'conversational',

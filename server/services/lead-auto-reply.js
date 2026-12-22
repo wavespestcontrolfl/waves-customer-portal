@@ -507,6 +507,9 @@ async function sendCurrentCustomerQuoteText({ customer, phoneFormatted, location
     customerId: customer.id,
     identityTrustLevel: 'phone_matches_customer',
     entryPoint: 'current_customer_quote_text',
+    // Again at the last step: the link may have been asked for while this text was being made.
+    preDispatchCheck: async () => (await require('./walkup-link-text').hasRecentLinkText(phoneFormatted)
+      ? { ok: false, code: 'QUOTE_LINK_TEXTED', reason: 'the quote link was just texted' } : { ok: true }),
     metadata: {
       original_message_type: 'auto_reply',
       customerLocationId: location.id,

@@ -40,7 +40,9 @@ postgres('text me the quote link', () => {
     sendCustomerMessage.mockReset().mockResolvedValue({ sent: true, providerMessageId: 'SM1', deliveryOutcome: 'accepted' });
   });
   afterEach(async () => {
-    await database('walkup_link_texts').where('phone', 'like', '+1941555%').del();
+    const ids = (wanted) => made.filter(([table]) => table === wanted).map(([, id]) => id);
+    await database('walkup_link_texts').whereIn('requested_by', ids('technicians')).del();
+    for (const table of ['notification_prefs', 'current_customer_quote_texts']) await database(table).whereIn('customer_id', ids('customers')).del();
     for (const [table, id] of made.reverse()) await database(table).where({ id }).del();
   });
 
@@ -114,6 +116,7 @@ postgres('text me the quote link', () => {
 
   it.each([
     ['an unclear answer', () => Promise.resolve({ sent: false, deliveryOutcome: 'uncertain' })],
+    ['an unclear answer that says sent', () => Promise.resolve({ sent: true, deliveryOutcome: 'uncertain' })],
     ['a crash', () => Promise.reject(new Error('socket hang up'))],
   ])('%s is never sent twice', async (_label, answer) => {
     const tech = await staff();
@@ -137,11 +140,25 @@ postgres('text me the quote link', () => {
   it('a customer with texts off is not texted, however the number is stored', async () => {
     const customerId = await add('customers', { first_name: 'Sample', last_name: 'Neighbor', phone: '(941) 555-0177', address_line1: '12 Heron Way', city: 'Parrish', zip: '34219' });
     await database('notification_prefs').insert({ customer_id: customerId, sms_enabled: false }).onConflict('customer_id').merge();
-    try {
-      await expect(sendLink(await staff(), { phone: PHONE })).rejects.toMatchObject({ status: 409, message: NEUTRAL });
-      expect(sendCustomerMessage).not.toHaveBeenCalled();
-      expect((await rows())[0].outcome).toBe('failed');
-    } finally { await database('notification_prefs').where({ customer_id: customerId }).del(); }
+    await expect(sendLink(await staff(), { phone: PHONE })).rejects.toMatchObject({ status: 409, message: NEUTRAL });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+    expect((await rows())[0].outcome).toBe('failed');
+  });
+
+  it('looks once more just before each text goes', async () => {
+    const { sendCurrentCustomerQuoteText } = require('../services/lead-auto-reply');
+    const customerId = await add('customers', { first_name: 'Sample', last_name: 'Neighbor', phone: '(941) 555-0177', address_line1: '12 Heron Way', city: 'Parrish', zip: '34219' });
+    // The known customer's form text is being made when the link is asked for.
+    const first = await sendCurrentCustomerQuoteText({ customer: { id: customerId, first_name: 'Sample' }, phoneFormatted: PHONE, location: { id: 'parrish' }, leadSource: { source: 'x' } });
+    expect(first).toMatchObject({ sent: true });
+    const formCheck = sendCustomerMessage.mock.calls[0][0].preDispatchCheck;
+    expect(await formCheck()).toEqual({ ok: true });
+    await sendLink(await staff(), { phone: PHONE });
+    expect(await formCheck()).toMatchObject({ ok: false, code: 'QUOTE_LINK_TEXTED' });
+    const linkCheck = sendCustomerMessage.mock.calls[1][0].preDispatchCheck;
+    expect(await linkCheck()).toEqual({ ok: true });
+    await database('notification_prefs').insert({ customer_id: customerId, sms_enabled: false }).onConflict('customer_id').merge();
+    expect(await linkCheck()).toMatchObject({ ok: false, code: 'SMS_OPTED_OUT' });
   });
 
   it('a repeat for the same number counts as a try', async () => {
@@ -180,17 +197,17 @@ postgres('text me the quote link', () => {
     expect(await hasRecentVoicemailText(PHONE)).toBe(false);
   });
 
-  it('a number a technician typed on an estimate stays email only', async () => {
+  it.each([['a new customer', true], ['someone who was already a customer', false]])('a number a technician typed on an estimate stays email only: %s', async (_label, created) => {
     const tech = await staff();
     const customerId = await add('customers', { first_name: 'Sample', last_name: 'Neighbor', phone: PHONE, address_line1: '12 Heron Way', city: 'Parrish', zip: '34219' });
     await sendLink(tech, { phone: PHONE });
     const message = sendCustomerMessage.mock.calls[0][0];
     expect((await checkWalkupEmailOnlySms(message, null, null, database)).ok).toBe(true);
     await add('tech_walkup_intakes', {
-      technician_id: tech.technicianId, customer_id: customerId, customer_was_created: true, typed_by_tech: true,
+      technician_id: tech.technicianId, customer_id: customerId, customer_was_created: created, typed_by_tech: true,
       submitted_first_name: 'Sample', submitted_last_name: 'Neighbor', submitted_phone_raw: PHONE, submitted_address: '12 Heron Way',
       consent_text_version: 'x', consent_text: 'x', consent_phone_normalized: PHONE, consent_at: new Date(),
-      idempotency_key: `link-text-${Date.now()}`, expires_at: new Date(Date.now() + DAY),
+      idempotency_key: `link-text-${created}-${Date.now()}`, expires_at: new Date(Date.now() + DAY),
     });
     expect(await checkWalkupEmailOnlySms(message, null, null, database)).toMatchObject({ ok: false, code: 'EMAIL_ONLY_TYPED_BY_TECH' });
   });
