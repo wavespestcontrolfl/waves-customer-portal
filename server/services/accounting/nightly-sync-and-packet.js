@@ -88,6 +88,16 @@ function collectArIntegrityExceptions(arIntegrity) {
   return out;
 }
 
+// The month's own bank check covers every linked account. Today's balance would also count money still on its way.
+function collectLiveBalanceExceptions(plaidReconciliation, ledgerGaps) {
+  const monthChecked = new Set((ledgerGaps?.accounts || []).map((a) => a.code));
+  return (plaidReconciliation?.accounts || [])
+    .filter((a) => a.plaid_balance_cents != null && a.drift_cents !== 0 && !monthChecked.has(a.code))
+    .map((a) => (a.partial_feed
+      ? `${a.name} (${a.code}) cannot be compared with the bank: its bank account is not linked`
+      : `${a.name} (${a.code}) differs from live Plaid balance by $${(Math.abs(a.drift_cents) / 100).toFixed(2)}`));
+}
+
 function collectCloseExceptions({ ledgerGaps, unreviewedBankCount, salesTax, plaidReconciliation = null, arIntegrity = null }) {
   const exceptions = collectLedgerGapExceptions(ledgerGaps);
   if (unreviewedBankCount > 0) {
@@ -96,15 +106,7 @@ function collectCloseExceptions({ ledgerGaps, unreviewedBankCount, salesTax, pla
   if (Number(salesTax?.ending_payable_cents ?? 0) < 0) {
     exceptions.push('Florida sales tax payable shows a negative ending balance');
   }
-  for (const acct of plaidReconciliation?.accounts || []) {
-    if (acct.plaid_balance_cents == null || acct.drift_cents === 0) continue;
-    if (acct.partial_feed) {
-      exceptions.push(`${acct.name} (${acct.code}) cannot be compared with the bank: its bank account is not linked`);
-      continue;
-    }
-    const absDollars = (Math.abs(acct.drift_cents) / 100).toFixed(2);
-    exceptions.push(`${acct.name} (${acct.code}) differs from live Plaid balance by $${absDollars}`);
-  }
+  exceptions.push(...collectLiveBalanceExceptions(plaidReconciliation, ledgerGaps));
   exceptions.push(...collectArIntegrityExceptions(arIntegrity));
   return exceptions;
 }
