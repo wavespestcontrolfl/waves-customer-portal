@@ -400,16 +400,16 @@ describe('owner approval content binding', () => {
   // every section is nameable — and any later edit to an entry's content
   // fails here until it is approved again.
   test('every entry, pest, plant and condition, is owner-approved against its current content', () => {
-    // The 2026-09-30 yard-rotation species set (19 entries) is loaded as
+    // The 2026-09-30 yard-rotation set (19 entries) and the 2026-12-22 set (15) are loaded as
     // review.status "draft": it is not approved, so it never counts here and
     // no engine can name it until the owner approves it.
     const approved = allEntries.filter((entry) => catalog.isApproved(entry));
     const drafts = allEntries.filter((entry) => !catalog.isApproved(entry));
     expect(approved).toHaveLength(358);
-    expect(drafts).toHaveLength(19);
+    expect(drafts).toHaveLength(34);
     expect(drafts.every((entry) => entry.review.status === 'draft')).toBe(true);
-    expect(allEntries.filter((entry) => catalog.sectionOf(entry) === 'pest')).toHaveLength(246);
-    expect(allEntries.filter((entry) => catalog.sectionOf(entry) !== 'pest')).toHaveLength(131);
+    expect(allEntries.filter((entry) => catalog.sectionOf(entry) === 'pest')).toHaveLength(253);
+    expect(allEntries.filter((entry) => catalog.sectionOf(entry) !== 'pest')).toHaveLength(139);
   });
 });
 
@@ -510,10 +510,10 @@ describe('L1: plant and condition sections (index additions, no content)', () =>
   // the pest section (239) is unaffected and still equals the unfiltered
   // catalog's pre-L1b size.
   test('listEntries({ section }) filters by section; L1b landed the 119 plant/condition entries', () => {
-    expect(catalog.listEntries({ section: 'pest' })).toHaveLength(246);
-    expect(catalog.listEntries({ section: 'plant' })).toHaveLength(76);
-    expect(catalog.listEntries({ section: 'condition' })).toHaveLength(55);
-    expect(catalog.listEntries()).toHaveLength(377);
+    expect(catalog.listEntries({ section: 'pest' })).toHaveLength(253);
+    expect(catalog.listEntries({ section: 'plant' })).toHaveLength(78);
+    expect(catalog.listEntries({ section: 'condition' })).toHaveLength(61);
+    expect(catalog.listEntries()).toHaveLength(392);
     expect(catalog.listEntries({ section: 'plant' }).every((e) => ['turfgrass', 'weed', 'host_plant'].includes(e.kind))).toBe(true);
     expect(catalog.listEntries({ section: 'condition' }).every((e) => ['disease', 'disorder', 'organism'].includes(e.kind))).toBe(true);
   });
@@ -555,10 +555,10 @@ describe('cross-worker slugs (planned_slugs contract)', () => {
   // (pest OR plant/condition) going unbuilt, or a built entry staying listed
   // as planned.
   test('the whole catalog is complete: no entry is missing, and no built entry is still "planned"', () => {
-    expect(allEntries).toHaveLength(377);
-    expect(catalog.listEntries({ section: 'pest' })).toHaveLength(246);
-    expect(catalog.listEntries({ section: 'plant' })).toHaveLength(76);
-    expect(catalog.listEntries({ section: 'condition' })).toHaveLength(55);
+    expect(allEntries).toHaveLength(392);
+    expect(catalog.listEntries({ section: 'pest' })).toHaveLength(253);
+    expect(catalog.listEntries({ section: 'plant' })).toHaveLength(78);
+    expect(catalog.listEntries({ section: 'condition' })).toHaveLength(61);
     for (const slug of entriesBySlug.keys()) expect(plannedSlugs.has(slug)).toBe(false);
   });
 
@@ -1093,11 +1093,11 @@ describe('loader API surface', () => {
     // 24 disease + 22 disorder = 46 condition kinds, plus sting-nematode
     // (kind organism) = 47 condition-section entries. The 2026-09-30 draft
     // set adds 4 weed, 5 disease, 1 disorder and 2 nematode (organism)
-    // entries: 33 weed, 29 disease, 23 disorder.
+    // entries, and the 2026-12-22 drafts 2 weeds and 6 diseases: 35 weed, 35 disease, 23 disorder.
     expect(catalog.listEntries({ kind: 'turfgrass' }).length).toBe(6);
-    expect(catalog.listEntries({ kind: 'weed' }).length).toBe(33);
+    expect(catalog.listEntries({ kind: 'weed' }).length).toBe(35);
     expect(catalog.listEntries({ kind: 'host_plant' }).length).toBe(37);
-    expect(catalog.listEntries({ kind: 'disease' }).length).toBe(29);
+    expect(catalog.listEntries({ kind: 'disease' }).length).toBe(35);
     expect(catalog.listEntries({ kind: 'disorder' }).length).toBe(23);
   });
 
@@ -1225,11 +1225,12 @@ describe('unnamed answers show only fixed text (real catalog)', () => {
 describe('catalog size (sanity)', () => {
   // 239 pest (60 owner-A + 179 owner-B/C) + 119 L1b lawn/plant entries
   // (72 plant + 47 condition) = 358 approved, plus the 19 draft entries of the
-  // 2026-09-30 yard-rotation set (7 pest + 4 plant + 8 condition) = 377.
-  test('exactly 377 entries are loaded (246 pest + 76 plant + 55 condition; 358 approved + 19 draft)', () => {
-    expect(allEntries.length).toBe(377);
-    expect(catalog.listEntries({ section: 'pest' })).toHaveLength(246);
-    expect(catalog.listEntries({ section: 'plant' })).toHaveLength(76);
-    expect(catalog.listEntries({ section: 'condition' })).toHaveLength(55);
+  // 2026-09-30 yard-rotation set (7 pest + 4 plant + 8 condition) and the 15 of
+  // 2026-12-22 (7 pest + 2 plant + 6 condition) = 392.
+  test('exactly 392 entries are loaded (253 pest + 78 plant + 61 condition; 358 approved + 34 draft)', () => {
+    expect(allEntries.length).toBe(392);
+    expect(catalog.listEntries({ section: 'pest' })).toHaveLength(253);
+    expect(catalog.listEntries({ section: 'plant' })).toHaveLength(78);
+    expect(catalog.listEntries({ section: 'condition' })).toHaveLength(61);
   });
 });

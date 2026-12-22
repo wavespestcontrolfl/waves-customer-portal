@@ -1,0 +1,75 @@
+// search_knowledge_base also answers from the approved Pest ID entries.
+
+let mockKbRows = [];
+let mockKbDown = false;
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/knowledge-bridge', () => ({
+  unifiedSearch: jest.fn(async () => {
+    if (mockKbDown) throw new Error('down');
+    return { claudeopedia: mockKbRows.map(({ id, title }) => ({ id, title, category: 'pests' })), wiki: [] };
+  }),
+}));
+jest.mock('../models/db', () => jest.fn(() => ({
+  whereIn: () => ({ select: async () => mockKbRows.map((r) => ({ visible_to_techs: true, active: true, status: 'active', ...r })) }),
+})));
+
+const catalog = require('../services/species-catalog');
+const { searchApprovedSpecies } = require('../services/intelligence-bar/species-knowledge');
+const { executeTechTool } = require('../services/intelligence-bar/tech-tools');
+
+const TECH = { techId: 'tech-1', techName: null };
+const ask = (query, context = TECH) => executeTechTool('search_knowledge_base', { query }, context);
+const titles = (query) => searchApprovedSpecies(query).map((r) => r.title);
+
+beforeEach(() => { mockKbRows = []; mockKbDown = false; });
+
+describe('search_knowledge_base and the approved Pest ID entries', () => {
+  test('a question that names a species gets its entry first, with the field check', async () => {
+    mockKbRows = [{ id: 1, title: 'Mole cricket article', content: 'Older text.' }];
+    const { results } = await ask('How do I check for mole crickets?');
+    expect(results[0]).toMatchObject({ category: 'pest_id', title: expect.stringMatching(/^Mole Cricket/) });
+    expect(results[0].snippet).toContain('What to check in the field (staff only): Check tunnels and loosened soil');
+    expect(results[0].snippet).toContain('Field notes (staff only):');
+    expect(results[1].title).toBe('Mole cricket article');
+  });
+
+  test('five knowledge base results all stay when a species is added', async () => {
+    mockKbRows = [1, 2, 3, 4, 5].map((id) => ({ id, title: `Article ${id}`, content: 'Text.' }));
+    const { results } = await ask('large patch');
+    expect(results.map((r) => r.category)).toEqual(['pest_id', 'pests', 'pests', 'pests', 'pests', 'pests']);
+  });
+
+  test('the species answer survives a knowledge base outage', async () => {
+    mockKbDown = true;
+    const answer = await ask('large patch');
+    expect(answer.results).toHaveLength(1);
+    expect(answer.note).toMatch(/unavailable/);
+  });
+
+  test('a draft is never returned under any of its names', () => {
+    const drafts = catalog.listEntries().filter((e) => !catalog.isApproved(e));
+    expect(drafts.length).toBeGreaterThan(0);
+    for (const e of drafts) {
+      const returned = [e.common_name, e.scientific_name, ...e.aliases].flatMap(titles);
+      expect(returned.filter((title) => title.startsWith(`${e.common_name} (${e.scientific_name})`))).toEqual([]);
+    }
+  });
+
+  test('names match whole words, singular or plural, most specific first, two at most', () => {
+    expect(titles('aphids on my hibiscus').some((t) => t.startsWith('Aphid'))).toBe(true);
+    expect(titles('pink hibiscus mealybug')[0]).toMatch(/^Pink Hibiscus Mealybug/);
+    expect(titles('whitefly on a ficus hedge')[0]).toMatch(/^Ficus Whitefly/);
+    expect(titles('how do I treat chinch bugs in St. Augustine?')[0]).toMatch(/Chinch Bug/);
+    expect(titles('antenna and walkingstick').filter((t) => /\bant\b|tick\b/i.test(t.split('(')[0]) && !/walking/i.test(t))).toEqual([]);
+    expect(titles('ants, roaches, ticks, fleas, wasps and spiders').length).toBeLessThanOrEqual(2);
+    expect(titles('what is my schedule today')).toEqual([]);
+    expect(titles('')).toEqual([]);
+  });
+
+  test('no price reaches a technician in a species answer', async () => {
+    for (const e of catalog.listEntries().filter(catalog.isApproved)) {
+      const [hit] = searchApprovedSpecies(e.common_name);
+      expect(`${hit?.title} ${hit?.snippet}`).not.toMatch(/\$\s?\d/);
+    }
+  });
+});

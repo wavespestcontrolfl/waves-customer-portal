@@ -1090,5 +1090,130 @@
       "outcome": "no_cure",
       "recovery_note": "There is no recovery once the trunk is rotted; a palm with a rotted trunk is usually removed."
     }
+  },
+  {
+    "slug": "palm-petiole-blight",
+    "kind": "disease",
+    "common_name": "Palm Petiole (Rachis) Blight",
+    "aka": [
+      "Rachis Blight",
+      "Petiole Blight"
+    ],
+    "aliases": [
+      "petiole blight",
+      "rachis blight",
+      "palm rachis blight",
+      "palm petiole blight"
+    ],
+    "scientific_name": "Serenomyces spp. and others",
+    "rank": "group",
+    "group": "palm-diseases",
+    "subgroup": null,
+    "site_category": "Plant & palm problems",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Long brown or reddish-brown streak on the leaf stalk or the rib of the frond",
+      "Leaflets die on one side, or unevenly, beyond the streak",
+      "Starts on the oldest, lowest living fronds and moves up",
+      "More likely on palms that already have a trunk"
+    ],
+    "look_alikes": [],
+    "where": [
+      "trees-shrubs"
+    ],
+    "looks": [
+      "wilting-dieback",
+      "palm"
+    ],
+    "verdict": "call",
+    "role": "plant_disease",
+    "risk": "low",
+    "action": "inspection",
+    "season_basis": "year_round",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "occasional",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [],
+    "service": {
+      "line": "tree_shrub",
+      "key": null,
+      "label": "Tree & Shrub Care",
+      "inspection_first": true,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "A brown streak on the leaf stalk with one-sided dead leaflets can suggest petiole blight, which seldom kills a palm. It can look just like Fusarium wilt, which does, so a photo cannot settle it. A technician looks closely, and a lab test tells them apart.",
+      "fact": "The fungus attacks only the leaf stalk and rib. The leaflets die because their water supply is cut off."
+    },
+    "tech_notes": "Treat every one-sided frond as possible Fusarium wilt until the lab says otherwise: clean the saw before and after each palm. UF/IFAS asks for at least 2 feet of the streaked stalk, cut with a saw (pruners bruise it), boxed, not in plastic. Remove only badly affected fronds, fewer if the palm is short of nutrients.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/PP145"
+    ],
+    "verification": [],
+    "review": {
+      "status": "draft",
+      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). PP145 says little is known about what sets it off, so no season is claimed. The cross-check with Fusarium wilt is in the text: the approved Fusarium entry already names petiole blight as its twin."
+    },
+    "condition": {
+      "hosts": [
+        "palms"
+      ],
+      "signs": [],
+      "symptoms": [
+        "Long brown or reddish-brown streak on the leaf stalk or the rib of the frond",
+        "Leaflets dead on one side of the frond while the other side is green"
+      ],
+      "required_signature": {
+        "text": "A streak with one-sided death fits both petiole blight and Fusarium wilt; a lab test on a piece of the stalk tells them apart.",
+        "elements": [
+          "Long brown or reddish-brown streak on the leaf stalk or the rib of the frond"
+        ],
+        "confirmable_by": "lab"
+      },
+      "field_tests": [],
+      "differentials": [
+        {
+          "slug": "palm-leaf-skeletonizer",
+          "difference": "Skeletonizer damage comes with brown tubes and droppings under the frond; petiole blight shows a streak on the stalk and no tubes.",
+          "next_observation": "The underside of the frond, then the full length of the leaf stalk.",
+          "photo_can_confirm": true
+        }
+      ],
+      "site_factors": [],
+      "outcome": "manageable",
+      "recovery_note": "Damaged fronds do not turn green again; the palm replaces them slowly, over months."
+    }
   }
 ]
