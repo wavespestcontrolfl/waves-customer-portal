@@ -67,6 +67,14 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
     expect(titles('aphids on palms')[0]).toMatch(/^Aphid/);
     expect(titles('brown grass in the lawn')).toEqual([]);
     expect(titles('magnesium deficiency on a palm')).toEqual([expect.stringMatching(/^Magnesium Deficiency \(palm\)/)]);
+    // A group's name picks no single species; a nickname of one thing still does.
+    expect(titles('How do I treat whitefly?')).toEqual([]);
+    expect(titles('whiteflies on ficus')[0]).toMatch(/^Ficus Whitefly/);
+    expect(titles('scale insects')).toEqual([]);
+    expect(titles('fall armyworms')[0]).toMatch(/^Fall Armyworm/);
+    expect(titles('sod webworms')[0]).toMatch(/Sod Webworm/);
+    expect(titles('german roaches')[0]).toMatch(/^German Cockroach/);
+    expect(titles('mealybugs')[0]).toMatch(/^Mealybug/);
     // The catalog's own exclusions hold here too.
     expect(titles('bagworm')[0]).toMatch(/^Bagworm/);
     expect(titles('plaster bagworms in the closet')).toEqual([]);

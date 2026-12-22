@@ -17,16 +17,26 @@ const HOST_KINDS = new Set(['turfgrass', 'host_plant']);
 // Lower case, letters and digits only, plurals folded: "Chinch bugs?" gives chinch, bug.
 function words(text) {
   const list = String(text || '').toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9]+/).filter(Boolean);
-  return [...new Set(list.map((w) => (w.length > 3 ? w.replace(/([^s])s$/, '$1') : w)))];
+  return [...new Set(list.map((w) => (w.length > 3 ? w.replace(/ies$/, 'y').replace(/(ch|sh|x)es$/, '$1').replace(/([^s])s$/, '$1') : w)))];
 }
 
 const within = (few, many) => few.every((word) => many.includes(word));
+
+// "Whitefly" is a nickname of one species but the name of the whole group, so it
+// picks no species. "Sod webworm" and "bud rot" name one thing and stay.
+function namesGroup(nickname) {
+  const found = catalog.resolveName(nickname);
+  if (!found || found.node.level === 'entry') return false;
+  const own = words(nickname).join(' ');
+  return [found.node.label, ...(found.node.aliases || [])].some((name) => words(name).join(' ') === own);
+}
 
 // A name in parentheses is often only a host, "Magnesium Deficiency (palm)", so it
 // never counts alone. One that is a real second name is also an alias.
 function entryNames(entry) {
   const [shortName] = entry.common_name.split('(');
-  return [entry.common_name, shortName, entry.scientific_name, ...(entry.aka || []), ...(entry.aliases || [])]
+  const nicknames = [...(entry.aka || []), ...(entry.aliases || [])].filter((name) => !namesGroup(name));
+  return [entry.common_name, shortName, entry.scientific_name, ...nicknames]
     .map(words)
     .filter((name) => name.length);
 }
