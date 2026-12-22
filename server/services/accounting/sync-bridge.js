@@ -54,6 +54,9 @@ const {
 const { checkDepositBankEvidenceValid, recordPreviewUndepositedDebit, syncCheckDepositTransfers } = require('./check-deposit-sync');
 const rules = require('./posting-rules');
 const plaidReconcile = require('./plaid-reconcile');
+const {
+  loadPlaidGlAccountLookup, resolveBankTxnGlAccount, loadBankFlowLinks, linksForRow, linkExpensePaymentsToBank, linkPayoffsToCardRows,
+} = require('./linked-accounts');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BANK_DIRECT_TENDERS = new Set(['zelle', 'us_bank_account', 'ach', 'ach_direct', 'bank_transfer', 'wire', 'direct_deposit']);
@@ -2840,59 +2843,6 @@ async function syncStripePayouts(conn, from, to, ctx) {
 
 // ── 6. Expenses (Shared-Bill Split, Linked Bank Accounts, Vendor Backfill, Deltas & Deletions) ─
 
-async function loadPlaidGlAccountLookup(conn) {
-  const byPlaidExternalId = new Map();
-  const byAccountLabel = new Map();
-  if (!(await conn.schema.hasTable('plaid_accounts'))) {
-    return { byPlaidExternalId, byAccountLabel };
-  }
-  const rows = await conn('gl_accounts as g')
-    .join('plaid_accounts as pa', 'pa.id', 'g.plaid_account_id')
-    .where('g.active', true)
-    .whereNotNull('g.plaid_account_id')
-    .orderBy('g.code', 'asc')
-    .select('g.id', 'g.code', 'pa.account_id as plaid_external_id', 'pa.account_label');
-
-  const labelCounts = new Map();
-  for (const r of rows) {
-    const extId = String(r.plaid_external_id || '').trim();
-    if (extId && !byPlaidExternalId.has(extId)) {
-      byPlaidExternalId.set(extId, { id: r.id, code: r.code });
-    }
-    const label = normalizeVendorName(r.account_label);
-    if (label) {
-      labelCounts.set(label, (labelCounts.get(label) || 0) + 1);
-      byAccountLabel.set(label, { id: r.id, code: r.code });
-    }
-  }
-  for (const [label, count] of labelCounts.entries()) {
-    if (count > 1) byAccountLabel.delete(label);
-  }
-  return { byPlaidExternalId, byAccountLabel };
-}
-
-/**
- * Pure: resolve the GL cash/credit-card account for a bank_transactions row using
- * its Plaid external account_id first, then a unique Plaid account_label match (for
- * CSV imports), and finally account_type ('card' -> 2000, 'bank' -> fallbackCode).
- */
-function resolveBankTxnGlAccount(bankTxn, lookup, fallbackCode = SYSTEM_CODES.CHECKING_PRIMARY) {
-  if (!bankTxn) return { accountId: null, accountCode: fallbackCode };
-  const extId = String(bankTxn.plaid_account_id || '').trim();
-  if (extId && lookup?.byPlaidExternalId?.has(extId)) {
-    const hit = lookup.byPlaidExternalId.get(extId);
-    return { accountId: hit.id, accountCode: hit.code };
-  }
-  const label = normalizeVendorName(bankTxn.account_label);
-  if (label && lookup?.byAccountLabel?.has(label)) {
-    const hit = lookup.byAccountLabel.get(label);
-    return { accountId: hit.id, accountCode: hit.code };
-  }
-  const acctType = String(bankTxn.account_type || '').toLowerCase();
-  if (acctType === 'card') return { accountId: null, accountCode: SYSTEM_CODES.CREDIT_CARD_PRIMARY };
-  return { accountId: null, accountCode: fallbackCode };
-}
-
 const PAYROLL_BENEFITS_FILING_TYPES = new Set(['payroll_simple_deposit', 'payroll_simple_employer']);
 const PAYROLL_TAX_FILING_TYPES = new Set([
   'payroll_941_deposit', 'payroll_941', 'payroll_rt6', 'payroll_940', 'payroll_futa_alert',
@@ -4278,16 +4228,14 @@ async function loadCreditCardGlAccounts(conn) {
   });
 }
 
-function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode) {
-  const bankId = (bankAcct.accountId || accountsByCode?.get(bankAcct.accountCode)?.id || '').toLowerCase();
-  let cutover = bankId ? (cutovers.get(bankId) || null) : null;
-  if (cls.kind === 'card_payoff') {
-    const cardCode = cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY;
-    const cardId = (cls.debitAccountId || accountsByCode?.get(cardCode)?.id || '').toLowerCase();
-    const cardCutover = cardId ? (cutovers.get(cardId) || null) : null;
-    cutover = maxIsoDate(cutover, cardCutover);
-  }
-  return cutover;
+function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode, txnDate) {
+  const coveredTo = (id, code) => cutovers.get((id || accountsByCode?.get(code)?.id || '').toLowerCase()) || null;
+  const bankCutover = coveredTo(bankAcct.accountId, bankAcct.accountCode);
+  if (cls.kind !== 'card_payoff') return bankCutover;
+  const cardCutover = coveredTo(cls.debitAccountId, cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+  if (!cls.cardTxnDate) return maxIsoDate(bankCutover, cardCutover);
+  // The card's covered balance already holds this payment, so the pair must not post again.
+  return cls.cardTxnDate <= cardCutover ? txnDate : bankCutover;
 }
 
 function bankFlowExpenseJoinSql(conn, bankCaps) {
@@ -4336,7 +4284,8 @@ async function findReversedOperatingEntryDate(
 
   let q = conn('gl_journal_entries as orig')
     .join('gl_journal_entries as rev', 'rev.id', 'orig.reversed_by_entry_id')
-    .where({ 'orig.source_type': sourceType, 'orig.source_id': String(sourceId), 'rev.status': 'posted' });
+    .where({ 'orig.source_type': sourceType, 'orig.source_id': String(sourceId), 'rev.status': 'posted' })
+    .whereNull('rev.reversed_by_entry_id');
   if (requirePostCutover && cutover) {
     q = q.where('rev.entry_date', '>', cutover);
   }
@@ -4386,7 +4335,7 @@ async function hasReplacementOperatingEntry(conn, row, ctx) {
   return true;
 }
 
-async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps) {
+async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps, { links, plaidGlLookup }) {
   const booked = await conn('gl_journal_entries as e')
     .leftJoin('bank_transactions as bt', conn.raw('e.source_id = bt.id::text'))
     .leftJoin('expenses as ex', bankFlowExpenseJoinSql(conn, bankCaps))
@@ -4401,13 +4350,17 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bank
     .select(
       'e.id', 'e.reversed_by_entry_id', conn.raw('e.entry_date::text as entry_date'),
       'bt.id as bt_id', 'bt.status as bt_status', 'bt.direction as bt_direction',
-      'bt.account_type as bt_account_type', 'bt.amount as bt_amount',
+      'bt.account_type as bt_account_type', 'bt.account_label as bt_account_label', 'bt.amount as bt_amount',
+      ...(bankCaps?.hasPlaidCol ? ['bt.plaid_account_id as bt_plaid_account_id'] : []),
       'bt.description as bt_description', 'bt.suggestion as bt_suggestion',
       'bt.updated_at as bt_updated_at', 'ex.id as ex_id', 'ex.updated_at as exp_updated_at',
       'ec.irs_line as irs_line', 'ec.name as category_name',
     );
   const today = etDateString(new Date());
   for (const row of booked) {
+    const bankAcct = resolveBankTxnGlAccount({
+      plaid_account_id: row.bt_plaid_account_id, account_label: row.bt_account_label, account_type: row.bt_account_type,
+    }, plaidGlLookup);
     const cls = row.bt_id
       ? plaidReconcile.classifyBankFlowRow({
         id: row.bt_id,
@@ -4417,7 +4370,7 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bank
         amount: row.bt_amount,
         description: row.bt_description,
         suggestion: row.bt_suggestion,
-      }, { irs_line: row.irs_line }, { cardAccounts })
+      }, { irs_line: row.irs_line }, { cardAccounts, links: linksForRow(links, bankAcct) })
       : null;
     if (cls) continue;
     if (!(await hasReplacementOperatingEntry(conn, row, ctx))) {
@@ -4436,9 +4389,11 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bank
 
 async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   if (!bankCaps.hasBankTxns) return;
-  const [cutovers, cardAccounts] = await Promise.all([
+  await linkExpensePaymentsToBank(ctx, from, to, plaidGlLookup);
+  const [cutovers, cardAccounts, links] = await Promise.all([
     loadBankFlowCutovers(conn),
     loadCreditCardGlAccounts(conn),
+    loadBankFlowLinks(conn, plaidGlLookup, bankCaps),
   ]);
   const hasExpenses = await conn.schema.hasTable('expenses');
   const hasExpenseCats = hasExpenses && (await conn.schema.hasTable('expense_categories'));
@@ -4467,16 +4422,13 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   const rows = await q.select(...cols);
 
   for (const bt of rows) {
-    const cls = plaidReconcile.classifyBankFlowRow(bt, { irs_line: bt.irs_line }, { cardAccounts });
+    const bankAcct = resolveBankTxnGlAccount(bt, plaidGlLookup);
+    const cls = plaidReconcile.classifyBankFlowRow(bt, { irs_line: bt.irs_line }, { cardAccounts, links: linksForRow(links, bankAcct) });
     if (!cls) continue;
     const txnDate = dateCellText(bt.txn_date);
     if (!txnDate) continue;
 
-    const fallbackCode = String(bt.account_type || '').toLowerCase() === 'card'
-      ? SYSTEM_CODES.CREDIT_CARD_PRIMARY
-      : SYSTEM_CODES.CHECKING_PRIMARY;
-    const bankAcct = resolveBankTxnGlAccount(bt, plaidGlLookup, fallbackCode);
-    const cutover = cutoverForBankFlow(cutovers, bankAcct, cls, ctx.caches?.accountsByCode);
+    const cutover = cutoverForBankFlow(cutovers, bankAcct, cls, ctx.caches?.accountsByCode, txnDate);
     const isBeforeCutover = Boolean(cutover && txnDate <= cutover);
     const minOpenDate = await findReversedOperatingEntryDate(
       conn, bt, cls, cutover, ctx, { requirePostCutover: isBeforeCutover },
@@ -4490,7 +4442,8 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
       continue;
     }
 
-    const { entryDate, adjustmentDate } = resolveBankFlowDates(txnDate, bt, ctx, minOpenDate);
+    // A card payment counts from the day the card received it, whichever side cleared first.
+    const { entryDate, adjustmentDate } = resolveBankFlowDates(cls.cardTxnDate || txnDate, bt, ctx, minOpenDate);
     const keyBase = `bank-flow:bt:${bt.id}`;
     const buildEntry = (idempotencyKey) => plaidReconcile.buildBankFlowEntry({
       bt,
@@ -4511,7 +4464,8 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
     }
   }
 
-  await reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps);
+  await reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps, { links, plaidGlLookup });
+  await linkPayoffsToCardRows(ctx, links);
 }
 
 async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = false, actorId = null, requestMeta = {}, conn = db } = {}) {
@@ -4599,7 +4553,6 @@ module.exports = {
   isInvoiceLinkedCreditRow,
   isRefundCreditRestorationRow,
   extractStripeDisputeTokens,
-  resolveBankTxnGlAccount,
   classifyTaxFilingSettlement,
   isBankCheckSupersededByMercury,
   matchesSettlementKeyBase,
