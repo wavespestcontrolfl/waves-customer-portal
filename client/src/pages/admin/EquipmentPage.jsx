@@ -1,3 +1,4 @@
+import { MakerName } from "../../components/admin/BrandLogo";
 import { Button, Field, Input, Select, Textarea, Badge, Card, UiSurface, ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
 import { useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -511,7 +512,7 @@ function EquipmentTab({
                 fontSize: 14,
                 color: EQ.muted
               }}>
-                    {[e.make, e.model].filter(Boolean).join(" ")}
+                    <MakerName of={e.make}>{[e.make, e.model].filter(Boolean).join(" ")}</MakerName>
                   </div>{" "}
                   {custodyLine(e) && <div style={{
                 fontSize: 14,
