@@ -1467,3 +1467,40 @@ describe('the Waves AI card on the glass page', () => {
     expect(css).toMatch(/html\[data-glass-theme\] \.waves-ask-card\[data-schedule-ask\] \{ margin-bottom: 16px !important; \}/);
   });
 });
+
+describe('"None of these work" (owner 2026-12-21)', () => {
+  const respond = (get, post) => vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+    if (String(url).includes('ui-flags')) return jsonResponse({ portalGlass: false });
+    return opts.method === 'POST' ? post : get;
+  }));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends the words to the office and says the visit has not changed', async () => {
+    respond(jsonResponse(reschedulablePayload({ canAsk: true })), jsonResponse({ success: true }));
+    renderPage();
+    const send = await screen.findByRole('button', { name: 'Send to our team' });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('None of these work?'), { target: { value: ' Can we skip January? ' } });
+    fireEvent.click(send);
+    expect(await screen.findByText(/Your visit has not changed/)).toBeInTheDocument();
+    const [url, opts] = fetch.mock.calls.find(([, o]) => o?.method === 'POST');
+    expect(String(url)).toMatch(/\/public\/reschedule\/[^/]+\/request$/);
+    expect(JSON.parse(opts.body)).toEqual({ message: 'Can we skip January?' });
+  });
+
+  it('keeps the words and shows our phone when it could not be sent', async () => {
+    respond(jsonResponse({ state: 'not_reschedulable', reason: 'past', canAsk: true }), jsonResponse({ error: 'x' }, 503));
+    renderPage();
+    fireEvent.change(await screen.findByLabelText('None of these work?'), { target: { value: 'Next week please' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send to our team' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't send that just now.*\(\d{3}\)/);
+    expect(screen.getByLabelText('None of these work?')).toHaveValue('Next week please');
+  });
+
+  it('is not offered for a finished visit', async () => {
+    respond(jsonResponse({ state: 'not_reschedulable', reason: 'completed', canAsk: false }));
+    renderPage();
+    expect(await screen.findByText(/already complete/)).toBeInTheDocument();
+    expect(screen.queryByLabelText('None of these work?')).toBeNull();
+  });
+});

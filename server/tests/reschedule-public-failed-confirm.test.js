@@ -202,3 +202,37 @@ describe('GET /:token rings the office when no list of times could be built', ()
     expect(stuck()).toHaveLength(0);
   });
 });
+
+describe('POST /:token/request ("None of these work", owner 2026-12-21)', () => {
+  const ask = async (message) => {
+    client += 1;
+    const res = await fetch(`${base}/api/public/reschedule/${TOKEN}/request`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': `10.0.1.${client}` }, body: JSON.stringify({ message }),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  beforeEach(() => {
+    const real = mockDb.getMockImplementation();
+    mockDb.mockImplementation((table) => (table === 'notifications'
+      ? { whereRaw: () => ({ count: async () => [{ count: '0' }] }) } : real(table)));
+  });
+
+  test('rings the office with the words and moves nothing', async () => {
+    expect(await ask('  Can we skip January?  ')).toEqual({ status: 200, body: { success: true } });
+    const digest = mockDeliver.mock.calls[0][0];
+    expect(digest).toMatchObject({ audience: 'owner', metadata: { ownerAlert: 'reschedule-request' } });
+    expect(digest.text).toContain('"Can we skip January?"');
+    expect(mockReschedule).not.toHaveBeenCalled();
+  });
+
+  test('refuses empty or long words, a finished visit, and says so when the alert fails', async () => {
+    expect((await ask('   ')).status).toBe(400);
+    expect((await ask('x'.repeat(501))).status).toBe(400);
+    svc.status = 'completed';
+    expect((await ask('hello')).status).toBe(409);
+    expect(mockDeliver).not.toHaveBeenCalled();
+    svc.status = 'confirmed';
+    mockDeliver.mockResolvedValue({ ok: false, error: 'down' });
+    expect((await ask('hello')).status).toBe(503);
+  });
+});

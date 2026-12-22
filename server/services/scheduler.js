@@ -2775,6 +2775,18 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
+  // EVERY 15 MIN — Reschedule page follow-up (owner 2026-12-21, "ok build"). A plan customer who opened the reschedule
+  // page and did not move the visit within 2 hours: one in-app office alert per visit. Sends no text and no email.
+  // =========================================================================
+  cron.schedule('*/15 * * * *', async () => {
+    try {
+      await runExclusive('reschedule-left-sweep', () => require('./reschedule-follow-up').runRescheduleLeftSweep());
+    } catch (err) {
+      logger.error(`Reschedule page follow-up failed: ${err.message}`);
+    }
+  }, { timezone: 'America/New_York' });
+
+  // =========================================================================
   // EVERY 10 MIN — Lead contact sync (owner 2026-11-04, "WHY ARENT THESE
   // UPDATED ... FOR ALL COMUNNICATION LINES"). Moves a 'new' lead to
   // 'contacted' once a person reached it after its first contact: a delivered

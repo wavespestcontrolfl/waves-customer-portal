@@ -58,6 +58,7 @@ const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
 const failedConfirm = require('../services/reschedule-failed-confirm');
 const { alertStuck } = require('../services/booking-page-alert');
+const followUp = require('../services/reschedule-follow-up');
 
 // Token-keyed appointment data (address, visit window) — never cacheable.
 router.use(noStore);
@@ -999,6 +1000,7 @@ router.get('/:token', async (req, res, next) => {
     const base = {
       state: elig.ok ? 'reschedulable' : 'not_reschedulable',
       reason: elig.ok ? null : elig.reason,
+      canAsk: followUp.canAsk(elig),
       customerFirstName: svc.cust_first_name || null,
       service: { type: svc.service_type || 'service' },
       // isRecurring drives the "only this visit moves" note and includes
@@ -1078,6 +1080,25 @@ router.get('/:token', async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+  }
+});
+
+// "None of these work": the customer's own words to the office, as one in-app alert. It never changes the visit.
+router.post('/:token/request', commitLimiter, async (req, res, next) => {
+  if (!TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Not found' });
+  const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+  if (!message || message.length > followUp.MAX_MESSAGE) {
+    return res.status(400).json({ error: `Tell us what you need in ${followUp.MAX_MESSAGE} characters or less.` });
+  }
+  try {
+    const svc = await loadByToken(req.params.token);
+    if (!svc || svc.customer_deleted_at) return res.status(404).json({ error: 'Not found' });
+    const { elig } = await pageEligibilityWithLimit(svc);
+    if (!followUp.canAsk(elig)) return res.status(409).json({ error: 'This visit can no longer be changed here. Please text or call us and we\'ll help.' });
+    const sent = await followUp.recordRequest(svc, message);
+    return sent.ok ? res.json({ success: true }) : res.status(sent.status).json({ error: sent.error });
+  } catch (err) {
+    return next(err);
   }
 });
 

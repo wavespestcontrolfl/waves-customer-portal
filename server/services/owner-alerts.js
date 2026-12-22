@@ -32,6 +32,9 @@ const OWNER_ALERT_KINDS = Object.freeze({
   'reschedule-failed': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'visit_moved' }),
   // A customer who could not book or see times on a public booking page (owner 2026-12-21, "ok build").
   'booking-stuck': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'customer_helped' }),
+  // The reschedule page (owner 2026-12-21, "ok build"): a plan customer left without moving the visit; a customer's own words.
+  'reschedule-left': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'customer_contacted' }),
+  'reschedule-request': Object.freeze({ area: 'Schedule', severity: 'needs-you', doneWhen: 'request_answered' }),
   'ads-daily-report': Object.freeze({ area: 'Leads', severity: 'fyi', doneWhen: 'report_read' }),
   'csr-weekly-tip': Object.freeze({ area: 'Comms', severity: 'fyi', doneWhen: 'report_read' }),
   'seo-rank-drops': Object.freeze({ area: 'Content', severity: 'fyi', doneWhen: 'report_read' }),
@@ -71,7 +74,7 @@ const OWNER_ALERT_KINDS = Object.freeze({
 // Every other kind is quiet.
 const RINGING_KINDS = new Set([
   'charge-unrecorded', 'charge-will-repeat', 'autopay-outcome-unknown', 'low-rating', 'web-lead', 'promotion-interest', 'tech-sos', 'tech-saw-something',
-  'reschedule-failed', 'booking-stuck',
+  'reschedule-failed', 'booking-stuck', 'reschedule-left', 'reschedule-request',
 ]);
 
 // deliverOpsDigest falls back to email when the in-app row cannot be written. These alerts never had an
