@@ -49,7 +49,7 @@ const SUBTYPE_OPTIONS_BY_TYPE = {
   ],
   equity: [
     { value: "owner_equity", label: "Owner Equity / Capital" },
-    { value: "owner_draws", label: "Owner Draws (Contra)" },
+    { value: "owner_draw", label: "Owner Draws (Contra)" },
     { value: "retained_earnings", label: "Retained Earnings" },
   ],
   revenue: [
@@ -77,6 +77,10 @@ const SUBTYPE_OPTIONS_BY_TYPE = {
 function defaultSubTypeFor(accountType) {
   return SUBTYPE_OPTIONS_BY_TYPE[accountType]?.[0]?.value || "operating_expense";
 }
+
+// A subtype names its own deductible rate, so the rate box follows the subtype until it is retyped.
+const DEDUCTIBLE_PCT_BY_SUBTYPE = { meals: "50", nondeductible: "0" };
+const withSubType = (form, subType) => ({ ...form, subType, deductiblePct: DEDUCTIBLE_PCT_BY_SUBTYPE[subType] || "100" });
 
 const EMPTY_FORM = {
   code: "",
@@ -208,7 +212,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
         <div className="min-w-0 flex-1">
           <SearchInput aria-label="Search accounts" value={search} onChange={(e) => setSearch(e.target.value)} />
         </div>
-        <MobileCreateAction onClick={() => setCreateOpen(true)}>New account</MobileCreateAction>
+        <MobileCreateAction onClick={() => { setSaveError(""); setCreateOpen(true); }}>New account</MobileCreateAction>
       </div>
 
       <AccountListFeedback error={error} loading={loading} empty={empty} />
@@ -224,7 +228,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
         <AccountRegisterSheet key={selectedAccount.id} account={selectedAccount} onClose={() => setSelectedAccount(null)} />
       ) : null}
 
-      <Dialog open={createOpen} onClose={() => setCreateOpen(false)} size="md" className="admin-shell-v2">
+      <Dialog open={createOpen} onClose={() => { if (!saving) setCreateOpen(false); }} size="md" className="admin-shell-v2">
         <form onSubmit={handleCreate}>
           <DialogHeader>
             <DialogTitle>New account</DialogTitle>
@@ -243,7 +247,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
                   value={form.accountType}
                   onChange={(e) => {
                     const nextType = e.target.value;
-                    setForm({ ...form, accountType: nextType, subType: defaultSubTypeFor(nextType) });
+                    setForm(withSubType({ ...form, accountType: nextType }, defaultSubTypeFor(nextType)));
                   }}
                 >
                   {ACCOUNT_TYPE_ORDER.map((t) => <option key={t} value={t}>{ACCOUNT_TYPE_LABELS[t]}</option>)}
@@ -255,7 +259,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               <Select
                 id="coa-subtype"
                 value={form.subType}
-                onChange={(e) => setForm({ ...form, subType: e.target.value })}
+                onChange={(e) => setForm(withSubType(form, e.target.value))}
               >
                 {(SUBTYPE_OPTIONS_BY_TYPE[form.accountType] || []).map((opt) => (
                   <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -273,7 +277,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </div>
               <div>
                 <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-ded">Tax Deductible %</label>
-                <Input id="coa-ded" type="number" min="0" max="100" value={form.deductiblePct} onChange={(e) => setForm({ ...form, deductiblePct: e.target.value })} />
+                <Input id="coa-ded" type="number" min="0" max="100" required value={form.deductiblePct} onChange={(e) => setForm({ ...form, deductiblePct: e.target.value })} />
               </div>
             </div>
             <div>
@@ -282,7 +286,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button variant="ghost" disabled={saving} onClick={() => setCreateOpen(false)}>Cancel</Button>
             <Button variant="primary" type="submit" loading={saving}>Create account</Button>
           </DialogFooter>
         </form>
