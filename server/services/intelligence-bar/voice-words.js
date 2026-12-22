@@ -50,9 +50,13 @@ function ordinalAt(tokens, i) {
   return named && ORDINAL.has(tokens[i]) ? { value: ORDINAL.get(tokens[i]), used: 1 } : null;
 }
 
-// "Oh" is a zero inside digits ("four oh five") and at the start of a code ("the code is oh five nine two").
-const isZero = (tokens, i, before) => tokens[i] === 'oh' && (/^\d+$/.test(before || '')
-  || (['is', 'to', 'as', 'code'].includes(tokens[i - 1]) && (VALUE.has(tokens[i + 1]) || /^\d/.test(tokens[i + 1] || ''))));
+// "Oh" is a zero inside digits ("four oh five") and at the start of a code ("the code is oh oh five nine").
+function isZero(tokens, i, before) {
+  if (tokens[i] !== 'oh') return false;
+  if (/^\d+$/.test(before || '')) return true;
+  const next = tokens.slice(i).find((token) => token !== 'oh') || '';
+  return ['is', 'to', 'as', 'code'].includes(tokens[i - 1]) && (VALUE.has(next) || /^\d/.test(next));
+}
 
 /** The words in lower case with every spoken number in digits: "At Three Thirty, Dec. 24th" -> "at 3 30 december 24th". */
 function fold(words) {
@@ -137,7 +141,8 @@ const DAY_NOT_READ = new RegExp('\\b(?:yesterday|tonight|last (?:week|month|' + 
   + `\\b(?:january|february|april|june|july|august|september|october|november|december)\\b(?! (?:the )?\\d)(?<!\\d(?:st|nd|rd|th)?(?: of)? (?:january|february|april|june|july|august|september|october|november|december))`);
 // "The day before tomorrow", "Wednesday after next", "by Friday": a word right beside a day that makes it another one.
 const BEFORE_A_DAY = /\b(?:before|after|by|since|between|past|not|except|following)(?: the)? +$/;
-const AFTER_A_DAY = /^ +(?:before|after|or (?:later|after|so)|onwards?|week)\b/;
+// The same for a piece of the date that was not read: the year of "12/24/28".
+const AFTER_A_DAY = /^(?: +(?:before|after|or (?:later|after|so)|onwards?|week)\b|\/)/;
 
 /** { days: [{ index, end, readings: [date] }], unsupported, rest } from folded words. `rest` has every day blanked out. */
 function daysIn(folded, now = new Date()) {
@@ -166,7 +171,8 @@ const CLOCK_FORMS = [
 ];
 // "It's ten thirty Friday": an hour and a quarter hour side by side, with nothing counted after them.
 const BARE_HALF_HOUR = new RegExp(`\\b(\\d{1,2}) (15|30|45)\\b${NOT_A_CLOCK}`, 'g');
-const CLOCK_NOT_READ = /\b(?:between \d|(?:after|before|by|until|till|past) (?:\d|noon|lunch)|\d ?(?:am|pm)? or \d|midnight|midday|evening|night|tonight|breakfast|lunch|dinner|sunrise|sunset|first thing|end of the day|quarter|half past|asap|early|late)\b/;
+// "Ten to three" is 2:50, unless it is a move "from ten to three" or of "the ten to three".
+const CLOCK_NOT_READ = /(?<!\b(?:from|the) )\b(?:5|10|20|25)(?: minutes?)? (?:to|of|before) \d{1,2}\b|\b(?:between \d|(?:after|before|by|until|till|past) (?:\d|noon|lunch)|\d ?(?:am|pm)? or \d|midnight|midday|evening|night|tonight|breakfast|lunch|dinner|sunrise|sunset|first thing|end of the day|quarter|half past|asap|early|late)\b/;
 
 const hhmm = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 
