@@ -33098,6 +33098,14 @@ function bundleForSetupFeeProjection(estimateData, proposalBilling, pricingBundl
   return !isLocked && closePrepayForMultiHour && raw ? closeAnnualPrepayOnBundle(raw) : raw;
 }
 
+async function loadPromoCodePair(estimate) {
+  const promoCodeForSetup = await estimatePromoCodeViewFor(estimate, { strict: true }).catch(() => ({ lookupFailed: true }));
+  return {
+    promoCodeForSetup,
+    promoCode: promoCodeForSetup && promoCodeForSetup.lookupFailed ? null : promoCodeForSetup,
+  };
+}
+
 async function resolveProposalSetupFeeProjection({
   estimate, estimateData, proposalForView, proposalBilling, recurringMode,
   pricingBundle, closePrepayForMultiHour, whatYouPayLookups, promoCode, ctaTerminalState,
@@ -33122,7 +33130,7 @@ async function resolveProposalSetupFeeProjection({
     estimate, estimateData, bundle: effectiveBundle, setupFeeDisplay,
   });
   const totalsProposal = totalsProposalForDocument(proposalForView, displayProposal);
-  return { setupFeeDisplay, displayProposal, totalsProposal };
+  return { setupFeeField: setupFeeDisplay ? { setupFeeDisplay } : {}, displayProposal, totalsProposal };
 }
 
 async function composeEstimateDataPayload(estimate, {
@@ -33565,27 +33573,17 @@ async function composeEstimateDataPayload(estimate, {
     // document's rate-review line keys on it (codex #5434 r2 P1). Strict on
     // the headless document pass: the rendered PDF must carry the record or
     // fail the render (which then fails the pdfkit fallback too).
-    // Promo code (GATE_ESTIMATE_PROMO_CODE): the field while the estimate can
-    // still be accepted, and the code already on it. Read before proposalPublicView
-    // so the document's setup-fee first-visit total sees the same applied code as the page.
-    const promoCodeForSetup = await estimatePromoCodeViewFor(estimate, { strict: true }).catch(() => ({ lookupFailed: true }));
-    const promoCode = promoCodeForSetup && promoCodeForSetup.lookupFailed ? null : promoCodeForSetup;
+    const { promoCode, promoCodeForSetup } = await loadPromoCodePair(estimate);
     const acceptanceRecord = await acceptanceRecordForEstimate(estimate, { strict: isPdfRenderPass });
     let proposalPublicView = null;
     if ((isPdfRenderPass && featureGates.isEnabled('estimateDocPdf'))
       || (commercialGlassEnabled && estimateDataForIntelligence?.proposal?.enabled === true)) {
       try {
         const { normalizeProposal, computeProposalTotals } = require('../services/estimate-proposal');
-        const {
-          proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, proposalRowTermsScope,
-          resolveProposalBillingContext,
-        } = require('../services/estimate-proposal-billing');
+        const { proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, proposalRowTermsScope, resolveProposalBillingContext } = require('../services/estimate-proposal-billing');
         const proposalBilling = await resolveProposalBillingContext(estimate);
         const proposalMode = await proposalRecurringMode(estimate, proposalBilling);
-        const proposalForView = normalizeProposal(estimate, {
-          recurringMode: proposalMode,
-          livePricing: proposalBilling?.livePricing || null,
-        });
+        const proposalForView = normalizeProposal(estimate, { recurringMode: proposalMode, livePricing: proposalBilling?.livePricing || null });
         const proposalNoGuaranteeClaims = proposalMakesNoGuaranteeClaim(proposalForView, estimate.id);
         // Monthly average: the inputs the document needs to print
         // "$X a month" under each per-application line. Null (key absent)
@@ -33602,18 +33600,7 @@ async function composeEstimateDataPayload(estimate, {
             terminalState: ctaTerminalState,
           })
           : null;
-        const { setupFeeDisplay, displayProposal, totalsProposal } = await resolveProposalSetupFeeProjection({
-          estimate,
-          estimateData: estimateDataForIntelligence,
-          proposalForView,
-          proposalBilling,
-          recurringMode: proposalMode,
-          pricingBundle,
-          closePrepayForMultiHour,
-          whatYouPayLookups,
-          promoCode: promoCodeForSetup,
-          ctaTerminalState,
-        });
+        const { setupFeeField, displayProposal, totalsProposal } = await resolveProposalSetupFeeProjection({ estimate, estimateData: estimateDataForIntelligence, proposalForView, proposalBilling, recurringMode: proposalMode, pricingBundle, closePrepayForMultiHour, whatYouPayLookups, promoCode: promoCodeForSetup, ctaTerminalState });
         proposalPublicView = {
           enabled: proposalForView.enabled === true,
           synthesized: proposalForView.synthesized === true,
@@ -33661,7 +33648,7 @@ async function composeEstimateDataPayload(estimate, {
           })),
           totals: computeProposalTotals(totalsProposal),
           ...(monthlyAverage ? { monthlyAverage: monthlyAverage.inputs } : {}),
-          ...(setupFeeDisplay ? { setupFeeDisplay } : {}),
+          ...setupFeeField,
           // Structured agreement sections (slice 1A-i) — projected
           // field-by-field like everything above (the stored block is
           // admin-authored and may grow internal fields the token holder

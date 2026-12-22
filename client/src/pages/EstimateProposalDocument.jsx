@@ -872,8 +872,7 @@ export default function EstimateProposalDocument({ data, token }) {
                 ))}
               </div>
             )}
-            <div style={{ marginTop: 8 }}>
-              <SetupFeeBlock proposal={proposal} />
+            <div style={{ marginTop: 8 }}><SetupFeeBlock proposal={proposal} />
               {monthlyAverage ? (
                 <div data-monthly-average="" style={{ padding: '3px 0 6px', fontSize: 11.5, lineHeight: 1.5 }}>
                   {monthlyAverage.model.credit ? (
