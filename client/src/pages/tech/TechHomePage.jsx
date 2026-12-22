@@ -55,7 +55,6 @@ import TechScheduleChanges, { HandoffCards } from './TechScheduleChanges';
 import CalendarRemindersStrip, { EditReminderModal } from '../../components/schedule/CalendarRemindersStrip';
 import { computeTechInlineReminders } from '../../components/schedule/inlineReminders';
 import TechFieldVisit from './TechFieldVisit';
-import TechIntelligenceBar from '../../components/tech/TechIntelligenceBar';
 import { useCloseStopVoiceCommand } from '../../components/tech/wavesVoiceCommands';
 import TechNoticeFeed from '../../components/tech/TechNoticeFeed';
 import { useTechBasePath } from '../../components/tech/techBasePath';
@@ -1833,10 +1832,6 @@ function ProjectServicePicker({ services, recoveryServiceIds, onClose, onSelect 
 function MoreResources({ documentsAvailable, base, visitSearch }) {
   return (
     <>
-      <section className="tf-card tf-card-main tf-more-ask" aria-label="Ask Waves AI">
-        <label className="tf-more-ask-label" htmlFor="tech-intelligence-prompt">Ask Waves AI</label>
-        <div className="tf-existing"><TechIntelligenceBar /></div>
-      </section>
       <section className="tf-tools-group" aria-label="Resources">
         <h2 className="tf-tools-group-title">Resources</h2>
         <div className="tf-card tf-tool-group-card">

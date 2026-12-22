@@ -7,6 +7,9 @@ import { readFieldViewAssets } from './fieldViewAssets';
 // Everything here reads device storage only, so it can run before the admin
 // shell checks the login with the server.
 
+// Where a signed-in technician lands (owner 2026-12-21).
+export const TECHNICIAN_HOME = '/admin/dispatch?tab=schedule';
+
 export const adminNavigationPreferenceKey = (accountId) => `waves_admin_navigation:${accountId}`;
 
 // A missing, malformed or non-boolean value reads as off.
@@ -31,7 +34,10 @@ export function fieldViewLanding(pathname) {
   if (target !== '/admin') return null;
   try {
     const profile = loadStaffOfflinePass(getAdminAuthToken());
-    if (profile?.role === 'technician') return '/admin/today';
+    if (profile?.role === 'technician') {
+      // Today's files are the ones kept on the phone, so a phone with no connection still opens there.
+      return navigator.onLine === false ? '/admin/today' : TECHNICIAN_HOME;
+    }
     if (profile?.role !== 'admin') return null;
     return readFieldViewPreference(profile.id) ? '/admin/today' : null;
   } catch { return null; }

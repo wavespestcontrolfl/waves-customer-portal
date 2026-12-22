@@ -69,10 +69,12 @@ describe('fieldViewLanding (an open of /admin, before the session check)', () =>
     expect(fieldViewLanding('/admin')).toBeNull();
   });
 
-  it('sends /admin to Today for a technician offline pass even without a Field view switch, and ignores non-staff roles', () => {
+  it('sends a technician to Schedule, or to Today when the phone has no connection, and ignores non-staff roles', () => {
     signedIn({ profile: { id: 'tech-1', name: 'Fixture Tech', role: 'technician' }, fieldView: null });
-    expect(fieldViewLanding('/admin')).toBe('/admin/today');
+    expect(fieldViewLanding('/admin')).toBe('/admin/dispatch?tab=schedule');
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
     expect(fieldViewLanding('/admin/')).toBe('/admin/today');
+    onLine.mockRestore();
     localStorage.clear();
     signedIn({ profile: { id: 'other-1', name: 'Fixture Guest', role: 'customer' }, fieldView: true });
     expect(fieldViewLanding('/admin')).toBeNull();

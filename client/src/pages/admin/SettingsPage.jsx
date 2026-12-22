@@ -414,8 +414,8 @@ export default function SettingsPage() {
                 {[
                   { label: "Company", value: "Waves Pest Control" },
                   { label: "Main phone", value: "(941) 297-5749" },
+                  { label: "Email", value: "contact@wavespestcontrol.com" },
                   { label: "Website", value: "wavespestcontrol.com" },
-                  { label: "Service area", value: "Bradenton, Sarasota, Venice, Parrish, LWR, North Port, Port Charlotte" },
                 ].map((field) => (
                   <div key={field.label} className="rounded-md bg-[var(--surface-hover)] p-3">
                     <dt className="text-ui-caption text-ink-secondary">{field.label}</dt>

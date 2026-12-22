@@ -33,6 +33,7 @@ const admin = { id: "one", role: "admin" };
 const tech = { id: "two", role: "technician" };
 const office = ["Schedule", "Messages", "Quotes", "Customers", "Menu"];
 const field = ["Today", "Schedule", "Messages", "Customers", "Menu"];
+const technician = ["Schedule", "Messages", "Customers", "Inventory", "Menu"];
 const bar = () => screen.getByRole("navigation", { name: "Primary" });
 const labels = () => Array.from(bar().querySelectorAll(".admin-mobile-tab"), (tab) => tab.lastElementChild.firstChild.textContent);
 const request = vi.fn(async () => ({ ok: true, json: async () => ({ count: 7 }) }));
@@ -77,13 +78,13 @@ describe("Phone navigation during staff checks", () => {
   it.each([
     ["office", admin, false, office],
     ["field", admin, true, field],
-    ["technician", tech, false, field],
+    ["technician", tech, false, technician],
   ])("keeps %s positions and the new highlight without enabling unverified destinations or showing counts", async (_, profile, fieldView, expected) => {
     localStorage.setItem("waves_admin_navigation:one", JSON.stringify({ version: 2, fieldView }));
     await switchTabs(profile);
     expect(labels()).toEqual(expected);
     expect(bar().querySelector('[aria-current="page"]')).toHaveTextContent("Messages");
-    expect(within(bar()).queryByRole("link", { name: /Quotes|Today/ })).toBeNull();
+    expect(within(bar()).queryByRole("link", { name: /Quotes|Today|Inventory/ })).toBeNull();
     expect(bar()).not.toHaveTextContent("99+");
     expect(screen.getByRole("status")).toHaveTextContent("Verifying staff access");
     expect(screen.queryByText("Inbox content")).toBeNull();

@@ -6,6 +6,7 @@ import { Button } from '../ui';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
+import './tech-field.css';
 
 export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
 const API_BASE = import.meta.env.VITE_API_URL || '/api';

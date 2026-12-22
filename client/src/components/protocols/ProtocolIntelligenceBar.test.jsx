@@ -9,6 +9,9 @@ import { matchingProducts, productSearch } from "./fieldProductSearch";
 import { adminFetch } from "../../lib/adminFetch";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
+vi.mock("../tech/DictationButton", () => ({
+  default: ({ onAppend }) => <button type="button" onClick={() => onAppend("Training A mix rate for ants on turf with backpack")}>Dictate</button>,
+}));
 const services = [
   { id: "one", name: "Monthly service", category: "mosquito", available: true },
   { id: "two", name: "Lawn visit", category: "lawn_care", available: true, checklist: true },
@@ -57,7 +60,7 @@ it("opens Inventory's category link as a search, finds other services by name an
 
 function ask(value) {
   fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
-  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.submit(screen.getByRole("form", { name: "Protocol search" }));
 }
 
 it("looks up a product without a service and matches site, pest and equipment on one quoted page", async () => {
@@ -186,4 +189,12 @@ it("keeps a compound site and method intact while matching individual listed pes
     expect(match("for fleas")).toHaveLength(0);
     expect(match("for mites on Florida, exterior wall")).toEqual(item.directions);
   }
+});
+
+it("answers dictated words at once, with no Search button to press", async () => {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+  expect(await screen.findByText("Reviewed passage")).toBeVisible();
 });
