@@ -1,7 +1,7 @@
 // An admin decides on a second contact entered at a visit (server/services/customer-contact-requests.js): on the admin Job
 // tab's "Customer info" card (`ask` given) and on the customer page (`customerId` given: it reads the open request itself
 // and shows nothing when there is none). Two taps: "Check and approve" lists what approving does, then "Approve" saves
-// exactly that. The email is saved only when ticked, because it starts getting visit emails with no consent step.
+// exactly that. The email is saved only when ticked, because it can start getting visit emails with no consent step.
 // Rejecting clears the phone and email the technician typed, so it asks first.
 import { useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
@@ -90,7 +90,7 @@ export default function ContactRequestReview({ request, ask = null, customerId =
       {plan && open.email && (
         <label style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
           <input type="checkbox" checked={includeEmail} disabled={busy} onChange={(e) => check(e.target.checked)} style={{ width: 22, height: 22, flex: '0 0 auto' }} />
-          <span>Also save {open.email}. It starts getting this customer&apos;s visit emails, so check the spelling.</span>
+          <span>Also save {open.email}. Check the spelling: the list above says which emails it will get.</span>
         </label>
       )}
       <div style={btnRow}>

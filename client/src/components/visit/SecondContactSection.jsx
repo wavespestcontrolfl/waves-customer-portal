@@ -69,6 +69,12 @@ export default function SecondContactSection({ request, serviceId }) {
     setState({ busy: true, error: '', notice: '' });
     try {
       const out = await request(`${path}${suffix}`, { method: 'POST', body: JSON.stringify(body) });
+      if (!out?.contact) {
+        // Sent, but the answer cannot be read: show what is on file now. The typing stays unless the ask is there.
+        setState({ busy: false, error: "Couldn't tell if that went through. This shows what is on file now.", notice: '' });
+        await load();
+        return;
+      }
       setData(out.contact);
       setAsking(false);
       setState({ busy: false, error: '', notice });
@@ -81,6 +87,7 @@ export default function SecondContactSection({ request, serviceId }) {
 
   if (!data) return null;
   const { contacts = [], request: ask } = data;
+  const formOpen = asking && !ask;
   async function takeBack() {
     const sure = await confirm('The phone and email you entered are cleared, and the office can no longer approve this.', { title: 'Take this back?', confirmLabel: 'Yes, take it back', cancelLabel: 'Keep it' });
     if (sure) await send('/withdraw', { requestId: ask.id }, 'Taken back. Nothing was saved.');
@@ -89,17 +96,17 @@ export default function SecondContactSection({ request, serviceId }) {
     <section aria-label="Second contact" style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 48 }}>
         <div style={headingStyle}>Second contact</div>
-        {data.canAsk && !asking && <button type="button" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }} style={primaryBtn}>Add</button>}
+        {data.canAsk && !formOpen && <button type="button" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }} style={primaryBtn}>Add</button>}
       </div>
       {data.failed && <p style={{ ...mutedStyle, color: C.amber }}>Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button></p>}
       {!data.failed && <ContactList contacts={contacts} />}
       {state.notice && <p role="status" style={mutedStyle}>{state.notice}</p>}
-      {state.error && !asking && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{state.error}</p>}
+      {state.error && !formOpen && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{state.error}</p>}
       {ask && (data.canDecide
         ? <ContactRequestReview key={ask.id} request={request} ask={ask} onDecided={(notice) => { setState({ busy: false, error: '', notice }); load(); }} />
         : <PendingAsk ask={ask} busy={state.busy} onWithdraw={takeBack} />)}
       {confirmDialog}
-      {asking && <AskForm busy={state.busy} error={state.error} onCancel={() => setAsking(false)} onSend={(draft) => send('', { ...draft, customerId: data.customerId }, 'Sent. The office will check it.')} />}
+      {formOpen && <AskForm busy={state.busy} error={state.error} onCancel={() => setAsking(false)} onSend={(draft) => send('', { ...draft, customerId: data.customerId }, 'Sent. The office will check it.')} />}
     </section>
   );
 }

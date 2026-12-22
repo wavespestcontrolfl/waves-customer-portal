@@ -42,6 +42,23 @@ describe('second contact on a visit', () => {
     ]);
   });
 
+  it('an answer that cannot be read keeps the typing, or shows the ask when it did go through', async () => {
+    let contact = base;
+    const request = vi.fn(async (_path, options) => (options ? {} : { contact }));
+    render(<SecondContactSection request={request} serviceId="svc-1" />);
+    await click('Add');
+    type('Name', 'Robin Sample');
+    type('Phone', '941-555-0142');
+    type('Who are they to the customer?', 'spouse_partner');
+    await click('Send to the office');
+    expect(await screen.findByText(/Couldn't tell if that went through/)).toBeTruthy();
+    expect(screen.getByLabelText('Name').value).toBe('Robin Sample');
+    contact = { ...base, canAsk: false, request: { ...ASK, mine: true } };
+    await click('Send to the office');
+    expect(await screen.findByText(/Waiting for the office: Robin Sample/)).toBeTruthy();
+    expect(screen.queryByLabelText('Name')).toBeNull();
+  });
+
   it("another technician's ask cannot be taken back here, and a refused ask keeps the typing", async () => {
     let contact = { ...base, canAsk: false, request: { id: 'r1', name: 'Robin Sample', relationship: 'tenant', mine: false } };
     const request = vi.fn(async (_path, options) => {
