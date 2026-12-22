@@ -23,6 +23,7 @@
 
 const db = require('../models/db');
 const crypto = require('crypto');
+const { endOfETDayAfterDays } = require('../utils/datetime-et');
 const logger = require('./logger');
 const { classifyServiceIntent, parseCallTextReply } = require('./sms-service-intent');
 const {
@@ -264,8 +265,7 @@ async function createOrUpdateDraftEstimate(customer, interest) {
   // guessable entropy AND could overflow the varchar(64) token column on a
   // long customer name — booking-predraft.js documents this exact trap.
   const token = crypto.randomBytes(16).toString('hex');
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + 7);
+  const expiresAt = endOfETDayAfterDays(new Date(), 7);
 
   const result = await withAutomatedEstimatePhoneLock(customer.phone, async (trx) => {
     const duplicateBlock = await blockIfAutomatedEstimateDuplicate(customer.phone, { database: trx });

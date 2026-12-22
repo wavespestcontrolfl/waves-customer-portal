@@ -100,8 +100,8 @@ describe('shouldPauseEstimateExpiry', () => {
     expect(await shouldPauseEstimateExpiry(depConn, baseEst, { explicitExpiry: false, now })).toBe(false);
   });
 
-  test('measures 7-day reply extension strictly from original expires_at', () => {
-    expect(replyExtensionDeadline({ expires_at: '2026-12-08T05:00:00Z' }).toISOString()).toBe('2026-12-15T05:00:00.000Z');
+  test('measures 7-day reply extension from original expires_at through 23:59:59 ET', () => {
+    expect(replyExtensionDeadline({ expires_at: '2026-12-08T05:00:00Z' }).toISOString()).toBe('2026-12-16T04:59:59.000Z');
   });
 
   test('stops holding explicit expiry once already extended once or past the 7-day grace window', async () => {

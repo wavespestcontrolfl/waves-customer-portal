@@ -2,7 +2,7 @@
 // Creates ONE office-review-required DRAFT estimate (`status: 'draft'`) via generateEstimate; zero customer comms.
 const crypto = require('crypto');
 const featureGates = require('../config/feature-gates');
-const { addETDays } = require('../utils/datetime-et');
+const { addETDays, endOfETDayAfterDays } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const logger = require('./logger');
 const pricingEngine = require('./pricing-engine');
@@ -168,7 +168,7 @@ function buildDraftRow(args) {
     status: 'draft', source: 'field_spot_flag', pricing_authority: 'SERVER', service_interest: spec.label, category: engineInput.category,
     address: address || '', customer_name: name.slice(0, 100), customer_phone: customer.phone || null, customer_email: customer.email || null,
     monthly_total: totals.monthly, annual_total: totals.annual, onetime_total: totals.oneTime, waveguard_tier: waveguardTier,
-    token: crypto.randomBytes(16).toString('hex'), expires_at: addETDays(new Date(), DEDUPE_DAYS), notes: null,
+    token: crypto.randomBytes(16).toString('hex'), expires_at: endOfETDayAfterDays(new Date(), DEDUPE_DAYS), notes: null,
     estimate_data: buildDraftEstimateData(args),
   };
 }
