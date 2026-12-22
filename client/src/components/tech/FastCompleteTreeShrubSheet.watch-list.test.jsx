@@ -2,7 +2,7 @@
 // Tree & Shrub Fast Complete no longer shows the watch list (owner 2026-12-22),
 // even when the server sends one (GATE_TS_WATCH_LIST). Synthetic data only.
 import React from 'react';
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
@@ -94,6 +94,7 @@ const addBothPhotos = async () => {
 test('a context with a watch list shows no list, asks for no watch read and sends no watch items', async () => {
   const request = await openSheet();
   await addBothPhotos();
+  fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
   await screen.findByText('Pest-pressure signals');
   expect(screen.queryByText(/watch list/i)).toBeNull();
   expect(screen.queryByText('Possible scale')).toBeNull();

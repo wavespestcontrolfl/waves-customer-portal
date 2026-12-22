@@ -5,7 +5,7 @@
  * list: a key outside it is dropped, never stored.
  *
  * The sheet asks for front_beds, whole_palm and leaf_close_up (owner
- * 2026-12-22); the other two stay for photos already saved. A client test
+ * 2026-12-22); the other two stay for photos already taken. A client test
  * checks every key the sheet sends is on this list.
  */
 const TREE_SHRUB_PHOTO_SLOT_KEYS = Object.freeze([

@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 // Tree & Shrub Fast Complete: suggestion tiles that start off, amounts only
-// from last time, the three photo slots and the photo read that runs by itself,
+// from last time, the three photo slots, the photo read on a tap,
 // and the /complete body contract.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
-import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
+import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
 
@@ -139,6 +139,7 @@ const addBothPhotos = async () => {
   await addPhoto('Front beds', 'front.jpg');
   await addPhoto('Palm or feature plant', 'palm.jpg');
 };
+const analyze = async () => fireEvent.click(await screen.findByRole('button', { name: 'Analyze photos' }));
 const editorFor = (name) => screen.getByRole('group', { name });
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
 const completeButton = () => screen.getByRole('button', { name: 'Complete tree & shrub' });
@@ -428,16 +429,28 @@ describe('photos and the photo read', () => {
     expect(request.calls.some((c) => c.path.includes('/tech/services/'))).toBe(false);
   });
 
-  test('photos taken before the sheet was closed come back and are read once', async () => {
+  test('photos taken before the sheet was closed come back', async () => {
     await openSheet();
     await addBothPhotos();
-    await screen.findByText('Pest-pressure signals');
     cleanup();
     const request = await openSheet();
     expect(await screen.findByAltText('Front beds photo')).toBeTruthy();
-    expect(await screen.findByText('Pest-pressure signals')).toBeTruthy();
-    expect(request.calls.filter((c) => c.path.endsWith('/assess-preview'))).toHaveLength(1);
+    expect(await screen.findByAltText('Palm or feature plant photo')).toBeTruthy();
+    expect(request.calls.some((c) => c.path.endsWith('/assess-preview'))).toBe(false);
     expect((await completeBody(request)).completionPhotos.map((photo) => photo.slot)).toEqual(['front_beds', 'whole_palm']);
+  });
+
+  test('a photo saved on the phone for a retired slot is shown, can be removed, and is sent', async () => {
+    const identity = { customerId: 'cust-1', propertyId: 'prop-1', operatorId: '' };
+    const save = (slot) => saveGuidedPhoto('svc-ts', { id: slot, slot, data: `data:image/jpeg;base64,${slot}`, name: `${slot}.jpg`, capturedAt: null }, identity);
+    await save('back_landscape');
+    await save('oldest_fronds');
+    const request = await openSheet();
+    expect(await screen.findByAltText('Back or side landscape photo')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Oldest fronds photo' }));
+    expect(screen.queryByLabelText('Oldest fronds photo file')).toBeNull();
+    await addBothPhotos();
+    expect((await completeBody(request)).completionPhotos.map((photo) => photo.slot)).toEqual(['front_beds', 'whole_palm', 'back_landscape']);
   });
 
   test('every slot the sheet sends is one the server keeps', () => {
@@ -483,16 +496,17 @@ describe('photos and the photo read', () => {
     expect(screen.queryByAltText('Front beds, last visit')).toBeNull();
   });
 
-  test('the photos are read once, by themselves, in slot order; a rejected finding goes in the body as hidden', async () => {
+  test('Analyze is the only thing that reads the photos, in slot order; a rejected finding goes in the body as hidden', async () => {
     const request = makeRequest();
     const { rerender } = render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /^Merit 2F/ });
     const reads = () => request.calls.filter((c) => c.path.endsWith('/assess-preview'));
     await addPhoto('Palm or feature plant', 'palm.jpg');
-    expect(reads()).toHaveLength(0);
     await addPhoto('Front beds', 'front.jpg');
+    expect(reads()).toHaveLength(0);
+    await analyze();
     expect(await screen.findByText('Pest-pressure signals')).toBeTruthy();
-    // A parent re-render never pays for a second read.
+    // A parent re-render keeps the read and pays for no other.
     rerender(<FastCompleteTreeShrubSheet service={{ ...SERVICE }} request={request} onClose={() => {}} />);
     // Nor does a problem-spot photo that could not be loaded.
     prepareCompletionPhoto.mockRejectedValueOnce(new Error('Could not open that photo.'));
@@ -523,6 +537,7 @@ describe('photos and the photo read', () => {
     const request = makeRequest({ preview: { ...PREVIEW, photoLights, lightSignature: 'light-sig-1' } });
     await openSheet(request);
     await addBothPhotos();
+    await analyze();
     expect(await screen.findByText('Pest-pressure signals')).toBeTruthy();
     const body = await completeBody(request);
     expect(body.treeShrubReview).toMatchObject({ signature: 'sig-1', photoLights, lightSignature: 'light-sig-1' });
@@ -548,13 +563,14 @@ describe('photos and the photo read', () => {
     const request = makeRequest({ preview: { ...PREVIEW, scoredCount: 1 } });
     await openSheet(request);
     await addBothPhotos();
+    await analyze();
     expect(await screen.findByText(/could not score these photos/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reject Pest-pressure signals' })).toBeNull();
     const body = await completeBody(request);
     expect(body).not.toHaveProperty('treeShrubReview');
   });
 
-  test('a photo change drops the old read and reads the new set', async () => {
+  test('a photo change drops the old read and can be read again', async () => {
     const previews = [PREVIEW, { ...PREVIEW, scoredCount: 3, signature: 'sig-2', findings: [] }];
     const request = makeRequest();
     const base = request.getMockImplementation();
@@ -564,10 +580,15 @@ describe('photos and the photo read', () => {
     });
     await openSheet(request);
     await addBothPhotos();
+    await analyze();
     await screen.findByText('Pest-pressure signals');
     await addPhoto('Problem spot', 'spot.jpg');
-    await waitFor(() => expect(previews).toHaveLength(0));
     expect(screen.queryByText('Pest-pressure signals')).toBeNull();
+    // Nothing is paid for until the tech asks again.
+    expect(previews).toHaveLength(1);
+    await analyze();
+    await waitFor(() => expect(previews).toHaveLength(0));
+    await screen.findByText('AI flagged 2 items to review.');
     const body = await completeBody(request);
     expect(body.completionPhotos).toHaveLength(3);
     expect(body.treeShrubReview).toMatchObject({ signature: 'sig-2', decisions: [] });
@@ -583,13 +604,12 @@ describe('photos and the photo read', () => {
     });
     await openSheet(request);
     await addBothPhotos();
+    await analyze();
     await waitFor(() => expect(releases).toHaveLength(1));
     await addPhoto('Problem spot', 'spot.jpg');
-    await waitFor(() => expect(releases).toHaveLength(2));
     releases[0]();
     await new Promise((resolve) => { setTimeout(resolve, 0); });
     expect(screen.queryByText('Pest-pressure signals')).toBeNull();
-    expect(screen.getByText('Reading the photos…')).toBeTruthy();
     expect(completeButton().disabled).toBe(false);
     expect(await completeBody(request)).not.toHaveProperty('treeShrubReview');
   });
@@ -598,8 +618,9 @@ describe('photos and the photo read', () => {
     const request = makeRequest({ previewError: Object.assign(new Error('Tree & shrub assessment preview failed'), { status: 500 }) });
     await openSheet(request);
     await addBothPhotos();
+    await analyze();
     expect(await screen.findByText(/The photo read is unavailable right now/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Read the photos again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Analyze photos' })).toBeTruthy();
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body).not.toHaveProperty('treeShrubReview');

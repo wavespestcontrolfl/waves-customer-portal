@@ -20,11 +20,11 @@
 //  1. the note, with the mic inside the box;
 //  2. photos: Front beds and Palm or feature plant (required), Problem spot
 //     (optional). They go in the body as completionPhotos, never through the
-//     staged photo manager. The read (assess-preview) runs by itself once both
-//     required photos are on, and shows what it flagged as tiles the tech may
-//     reject. The signed preview rides the completion only while it still
-//     describes the exact photos on the sheet; a read that fails or is still
-//     running never holds Complete (the server scores the photos itself).
+//     staged photo manager. "Analyze photos" is an optional, paid read
+//     (assess-preview): it runs only on a tap, and shows what it flagged as
+//     tiles the tech may reject. The signed preview rides the completion only while it still
+//     describes the exact photos on the sheet; no read, or one that failed,
+//     never holds Complete (the server scores the photos itself).
 //     "Can’t take the photos?" lets a visit finish without them;
 //  3. products: this month's protocol, then anything added from the search;
 //  4. customer home, tip and wrap-up, as on lawn.
@@ -104,6 +104,10 @@ const PHOTO_SLOTS = [
   { key: 'front_beds', label: 'Front beds', required: true, caption: 'Whole front bed line, same spot as last time.' },
   { key: 'whole_palm', label: 'Palm or feature plant', required: true, caption: 'A palm top to bottom, or another tree or shrub.' },
   { key: 'leaf_close_up', label: 'Problem spot', required: false, caption: 'Only when something looks wrong.' },
+  // No longer asked for: shown only for a photo already saved on the phone
+  // before 2026-12-22, so an unfinished visit never loses it.
+  { key: 'back_landscape', label: 'Back or side landscape', retired: true, caption: 'Taken earlier on this visit.' },
+  { key: 'oldest_fronds', label: 'Oldest fronds', retired: true, caption: 'Taken earlier on this visit.' },
 ];
 const REQUIRED_SLOTS = PHOTO_SLOTS.filter((slot) => slot.required);
 const ADD_PHOTOS = 'Add the 2 required photos';
@@ -807,10 +811,10 @@ function parseDispatchServiceId(base) {
   return parts[1] === 'admin' && parts[2] === 'dispatch' && parts[3] && parts[3] !== 'undefined' ? parts[3] : '';
 }
 
-// The photo read. It runs by itself, once per photo set, when the required
-// photos are on and none is still loading. Any photo change drops the read and
-// its tiles: the signature pins the exact photo set.
-function usePhotoRead({ base, request, list, loading }) {
+// The photo read: a paid call, so it runs only when the tech taps Analyze. Any
+// photo change drops the read and its tiles: the signature pins the exact
+// photo set.
+function usePhotoRead({ base, request, list }) {
   const [preview, setPreview] = useState(null);
   const [analysis, setAnalysis] = useState({ busy: false, error: '' });
   // A read that comes back after the photos changed describes photos that are
@@ -840,20 +844,11 @@ function usePhotoRead({ base, request, list, loading }) {
       setAnalysis({ busy: false, error: 'The photo read is unavailable right now. You can still complete; the photos are scored when the visit is saved.' });
     }
   }, [base, request, list]);
-  // Held in a ref so a parent's re-render never pays for a second read.
-  const analyzeRef = useRef(analyze);
-  analyzeRef.current = analyze;
-  const readList = useRef(null);
   useEffect(() => {
     readSequence.current += 1;
     setPreview(null);
     setAnalysis({ busy: false, error: '' });
   }, [list]);
-  useEffect(() => {
-    if (loading || !hasRequiredPhotos(list) || readList.current === list) return;
-    readList.current = list;
-    analyzeRef.current();
-  }, [loading, list]);
   const toggleRejected = useCallback((key) => {
     setPreview((prev) => (prev ? { ...prev, rejected: toggleInSet(prev.rejected, key) } : prev));
   }, []);
@@ -927,7 +922,7 @@ function usePhotoSlots({ base, request }) {
     setPhoto(key, null);
     if (serviceId) removeGuidedSlot(serviceId, key, visitIdentity).catch(() => {});
   }, [setPhoto, serviceId, visitIdentity]);
-  const read = usePhotoRead({ base, request, list, loading });
+  const read = usePhotoRead({ base, request, list });
   return { slots, list, busy: loading, busyKeys, errors, addPhoto, clearPhoto, ...read };
 }
 
@@ -941,7 +936,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
         <span className="tech-visit-muted">{`${count} added`}</span>
       </div>
       <div className="tech-ts-slots">
-        {PHOTO_SLOTS.map((slot) => (
+        {PHOTO_SLOTS.filter((slot) => !slot.retired || photos.slots[slot.key]).map((slot) => (
           <PhotoSlot
             key={slot.key}
             slot={slot}
@@ -955,9 +950,10 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
           />
         ))}
       </div>
-      {photos.analysis.busy && <p className="tech-visit-muted" role="status">Reading the photos…</p>}
       {photos.analysis.error && <p className="tech-visit-muted" role="status">{photos.analysis.error}</p>}
-      {photos.analysis.error && <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" disabled={locked} onClick={photos.analyze}>Read the photos again</Button>}
+      {!result && hasRequiredPhotos(photos.list) && (
+        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze photos</Button>
+      )}
       {result && (
         <div className="tech-ts-findings">
           <p className="tech-visit-muted" role="status">{result.aiSummary || 'Photo read done.'}</p>
