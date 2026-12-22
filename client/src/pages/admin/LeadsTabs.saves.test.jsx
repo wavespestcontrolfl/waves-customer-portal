@@ -105,20 +105,20 @@ describe('saving from an open lead', () => {
     expect(calls.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual([{ heard_about: 'nextdoor' }, { heard_about: '' }]);
   });
 
-  it('a save that finishes after the stage changed reloads the stage on screen', async () => {
+  it('a save that finishes after the search changed reloads the list on screen', async () => {
     await openLead();
     const box = await screen.findByRole('combobox', { name: 'How did you find us?' });
     let finish;
     answers = [['/admin/leads/lead-qa', () => new Promise((resolve) => { finish = () => resolve(ok({ lead, activities: [], calls: [] })); })]];
     fireEvent.change(box, { target: { value: 'nextdoor' } });
     const save = finish;
-    fireEvent.click(screen.getByRole('button', { name: 'Won' }));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'won' } });
     const lists = () => calls.filter(({ path }) => path.includes('/admin/leads?'));
-    await waitFor(() => expect(lists().at(-1).path).toContain('status=won'));
+    await waitFor(() => expect(lists().at(-1).path).toContain('search=won'));
     const before = lists().length;
     save();
     await waitFor(() => expect(lists().length).toBeGreaterThan(before));
-    expect(lists().at(-1).path).toContain('status=won');
+    expect(lists().at(-1).path).toContain('search=won');
   });
 
   it('does not take a callback time that has passed', async () => {
