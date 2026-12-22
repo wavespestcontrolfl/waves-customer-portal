@@ -184,6 +184,9 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-area-follow:empty { display: none; }
 .tf-area-clock > section { margin-bottom: 0 !important; border-radius: 14px !important; }
 .tf-area-clock > section button { min-height: 48px !important; border-radius: 10px !important; }
+/* A shift only the technician can start comes before the first stop. */
+.tf-area-clock:has([data-first]) { order: 0; }
+.tf-by-hand { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--tf-line); }
 .tf-changes { display: grid; gap: 12px; }
 .tf-review-top { justify-content: space-between; }
 .tf-review-top .tf-button { padding: 4px 8px; }

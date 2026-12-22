@@ -10,7 +10,7 @@ import Panel from "./EmailTemplatesPanelV2";
 const EmailTemplatesPanelV2 = (props) => <MemoryRouter><Panel {...props} /></MemoryRouter>;
 
 const template = (letter, over = {}) => ({ id: `t-${letter}`, template_key: `tpl_${letter}`, name: `Template ${letter.toUpperCase()}`, mode: "service", status: "active", allowed_variables: [], ...over });
-const templates = [template("a"), template("b"), template("m", { mode: "marketing" })];
+const templates = [template("a"), template("b"), template("m", { mode: "marketing", description: "Spring lawn offer" })];
 const blocks = [{ type: "list", items: ["First example point", "Second example point"] }];
 let versionStatus;
 let requests;
@@ -112,7 +112,8 @@ it("scrolls only to the last of two quick links, and leaves no timer behind when
     follow("tpl_b");
     follow("tpl_a");
     vi.advanceTimersByTime(80);
-    expect(Element.prototype.scrollIntoView.mock.contexts.map((row) => row.id)).toEqual(["email-template-row-tpl_a"]);
+    const rows = Element.prototype.scrollIntoView.mock.contexts.map((row) => row.id).filter((id) => id.startsWith("email-template-row-"));
+    expect(rows).toEqual(["email-template-row-tpl_a"]);
     follow("tpl_b");
     const waiting = vi.getTimerCount();
     view.unmount();
@@ -208,4 +209,42 @@ it("asks before another version replaces unsaved text, then opens the one chosen
   await act(async () => { fireEvent.click(question().getByRole("button", { name: "Discard changes" })); });
   expect(picker).toHaveValue("v-a-old");
   expect(screen.getByDisplayValue("Older subject")).toBeInTheDocument();
+});
+
+it("finds a template of either kind by its words, and says when none matches", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  const search = screen.getByRole("searchbox", { name: "Search email templates" });
+  expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(3);
+  fireEvent.change(search, { target: { value: "marketing spring" } });
+  expect(screen.getAllByRole("button", { name: /^Open / }).map((b) => b.getAttribute("aria-label"))).toEqual(["Open Template M"]);
+  // Searching keeps the open template.
+  expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
+  fireEvent.change(search, { target: { value: "nothing like this" } });
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(3);
+});
+
+it("goes back to the list on a phone and opens the same template again without asking", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
+  fireEvent.change(await screen.findByDisplayValue("Subject B"), { target: { value: "Typed, not saved" } });
+  const list = screen.getByRole("searchbox", { name: "Search email templates" }).closest(".xl\\:sticky");
+  expect(list).toHaveClass("max-xl:hidden");
+  fireEvent.click(screen.getByRole("button", { name: "Back to email templates" }));
+  expect(list).not.toHaveClass("max-xl:hidden");
+  fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByDisplayValue("Typed, not saved")).toBeInTheDocument();
+});
+
+it("switches off only the template whose switch was used, and keeps the open one", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Disable Template B" })); });
+  expect(requests.filter((r) => !r.startsWith("GET"))).toEqual([expect.stringMatching(/^(PUT|PATCH|POST) \/tpl_b/)]);
+  const write = fetch.mock.calls.find(([, options]) => options?.body);
+  expect(JSON.parse(write[1].body)).toEqual({ status: "paused" });
+  expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
 });

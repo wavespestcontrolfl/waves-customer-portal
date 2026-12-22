@@ -3740,6 +3740,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Data, endpoints, URLs, the picker's search and provider checks, and its accessible search name.
 **Next** Drafts, Shadow and Dispatch still need their own pass, one pull request each. Drafts already carries the standard marker but keeps its inline styles until then.
 
+## 2026-12-21 — Settings audit: six integration tabs, gate list accuracy, tier card removed
+
+**Decision** Integrations keeps six tabs: All, Needs attention, Messaging (with mobile push), Marketing (ads and social), Operations (payments and fleet) and Systems (AI, data and infra). Cards still name their finer category, search still finds it, and links saved with an old `?category=` open the tab that holds it. The WaveGuard tiers card is gone from General. The integration sheet says "What is on" only for real gates. Features shows no lifecycle tag as a description, marks an unset gate that runs by default, and offers no on/off switch on the four gates that take a pilot, shadow or live mode. Removing a saved link or a referral partner asks first. Pest pressure, Costs cards, Usage and Referral partners now carry the admin standard marker.
+**Why** The owner asked for the tiers section to go, fewer integration tabs, and accurate gates. A switch wrote `true` to `GATE_CARD_ASK_RETURNING_ONETIME`, which its reader ignores, and skipped the shadow or pilot step on the other three.
+**Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
+**Revisit if** the owner wants to pick a gate's mode from Settings.
+
 ## 2026-12-22 — Agents Drafts: phone-first look
 
 **Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.

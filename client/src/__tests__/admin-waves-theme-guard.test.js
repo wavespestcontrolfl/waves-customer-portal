@@ -16,6 +16,7 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'pages/admin/EmailTemplateList.jsx',
   'pages/admin/SmsTemplateEditor.jsx',
   'pages/admin/SmsTemplateList.jsx',
   'pages/admin/SmsTemplateVariants.jsx',
@@ -44,6 +45,9 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/integrations/IntegrationDetailSheet.jsx',
   'components/admin/integrations/IntegrationsHubTab.jsx',
   'components/admin/integrations/integrationsHubCatalog.js',
+  'pages/admin/accounting/AccountRegisterSheet.jsx',
+  'pages/admin/accounting/ChartOfAccountsTab.jsx',
+  'pages/admin/accounting/LedgerRows.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
   'components/admin/SmsDictationAssist.jsx',
   'components/admin/SmsInboxTriageControls.jsx',

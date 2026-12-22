@@ -1690,6 +1690,13 @@ router.get('/revenue-by-city', dashboardCache, async (req, res, next) => {
   }
 });
 
+// GET /api/admin/dashboard/profit-by-zip: revenue, job profit, cancels and callbacks by ZIP, last 12 months
+router.get('/profit-by-zip', dashboardCache, async (_req, res, next) => {
+  try {
+    res.json(await require('../services/profit-by-zip').computeProfitByZip());
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dashboard/compare?period=this_month&against=last_month
 // Powers period-over-period overlay on the revenue area chart and the
 // hero-tile delta arrows. Returns daily series for both windows.
@@ -2393,6 +2400,20 @@ router.get('/recurring-plans-bridge', dashboardCache, async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
+// How long the bank balance lasts with no money coming in: (checking less card owed) / the forecast's average month of money
+// out. Card owed is left out of the month because it is already off the balance; `with_hire` adds the planned hires.
+// Null when the balance or what the cards owe is not fully known.
+function monthsOfCash({ opening, weeks = [] }, cardPartial) {
+  const days = weeks.reduce((sum, week) => sum + (week.days || 0), 0);
+  if (opening.bank_usd == null || opening.partial || cardPartial || !days) return null;
+  const spent = (skip) => weeks.reduce((sum, week) => sum + Object.entries(week.money_out || {})
+    .reduce((out, [line, usd]) => out + (skip.includes(line) ? 0 : usd), 0), 0);
+  const cash = Math.max(0, opening.bank_usd - (opening.card_owed_usd || 0));
+  const months = (skip) => (spent(skip) > 0 ? Math.round((cash / (spent(skip) / days * (365 / 12))) * 10) / 10 : null);
+  const hire = weeks.some((week) => week.money_out?.hire > 0);
+  return { months: months(['card_owed', 'hire']), with_hire: hire ? months(['card_owed']) : null };
+}
+
 // GET /api/admin/dashboard/cash-runway — 10-min cached owner-only 13-week
 // cash runway summary so 60s dashboard refreshes never hammer Plaid/Stripe.
 router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res, next) => {
@@ -2409,6 +2430,7 @@ router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res,
       opening: { ...forecast.opening, card_partial: cardPartial, card_owed_usd: forecast.opening.card_owed_usd || (cardPartial ? null : 0) },
       expected_available: forecast.expected_available,
       lowest: forecast.lowest,
+      months_of_cash: monthsOfCash(forecast, cardPartial),
     });
   } catch (err) { next(err); }
 });
