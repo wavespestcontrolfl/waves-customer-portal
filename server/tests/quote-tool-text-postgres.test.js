@@ -143,6 +143,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     ['the address is on hold', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ estimate_data: JSON.stringify({ addressUnverified: true }) })],
     ['the office corrected the phone on the lead', 'phone_changed', () => trx('leads').where({ id: leadId }).update({ phone: '+19415550199' })],
     ['the office corrected the phone on the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
+    ['staff changed something on the lead', 'staff_contact', () => trx('lead_activities').insert({ lead_id: leadId, activity_type: 'updated', description: 'Lead updated: notes', performed_by: 'Staff' })],
     ['staff sent an older quote', 'other_quote', async () => {
       const older = await estimate({ source: 'lead_webhook', status: 'draft', created_at: new Date(Date.now() - 60 * MINUTE) });
       await trx('estimates').where({ id: older }).update({ status: 'sent', sent_at: new Date(Date.now() + 1000) });
@@ -245,6 +246,16 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(sent).toHaveLength(1);
   });
 
+  test.each([
+    ['needs a price from the office', { link: null, estimateId: null, quoteRequired: true }],
+    ['shows a price again', { link: null, estimateId: null }],
+  ])('a new run that %s while the text was on its way out: the last check stops it', async (_label, over) => {
+    await priceShown();
+    beforeProvider = () => priceShown(over);
+    expect(await run()).toEqual({ not_sent: 1 });
+    expect(sent).toHaveLength(0);
+  });
+
   test('a check that fails means no text', async () => {
     await priceShown();
     const query = trx;
@@ -275,7 +286,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
 
   test('every new price starts the wait again, also one with no link of its own', async () => {
     await priceShown();
-    await waitAgain(phone, trx, new Date(Date.now() + 8 * MINUTE));
+    await waitAgain(phone, new Date(process.env[GATE]), trx, new Date(Date.now() + 8 * MINUTE));
     expect(await run()).toEqual({});
     expect(await run(18.1)).toEqual({ sent: 1 });
   });
@@ -328,6 +339,9 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     jest.useFakeTimers({ now: Date.now() + 2 * MINUTE, doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'clearTimeout', 'clearImmediate', 'setInterval', 'clearInterval', 'queueMicrotask'] });
     try {
       expect(await processWizardTexts(new Date(Date.now() + 9 * MINUTE))).toEqual({});
+      // …also when they come back and the first quote stands.
+      await priceShown({ link: null, estimateId: null });
+      expect(await processWizardTexts(new Date(Date.now() + 10.1 * MINUTE))).toEqual({});
       expect(sent).toHaveLength(0);
       await priceShown();
       expect(await processWizardTexts(new Date(Date.now() + 10.1 * MINUTE))).toEqual({ sent: 1 });

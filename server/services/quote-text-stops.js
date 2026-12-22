@@ -24,7 +24,7 @@ const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 // Statuses our own automation gives a web lead; any other is a person's doing.
 const UNWORKED_LEAD_STATUSES = ['new', 'duplicate', 'estimate_sent', 'estimate_viewed'];
-const CONTACT_ACTIVITIES = ['note', 'status_change', 'first_response', 'callback_scheduled', 'sms_sent', 'email_sent'];
+const CONTACT_ACTIVITIES = ['note', 'updated', 'status_change', 'first_response', 'callback_scheduled', 'sms_sent', 'email_sent'];
 
 // What a person does alone on the website; any other lead means contact with us.
 const SELF_SERVE_LEADS = ['form_submission', 'quote_wizard', 'lawn_diagnostic', 'pest_identifier'];

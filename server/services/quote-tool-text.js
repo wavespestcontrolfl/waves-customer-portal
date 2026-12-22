@@ -52,16 +52,24 @@ async function queueWizardText({ to, leadId, estimateId, serviceLabel, link, pub
   return rows.length > 0;
 }
 
+// The price must be from after the switch: a row left from an earlier time it was on
+// never goes out and never waits again (no backlog).
+const sinceSwitch = (query, since) => query.where('due_at', '>=', new Date(since.getTime() + WAIT_MS));
+
 // A later price with no link of its own (the first quote stands): they are still
-// here, so the wait starts again.
-async function waitAgain(to, conn = db, now = new Date()) {
-  await conn(TEXTS).where({ phone_digits: last10(to) }).whereNull('outcome').update({ due_at: new Date(now.getTime() + WAIT_MS) });
+// here, so the wait starts again. A row already on its way out ('sending') moves too:
+// its last check sees that and stops.
+async function waitAgain(to, since, conn = db, now = new Date()) {
+  await sinceSwitch(conn(TEXTS).where({ phone_digits: last10(to) }), since)
+    .where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' })).update({ due_at: new Date(now.getTime() + WAIT_MS) });
 }
 
 // The run ended with nothing to book online: a price only the office can give, or this
 // quote itself lost its link. The waiting text would promise what is no longer there.
 async function dropWaiting(to, conn = db) {
-  await conn(TEXTS).where({ phone_digits: last10(to) }).whereNull('outcome').del();
+  const mine = () => conn(TEXTS).where({ phone_digits: last10(to) });
+  await mine().whereNull('outcome').del();
+  await mine().where({ outcome: 'sending' }).update({ due_at: conn.fn.now() });
 }
 
 async function deliver({ to, body, leadId, providerPreSendCheck }) {
@@ -89,6 +97,12 @@ const stopFor = (conn, row) => quoteTextStop(conn, {
   logger.warn(`[quote-tool-text] stop check failed, no text: ${err.code || err.name || 'error'}`);
   return 'check_failed';
 });
+
+// A quote run that ended after this row was claimed moved its time.
+async function ranAgain(conn, row) {
+  const now = await conn(TEXTS).where({ phone_digits: row.phone_digits }).first('due_at');
+  return new Date(now?.due_at || 0).getTime() === new Date(row.due_at).getTime() ? null : 'newer_run';
+}
 
 // Sends one claimed row's text. Returns its outcome; 'sending' = not known.
 async function sendClaimed(row) {
@@ -118,7 +132,7 @@ async function sendUnderClaim(row) {
   if (!body) return { outcome: 'template_off' };
   // Asked again by the sender, right before the provider call.
   const providerPreSendCheck = async ({ dbi } = {}) => {
-    const late = await stopFor(dbi || db, row);
+    const late = await ranAgain(dbi || db, row) || await stopFor(dbi || db, row);
     return late ? { ok: false, code: late.toUpperCase(), reason: `Quote text stopped: ${late}` } : { ok: true };
   };
   const result = await deliver({ to: row.to_phone, body, leadId: row.lead_id, providerPreSendCheck })
@@ -133,10 +147,8 @@ async function sendUnderClaim(row) {
   return { outcome: settle.release ? 'not_sent' : 'sending' };
 }
 
-// Waiting texts whose ten minutes are over. The price itself must be from after the
-// switch: rows left from an earlier time it was on never go out (no backlog).
-const dueRows = (now, since) => db(TEXTS).whereNull('outcome').where('due_at', '<=', now)
-  .where('due_at', '>=', new Date(since.getTime() + WAIT_MS));
+// Waiting texts whose ten minutes are over.
+const dueRows = (now, since) => sinceSwitch(db(TEXTS).whereNull('outcome').where('due_at', '<=', now), since);
 
 async function settleOne({ phone_digits: phoneDigits }, now, since) {
   // Committed before the checks and the send: a crash loses a text, never doubles
@@ -187,11 +199,12 @@ async function sendReadyText({ to, link, leadId, estimateId, firstName, serviceL
  */
 async function wizardPriceShown(run) {
   try {
-    if (!require('../config/feature-gates').quoteToolTextSinceDate?.()) {
+    const since = require('../config/feature-gates').quoteToolTextSinceDate?.();
+    if (!since) {
       if (run.link) await sendReadyText(run);
     } else if (run.link && run.estimateId) await queueWizardText(run);
     else if (run.quoteRequired || run.estimateId) await dropWaiting(run.to);
-    else await waitAgain(run.to);
+    else await waitAgain(run.to, since);
   } catch (err) {
     logger.error(`[public-quote] Quote text failed for lead ${run.leadId}: ${err.code || err.name || 'error'}`);
   }

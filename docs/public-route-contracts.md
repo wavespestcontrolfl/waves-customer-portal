@@ -6886,8 +6886,8 @@ no migration.
 
 Form draft made minutes ago, and the text that waits (owner 2026-12-21;
 DARK behind `GATE_QUOTE_TOOL_TEXT_SINCE`, an ISO time with a zone; unset or
-future = everything above, unchanged). For a web-form draft made after that
-time, "older than 30 minutes, never written, no lead" is replaced by: written
+future = everything above, unchanged). A web-form draft made after that time
+also steps aside before it is 30 minutes old, when it was written
 only by the form's own automation (its stamp equals the row's `updated_at`),
 and the form's own lead is found (linked, or by customer when the empty draft
 is not linked), new, unassigned, with no activity by a person. The run locks those drafts while it writes its own estimate and
