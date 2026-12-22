@@ -348,6 +348,8 @@ function sanitizeAttribution(raw) {
     fbclid: str(raw.fbclid),
     fbc: str(raw.fbc),
     fbp: str(raw.fbp),
+    // The browser's own marker: with no referrer, the visit was direct.
+    observed: raw.observed === true,
   };
   // fbc counts as signal (it's minted from a Meta ad click); fbp alone does
   // NOT — Meta sets that browser cookie on every visit, so keeping it as a

@@ -419,5 +419,9 @@ describe('sanitizeAttribution', () => {
   test('fbc alone is signal (minted from a Meta ad click); fbp alone is not (ambient cookie)', () => {
     expect(sanitizeAttribution({ fbc: 'fb.1.123.abc' })).toMatchObject({ fbc: 'fb.1.123.abc' });
     expect(sanitizeAttribution({ fbp: 'fb.1.123.def' })).toBeNull();
+    const { attributionFields } = require('../routes/public-lawn-assessment');
+    const visit = { landing_url: 'https://www.wavespestcontrol.com/', referrer: '' };
+    expect(attributionFields(sanitizeAttribution({ ...visit, observed: true })).source_evidence.kind).toBe('direct');
+    expect(attributionFields(sanitizeAttribution({ ...visit, observed: 'true' })).source_evidence.kind).toBe('website');
   });
 });

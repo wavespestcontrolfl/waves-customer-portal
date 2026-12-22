@@ -32,6 +32,7 @@ const {
   pickSecondaryContact,
   backfillLeadBlankFieldsInTrx,
   backfillCustomerBlankFields,
+  senderMatchesRecordAndExtraction,
 } = require('./email-contact-intake');
 
 /**
@@ -1286,8 +1287,13 @@ async function notifyFollowUpLeadDraftBell(email, existingLead, classification, 
 }
 
 // Only a person's own email can say how they found Waves. A relay alert
-// (Nextdoor, Thumbtack, a no-reply form) names itself, not the customer's answer.
-const emailHeardAbout = (extracted, automatedSender) => (automatedSender ? null : heardAboutFromCallReferral(extracted.referral_source));
+// (Nextdoor, Thumbtack, a no-reply form) names itself, and a person forwarding
+// someone else's inquiry speaks for themselves.
+const emailHeardAbout = (email, extracted, automatedSender) => (
+  !automatedSender && senderMatchesRecordAndExtraction(email, email.from_address, extracted.email)
+    ? heardAboutFromCallReferral(extracted.referral_source)
+    : null
+);
 
 async function handleLeadInquiry(email, classification) {
   const extracted = classification.extracted || {};
@@ -1319,7 +1325,7 @@ async function handleLeadInquiry(email, classification) {
   const parsedAddress = parseExtractedAddressFields(extracted.address, parseExtractedAddress);
   const primaryExtractedPhone = parsedPhones[0]?.phone || null;
   const cleanedAddress = stripAddressCommentary(extracted.address) || null;
-  const parsedContact = { phones: parsedPhones, address: parsedAddress, extractedEmail: extracted.email, heardAbout: emailHeardAbout(extracted, automatedSender) };
+  const parsedContact = { phones: parsedPhones, address: parsedAddress, extractedEmail: extracted.email, heardAbout: emailHeardAbout(email, extracted, automatedSender) };
 
   // Check if lead already exists
   const existingLead = await findExistingOpenLeadForEmail(
