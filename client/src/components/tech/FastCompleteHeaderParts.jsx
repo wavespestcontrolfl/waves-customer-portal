@@ -1,30 +1,34 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
+
+// Details (owner 2026-10-09) opens the appointment details sheet: quick move, cancel, reschedule, price edit. It sits
+// in the customer's contact row on every Complete service sheet (owner 2026-12-22). The sheet provides
+// { open, disabled }; no `open` (a page that mounts no details sheet, or a saved visit) = no button,
+// or `fallback` in its place.
+export const VisitDetailsContext = createContext(null);
+
+export function VisitDetailsAction({ className = 'tech-visit-header-link', children = 'Details', fallback = null }) {
+  const details = useContext(VisitDetailsContext);
+  if (!details?.open) return fallback;
+  return <button type="button" className={className} onClick={() => details.open()} disabled={details.disabled}>{children}</button>;
+}
 
 function mapsHrefForAddress(address) {
   const clean = String(address || '').trim();
   return clean ? `https://maps.google.com/?q=${encodeURIComponent(clean)}` : null;
 }
 
-function HeaderCustomerName({ customerName, customerId, done, onViewDetails, detailsDisabled }) {
-  if (!done && onViewDetails) {
-    return <button type="button" className="tech-visit-header-link" onClick={() => onViewDetails()} disabled={detailsDisabled}>{customerName}</button>;
-  }
+function HeaderCustomerName({ customerName, customerId, done }) {
+  const details = useContext(VisitDetailsContext);
+  if (details?.open) return <VisitDetailsAction>{customerName}</VisitDetailsAction>;
   if (!done && customerId) {
     return <a className="tech-visit-header-link" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{customerName}</a>;
   }
   return customerName;
 }
 
-function HeaderServiceLine({ serviceType, done, onViewDetails, detailsDisabled }) {
+function HeaderServiceLine({ serviceType }) {
   if (!serviceType) return null;
-  if (!done && onViewDetails) {
-    return (
-      <p className="tech-visit-muted">
-        <button type="button" className="tech-visit-header-link" onClick={() => onViewDetails()} disabled={detailsDisabled}>{serviceType}</button>
-      </p>
-    );
-  }
-  return <p className="tech-visit-muted">{serviceType}</p>;
+  return <p className="tech-visit-muted"><VisitDetailsAction fallback={serviceType}>{serviceType}</VisitDetailsAction></p>;
 }
 
 function HeaderAddressLine({ address }) {
@@ -45,18 +49,20 @@ export function resolveHeaderContact(contact, service) {
   };
 }
 
-export function HeaderMetaLines({ service, visit, address, contactLinks, customerName, done, onViewDetails, detailsDisabled }) {
+export function HeaderMetaLines({ service, visit, address, contactLinks, customerName, done }) {
+  const details = useContext(VisitDetailsContext);
   const customerId = visit?.customerId || service?.customerId || service?.customer_id || null;
   return (
     <>
       <p className="tech-visit-muted">
-        <HeaderCustomerName customerName={customerName || 'Customer'} customerId={customerId} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled} />
+        <HeaderCustomerName customerName={customerName || 'Customer'} customerId={customerId} done={done} />
       </p>
-      <HeaderServiceLine serviceType={service?.serviceType} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled} />
+      <HeaderServiceLine serviceType={service?.serviceType} />
       <HeaderAddressLine address={address} />
-      {contactLinks.length > 0 && (
+      {(contactLinks.length > 0 || details?.open) && (
         <p className="tech-visit-muted tech-visit-contact">
           {contactLinks.map((link) => <a key={link.key} href={link.href(link.value)} aria-label={link.name?.(link.value)}>{link.label(link.value)}</a>)}
+          <VisitDetailsAction />
         </p>
       )}
     </>

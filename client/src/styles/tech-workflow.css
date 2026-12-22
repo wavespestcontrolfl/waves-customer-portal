@@ -110,6 +110,12 @@
   background: var(--tech-bg);
   box-shadow: var(--tech-header-shadow);
 }
+/* A completion sheet's bar: Close, the centred title, Full form when offered. Equal side tracks keep the title on the
+   middle (a long one wraps); anything else (customer lines, a saved visit's contact block) takes its own row. */
+.tech-visit-header--centered { display: grid; grid-template-columns: 92px minmax(0, 1fr) 92px; align-items: center; gap: 4px 8px; }
+.tech-visit-header--centered > .tech-visit-close { justify-self: start; }
+.tech-visit-header--centered > .tech-visit-title { text-align: center; line-height: 1.25; text-wrap: balance; }
+.tech-visit-header--centered > .tech-visit-header-text { grid-column: 1 / -1; }
 .tech-visit-header-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .tech-visit-header-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .tech-visit-title { margin: 0; color: var(--tech-title-color); font-family: inherit; font-size: 18px; font-weight: 500; line-height: 1.35; letter-spacing: -0.005em; }
@@ -540,13 +546,12 @@
   color: var(--tech-text);
   font-family: "Roboto", Arial, sans-serif;
 }
-/* The sticky top bar: round back arrow, centred title, Details pill. */
+/* The sticky top bar: round back arrow, centred title. */
 .tech-lawn-sheet .tech-lawn-header { flex-shrink: 0; display: flex; align-items: center; gap: 8px; height: 64px; padding: 12px; box-sizing: border-box; background: var(--tech-lawn-header-bg); border-bottom: 1px solid var(--tech-lawn-header-border); box-shadow: var(--tech-header-shadow); }
 .tech-lawn-sheet .tech-lawn-back { flex-shrink: 0; width: 44px; height: 44px; min-width: 44px; padding: 0; display: flex; align-items: center; justify-content: center; border: none; border-radius: 50%; background: var(--tech-subtle); color: var(--tech-title-color); font-family: inherit; font-size: 20px; line-height: 1; cursor: pointer; }
 .tech-lawn-sheet .tech-lawn-title { flex: 1; min-width: 0; margin: 0; padding: 0 8px; text-align: center; font-family: inherit; font-size: 17px; font-weight: 600; line-height: 1.2; letter-spacing: 0; color: var(--tech-title-color); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tech-lawn-sheet .tech-lawn-details { flex-shrink: 0; height: 44px; min-width: 72px; padding: 0 16px; border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-btn-radius); background: var(--tech-card); color: var(--tech-text); font-family: inherit; font-size: 14px; font-weight: 500; cursor: pointer; }
-.tech-lawn-sheet .tech-lawn-details-spacer { flex-shrink: 0; width: 36px; height: 36px; }
-.tech-lawn-sheet .tech-lawn-back:disabled, .tech-lawn-sheet .tech-lawn-details:disabled { opacity: .5; cursor: not-allowed; }
+.tech-lawn-sheet .tech-lawn-header-spacer { flex-shrink: 0; width: 44px; height: 44px; }
+.tech-lawn-sheet .tech-lawn-back:disabled { opacity: .5; cursor: not-allowed; }
 /* Page body and the customer block. */
 /* Bottom padding clears the bar, so the last rows (the inline product results) can scroll fully clear of it. */
 .tech-lawn-sheet .tech-visit-body { padding: 8px 20px 96px; background: var(--tech-page); }
@@ -633,7 +638,7 @@
 
 /* The sheet header's call and email links (owner 2026-10-22). Each wraps on its own;
    a long email breaks rather than widen the header. */
-.tech-visit-contact { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.tech-visit-contact { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; }
 .tech-visit-contact a { color: inherit; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; min-height: 24px; }
 .tech-visit-header-link {
   display: inline;
