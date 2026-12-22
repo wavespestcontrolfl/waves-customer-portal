@@ -101,7 +101,7 @@ describe('notices stay until seen', () => {
     await advance(30 * MIN);
     expect(screen.getByText(/Storm watch/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Review options' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Working through it' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Keep this stop' })).toBeInTheDocument();
     expect(calls.filter((c) => c.method === 'POST' && /\/(read|dismiss)$/.test(c.url))).toEqual([]);
   });
 
@@ -236,11 +236,11 @@ describe('notices stay until seen', () => {
     expect(screen.getByText('Storm near Ruiz')).toBeInTheDocument(); // unseen: still there
   });
 
-  it('tapping Working through it still clears an unseen card at once', async () => {
+  it('tapping Keep this stop still clears an unseen card at once', async () => {
     const calls = stubFeed([STORM]);
     mount();
     await screen.findByText(/Storm watch/);
-    fireEvent.click(screen.getByRole('button', { name: 'Working through it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Keep this stop' }));
     await advance(0);
     expect(screen.queryByText(/Storm watch/)).not.toBeInTheDocument();
     expect(posts(calls, '/n-storm/dismiss')).toHaveLength(1);
