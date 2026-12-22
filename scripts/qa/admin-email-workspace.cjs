@@ -183,7 +183,10 @@ async function main() {
     assert.equal(await error.count(), 0);
     await shot(page, `issues-${label}`);
     await issue.press('Enter');
-    await page.locator('#email-template-row-sample_template').waitFor();
+    // The template opens beside the list on a wide screen, and in its place on a narrow one.
+    await page.getByRole('button', { name: 'Reload', exact: true }).waitFor();
+    assert.equal(await page.locator('#email-template-row-sample_template').isVisible(), width >= 1280);
+    assert.equal(await page.getByRole('button', { name: 'Back to email templates' }).isVisible(), width < 1280);
 
     await view('Suppressions').click();
     const customer = page.getByRole('link', { name: 'Jo Li', exact: true });

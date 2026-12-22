@@ -12,13 +12,12 @@ import {
   CardTitle,
   Input,
   Select,
-  Switch,
   Textarea,
   Table,
-  cn,
   SearchInput,
 } from "../../components/ui";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
+import { EmailTemplateList, EmailTemplatePanes, showEmailTemplateRow } from "./EmailTemplateList";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
@@ -120,10 +119,6 @@ function ModeBadge({ mode }) {
       {mode || "service"}
     </Badge>
   );
-}
-
-function templateIsActive(template) {
-  return String(template?.status || "draft").toLowerCase() === "active";
 }
 
 function canDeleteEmailTemplate(template) {
@@ -947,93 +942,6 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
   );
 }
 
-function TemplateList({ templates, selectedKey, onSelect, filter, onFilter, onToggleStatus, onDelete, busy }) {
-  const modes = ["all", "service", "marketing"];
-  const filtered = templates.filter((t) => filter === "all" || t.mode === filter);
-  return (
-    <Card className="overflow-hidden">
-      <CardHeader className="flex items-center justify-between gap-3">
-        <CardTitle>Email templates</CardTitle>
-        <Select
-          size="sm"
-          value={filter}
-          onChange={(e) => onFilter(e.target.value)}
-          className="w-32"
-        >
-          {modes.map((m) => (
-            <option key={m} value={m}>
-              {m === "all" ? "All" : m}
-            </option>
-          ))}
-        </Select>
-      </CardHeader>
-      <div className="divide-y divide-zinc-100">
-        {filtered.map((t) => {
-          const active = templateIsActive(t);
-          return (
-            <div
-              key={t.template_key}
-              id={`email-template-row-${t.template_key}`}
-              role="button"
-              tabIndex={0}
-              onClick={() => onSelect(t.template_key)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  onSelect(t.template_key);
-                }
-              }}
-              className={cn(
-                "w-full text-left px-4 py-3 hover:bg-zinc-50 transition-colors cursor-pointer",
-                selectedKey === t.template_key && "bg-zinc-50",
-              )}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="text-14 font-medium text-zinc-900 truncate">
-                    {t.name}
-                  </div>
-                  <div className="text-14 text-ink-tertiary truncate">
-                    {t.template_key}
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 shrink-0" onClick={(e) => e.stopPropagation()}>
-                  <TemplateStatusBadge status={t.status} />
-                  <Switch
-                    checked={active}
-                    disabled={busy}
-                    aria-label={`${active ? "Disable" : "Enable"} ${t.name}`}
-                    onChange={(next) => onToggleStatus(t, next)}
-                  />
-                  <ModeBadge mode={t.mode} />
-                  {canDeleteEmailTemplate(t) ? (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      aria-label={`Delete ${t.name}`}
-                      disabled={busy}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onDelete(t);
-                      }}
-                    >
-                      Delete
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-              <div className="mt-2 flex items-center gap-2 text-14 text-ink-tertiary">
-                <span>{t.purpose}</span>
-                <span>{t.draft_count ? `${t.draft_count} draft` : "no draft"}</span>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </Card>
-  );
-}
-
 function BlockEditor({ blocks, onChange, variables }) {
   const updateBlock = (index, next) => {
     onChange(blocks.map((b, i) => (i === index ? next : b)));
@@ -1168,6 +1076,25 @@ function BlockEditor({ blocks, onChange, variables }) {
   );
 }
 
+function EmailTemplateActions({ template, canEdit, busy, disabled, onReload, onNewDraft, onPreview, onSave, onPublish, onDelete }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button variant="primary" size="sm" onClick={onReload} disabled={busy || !template}>Reload</Button>
+      {canEdit ? null : <Button variant="primary" size="sm" onClick={onNewDraft} disabled={disabled}>New draft</Button>}
+      <Button variant="primary" size="sm" onClick={onPreview} disabled={disabled}>Preview</Button>
+      {canEdit ? (
+        <>
+          <Button variant="primary" size="sm" onClick={onSave} disabled={disabled}>Save</Button>
+          <Button variant="primary" size="sm" onClick={onPublish} disabled={disabled}>Publish</Button>
+        </>
+      ) : null}
+      {template && canDeleteEmailTemplate(template) ? (
+        <Button variant="ghost" size="sm" aria-label={`Delete ${template.name}`} onClick={() => onDelete(template)} disabled={busy}>Delete</Button>
+      ) : null}
+    </div>
+  );
+}
+
 const changed = (current, saved) => Boolean(current) && JSON.stringify(current) !== JSON.stringify(saved);
 // A link to another email template keeps the panel open, and the panel asks by itself.
 const staysOnEmailTemplates = (url) => new URLSearchParams(url.hash.replace(/^#/, "")).get("tab") === "email_templates";
@@ -1186,7 +1113,7 @@ function useUnsavedEmailEdits({ detail, versionId, draft, settings, ask }) {
 
 // A link opens its template once, also while the panel is open. Without one the first
 // service template opens, and a reload keeps the template staff chose.
-function useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey, setFilter }) {
+function useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey }) {
   const linkedKeyRef = useRef(null);
   useEffect(() => {
     if (!templates.length) return undefined;
@@ -1200,8 +1127,7 @@ function useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelecte
     let timer;
     let live = true;
     openTemplate(key, () => {
-      setFilter(linked.mode || "all");
-      if (live) timer = window.setTimeout(() => document.getElementById(`email-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
+      if (live) timer = showEmailTemplateRow(key);
     });
     return () => { live = false; window.clearTimeout(timer); };
   }, [routeHash, templates]);
@@ -1213,7 +1139,9 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const { ask, dialog } = useAdminDialogs(templates);
   const [groups, setGroups] = useState([]);
   const [selectedKey, setSelectedKey] = useState(null);
-  const [filter, setFilter] = useState("service");
+  const [search, setSearch] = useState("");
+  // The first template loads by itself; a phone keeps the list until staff open one.
+  const [paneOpen, setPaneOpen] = useState(false);
   const [newTemplateOpen, setNewTemplateOpen] = useState(false);
   const [newTemplate, setNewTemplate] = useState(defaultNewTemplate());
   const [detail, setDetail] = useState(null);
@@ -1442,11 +1370,12 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const openTemplate = (key, opened) => {
     const open = () => {
       setSelectedKey(key);
+      setPaneOpen(true);
       opened?.();
     };
     return key === selectedKey ? open() : leaveEdits(open);
   };
-  useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey, setFilter });
+  useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey });
 
   const parsedPayload = () => {
     try {
@@ -1480,7 +1409,8 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       });
       await loadTemplates();
       setSelectedKey(d.template.template_key);
-      setFilter(newTemplate.mode);
+      setPaneOpen(true);
+      setSearch("");
       setNewTemplate(defaultNewTemplate());
       setNewTemplateOpen(false);
       setToast("Template created");
@@ -1684,6 +1614,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       setTemplates((prev) => prev.filter((row) => row.template_key !== key));
       if (selectedKeyRef.current === key) {
         setSelectedKey(null);
+        setPaneOpen(false);
         setDetail(null);
       }
       await loadTemplates();
@@ -1850,10 +1781,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         <TemplateIssuesPanel
           issues={templateIssues}
           loading={templateIssuesLoading}
-          onOpenTemplate={(key) => key && openTemplate(key, () => {
-            setFilter(templates.find((t) => t.template_key === key)?.mode || "all");
-            setActiveView("templates");
-          })}
+          onOpenTemplate={(key) => key && openTemplate(key, () => setActiveView("templates"))}
         />
       ) : activeView === "suppressions" ? (
         <SuppressionsPanel
@@ -1889,19 +1817,22 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
               }}
             />
           )}
-          <div className="grid grid-cols-1 lg:grid-cols-[360px_1fr] gap-4">
-            <TemplateList
-              templates={templates}
-              selectedKey={selectedKey}
-              onSelect={openTemplate}
-              filter={filter}
-              onFilter={setFilter}
-              onToggleStatus={toggleTemplateStatus}
-              onDelete={deleteTemplate}
-              busy={busy}
-            />
-
-            <div className="space-y-4">
+          <EmailTemplatePanes
+            open={paneOpen}
+            selectedKey={selectedKey}
+            onBack={() => setPaneOpen(false)}
+            list={(
+              <EmailTemplateList
+                templates={templates}
+                search={search}
+                onSearch={setSearch}
+                selectedKey={selectedKey}
+                busy={busy}
+                onSelect={(key) => openTemplate(key)}
+                onToggleStatus={toggleTemplateStatus}
+              />
+            )}
+          >
         <Card>
           <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
             <div>
@@ -1915,29 +1846,18 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
                 {detail?.template?.template_key}
               </div>
             </div>
-            <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-              <Button variant="primary" size="sm" onClick={() => leaveEdits(() => loadDetail(selectedKey))} disabled={busy || !selectedKey}>
-                Reload
-              </Button>
-              {!canEdit && (
-                <Button variant="primary" size="sm" onClick={createDraft} disabled={detailWriteDisabled}>
-                  New draft
-                </Button>
-              )}
-              <Button variant="primary" size="sm" onClick={renderPreview} disabled={detailWriteDisabled}>
-                Preview
-              </Button>
-              {canEdit && (
-                <Button variant="primary" size="sm" onClick={saveDraft} disabled={detailWriteDisabled}>
-                  Save
-                </Button>
-              )}
-              {canEdit && (
-                <Button variant="primary" size="sm" onClick={publish} disabled={detailWriteDisabled}>
-                  Publish
-                </Button>
-              )}
-            </div>
+            <EmailTemplateActions
+              template={templates.find((t) => t.template_key === selectedKey)}
+              canEdit={canEdit}
+              busy={busy}
+              disabled={detailWriteDisabled}
+              onReload={() => leaveEdits(() => loadDetail(selectedKey))}
+              onNewDraft={createDraft}
+              onPreview={renderPreview}
+              onSave={saveDraft}
+              onPublish={publish}
+              onDelete={deleteTemplate}
+            />
           </CardHeader>
           <CardBody className="space-y-4">
             <TemplateSettingsPanel
@@ -2154,8 +2074,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
             </CardBody>
           </Card>
         </div>
-            </div>
-          </div>
+          </EmailTemplatePanes>
         </>
       )}
     </div>
