@@ -82,6 +82,19 @@ describe('MobilePaymentSheet tenders by role', () => {
     expect(screen.getByText('Cash or check: the office records it.')).toBeInTheDocument();
   });
 
+  it('a technician who handles billing also gets Cash and Check, never Send Invoice', () => {
+    stubLocalStorage({
+      waves_admin_token: 'test-token',
+      waves_admin_user: JSON.stringify({ id: 'u2', role: 'technician', canManageBilling: true }),
+    });
+    stubInvoiceRead({ id: 'inv-1', tech_card_on_file: false });
+    renderSheet();
+    expect(screen.getByText('Cash')).toBeInTheDocument();
+    expect(screen.getByText('Check')).toBeInTheDocument();
+    expect(screen.queryByText('Send Invoice')).not.toBeInTheDocument();
+    expect(screen.queryByText('Cash or check: the office records it.')).not.toBeInTheDocument();
+  });
+
   it('a technician sees Card on File when the server marks the invoice chargeable for it', async () => {
     stubLocalStorage({
       waves_admin_token: 'test-token',

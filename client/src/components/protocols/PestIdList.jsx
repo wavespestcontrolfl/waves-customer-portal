@@ -11,6 +11,7 @@ function EntryBody({ entry }) {
       <PestPhotoStrip photos={entry.libraryPhotos} name={entry.title} />
       {entry.whatItMeans && <div>{entry.whatItMeans}</div>}
       {entry.traits?.length > 0 && <div><strong>How to recognize:</strong> {entry.traits.join("; ")}</div>}
+      {entry.fieldChecks?.length > 0 && <div><strong>What to check in the field:</strong> {entry.fieldChecks.join(" ")}</div>}
       {entry.techNotes && <div className="whitespace-pre-wrap"><strong>Field notes:</strong> {entry.techNotes}</div>}
     </div>
   );

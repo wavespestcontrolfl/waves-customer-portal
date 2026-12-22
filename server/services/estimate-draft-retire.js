@@ -69,13 +69,13 @@ const DRAFT_HOLD_MARKERS_ABSENT_SQL = `(
 // as in resolveEstimateEventLeads: it counts while that lead has no FK link
 // (a lead staff re-linked to the sent estimate no longer holds the draft). Closed leads count too: one reopened later
 // must not point at an archived draft.
-const NO_LIVE_DEPENDENTS_SQL = `(
-  NOT EXISTS (SELECT 1 FROM booking_intents b WHERE b.pricing_estimate_id = estimates.id)
-  AND NOT EXISTS (
+const NO_LINKED_LEAD_SQL = `NOT EXISTS (
     SELECT 1 FROM leads l
      WHERE l.estimate_id = estimates.id
        AND l.deleted_at IS NULL
-  )
+  )`;
+const NO_OTHER_DEPENDENTS_SQL = `(
+  NOT EXISTS (SELECT 1 FROM booking_intents b WHERE b.pricing_estimate_id = estimates.id)
   AND NOT EXISTS (
     SELECT 1 FROM leads l
      WHERE l.estimate_id IS NULL
@@ -106,20 +106,28 @@ const NO_UNCERTAIN_SEND_SQL = `NOT EXISTS (
      AND COALESCE(a->'result', 'null'::jsonb) IN ('null'::jsonb, 'false'::jsonb)
 )`;
 
-const DRAFT_ELIGIBLE_SQL = `
+// Everything the sweep asks except the draft's age and a lead pointing at it.
+// The website quote tool asks this part by itself, for a form draft made
+// minutes ago (estimate-automation-duplicates.js freshFormShell).
+const DRAFT_UNUSED_SQL = `
   status = 'draft'
   AND archived_at IS NULL
   AND customer_id IS NOT NULL
   AND estimate_group_id IS NULL
   AND scheduled_at IS NULL
   AND price_locked_at IS NULL
-  AND created_at < NOW() - INTERVAL '${DRAFT_SETTLE_MINUTES} minutes'
   AND COALESCE(source, '') NOT IN ('one_tap_purchase', 'quote_wizard')
-  AND ${NO_LIVE_DEPENDENTS_SQL}
+  AND ${NO_OTHER_DEPENDENTS_SQL}
   AND ${NO_UNCERTAIN_SEND_SQL}
   AND ${ASSESSMENT_EXCEPTION_ABSENT_SQL}
   AND ${DELIVERY_CLAIM_NOT_LIVE_SQL}
   AND ${DRAFT_HOLD_MARKERS_ABSENT_SQL}
+`;
+
+const DRAFT_ELIGIBLE_SQL = `
+  ${DRAFT_UNUSED_SQL}
+  AND created_at < NOW() - INTERVAL '${DRAFT_SETTLE_MINUTES} minutes'
+  AND ${NO_LINKED_LEAD_SQL}
 `;
 
 // Same property: same property_id when both rows have one; else the same
@@ -327,5 +335,6 @@ module.exports = {
   retireDraftsReplacedBySentEstimate,
   sameProperty,
   DRAFT_ELIGIBLE_SQL,
+  DRAFT_UNUSED_SQL,
   RETIRE_BATCH_LIMIT,
 };

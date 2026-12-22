@@ -343,6 +343,7 @@ async function routeEmailWithDecision2(email, sortedVendors = [], { nowMs = Date
 }
 
 module.exports = {
+  LEAD_RELAY_OR_INTERNAL_DOMAIN_RE,
   ROUTER_TIMEOUT_MS, ROUTER_NON_ACTION_PROB_MIN, ROUTER_DEFAULT_CONF_MIN, ROUTER_SPAM_CONF_MIN,
   SKIP_ELIGIBLE_CATEGORIES, EMAIL_DECISION_CRITERIA,
   parseDomain, preEscalationReason, evaluateDecisionRouterAnswer, routeEmailWithDecision2, _resetRouterBreaker,

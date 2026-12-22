@@ -26,6 +26,7 @@ const router = express.Router();
 
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
 const lawnAssessment = require('../services/lawn-assessment');
 const {
   buildDiagnosticReportContract,
@@ -347,6 +348,8 @@ function sanitizeAttribution(raw) {
     fbclid: str(raw.fbclid),
     fbc: str(raw.fbc),
     fbp: str(raw.fbp),
+    // The browser's own marker: with no referrer, the visit was direct.
+    observed: raw.observed === true,
   };
   // fbc counts as signal (it's minted from a Meta ad click); fbp alone does
   // NOT — Meta sets that browser cookie on every visit, so keeping it as a
@@ -354,6 +357,13 @@ function sanitizeAttribution(raw) {
   const hasSignal = out.referrer || out.landing_url || out.gclid || out.wbraid || out.gbraid
     || out.fbclid || out.fbc || Object.values(utm).some(Boolean);
   return hasSignal ? out : null;
+}
+
+// What a claim saves on its lead: the visit, and the proof of source read from it.
+function attributionFields(attribution) {
+  if (!attribution) return {};
+  const evidence = sourceEvidenceFromAttribution(attribution);
+  return evidence ? { attribution, source_evidence: evidence } : { attribution };
 }
 
 // POST /api/public/lawn-assessment/:id/claim
@@ -415,7 +425,7 @@ router.post('/:id/claim', claimLimiter, async (req, res, next) => {
             diagnostic_id: row.id,
             source: 'lawn_assessment_funnel',
             lawn_size_band: claim.sizeBand,
-            ...(attribution ? { attribution } : {}),
+            ...attributionFields(attribution),
           }),
         }).returning(['id']);
 
@@ -537,6 +547,7 @@ module.exports.isPlausibleAnalyzeBody = isPlausibleAnalyzeBody;
 module.exports.buildTeaser = buildTeaser;
 // Shared with routes/public-pest-identifier.js (same claim contract).
 module.exports.sanitizeAttribution = sanitizeAttribution;
+module.exports.attributionFields = attributionFields;
 module.exports._test = {
   validateClaim,
   buildTeaser,

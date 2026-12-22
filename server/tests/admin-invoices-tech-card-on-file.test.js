@@ -53,10 +53,12 @@ jest.mock('../middleware/admin-auth', () => ({
     : res.status(403).json({ error: 'Staff access required' })),
 }));
 jest.mock('../services/stripe', () => ({
-  chargeInvoiceWithSavedCard: jest.fn(async () => ({ paymentIntentId: 'pi_test_1' })),
+  chargeInvoiceWithSavedCard: jest.fn(async () => ({ paymentIntentId: 'pi_test_1', amount: 102.9 })),
   quoteInvoiceSavedCardCharge: jest.fn(async () => ({ base: 100, surcharge: 2.9, total: 102.9 })),
 }));
 jest.mock('../services/invoice', () => ({ getById: jest.fn() }));
+const mockNotify = jest.fn(async () => ({ id: 'bell-1' }));
+jest.mock('../services/notification-service', () => ({ notifyAdmin: (...a) => mockNotify(...a) }));
 
 const express = require('express');
 const StripeService = require('../services/stripe');
@@ -300,6 +302,39 @@ describe('admin-invoices: a technician\'s card on file at the visit', () => {
       await expect(r.json()).resolves.toEqual({ error: 'expectedTotal required' });
     });
     expect(StripeService.chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
+  });
+
+  test('a finished technician charge gives the admins a bell; a refused one does not, and a failed bell keeps the 200', async () => {
+    const charge = () => withServer(async (baseUrl) => (await post(baseUrl, 'charge-card', { paymentMethodId: 'pm-1', expectedTotal: 102.9 })).status);
+    mockNotify.mockClear();
+    expect(await charge()).toBe(200);
+    expect(mockNotify).toHaveBeenCalledTimes(1);
+    expect(mockNotify.mock.calls[0][1]).toContain('$102.90 saved-card charge');
+
+    StripeService.chargeInvoiceWithSavedCard.mockRejectedValueOnce(new Error('declined'));
+    expect(await charge()).toBe(400);
+    expect(mockNotify).toHaveBeenCalledTimes(1);
+
+    mockNotify.mockRejectedValueOnce(new Error('notifications down'));
+    expect(await charge()).toBe(200);
+
+    // The bell reports what the charge did: the committed amount, or account credit and no card at all.
+    mockNotify.mockClear();
+    StripeService.chargeInvoiceWithSavedCard.mockResolvedValueOnce({ paymentIntentId: 'pi_test_2', amount: 80 });
+    expect(await charge()).toBe(200);
+    expect(mockNotify.mock.calls[0][1]).toContain('$80.00 saved-card charge');
+    StripeService.chargeInvoiceWithSavedCard.mockResolvedValueOnce({ covered_by_credit: true, status: 'prepaid' });
+    expect(await charge()).toBe(200);
+    expect(mockNotify.mock.calls[1][1]).toContain('paid by account credit');
+    expect(mockNotify.mock.calls[1][1]).not.toContain('card charge');
+
+    // Money may have moved without a record: that rings. A plain decline does not.
+    mockNotify.mockClear();
+    for (const [code, status] of [['STRIPE_CHARGED_DB_FAILED', 409], ['STRIPE_AMBIGUOUS_OUTCOME', 409], [undefined, 400]]) {
+      StripeService.chargeInvoiceWithSavedCard.mockRejectedValueOnce(Object.assign(new Error('synthetic failure'), { code }));
+      expect(await charge()).toBe(status);
+    }
+    expect(mockNotify.mock.calls.map((call) => call[1])).toEqual(Array(2).fill(expect.stringContaining('unconfirmed card charge')));
   });
 
   test('gate on: an admin charge is unchanged (operator override, no visit pin)', async () => {

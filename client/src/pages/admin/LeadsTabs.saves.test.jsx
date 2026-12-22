@@ -86,6 +86,41 @@ describe('saving from an open lead', () => {
     await waitFor(() => expect(historyReads()).toBe(reads + 1));
   });
 
+  it('saves how they found us as soon as it is picked, and puts the old answer back when the save is refused', async () => {
+    lead = { ...lead, heard_about: 'yelp' };
+    let answer = () => refused('Lead not found', 404);
+    await openLead();
+    const box = await screen.findByRole('combobox', { name: 'How did you find us?' });
+    expect(box).toHaveValue('yelp');
+    answers = [['/admin/leads/lead-qa', () => answer()]];
+    fireEvent.change(box, { target: { value: 'nextdoor' } });
+    expect(await screen.findByText('Not saved. Lead not found')).toBeVisible();
+    expect(box).toHaveValue('yelp');
+    answer = () => { lead = { ...lead, heard_about: null }; return ok({ lead, activities: [], calls: [] }); };
+    fireEvent.change(box, { target: { value: '' } });
+    await waitFor(() => expect(box).toBeEnabled());
+    expect(box).toHaveValue('');
+    expect(screen.queryByText(/Not saved/)).toBeNull();
+    expect(screen.getByText('Saved.')).toBeVisible();
+    expect(calls.filter(({ method }) => method === 'PUT').map(({ body }) => body)).toEqual([{ heard_about: 'nextdoor' }, { heard_about: '' }]);
+  });
+
+  it('a save that finishes after the search changed reloads the list on screen', async () => {
+    await openLead();
+    const box = await screen.findByRole('combobox', { name: 'How did you find us?' });
+    let finish;
+    answers = [['/admin/leads/lead-qa', () => new Promise((resolve) => { finish = () => resolve(ok({ lead, activities: [], calls: [] })); })]];
+    fireEvent.change(box, { target: { value: 'nextdoor' } });
+    const save = finish;
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'won' } });
+    const lists = () => calls.filter(({ path }) => path.includes('/admin/leads?'));
+    await waitFor(() => expect(lists().at(-1).path).toContain('search=won'));
+    const before = lists().length;
+    save();
+    await waitFor(() => expect(lists().length).toBeGreaterThan(before));
+    expect(lists().at(-1).path).toContain('search=won');
+  });
+
   it('does not take a callback time that has passed', async () => {
     const { popup } = await openPopup('Schedule callback', 'Schedule callback');
     const date = popup.querySelector('input[type="date"]');

@@ -1016,6 +1016,20 @@ async function runNightlyRetentionSweeps() {
   }
 }
 
+// The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
+// pilot gate or GATE_CRON_JOBS says (clips outlive both). A failed run is a failed job, and the next run catches up.
+async function runDictationPilotPurge() {
+  if (!require('../config').s3?.bucket) return;
+  try {
+    await runExclusive('dictation-pilot-purge', async () => {
+      const { deleted } = await require('./dictation-pilot-storage').deleteExpiredPilotClips();
+      if (deleted > 0) logger.info(`[dictation-pilot-purge] Removed ${deleted} object(s) at the 7-day limit`);
+    });
+  } catch (err) {
+    logger.error(`[dictation-pilot-purge] tick failed: ${err.message}`);
+  }
+}
+
 async function runPayerAndAutoFollowupTick() {
   logger.info('Running: payer statement dunning');
   try {
@@ -1391,7 +1405,7 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Consultation-outcome reconcile tick failed: ${err.message}`);
-    }
+    } finally { await runDictationPilotPurge(); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

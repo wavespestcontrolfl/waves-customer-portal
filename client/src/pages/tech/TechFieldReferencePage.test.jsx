@@ -589,6 +589,24 @@ describe('TechFieldReferencePage', () => {
       expect(await screen.findByRole('button', { name: /Enlarge photo/ })).toBeInTheDocument();
     });
 
+    it('shows the field check on an opened entry, and no heading when there is none', async () => {
+      const entry = SAMPLE_PAYLOAD.species[0];
+      fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, species: [
+        { ...entry, fieldChecks: ['Look behind the fridge.'] }, { ...entry, id: 'plain', title: 'Plain Pest', fieldChecks: [] },
+      ] }));
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      expect(screen.queryByText('Look behind the fridge.')).not.toBeInTheDocument();
+      fireEvent.click(row);
+      expect(screen.getByText('What to check in the field:').parentElement).toHaveTextContent('Look behind the fridge.');
+      fireEvent.click(screen.getByRole('button', { name: /Plain Pest/ }));
+      expect(screen.queryByText('What to check in the field:')).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: 'Pest ID' }));
+      fireEvent.change(await screen.findByRole('searchbox', { name: 'Search Pest ID' }), { target: { value: 'behind the fridge' } });
+      expect(screen.getByRole('button', { name: /German Cockroach/ })).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Plain Pest/ })).not.toBeInTheDocument();
+    });
+
     it('keeps the plain row and entry when there is no picture', async () => {
       servePhotos([], okPhoto);
       renderPage();

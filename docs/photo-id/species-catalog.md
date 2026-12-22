@@ -256,9 +256,9 @@ copy rule 9).
   below), and `planned_slugs` (empty — see "Cross-worker slugs" below).
 - `entries/<group>.json` — one JSON array per **group** (not per subgroup),
   e.g. `entries/ants.json` holds every ant entry regardless of which ant
-  subgroup it's in. The catalog ships 358 entries: 239 pest (the original
-  build brief) + 119 lawn/plant entries (L1b — 72 plant + 47
-  condition), all owner-approved. The loader merges every file in the directory, so **adding a
+  subgroup it's in. The catalog ships 392 entries (253 pest + 78 plant + 61
+  condition): 373 owner-approved, and 19 drafts of 2026-09-30 no engine or
+  staff list can name. The loader merges every file in the directory, so **adding a
   species never requires touching the loader**.
 
 ## How to add a species
@@ -288,6 +288,17 @@ when it is not the entry's own), `author`, `license` (a key of `LICENSES` in
 files: `<id>.webp` (at most 900 px) and `<id>-sm.webp` (168 px square). The
 first record for a slug is the list picture. Confirm the license on the source
 page. `pest-id-photos.test.js` fails a picture without full credit.
+
+### Staff field checks
+
+The owner's "What to check in the field" lines live in
+`server/data/pest-id-field-checks.json`, one record per line of his issue list:
+`issue`, `slugs` (every entry the line belongs to) and `check` (his words). Like
+the pictures, they sit outside the entries, so a change never voids an approval,
+and only two staff readers see them: the Pest ID list and the staff assistant's
+`search_knowledge_base`. A line on a draft entry shows once the entry is
+approved. `pest-id-field-checks.test.js` holds the list to real entries and
+those two readers.
 
 ### Entry schema (summary — the full field rules are in the shared build
 brief; the jest suite enforces them)

@@ -1193,7 +1193,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
   const input = (
     <Input
-      className={quiet ? 'tech-visit-control !pl-10' : 'tech-visit-control'}
+      className={quiet ? 'tech-visit-control !pl-10 !pr-10' : 'tech-visit-control !pr-10'}
       type="search"
       aria-label={quiet ? 'Search tips' : undefined}
       value={query}

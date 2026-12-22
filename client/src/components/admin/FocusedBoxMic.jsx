@@ -10,7 +10,7 @@ import { dictationButtonLabel, MicGlyph } from "../tech/DictationButton";
 import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
 import { DictationRetryBar, PendingInsertBar } from "./SmsDictationAssist";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
-import { boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
+import { DICTATED_EVENT, boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSearchBar, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
 
 // One Waves mic for every staff multi-line text box that has none of its own
 // (GATE_SERVER_DICTATION). AdminLayoutV2 mounts it once. While an eligible
@@ -79,7 +79,9 @@ function hostFor(el) {
   return dialog || document.body;
 }
 
-function spotHasControl(x, y, el) {
+// True when the mic may not sit beside the box: a control is already there, or the box is a search bar.
+function besideTaken(x, y, el) {
+  if (isSearchBar(el)) return true;
   if (typeof document.elementsFromPoint !== "function") return false;
   return document.elementsFromPoint(x, y).some(
     (node) => node !== el && !node.closest?.("[data-focused-box-mic]") && Boolean(node.closest?.('button, a, input, select, textarea, [role="button"]')),
@@ -104,10 +106,10 @@ function placeFor(el) {
     const size = 28;
     const top = rect.top + (rect.height - size) / 2;
     if (top < 0 || top + size > viewBottom || rect.right < 0 || rect.left > window.innerWidth) return null;
-    // A search bar always carries the mic inside its right edge (owner 2026-12-22). Any other
-    // input gets it beside the box when viewport space is clear; fall back inside the right edge if an adjacent button sits there.
+    // A search bar always carries the mic inside its right edge (owner 2026-12-22). Other one-line boxes place it beside
+    // the input when viewport space is clear, and inside if an adjacent button sits there.
     const outsideLeft = rect.right + 6;
-    const canSitOutside = el.type !== "search" && outsideLeft + size <= window.innerWidth - 4 && !spotHasControl(outsideLeft + size / 2, top + size / 2, el);
+    const canSitOutside = outsideLeft + size <= window.innerWidth - 4 && !besideTaken(outsideLeft + size / 2, top + size / 2, el);
     const left = canSitOutside ? outsideLeft : rect.right - size - 6;
     return { top, left, size, room: rect.width, singleLine: true, ...box };
   }
@@ -563,7 +565,10 @@ function useBoxUndo(pageData, setNotice) {
     const prevValue = el?.value ?? "";
     const result = insertDictatedText(el, text, selection);
     if (!result.ok) setNotice(NOTICES[result.reason]);
-    else if (text) setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, context, tidied: false });
+    else if (text) {
+      setUndoEntry({ el, prevValue, afterValue: el?.value ?? "", rawValue: null, snippet: text, selection, context, tidied: false });
+      el.dispatchEvent(new Event(DICTATED_EVENT, { bubbles: true }));
+    }
     return result.ok;
   }, [setNotice]);
   const applyPendingInsert = useCallback(() => {

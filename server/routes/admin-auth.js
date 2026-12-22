@@ -119,6 +119,7 @@ function staffUser(tech) {
     email: tech.email,
     role: tech.role,
     mustChangePassword: Boolean(tech.must_change_password),
+    ...(require('../services/tech-billing').techHandlesBilling({ techRole: tech.role, technician: tech }) ? { canManageBilling: true } : {}),
     ...staffMfa.twoStepProfile(tech),
   };
 }

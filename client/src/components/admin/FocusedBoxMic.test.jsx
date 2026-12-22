@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FocusedBoxMic from "./FocusedBoxMic";
 import { Dialog } from "../ui/Dialog";
+import { SearchInput } from "../ui/SearchInput";
+import { InlineSearchInput } from "../InlineSearchInput";
 import useDictationPending from "../../hooks/dictationPending";
 import { forgetServerDictation } from "../../hooks/serverDictation";
 import { IntelligenceBarPageDataProvider, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -157,6 +159,33 @@ describe("FocusedBoxMic", () => {
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
+  it("sits inside a search bar even with room beside it, and beside other one-line boxes", async () => {
+    stubServer({ available: true });
+    await mount(
+      <>
+        <SearchInput aria-label="shared search" value="" onChange={() => {}} />
+        <InlineSearchInput aria-label="legacy search" defaultValue="" />
+        <input type="text" aria-label="subject" />
+      </>,
+    );
+    // The mic draws where its style says: report that back, so no dialog shift is applied.
+    const faked = Element.prototype.getBoundingClientRect.getMockImplementation();
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      if (this.tagName !== "BUTTON") return faked.call(this);
+      const [left, top] = [parseFloat(this.style.left), parseFloat(this.style.top)];
+      return { top, left, right: left + 28, bottom: top + 28, width: 28, height: 28, x: left, y: top, toJSON() {} };
+    });
+    const right = async (label) => {
+      await focusBox(label);
+      const mic = await screen.findByRole("button", { name: MIC });
+      return parseFloat(mic.style.left) + 28;
+    };
+    // The faked input spans 40 to 300.
+    expect(await right("shared search")).toBeLessThan(300);
+    expect(await right("legacy search")).toBeLessThan(300);
+    expect(await right("subject")).toBeGreaterThan(300);
+  });
+
   it("sits inside a search bar even with free space beside it, unlike a plain input", async () => {
     stubServer({ available: true });
     await mount(<><input type="search" aria-label="find" /><input type="text" aria-label="subject" /></>);
@@ -176,6 +205,8 @@ describe("FocusedBoxMic", () => {
     const onChange = vi.fn();
     await mount(<Controlled onChange={onChange} />);
     const box = screen.getByLabelText("notes");
+    const onDictated = vi.fn((event) => event.target.value);
+    box.parentElement.addEventListener("waves:dictated", onDictated);
     await focusBox();
     box.setSelectionRange(5, 5);
     const mic = await screen.findByRole("button", { name: MIC });
@@ -196,6 +227,8 @@ describe("FocusedBoxMic", () => {
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
     await waitFor(() => expect(box).toHaveValue("Hello world"));
     expect(onChange).toHaveBeenCalledWith("Hello world");
+    expect(onDictated).toHaveBeenCalledOnce();
+    expect(onDictated).toHaveReturnedWith("Hello world");
     await waitFor(() => expect(screen.getByText("Send")).toBeEnabled());
     expect(screen.queryByRole("button", { name: /Finish dictation/ })).toBeNull();
     expect(screen.queryByTestId("dictation-uploading-status")).toBeNull();
@@ -334,6 +367,15 @@ describe("FocusedBoxMic", () => {
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     expect(clipRequests[0]).toContain("channel=search");
+  });
+
+  it("sends a legacy search box as a search whatever its label says, so the closing period is dropped", async () => {
+    stubServer({ available: true });
+    await mount(<InlineSearchInput aria-label="Neighborhoods" defaultValue="" />);
+    await focusBox("Neighborhoods");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(clipRequests[0]).toContain("channel=search"));
   });
 
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
