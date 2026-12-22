@@ -72,6 +72,7 @@ function LedgerStatus({ overview }) {
 export default function AccountingPage() {
   const [params, setParams] = useSearchParams();
   const { tab, report, month } = readLedgerQuery(params);
+  const openView = (view) => setParams(month ? { ...view, month } : view);
   const [status, setStatus] = useState(null);
   const [overview, setOverview] = useState(null);
   const [error, setError] = useState("");
@@ -137,11 +138,11 @@ export default function AccountingPage() {
         beforeSections={overview ? <LedgerStatus overview={overview} /> : null}
         sections={SECTIONS}
         activeKey={tab}
-        onSectionChange={(key) => setParams({ tab: key })}
+        onSectionChange={(key) => openView({ tab: key })}
         secondarySections={tab === "reports" ? STATEMENTS : []}
         secondaryAriaLabel="Statements"
         secondaryActiveKey={report}
-        onSecondaryChange={(key) => setParams({ tab: "reports", report: key })}
+        onSecondaryChange={(key) => openView({ tab: "reports", report: key })}
       />
       {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
       {Panel ? <Panel onChanged={loadOverview} /> : <ReportsTab reportType={report} linkedMonth={month} />}

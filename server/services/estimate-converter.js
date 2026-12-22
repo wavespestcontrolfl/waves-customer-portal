@@ -4061,6 +4061,27 @@ function hasOneTimeDollarEvidence({ oneTimeTotal = 0, estimateData = {} } = {}) 
     || require('./member-free-wasp-usage').estimateHasMemberFreeWaspLine(estimateData);
 }
 
+function hasRecurringDollarCommitment({ monthlyRate, annualTotal, services, estimateData }) {
+  const monthly = Number(monthlyRate);
+  const annual = Number(annualTotal);
+  return (Number.isFinite(monthly) && monthly > 0)
+    || (Number.isFinite(annual) && annual > 0)
+    || services.some(recurringRowHasDollarAmount)
+    || recurringObjectsFromEstimateData(estimateData).some(recurringObjectHasDollarTotal);
+}
+
+function recurringSuppressionInputs(estimate, billingTerm, recurringServices, estimateData) {
+  return {
+    billingTerm,
+    monthlyRate: parseFloat(estimate.monthly_total || 0),
+    annualTotal: estimate.annual_total,
+    oneTimeTotal: estimate.onetime_total,
+    recurringServices,
+    estimateData,
+    acceptedServiceMode: estimate?.accepted_service_mode || null,
+  };
+}
+
 function shouldSuppressRecurringConversion({
   billingTerm = 'standard',
   monthlyRate = 0,
@@ -4068,22 +4089,16 @@ function shouldSuppressRecurringConversion({
   oneTimeTotal = 0,
   recurringServices = [],
   estimateData = {},
+  acceptedServiceMode = null,
 } = {}) {
+  if (acceptedServiceMode === 'one_time') return true;
   const services = mergeRecurringServiceLists(
     Array.isArray(recurringServices) ? recurringServices : [],
     recurringServicesFromEstimateData(estimateData),
   );
-  const monthly = Number(monthlyRate);
-  const annual = Number(annualTotal);
-  const hasTopLevelRecurringAmount = (Number.isFinite(monthly) && monthly > 0)
-    || (Number.isFinite(annual) && annual > 0);
-  const hasRecurringEvidence = hasTopLevelRecurringAmount
-    || services.some(recurringRowHasDollarAmount)
-    || recurringObjectsFromEstimateData(estimateData).some(recurringObjectHasDollarTotal);
-
   return billingTerm !== 'prepay_annual'
     && hasOneTimeDollarEvidence({ oneTimeTotal, estimateData })
-    && !hasRecurringEvidence
+    && !hasRecurringDollarCommitment({ monthlyRate, annualTotal, services, estimateData })
     && !services.some(recurringRowRequiresQuote);
 }
 
@@ -5447,6 +5462,7 @@ async function computeTermiteAnnualFrozenFinancials({
     oneTimeTotal: estimate.onetime_total,
     recurringServices,
     estimateData,
+    acceptedServiceMode: estimate?.accepted_service_mode || null,
   });
   const isLegacyRodentRow = legacyRodentRowPredicateFor(estimateData);
   const recurringServicesForConversion = suppressRecurringConversion
@@ -6189,14 +6205,9 @@ const EstimateConverter = {
     // CHECK constraint violation on customers.waveguard_tier and the whole accept rolled back.
     const recurringServices = recurringServicesFromEstimateData(estimateData);
     const monthlyRate = parseFloat(estimate.monthly_total || 0);
-    const suppressRecurringConversion = shouldSuppressRecurringConversion({
-      billingTerm,
-      monthlyRate,
-      annualTotal: estimate.annual_total,
-      oneTimeTotal: estimate.onetime_total,
-      recurringServices,
-      estimateData,
-    });
+    const suppressRecurringConversion = shouldSuppressRecurringConversion(
+      recurringSuppressionInputs(estimate, billingTerm, recurringServices, estimateData),
+    );
     // Station rental (owner 2026-07-26) is a pure BILLING rider, and unlike
     // the bond rider it is NOT a scheduling unit under any route. The bond
     // needs a visit identity — its "%Termite Bond% (N-Year Term)" name is
