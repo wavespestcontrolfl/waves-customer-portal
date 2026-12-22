@@ -77,6 +77,7 @@ describe('CustomerInfoCard', () => {
 
   it('numbers from the last home are confirmed only when the person says they checked them', async () => {
     info.sprinklers.fromLastHome = true;
+    info.sprinklers.canConfirm = true;
     await show();
     expect(screen.getByText(/old home/)).toBeTruthy();
     click('Edit sprinklers');
@@ -91,6 +92,34 @@ describe('CustomerInfoCard', () => {
     await waitFor(() => expect(puts()).toHaveLength(2));
     expect(puts()[1].body.changes).not.toHaveProperty('checkedHere');
     expect(puts()[1].body.changes).toMatchObject({ irrigationRunMinutes: '20', irrigationInchesPerWeek: '0.75', wateringDays: ['Tue', 'Sat'] });
+  });
+
+  it('the office is warned about old-home numbers but not asked to confirm them', async () => {
+    info.sprinklers.fromLastHome = true;
+    info.sprinklers.canConfirm = false;
+    await show();
+    click('Edit sprinklers');
+    expect(screen.getByText(/old home/)).toBeTruthy();
+    expect(screen.queryByRole('checkbox', { name: /I checked the timer here/ })).toBeNull();
+  });
+
+  it('two sections saved together go one after the other', async () => {
+    const answers = [];
+    request = vi.fn((_path, options) => (options ? new Promise((resolve) => { answers.push(() => resolve({ info })); }) : Promise.resolve({ info })));
+    await show();
+    click('Edit sprinklers');
+    type('Zones', '7');
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'In the garage');
+    click('Save sprinklers');
+    click('Save pets');
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    await Promise.resolve();
+    expect(puts()).toHaveLength(1);
+    answers[0]();
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    answers[1]();
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Save pets' })).toBeNull());
   });
 
   it('hides weekly inches when the server says it does not apply', async () => {

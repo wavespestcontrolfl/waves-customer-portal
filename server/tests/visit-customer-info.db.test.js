@@ -137,7 +137,12 @@ jest.setTimeout(30000);
     await save('pets', { pets: [{ from: null, name: 'Mochi', type: 'Cat' }] }, { id: secondVisit });
     expect(await brief(secondVisit)).toMatchObject({ pets: '1 pet(s)', petsSecuredPlan: null });
     expect(await brief(visitId)).toMatchObject({ pets: 'Two dogs', petsSecuredPlan: 'Dogs in the garage' });
-    await save('pets', {}, { id: secondVisit, clear: ['pets'] });
+    // A code in that home's pet text is hidden, whichever home it opens.
+    const { overrides } = await trx('property_preference_overrides').where({ property_id: secondHome }).first();
+    await trx('property_preference_overrides').where({ property_id: secondHome }).update({ overrides: JSON.stringify({ ...overrides, lockbox_code: 'ZB19', pet_details: 'Cat, box ZB19', pets_secured_plan: 'Gate 4821, cat inside' }) });
+    const hidden = await brief(secondVisit);
+    expect(`${hidden.pets} ${hidden.petsSecuredPlan}`).not.toMatch(/ZB19|4821/);
+    await save('pets', {}, { id: secondVisit, clear: ['pets'], req: admin() });
     expect(await brief(secondVisit)).toMatchObject({ pets: null, petsSecuredPlan: null });
   });
 
