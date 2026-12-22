@@ -178,7 +178,7 @@ export function ReviewTextCompose({ visitId = null, customerId = null, onShowCod
     <div className="space-y-3 text-[var(--text-primary)]">
       {draft && (
         <p className="text-16 font-semibold m-0">
-          {draft.name}{draft.lastFour && !stopped && <span className="font-normal"> · number ending {draft.lastFour}</span>}
+          {draft.name}{!stopped && <span className="font-normal"> · number ending {draft.lastFour}</span>}
         </p>
       )}
       {stopped && <p role="alert" className="text-16 m-0">{stopped}</p>}
