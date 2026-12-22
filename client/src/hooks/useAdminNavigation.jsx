@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { isAdminPath, routerPath } from '../lib/adminBookmarkMeta';
-import { adminNavigationPreferenceKey as preferenceKey, warmFieldViewLanding } from '../lib/fieldView';
+import { warmFieldViewLanding } from '../lib/fieldView';
+import { adminNavigationPreferenceKey as preferenceKey } from '../lib/fieldViewRole';
 import { ADMIN_WORKSPACE_DESTINATIONS, ADMIN_WORKSPACE_GROUP_IDS, getAdminWorkspaceGroups, getAdminWorkspaceSelection } from '../config/adminNavigation';
 
 export const AdminNavigationContext = createContext(null);
@@ -158,10 +159,10 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     return visiblePins.length < 3 ? { ...current, pins: [...visiblePins, id] } : current;
   });
 
-  // Only an admin login has Field view; any other role never sees it applied.
+  // On only for an admin login whose switch was on when this page loaded (applyFieldView); a change loads the page again.
   // The switch moves only when this phone saved it; false tells the Settings
   // row the save failed, so the row can say why the switch did not move.
-  const fieldView = user?.role === 'admin' && preferences.fieldView === true;
+  const fieldView = user?.fieldView === true;
   const setFieldView = (on) => updatePreferences((current) => ({ ...current, fieldView: on === true }), { onlyIfSaved: true });
   // Dark mode is per-account on this browser/device and applies for all staff
   // roles (both admin and technician). Cleaned up on unmount so customer routes
@@ -187,10 +188,10 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     };
   }, [enabled, darkMode]);
 
-  // A verified session whose offline landing is Today (admin with Field view
-  // on, or any technician) warms Today's code so a reopen with no signal lands
+  // A verified session whose offline landing is Today (a technician, or an
+  // admin in Field view) warms Today's code so a reopen with no signal lands
   // on Today even after a deploy.
-  const warmsToday = fieldView || user?.role === 'technician';
+  const warmsToday = user?.role === 'technician';
   useEffect(() => {
     if (!enabled || !warmsToday) return undefined;
     const warm = () => { void warmFieldViewLanding(); };

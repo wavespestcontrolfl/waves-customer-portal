@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
@@ -137,7 +138,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="block truncate text-ink-secondary">{decodeHtmlEntities(email.snippet)}</span>
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
-            {extractedData?.vendor_name && <span>{extractedData.vendor_name}</span>}
+            {extractedData?.vendor_name && <span><PayeeName of={extractedData.vendor_name} /></span>}
           </span>}
           {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
         </span>

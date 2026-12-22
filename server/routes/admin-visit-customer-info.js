@@ -12,6 +12,7 @@ const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { noStore } = require('../middleware/no-store');
 const { rateLimitKey } = require('../middleware/rate-limit-key');
+const Contacts = require('../services/customer-contact-requests');
 const { readVisitCustomerInfo, saveVisitCustomerInfo } = require('../services/visit-customer-info');
 
 const router = express.Router();
@@ -26,10 +27,10 @@ const saveLimiter = require('express-rate-limit')({
   message: { error: 'Too many saves. Wait a few minutes.' },
 });
 
-const answer = (work) => async (req, res, next) => {
+const answer = (work, key = 'info') => async (req, res, next) => {
   try {
     if (!isUuid(req.params.visitId)) return res.status(404).json({ error: 'Scheduled service not found' });
-    return res.json({ info: await work(req) });
+    return res.json({ [key]: await work(req) });
   } catch (err) {
     if (err?.refusal) return res.status(err.refusal.status).json(err.refusal.body);
     // lockOwnedLiveVisit: the visit was reassigned, finished or removed before the save.
@@ -40,5 +41,11 @@ const answer = (work) => async (req, res, next) => {
 
 router.get('/:visitId', answer((req) => readVisitCustomerInfo(db, req, req.params.visitId)));
 router.put('/:visitId', saveLimiter, answer((req) => saveVisitCustomerInfo(db, req, req.params.visitId, req.body)));
+
+// The second contact: a technician asks, an admin decides (admin-contact-requests.js). No contact slot is written here.
+const contacts = (work) => answer((req) => work(db, req, req.params.visitId, req.body), 'contact');
+router.get('/:visitId/contact', contacts(Contacts.readVisitContacts));
+router.post('/:visitId/contact', saveLimiter, contacts(Contacts.askForContact));
+router.post('/:visitId/contact/withdraw', saveLimiter, contacts(Contacts.withdrawRequest));
 
 module.exports = router;

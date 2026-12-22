@@ -30,3 +30,29 @@ Fetched: 2026-12-22.
 | `target-specialty.png` | Target Specialty Products | `https://www.target-specialty.com/media/favicon/stores/1/favicon-48x48.png` |
 | `veseris.png` | Veseris | `https://veseris.com/media/favicon/stores/1/apple-icon-57x57.png` |
 | `walmart.ico` | Walmart | `https://www.walmart.com/favicon.ico` |
+
+# Payee logos (money screens)
+
+`client/src/lib/moneyBrands.js` maps a payee to its file, and `PayeeName` shows it. Unknown payees and people have no logo.
+
+From the company's own website, unaltered. Fetched: 2026-12-22.
+
+| File | Company | Source URL |
+| --- | --- | --- |
+| `7-eleven.ico` | 7-Eleven | `https://www.7-eleven.com/favicon/favicon-us.ico` |
+| `ace-hardware.ico` | Ace Hardware | `https://www.acehardware.com/favicon.ico` |
+| `capital-one.png` | Capital One | `https://www.capitalone.com/assets/shell/apple-touch-icon.png` |
+| `circle-k.ico` | Circle K | `https://www.circlek.com/profiles/custom/ck/themes/circlek/favicon.ico` |
+| `costco.svg` | Costco | `https://www.costco.com/favicon.ico` |
+| `fpl.ico` | FPL | `https://www.fpl.com/etc.clientlibs/fplgp/clientlibs/clientlib-base/resources/favicon.ico` |
+| `harbor-freight.ico` | Harbor Freight | `https://www.harborfreight.com/favicon.ico` |
+| `home-depot.ico` | The Home Depot | `https://www.homedepot.com/favicon.ico` |
+| `lowes.ico` | Lowe's | `https://www.lowes.com/favicon.ico` |
+| `office-depot.ico` | Office Depot | `https://www.officedepot.com/images/us/od/favicon.ico` |
+| `racetrac.ico` | RaceTrac | `https://www.racetrac.com/favicon.ico` |
+| `staples.ico` | Staples | `https://www.staples.com/favicon.ico` |
+| `t-mobile.ico` | T-Mobile | `https://www.t-mobile.com/favicon.ico` |
+| `wawa.ico` | Wawa | `https://www.wawa.com/favicon.ico` |
+
+From the CC0 icon packages `simple-icons` 16.41.0 (one shape in the brand's listed color) and `@iconify-json/logos` 1.2.21 (`adobe`, `microsoft`, `slack`):
+`adobe`, `american-express`, `att`, `autozone`, `bank-of-america`, `chase`, `cursor`, `dropbox`, `elevenlabs`, `fedex`, `fiverr`, `godaddy`, `mailchimp`, `microsoft`, `namecheap`, `paypal`, `quickbooks`, `sams-club`, `semrush`, `shell`, `slack`, `target`, `thumbtack`, `uber`, `ups`, `upwork`, `usps`, `verizon`, `wells-fargo`, `yelp`, `zoom` (all `.svg`).

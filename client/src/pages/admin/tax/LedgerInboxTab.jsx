@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -90,7 +91,7 @@ function RowHeader({ row }) {
         <span className="text-sm text-ink-secondary shrink-0">{fmtDate(row.txn_date)}</span>
         <strong className="text-base shrink-0">{fmtAmount(row)}</strong>
       </div>
-      <div className="font-semibold [overflow-wrap:anywhere]">{row.description}</div>
+      <div className="font-semibold [overflow-wrap:anywhere]"><PayeeName of={row.description} /></div>
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone="neutral">{row.account_label}</Badge>
         {sug && <Badge tone="strong">{chipText(sug)}</Badge>}
