@@ -7,6 +7,7 @@ const applicationLimits = require('./application-limits');
 const { grassTypeLabel } = require('./lawn-grass-context');
 const { detectServiceCategory } = require('../utils/service-normalizer');
 const { TERMINAL_VISIT_STATUSES } = require('./property-role-proposals');
+const { sprayedGallonsOf } = require('./lawn-weed-mix');
 const { capIdMap, withEntryCaps, V13_AMOUNT } = require('../config/lawn-v13-count-caps');
 
 // service_records.conditions is jsonb (object via pg) but tolerate a raw
@@ -649,7 +650,7 @@ const ComplianceService = {
         'cp_ss.address_line1 as ss_address_line1', 'cp_ss.address_line2 as ss_address_line2', 'cp_ss.city as ss_city', 'cp_ss.state as ss_state', 'cp_ss.zip as ss_zip',
         'c.first_name', 'c.last_name', 'c.address_line1', 'c.address_line2', 'c.city', 'c.state', 'c.zip',
         't.name as tech_name', 't.fl_applicator_license as tech_license',
-        'sr.conditions as sr_conditions'
+        'sr.conditions as sr_conditions', 'sr.structured_notes as sr_structured_notes'
       )
       .orderBy('pah.application_date', 'asc');
 
@@ -688,6 +689,8 @@ const ComplianceService = {
         soilTempF: r.soil_temp_f,
         // Wind record proof, appended after the fields above for the same reason.
         ...windRecordFields(r.sr_conditions),
+        // A weed spot is measured in gallons sprayed, not area: its area stays blank and the gallons say how much went down.
+        gallonsSprayed: r.area_treated_sqft == null ? sprayedGallonsOf(r.sr_structured_notes, r.product_id) : null,
       })),
     };
   },
@@ -705,7 +708,7 @@ const ComplianceService = {
       // Appended columns only — existing column order is a compatibility
       // surface for anything scripting against the CSV.
       'Application Site', 'Weather Conditions', 'Wind Speed (mph)', 'Soil Temp (F)',
-      'Wind Reading Time (ET)', 'Wind Direction',
+      'Wind Reading Time (ET)', 'Wind Direction', 'Gallons Sprayed',
     ];
 
     const escape = (val) => {
@@ -724,7 +727,7 @@ const ComplianceService = {
         a.applicationRate, a.rateUnit, a.quantityApplied, a.quantityUnit,
         a.areaTreated, a.applicationMethod, a.targetPest, a.restrictedUse,
         a.applicationSite, a.weatherConditions, a.windSpeedMph, a.soilTempF,
-        a.windReadingTime, a.windDirection,
+        a.windReadingTime, a.windDirection, a.gallonsSprayed,
       ].map(escape).join(','));
     }
 

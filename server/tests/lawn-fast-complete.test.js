@@ -554,7 +554,7 @@ describe('buildLawnFastContext', () => {
 
     describe("a spot add-on carries the program's approved rate (the staged protocol row's)", () => {
       const ROWS = new Map([
-        [P_LEAD, { productId: P_LEAD, ratePer1000: '0.085', rateUnit: 'oz', gates: { annualCounter: 'x' } }],
+        [P_LEAD, { productId: P_LEAD, ratePer1000: '0.085', rateUnit: 'oz', carrierGalPer1000: 2, gates: { annualCounter: 'x' } }],
         [P_SURF, { productId: P_SURF, ratePer1000: null, rateUnit: 'label_rate', gates: { concentration: '0.25% v/v' } }],
         [P_BLIND, { productId: P_BLIND, ratePer1000: null, rateUnit: 'label_rate', gates: {} }],
       ]);
@@ -564,7 +564,7 @@ describe('buildLawnFastContext', () => {
       test('gate on: the row\'s rate and unit ride the add-on; a row with no rate or a concentration carries none', async () => {
         process.env.GATE_LAWN_SPOT_RULES = 'true';
         const ctx = await read();
-        expect(rateOf(ctx, P_LEAD)).toMatchObject({ ratePer1000: 0.085, rateUnit: 'oz' });
+        expect(rateOf(ctx, P_LEAD)).toMatchObject({ ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2 });
         expect(rateOf(ctx, P_SURF)).toMatchObject({ ratePer1000: null, rateUnit: null, concentrationPct: 0.25, carrierGalPer1000: 2 });
         expect(rateOf(ctx, P_BLIND)).toMatchObject({ ratePer1000: null, rateUnit: null });
         expect(v13ProtocolRows).toHaveBeenCalledWith({ products: [] });
@@ -1913,11 +1913,10 @@ describe('preflightLawnFastCompletion', () => {
       expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'back' })] })).toBeNull();
     });
 
-    // The mix help is gone (2026-10-30): a sheet opened before that still sending gallons sprayed is refused, correctable, not recorded.
-    test('a row still carrying sprayedGallons: 400 lawn_gallons_unavailable naming the product; an empty value passes', async () => {
-      expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'front', sprayedGallons: '2', areaValue: 1900 })] }))
-        .toMatchObject({ status: 400, payload: { code: 'lawn_gallons_unavailable', productId: P_HERB } });
-      expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'front', sprayedGallons: '' })] })).toBeNull();
+    // Owner 2026-12-21: weed spots are measured in gallons again. A page opened before that still sends square feet: both pass.
+    test('a weed row with gallons sprayed and no area passes, and so does an older page still sending the area', async () => {
+      expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'front', sprayedGallons: 2 })] })).toBeNull();
+      expect(await run(CONFIRMED, { products: [spotRow({ areaPlace: 'front', areaValue: 1900 })] })).toBeNull();
     });
 
     test('a row with a place, and a whole-lawn row without one, pass the preflight', async () => {

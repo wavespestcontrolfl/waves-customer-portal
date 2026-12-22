@@ -672,10 +672,28 @@ describe('DACS report + CSV export surface the captured site and weather', () =>
       + 'Application Rate,Rate Unit,Quantity Applied,Quantity Unit,'
       + 'Area Treated (sqft),Application Method,Target Pest,Restricted Use,'
       + 'Application Site,Weather Conditions,Wind Speed (mph),Soil Temp (F),'
-      + 'Wind Reading Time (ET),Wind Direction'
+      + 'Wind Reading Time (ET),Wind Direction,Gallons Sprayed'
     );
-    // No saved weather on this fixture: the two new columns are empty, never invented.
-    expect(row.endsWith(',perimeter,Partly cloudy 84F 71% RH,6,78.1,,')).toBe(true);
+    // No saved weather and no gallons on this fixture: the new columns are empty, never invented.
+    expect(row.endsWith(',perimeter,Partly cloudy 84F 71% RH,6,78.1,,,')).toBe(true);
+  });
+
+  test('a weed spot measured in gallons: the gallons are listed and the area stays blank, never 0', async () => {
+    const sr_structured_notes = { lawnSprayedGallons: { v: 1, rows: [{ productId: 'prod-1', gallons: 1.5 }] } };
+    db.mockReturnValue(chain({ rows: [
+      { ...LEDGER_ROW, area_treated_sqft: null, application_rate: null, sr_structured_notes },
+      { ...LEDGER_ROW, sr_structured_notes: null },
+    ] }));
+    const report = await ComplianceService.getDacsReport('2026-01-01', '2026-12-31');
+    expect(report.applications.map((a) => a.gallonsSprayed)).toEqual([1.5, null]);
+    const [header, weed, sized] = (await ComplianceService.exportDacsCSV('2026-01-01', '2026-12-31')).split('\n');
+    const area = header.split(',').indexOf('Area Treated (sqft)');
+    // The fixture's quoted cells sit after the address: count from the end of the line.
+    const fromEnd = area - header.split(',').length;
+    expect(header.endsWith(',Gallons Sprayed')).toBe(true);
+    expect(weed.endsWith(',1.5')).toBe(true);
+    expect(weed.replace(/"[^"]*"/g, 'q').split(',').at(fromEnd)).toBe('');
+    expect(sized.replace(/"[^"]*"/g, 'q').split(',').at(fromEnd)).toBe('1200');
   });
 
   describe('wind record proof (service_records.conditions)', () => {
@@ -720,13 +738,13 @@ describe('DACS report + CSV export surface the captured site and weather', () =>
       for (const a of report.applications) expect(a).toMatchObject({ windReadingTime: null, windDirection: null });
     });
 
-    test('CSV appends the two values at the very end, after Soil Temp', async () => {
+    test('CSV appends the two values after Soil Temp', async () => {
       db.mockReturnValueOnce(chain({
         rows: [withConditions({ wind_dir: 'NNW', reading_at: '2026-06-12T17:45:00.000Z' })],
       }));
       const csv = await ComplianceService.exportDacsCSV('2026-01-01', '2026-12-31');
       const [, row] = csv.split('\n');
-      expect(row.endsWith(',perimeter,Partly cloudy 84F 71% RH,6,78.1,2026-06-12 1:45 PM,NNW')).toBe(true);
+      expect(row.endsWith(',perimeter,Partly cloudy 84F 71% RH,6,78.1,2026-06-12 1:45 PM,NNW,')).toBe(true);
     });
   });
 
