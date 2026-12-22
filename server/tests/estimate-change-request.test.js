@@ -206,6 +206,25 @@ describe('createEstimateOfficeRequest', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
+  test('a repeat call request files and rings again when the earlier one has no open bell, and not while it does', async () => {
+    const portalInbox = require('../services/portal-inbox');
+    const dupeRow = { id: 'req-0', requested_service: 'estimate_callback_request', pricing_revision: { notifiedAt: '2026-09-01T00:00:00Z' } };
+    const supersede = jest.spyOn(portalInbox, 'supersedeSilentCallRequest');
+    supersede.mockResolvedValueOnce(false);
+    const waiting = mockDb({ dupeRow });
+    expect(await createEstimateOfficeRequest({ estimateToken: 'tok-1', kind: 'callback', database: waiting, viewabilityCheck: viewable }))
+      .toEqual({ success: true, deduped: true });
+    expect(waiting.inserts).toHaveLength(0);
+    expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+    supersede.mockResolvedValueOnce(true);
+    const silent = mockDb({ dupeRow });
+    expect(await createEstimateOfficeRequest({ estimateToken: 'tok-1', kind: 'callback', database: silent, viewabilityCheck: viewable }))
+      .toEqual({ success: true, deduped: false });
+    expect(silent.inserts).toHaveLength(1);
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    supersede.mockRestore();
+  });
+
   test('the call-side verdict fails closed', async () => {
     const database = mockDb();
     await expect(createEstimateOfficeRequest({
