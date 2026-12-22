@@ -6,7 +6,8 @@ import { Button, Card } from "../../components/ui";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import StaffDocumentLibrary from "../../components/staffDocuments/Library";
 import TechEmergencySosDrawer from "../../components/tech/TechEmergencySosDrawer";
-import TechSnapId from "../../components/tech/TechSnapId";
+import TechInstantAnswers from "../../components/tech/TechInstantAnswers";
+import TechSnapId, { snapFetch } from "../../components/tech/TechSnapId";
 import TechMixCalcDrawer from "../../components/tech/TechMixCalcDrawer";
 import "../../components/tech/tech-field.css";
 
@@ -29,6 +30,7 @@ export default function FieldResourcesPanel() {
         <Button variant="primary" density="comfortable" className="min-h-12" onClick={() => setDrawer("sos")}>SOS</Button>
         <Button variant="primary" density="comfortable" className="min-h-12" onClick={() => setDrawer("mix")}>Mix</Button>
       </div>
+      <Card className="pt-3 empty:hidden"><TechInstantAnswers techFetch={snapFetch} expanded shellCommands={false} /></Card>
       <Card className="overflow-hidden">
         {LINKS.map(([to, label]) => (
           <Link key={to} to={to} className="flex min-h-12 items-center justify-between gap-3 border-b border-hairline border-zinc-200 px-4 text-16 font-medium text-ink-primary no-underline last:border-b-0 u-focus-ring">
