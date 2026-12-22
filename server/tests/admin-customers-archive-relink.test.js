@@ -8,6 +8,8 @@
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
+const mockSupersede = jest.fn(async () => []);
+jest.mock('../services/customer-contact-requests', () => ({ supersedeForCustomer: (...args) => mockSupersede(...args) }));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { req.technicianId = 'admin-1'; req.techRole = 'admin'; next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
@@ -95,6 +97,8 @@ describe('DELETE /admin/customers/:id (archive)', () => {
       await expect(res.json()).resolves.toEqual({ success: true });
     });
     expect(db.transaction).toHaveBeenCalledTimes(1);
+    // A second-contact request still waiting on this customer closes with the archive.
+    expect(mockSupersede).toHaveBeenCalledWith(mockTrx, 'cust-1', 'archived');
     // ADMIN-BUG-R14 (round 3): churnGuardForRow runs INSIDE this
     // transaction, under the row lock, and writes the canonical billing
     // disarm (customers active/autopay_enabled/next_charge_date,

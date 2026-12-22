@@ -6008,6 +6008,7 @@ async function customerArchiveHandler(req, res, next) {
           .where({ customer_id: req.params.id })
           .whereIn('status', ['open', 'submitted'])
           .update({ status: 'closed', closed_reason: 'cancelled', closed_at: archiveNow, updated_at: archiveNow });
+        await require('../services/customer-contact-requests').supersedeForCustomer(trx, req.params.id, 'archived');
         const familyUnlink = await Family.unlinkMemberInExistingTx(trx, req.params.id, req.technicianId, { reason: 'customer_archived' });
         const result = await relinkSubscribersFromArchivedCustomer(trx, req.params.id);
         await auditCustomerMutation(req, 'customer.archive', req.params.id, {
