@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { BrandName } from "../../components/admin/BrandLogo";
 import {
   UiSurface,
   Button,
@@ -577,7 +578,7 @@ export default function PriceMatchPage() {
                         {m.competitor && m.competitor.vendor ? (
                           <span className="text-ink-secondary">
                             {" "}
-                            · {m.competitor.vendor}
+                            · <BrandName name={m.competitor.vendor} />
                           </span>
                         ) : null}
                       </span>

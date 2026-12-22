@@ -1,12 +1,14 @@
 import { useContext } from 'react';
 import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, ShoppingCart, Truck } from 'lucide-react';
 import { AdminMobileTitleContext } from '../../components/admin/AdminMobileTitleContext';
-import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
+import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopEmailBounced, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 import { formatETTime } from '../../lib/timezone';
 import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
+import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
+import { UnfinishedPriorVisitsStrip } from '../../components/tech/UnfinishedVisits';
 import { TechFieldWinCardSlot } from '../../components/techRewards/TechLeanScoreboardCards';
 
 // Today's tool gaps (/api/tech/truck-check `gaps`) by the
@@ -27,12 +29,17 @@ function stopOpenBalanceAmount(stop) {
   return max;
 }
 
+// A technician login gets no gate guidance for a visit that has ended, only its entry gate pin.
+// A visitor gate belongs to one community, so the same pin on both stops means the same community.
+const sameGatePin = (a, b) => Boolean(a && b && a.lat === b.lat && a.lng === b.lng);
+
 function isSameCommunityAsPrevious(stops, stop) {
   const nbId = stop?.primary?.gateGuidance?.neighborhoodId;
   if (!nbId || !Array.isArray(stops)) return false;
   const visited = stops.filter((s) => s.key !== stop.key && s.services.some((r) => r.status === 'completed' || r.status === 'on_site'));
-  const last = visited[visited.length - 1];
-  return Boolean(last && last.primary?.gateGuidance?.neighborhoodId === nbId);
+  const last = visited[visited.length - 1]?.primary;
+  if (!last) return false;
+  return last.gateGuidance?.neighborhoodId === nbId || sameGatePin(last.gateWaypoint, stop.primary.gateWaypoint);
 }
 
 function FeaturedStopActions({ stop, sameCommunity, onOpen, disabled }) {
@@ -93,6 +100,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameC
           {customerSentPhotos && <span className="tf-tag">📷 Customer sent photos</span>}
         </div>
         {toolGap.length > 0 && <div className="tf-alert tf-error">Not on your truck: {toolGap.join(', ')}</div>}
+        <EmailBouncedNote bounced={stopEmailBounced(stop)} className="tf-alert" />
         {stopPropertyAlerts(stop).map((alert, i) => (
           <div key={i} className={`tf-alert ${alert?.type === 'chemical' ? 'tf-error' : ''}`}>
             {typeof alert === 'string' ? alert : alert.text}
@@ -197,41 +205,6 @@ function SideColumn({ handoffCards, scheduleChanges, truckCheck, timeClock, hide
       {!hideTimeClock && timeClock && <div className="tf-area-clock">{timeClock}</div>}
       <div className="tf-area-follow">{followThrough}</div>
     </div>
-  );
-}
-
-function UnfinishedPriorVisitsStrip({ visits = [] }) {
-  if (!Array.isArray(visits) || !visits.length) return null;
-  const onSite = visits.filter((v) => v.status === 'on_site');
-  const enRoute = visits.filter((v) => v.status === 'en_route');
-  const ordered = [...onSite, ...enRoute];
-  return (
-    <section className="tf-card" aria-label="Unfinished visits from prior days">
-      <div className="tf-card-top">
-        <strong>Unfinished visits ({ordered.length})</strong>
-        <span className="tf-muted">
-          {[onSite.length ? `${onSite.length} on site` : '', enRoute.length ? `${enRoute.length} en route` : ''].filter(Boolean).join(' · ')}
-        </span>
-      </div>
-      <div className="tf-list">
-        {ordered.map((visit) => {
-          const href = `/admin/dispatch?tab=schedule&date=${encodeURIComponent(visit.scheduledDate)}&completeService=${encodeURIComponent(visit.id)}&completeSheet=1`;
-          const badge = visit.status === 'on_site' ? 'On site' : 'En route';
-          return (
-            <div key={visit.id} className="tf-stop" style={{ cursor: 'default' }}>
-              <span className="tf-stop-copy">
-                <span className="tf-muted">
-                  <strong>{badge}</strong> · {visit.scheduledDate}{visit.windowStart ? ` · ${visit.windowStart}` : ''}
-                </span>
-                <strong>{visit.customerName}</strong>
-                <span className="tf-muted">{visit.serviceType}{visit.addressLine1 ? ` · ${visit.addressLine1}` : ''}</span>
-              </span>
-              <a className="tf-button tf-button-primary" href={href}>Finish</a>
-            </div>
-          );
-        })}
-      </div>
-    </section>
   );
 }
 

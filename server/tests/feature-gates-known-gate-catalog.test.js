@@ -52,6 +52,16 @@ describe('knownGateCatalog', () => {
       'GATE_CARD_ASK_RETURNING_ONETIME',
       'GATE_FIELD_FINDING_ESTIMATE_PHOTOS',
       'GATE_ONE_BREATH_CLOSEOUT',
+      'GATE_AUTO_DISPATCH_MULTIDAY_SOLVER',
+      'GATE_RECURRING_BIRTH_CORRIDOR',
+      'GATE_SMS_UNANSWERED_REPLY',
+      'GATE_ALERT_CLEAR_AGENT',
+      'GATE_SERVICE_LINE_MAP',
+      'GATE_PHOTO_PRIVACY',
+      'GATE_PROMISE_RECORD_EVIDENCE',
+      'GATE_PREPAY_MINT_PRICE_HOLD',
+      // a version number
+      'GATE_SMS_VOICE_PROFILE_PIN',
     ]) {
       expect(catalog.get(name).kind).toBe('mode');
       expect(catalog.get(name).boolean).toBe(false);

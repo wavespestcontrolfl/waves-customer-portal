@@ -16,6 +16,8 @@ jest.mock('../models/db', () => {
   return proxy;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// Never waited for, so it would outlive the suite's connection.
+jest.mock('../services/spoken-alerts', () => ({ noteMissedCall: jest.fn(async () => {}) }));
 jest.mock('../services/notification-triggers', () => ({
   ...jest.requireActual('../services/notification-triggers'),
   triggerNotification: jest.fn(),
@@ -230,6 +232,22 @@ jest.setTimeout(30000);
       await visit({ en_route_at: at('12:10'), completed_at: at('12:50') });
       expect(await ringMissedCallIfUnanswered(call.twilio_call_sid)).toBe(true);
       expect(triggerNotification).toHaveBeenCalledTimes(1);
+    });
+
+    test.each([
+      ['works', async () => {}],
+      ['throws', () => { throw new Error('synthetic'); }],
+      ['rejects', async () => { throw new Error('synthetic'); }],
+      ['hangs', () => new Promise(() => {})],
+    ])('the bell is the same when the spoken note %s', async (_label, note) => {
+      const { noteMissedCall } = require('../services/spoken-alerts');
+      noteMissedCall.mockImplementationOnce(note);
+      const call = await missedCall();
+      expect(await ringMissedCallIfUnanswered(call.twilio_call_sid)).toBe(true);
+      await new Promise((resolve) => { setImmediate(resolve); });
+      expect(noteMissedCall).toHaveBeenCalledWith({ callLogId: call.id });
+      expect(triggerNotification).toHaveBeenCalledTimes(1);
+      expect((await database('call_log').where({ id: call.id }).first()).metadata.missed_call_settled_at).toBeTruthy();
     });
 
     test('still rings when the only visit is another day', async () => {

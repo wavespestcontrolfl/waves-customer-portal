@@ -31,6 +31,16 @@ function ownCustomerScope(req) {
 function forStaffRole(req, body) {
   return req.techRole === 'admin' ? body : redactTechnicianCallWords(body);
 }
+// `q` on the open promises. Only an admin finds a promise by phone number: the
+// technician's rows come back without one (forStaffRole).
+function readCommitmentSearch(req, res, next) {
+  const { q } = req.query;
+  if (q === undefined || q === '') return next();
+  const { MAX_SEARCH_LENGTH } = require('../services/commitment-search');
+  if (typeof q !== 'string' || q.length > MAX_SEARCH_LENGTH) return res.status(400).json({ error: `q must be text of at most ${MAX_SEARCH_LENGTH} characters` });
+  req.commitmentSearch = { text: q, phones: req.techRole === 'admin' };
+  return next();
+}
 async function ownsCustomer(req, customerId) {
   if (!techPrivacyOn(req)) return true;
   return Boolean(customerId) && require('../services/technician-visit-scope').technicianServicesCustomer(req, customerId);
@@ -538,7 +548,7 @@ router.get('/coaching-digest', requireAdmin, async (req, res, next) => {
 // The one commitments feed for every staff view, callback cards included:
 // `kind=callback` narrows it to the callback lane and the rows carry their
 // owner projection (callback-cards.decorateCallbackRows).
-router.get('/commitments/open', async (req, res, next) => {
+router.get('/commitments/open', readCommitmentSearch, async (req, res, next) => {
   try {
     const { party, kind, customer_id: customerId, lead_id: leadId, limit, offset, hints } = req.query;
     if (party && party !== 'waves' && party !== 'customer') return res.status(400).json({ error: 'party must be waves or customer' });
@@ -552,7 +562,7 @@ router.get('/commitments/open', async (req, res, next) => {
     // 200-row page passing as the whole worklist (Codex #3725 r17 P2).
     const pageLimit = Math.max(1, Math.min(200, Number(limit) || 100));
     const pageOffset = Number(offset) || 0;
-    const opts = { party: party || null, kind: kind || null, customerId: customerId || null, leadId: leadId || null, limit: pageLimit + 1, offset: pageOffset, includeHints: hints !== '0', prepare: true, customerScope: ownCustomerScope(req) };
+    const opts = { party: party || null, kind: kind || null, customerId: customerId || null, leadId: leadId || null, limit: pageLimit + 1, offset: pageOffset, includeHints: hints !== '0', prepare: true, customerScope: ownCustomerScope(req), search: req.commitmentSearch };
     const { isEnabled } = require('../config/feature-gates');
     const enabled = isEnabled('callCommitments');
     let rows = await listOpenCommitments(db, opts);

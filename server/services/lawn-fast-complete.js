@@ -564,7 +564,9 @@ function programRateFor(item, programRows) {
     const carrierGalPer1000 = Number(row.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : 2;
     return { concentrationPct, carrierGalPer1000 };
   }
-  return Number(row.ratePer1000) > 0 && row.rateUnit ? { ratePer1000: Number(row.ratePer1000), rateUnit: row.rateUnit } : {};
+  if (!(Number(row.ratePer1000) > 0) || !row.rateUnit) return {};
+  // The water the rate goes down in: the weed mix is measured in gallons sprayed (ounces = gallons / carrier x rate).
+  return { ratePer1000: Number(row.ratePer1000), rateUnit: row.rateUnit, ...(Number(row.carrierGalPer1000) > 0 ? { carrierGalPer1000: Number(row.carrierGalPer1000) } : {}) };
 }
 
 // Large patch November cut and reclaimed water: a nitrogen line the plan sized for a reduced target (or left at its full rate on
@@ -1220,6 +1222,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout, assessment: assessmentRow });
   const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = await loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout, chinchNymphs);
   const turfHeightCapture = typed ? false : await loadTurfHeightCapture(technicianId, knex, readFailures);
+  const mowDayCapture = await require('./tech-mowing-day-capture').canShowTechMowDayCapture({ svc, knex });
   const reCheck = await loadReCheckNote(svc, knex);
   // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
   // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
@@ -1240,6 +1243,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // The height-of-cut capture is a lawn-visit feature the typed lawn form
     // never renders (mirrors /complete's turfHeightApplicable).
     turfHeightCapture,
+    mowDayCapture,
     plannedProducts: sod.plannedProducts,
     // The banner, the held lines and the rooted tick, only for a home with a sod record that holds something today.
     ...sod.fields,
@@ -1669,23 +1673,12 @@ async function preflightLawnFastCompletion({ knex = db, svc, lawnAssessmentId = 
   }
   // An empty list that claims "every planned product is held by new sod" is re-judged by the server
   // (lawn-sod-sheet.js checkNoProductNote), else the rest of the preflight:
-  // a row still carrying gallons sprayed is refused (legacyGallonsRefusal), then
   // GATE_LAWN_TROUBLE_AREAS: every spot row names a closed-list place (lawn-trouble-areas.js preflightPlaces; a yearly limit
   // there warns, never refuses; null while the gate is off).
   return require('./lawn-sod-sheet').checkNoProductNote({
     knex, svc, products, technicianNotes,
-    next: () => legacyGallonsRefusal(products) || require('./lawn-trouble-areas').preflightPlaces({ knex, svc, products }),
+    next: () => require('./lawn-trouble-areas').preflightPlaces({ knex, svc, products }),
   });
-}
-
-// Gallons sprayed left the sheet with the mix help (2026-10-30). A sheet opened before that can still send `sprayedGallons` beside an
-// area the old sheet capped to the lawn and the staged rate; nothing converts it any more, and recording that pair would understate the
-// ledger rate. Refuse it, correctable, as the mix help did while its gate was off.
-function legacyGallonsRefusal(products) {
-  const row = (Array.isArray(products) ? products : []).find((p) => p && p.sprayedGallons !== undefined && p.sprayedGallons !== null && p.sprayedGallons !== '');
-  return row
-    ? { status: 400, payload: { error: 'Gallons sprayed is no longer on this sheet. Enter the amount used instead.', code: 'lawn_gallons_unavailable', productId: row.productId } }
-    : null;
 }
 
 // The visit type re-judged INSIDE the completion transaction, beside the main flow's
@@ -1768,6 +1761,7 @@ module.exports = {
   group11HeldContext,
   takeAllProductIdsFor,
   troubleTypeIdsFor,
+  programRateFor,
   preflightLawnFastCompletion,
   normalizedTetrinoScout,
   tetrinoScoutFreeze,

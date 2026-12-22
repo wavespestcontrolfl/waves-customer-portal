@@ -277,6 +277,18 @@ copy rule 9).
 4. Leave `review: { status: "draft", notes: "..." }` — nothing here is
    customer-facing until the owner reviews it (see below).
 
+### Staff pictures
+
+Pictures on the staff Pest ID list live in `server/data/pest-id-photos/`, not
+in the entries, so adding one never changes an entry's approval hash and no
+customer reader receives them. `photos.json` holds one record per picture:
+`id`, `slug`, `caption`, optional `closeRelative` (names the species shown
+when it is not the entry's own), `author`, `license` (a key of `LICENSES` in
+`services/species-library-photos.js`), `source` page, `width`, `height`. Each has two
+files: `<id>.webp` (at most 900 px) and `<id>-sm.webp` (168 px square). The
+first record for a slug is the list picture. Confirm the license on the source
+page. `pest-id-photos.test.js` fails a picture without full credit.
+
 ### Entry schema (summary — the full field rules are in the shared build
 brief; the jest suite enforces them)
 

@@ -4,6 +4,11 @@
 // and untouched it posts the same four flags; each change rides the /complete body.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+
+// The visit has no saved photos yet.
+vi.mock('../../lib/service-photo-recovery', async (original) => ({
+  ...(await original()), getServicePhotos: async () => ({ staged: true, photos: [] }),
+}));
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 

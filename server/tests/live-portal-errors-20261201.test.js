@@ -373,7 +373,6 @@ describe('Live portal error fixes (2026-12-01)', () => {
   describe('9. Inactive billing SMS templates skip cleanly without CONTRACT_VIOLATION or false error logs', () => {
     test('payment-expiry skips SMS quietly when template is inactive and still creates alert on fresh email', async () => {
       jest.resetModules();
-      const alertInsert = jest.fn(async () => [1]);
       const interactionInsert = jest.fn(async () => [1]);
       const sendCustomerMessage = jest.fn();
       const loggerMock = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
@@ -396,7 +395,6 @@ describe('Live portal error fixes (2026-12-01)', () => {
           return makeQuery([], { first: { id: 'cust-1', first_name: 'Pat', last_name: 'Customer', phone: '+19415550100' } });
         }
         if (table === 'sms_log') return makeQuery([], { first: null });
-        if (table === 'inventory_alerts') return makeQuery([], { insert: alertInsert });
         if (table === 'customer_interactions') return makeQuery([], { insert: interactionInsert });
         throw new Error(`Unexpected table ${table}`);
       });
@@ -417,36 +415,28 @@ describe('Live portal error fixes (2026-12-01)', () => {
       jest.doMock('../services/card-expiry-exemptions', () => ({
         emptyCardExpiryExemptions: jest.fn(() => ({ customerIds: new Set(), chargeMethodIdsByCustomer: new Map() })),
         isCardExpiryExemptMethod: jest.fn(() => false),
-        cardExpiryAlertResolvableCustomerIds: jest.fn(() => new Set()),
       }));
 
       const paymentExpiry = require('../services/workflows/payment-expiry');
-      paymentExpiry.resolveAlertsForExemptCustomers = jest.fn(async () => {});
       const result = await paymentExpiry.checkExpiringCards();
 
       expect(result).toEqual({ notified: 1, totalExpiring: 1 });
       expect(sendCustomerMessage).not.toHaveBeenCalled();
       expect(loggerMock.error).not.toHaveBeenCalled();
-      expect(alertInsert).toHaveBeenCalledTimes(1);
-      expect(interactionInsert).toHaveBeenCalledWith(expect.objectContaining({
-        interaction_type: 'email_outbound',
-        channel: 'email',
-      }));
+      // The lifecycle email writes its own history note; a second one here would double it.
+      expect(interactionInsert).not.toHaveBeenCalled();
 
-      // Deduped email or dispute hold with inactive SMS template creates no alert and logs no error.
-      alertInsert.mockClear();
+      // Deduped email or dispute hold with inactive SMS template counts nothing and logs no error.
       interactionInsert.mockClear();
       loggerMock.error.mockClear();
       require('../services/payment-lifecycle-email').sendPaymentMethodExpiring
         .mockResolvedValueOnce({ ok: true, deduped: true });
       await expect(paymentExpiry.checkExpiringCards()).resolves.toEqual({ notified: 0, totalExpiring: 1 });
-      expect(alertInsert).not.toHaveBeenCalled();
       expect(loggerMock.error).not.toHaveBeenCalled();
 
       require('../services/payment-lifecycle-email').sendPaymentMethodExpiring
         .mockResolvedValueOnce({ ok: false, skipped: true, code: 'COLLECTION_HOLD_DEFER' });
       await expect(paymentExpiry.checkExpiringCards()).resolves.toEqual({ notified: 0, totalExpiring: 1 });
-      expect(alertInsert).not.toHaveBeenCalled();
       expect(loggerMock.error).not.toHaveBeenCalled();
 
       jest.dontMock('../models/db');

@@ -33,9 +33,10 @@ async function deliverExpiryNotice({ card, customer, reminderStage, notification
     logger.info(`[payment-expiry] payment_method_expiry SMS template inactive/missing; skipping SMS for card ${card.id}`);
     const emailResult = await emailPromise;
     if (isHoldSuppression(emailResult) || !isFreshEmailDelivery(emailResult)) {
-      return { shouldAlert: false, deliveredChannel: null };
+      return { delivered: false, noteChannel: null };
     }
-    return { shouldAlert: true, deliveredChannel: 'email' };
+    // sendPaymentMethodExpiring wrote its own history note for this email.
+    return { delivered: true, noteChannel: null };
   }
 
   const sendResult = await sendCustomerMessage({
@@ -60,10 +61,10 @@ async function deliverExpiryNotice({ card, customer, reminderStage, notification
     hasEmailLeg: reminderStage !== '60_day',
   });
   if (isHoldSuppression(sendResult)) {
-    // Dispute hold: the notice waits (no alert row, no interaction stamped; the next sweep
+    // Dispute hold: the notice waits (no interaction stamped; the next sweep
     // re-tries); the email leg is gated at its own lifecycle boundary.
     await emailPromise;
-    return { shouldAlert: false, deliveredChannel: null };
+    return { delivered: false, noteChannel: null };
   }
   if (sendResult.blocked || sendResult.sent === false) {
     throw new Error(`payment expiry SMS blocked: ${sendResult.code || sendResult.reason || 'unknown'}`);
@@ -72,22 +73,23 @@ async function deliverExpiryNotice({ card, customer, reminderStage, notification
   const emailResult = await emailPromise;
   // The App bell (including one with no native push acceptance) may
   // have been visible before this sweep. Repairing that old event is
-  // not a new alert, interaction, or notification count; an external
+  // not a new interaction or notification count; an external
   // lifecycle Email accepted now remains a fresh independent reach.
   if (previouslySettledBillingLegs([sendResult, emailResult])) {
-    return { shouldAlert: false, deliveredChannel: null };
+    return { delivered: false, noteChannel: null };
   }
 
-  const deliveredChannel = sendResult.deduped
-    ? 'email'
-    : (['sms', 'email', 'push'].includes(sendResult.channel) ? sendResult.channel : 'sms');
-  return { shouldAlert: true, deliveredChannel };
+  // A deduped text or App leg means only the lifecycle email is new, and that
+  // email wrote its own history note.
+  if (sendResult.deduped) return { delivered: true, noteChannel: null };
+  const noteChannel = ['sms', 'email', 'push'].includes(sendResult.channel) ? sendResult.channel : 'sms';
+  return { delivered: true, noteChannel };
 }
 
 class PaymentExpiry {
   /**
    * Check for credit cards expiring this month or next month.
-   * Notify customers via SMS and create dashboard alerts.
+   * Notify customers and leave one history note per delivered notice.
    */
   async checkExpiringCards() {
     const now = new Date();
@@ -285,7 +287,7 @@ class PaymentExpiry {
     // PER CARD (#3533 follow-up): a covered customer whose only forthcoming
     // charge rides an estimate hold's frozen card is exempt for the OTHER
     // cards — isCardExpiryExemptMethod judges each expiring row.
-    const { emptyCardExpiryExemptions, isCardExpiryExemptMethod, cardExpiryAlertResolvableCustomerIds } = require('../card-expiry-exemptions');
+    const { emptyCardExpiryExemptions, isCardExpiryExemptMethod } = require('../card-expiry-exemptions');
     let exemptions = emptyCardExpiryExemptions();
     try {
       const { getCardExpiryExemptions } = require('../annual-prepay-renewals');
@@ -294,38 +296,7 @@ class PaymentExpiry {
     } catch (exemptErr) {
       logger.warn(`Payment expiry: prepay exemption lookup failed, exempting nobody: ${exemptErr.message}`);
     }
-    // Stale-alert reconciliation: a customer with no charge coming on any
-    // card, or (hook P1) a covered customer whose forthcoming charge rides
-    // only cards valid BEYOND this window (judged from those cards' own
-    // rows — an already-expired charged card is absent from this run's
-    // expiring query and must keep its alert). Alerts carry no method
-    // identity, so any charged card still inside the window keeps every
-    // alert; a failed row read keeps every partially covered customer's.
-    let chargedMethodRows = [];
-    const chargedMethodIds = [...exemptions.chargeMethodIdsByCustomer.values()]
-      .flatMap((ids) => (ids instanceof Set ? [...ids] : []));
-    if (chargedMethodIds.length) {
-      try {
-        chargedMethodRows = await db('payment_methods')
-          .whereIn('id', chargedMethodIds)
-          .select('id', 'method_type', 'exp_month', 'exp_year');
-      } catch (rowErr) {
-        logger.warn(`Payment expiry: charged-method read failed, keeping partially covered customers' alerts: ${rowErr.message}`);
-        chargedMethodRows = [];
-      }
-    }
-    const exemptIds = cardExpiryAlertResolvableCustomerIds(exemptions, chargedMethodRows, { year: nextYear, month: nextMonth });
     let prepayExempt = 0;
-
-    // The skip below only prevents FUTURE alerts — an alert created before
-    // the customer became exempt (e.g. pre-prepay) would otherwise sit in
-    // front of the operator forever: the active-alert reader
-    // (admin-compliance /alerts/active) returns every resolved=false row
-    // and nothing else resolves payment_expiry alerts. Reconciled against
-    // the FULL exemption set, not the expiring-card rows — a customer who
-    // also replaced or disabled the old card is absent from expiringCards
-    // but their stale alert still needs resolving.
-    await this.resolveAlertsForExemptCustomers(exemptIds);
 
     let notified = 0;
 
@@ -374,9 +345,8 @@ class PaymentExpiry {
         if (recentNotice) { await emailPromise; continue; }
 
         const expLabel = `${String(card.exp_month).padStart(2, '0')}/${card.exp_year}`;
-        const brandLabel = card.card_brand ? `${card.card_brand} ` : '';
 
-        const { shouldAlert, deliveredChannel } = await deliverExpiryNotice({
+        const { delivered, noteChannel } = await deliverExpiryNotice({
           card,
           customer,
           reminderStage,
@@ -384,25 +354,17 @@ class PaymentExpiry {
           expLabel,
           emailPromise,
         });
-        if (!shouldAlert) continue;
+        if (!delivered) continue;
 
-        // Create inventory_alerts entry for dashboard visibility
-        await db('inventory_alerts').insert({
-          alert_type: 'payment_expiry',
-          severity: card.exp_month === thisMonth && card.exp_year === thisYear ? 'high' : 'medium',
-          title: `Card expiring: ${customer.first_name} ${customer.last_name}`,
-          description: `${brandLabel}****${card.last_four} expires ${expLabel}`,
-          reference_id: card.customer_id,
-          reference_type: 'customer',
-          status: 'active',
-        });
-        await db('customer_interactions').insert({
-          customer_id: card.customer_id,
-          interaction_type: `${deliveredChannel}_outbound`,
-          channel: deliveredChannel,
-          subject: 'Payment method expiry notice',
-          body: `Card ****${card.last_four} expires ${expLabel}`,
-        });
+        if (noteChannel) {
+          await db('customer_interactions').insert({
+            customer_id: card.customer_id,
+            interaction_type: `${noteChannel}_outbound`,
+            channel: noteChannel,
+            subject: 'Payment method expiry notice',
+            body: `Card ****${card.last_four} expires ${expLabel}`,
+          });
+        }
 
         notified++;
       } catch (err) {
@@ -412,39 +374,6 @@ class PaymentExpiry {
 
     logger.info(`Payment expiry: ${notified} customers notified, ${expiringCards.length} cards found, ${prepayExempt} prepay-covered exempt`);
     return { notified, totalExpiring: expiringCards.length };
-  }
-
-  /**
-   * Resolve any still-open payment_expiry alerts for customers the prepay
-   * exemption now covers — a stale "card expiring" alert from before the
-   * coverage began is exactly the false signal this exemption suppresses.
-   * Reads the open alerts and matches them against the exemption set, so a
-   * customer whose expiring card has since been replaced or disabled (and
-   * who therefore no longer appears in the expiring-cards query) is still
-   * reconciled. Best-effort: alert bookkeeping must never fail the scan.
-   * The insert above keys the customer via reference_id; the base
-   * migration only defines customer_id — match whichever columns this
-   * environment has.
-   */
-  async resolveAlertsForExemptCustomers(exemptIds) {
-    if (!exemptIds || !exemptIds.size) return;
-    try {
-      const hasReferenceId = await db.schema.hasColumn('inventory_alerts', 'reference_id');
-      const openAlerts = await db('inventory_alerts')
-        .where({ alert_type: 'payment_expiry', resolved: false })
-        .select(hasReferenceId ? ['id', 'customer_id', 'reference_id'] : ['id', 'customer_id']);
-      const toResolve = (openAlerts || [])
-        .filter((a) => (a.customer_id != null && exemptIds.has(String(a.customer_id)))
-          || (hasReferenceId && a.reference_id != null && exemptIds.has(String(a.reference_id))))
-        .map((a) => a.id);
-      if (!toResolve.length) return;
-      await db('inventory_alerts')
-        .whereIn('id', toResolve)
-        .update({ resolved: true, resolved_at: db.fn.now() });
-      logger.info(`Payment expiry: resolved ${toResolve.length} stale expiry alert(s) for prepay-exempt customers`);
-    } catch (alertErr) {
-      logger.warn(`Payment expiry: stale-alert resolution failed: ${alertErr.message}`);
-    }
   }
 }
 

@@ -60,6 +60,9 @@ jest.mock('../services/route-optimizer', () => ({
 }));
 
 const TOOLS_DIR = path.join(__dirname, '..', 'services', 'intelligence-bar');
+// quick_move works on today's route only (ET).
+const QM_TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const QM_TOMORROW = (() => { const d = new Date(`${QM_TODAY}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); })();
 
 // cancel_plan (C3) is dark behind GATE_CANCEL_FLOW_V2 — its unconfirmed
 // call 404s (a tool error, not a preview) with the gate off, so pin it ON
@@ -72,6 +75,8 @@ beforeAll(() => {
   process.env.GATE_IB_REPRICE_VISITS = 'true';
   // book_plan_visits is dark behind GATE_IB_BOOK_PLAN_VISITS; off, its preview refuses.
   process.env.GATE_IB_BOOK_PLAN_VISITS = 'true';
+  // quick_move is dark behind GATE_IB_QUICK_MOVE; off, its preview refuses.
+  process.env.GATE_IB_QUICK_MOVE = 'true';
   process.env.GATE_CANCEL_FLOW_V2 = 'true';
   process.env.GATE_IB_PLATFORM = 'true';
   process.env.GATE_IB_MERGE_CUSTOMERS = 'true';
@@ -100,6 +105,7 @@ beforeAll(() => {
 afterAll(() => {
   delete process.env.GATE_IB_OWNER_DIRECT;
   delete process.env.GATE_IB_BOOK_PLAN_VISITS;
+  delete process.env.GATE_IB_QUICK_MOVE;
   delete process.env.GATE_IB_GENERAL_EDIT;
   delete process.env.GATE_IB_INVOICE_ACTIONS;
   delete process.env.GATE_IB_RECORD_PAYMENT;
@@ -129,7 +135,7 @@ afterAll(() => {
 // Helpers in services/intelligence-bar/ that are not tool modules. A new
 // non-tool helper added to the directory must be listed here explicitly —
 // otherwise the suite fails, which is the safe default.
-const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js', 'voice-fields.js', 'voice-spend.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js']);
+const NON_TOOL_FILES = new Set(['circuit-breaker.js', 'model-failure.js', 'estimate-detail.js', 'tool-events.js', 'write-gates.js', 'pending-actions.js', 'threads.js', 'authorization-contract.js', 'proposal-pins.js', 'action-registry.js', 'agent-estimate-policy.js', 'outcomes.js', 'task-context.js', 'tasks.js', 'tool-definition.js', 'scope-policy.js', 'pii-tools.js', 'ib-access.js', 'outside-write-pins.js', 'invoice-action-effects.js', 'owner-direct.js', 'price-read-back.js', 'rate-change.js', 'billing-mode-change.js', 'tier-upgrade-email.js', 'name-match.js', 'booking-service-match.js', 'tool-search.js', 'tool-additions.js', 'multi-card.js', 'ib-openai-backup.js', 'openai-tool-adapter.js', 'admin-write-snapshots.js', 'record-payment-fences.js', 'model-context.js', 'series-move.js', 'fast-mode.js', 'service-record-facts.js', 'safety-guards.js', 'lawn-field-tools.js', 'mix-coach-tools.js', 'voice-waiting.js', 'voice-fields.js', 'voice-spend.js', 'voice-words.js', 'voice-fast.js', 'voice-reply.js']);
 
 function isToolShaped(entry) {
   return entry && typeof entry === 'object'
@@ -202,6 +208,8 @@ const WRITE_TWO_STEP = [
   'accept_estimate',
   // book_plan_visits: the Schedule create's own handler behind a card; the unconfirmed call is a preview only.
   'book_plan_visits',
+  // quick_move: the Quick Move sheet's own commit behind a card; the unconfirmed call is a preview only.
+  'quick_move',
   'send_estimate',
   'send_invoice',
   'record_payment',
@@ -770,6 +778,13 @@ const UNCONFIRMED_CALLS = [
       scheduled_services: [{ id: 'old-parent', customer_id: '00000000-0000-0000-0000-00000000c701', is_recurring: true, recurring_parent_id: null, service_id: 'svc-quarterly-pest', service_type: 'Quarterly Pest Control Service', property_id: '00000000-0000-0000-0000-00000000c702', status: 'completed', scheduled_date: '2098-11-02', estimated_price: 89, primary_line_price: 89, create_invoice_on_complete: true }],
       customer_properties: [{ id: '00000000-0000-0000-0000-00000000c702', customer_id: '00000000-0000-0000-0000-00000000c701', active: true, address_line1: '1 Example Way', city: 'Bradenton', state: 'FL', zip: '34205' }],
     }],
+    // quick_move's preview reads the visit, then the Quick Move sheet's own options read and target check (spied
+    // below; intelligence-bar-quick-move.test.js runs the real handlers). It may not move or text without confirmed.
+    ['quick-move-tools', 'executeQuickMoveTool', 'quick_move', {
+      appointment_id: '00000000-0000-0000-0000-00000000d701', reason: 'weather_rain', new_date: QM_TOMORROW, time: '10:00 AM',
+    }, {
+      scheduled_services: [{ id: '00000000-0000-0000-0000-00000000d701', status: 'confirmed', scheduled_date: QM_TODAY, window_start: '09:00:00', window_end: '10:00:00', technician_id: null, service_type: 'Quarterly Pest Control Service', is_recurring: false, first_name: 'Robin', last_name: 'Sample' }],
+    }],
     // resend_receipt's preview reads the paid invoice and the receipt resolvers
     // (spied below — their own paths are covered by intelligence-bar-receipt-resend.test.js).
     // create_customer_link's preview reads only the customer (the composer
@@ -1226,6 +1241,17 @@ const UNCONFIRMED_CALLS = [
         jest.spyOn(require('../services/inspection-credit'), 'projectRedeemableOfferAmount').mockResolvedValue(0),
         jest.spyOn(require('../services/scheduling/window-rules'), 'probeSlotOverlap').mockResolvedValue([]),
       ] : [];
+    // quick_move: the sheet's options read answers one open time and its target check finds no overlap; no linked visit; a commit call fails the row.
+    const quickMoveSpies = toolName === 'quick_move'
+      ? [
+        jest.spyOn(require('../routes/admin-dispatch'), 'quickMoveReply').mockImplementation(async (handler) => {
+          if (handler !== 'options') throw new Error('quick_move preview ran the commit handler');
+          return { status: 200, json: { ok: true, service: { hasPhone: true }, sameDay: [], days: [], extraReasonsEnabled: true } };
+        }),
+        jest.spyOn(require('../services/rain-out'), 'checkTarget').mockResolvedValue({ ok: true, conflicts: [], routeConflicts: [] }),
+        jest.spyOn(require('../services/intelligence-bar/series-move'), 'linkedVisitRefusal').mockResolvedValue(null),
+        jest.spyOn(require('../services/rebooker'), 'previewMoveConflicts').mockResolvedValue([]),
+      ] : [];
     const repriceCoverage = toolName === 'reprice_future_visits'
       ? jest.spyOn(require('../routes/admin-schedule'), 'findBillingCoveredVisits').mockResolvedValue(new Map()) : null;
     // accept_estimate's card is the accept run as a dry run (rolled back in its
@@ -1322,6 +1348,7 @@ const UNCONFIRMED_CALLS = [
       dedupeReaders.forEach((spy) => spy.mockRestore());
       repriceCoverage?.mockRestore();
       bookPlanSpies.forEach((spy) => spy.mockRestore());
+      quickMoveSpies.forEach((spy) => spy.mockRestore());
       prepaySwitchPreview?.mockRestore();
       acceptDryRun?.mockRestore();
       sendEstimatePreview?.mockRestore();
