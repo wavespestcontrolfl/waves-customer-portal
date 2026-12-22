@@ -127,4 +127,48 @@ describe("ScheduleBlockModal", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toMatch(/already has 1 scheduled visit/);
   });
+
+  it("labels automated lead callback reminders as reminder-only with 15m callback alert instead of No alert", async () => {
+    const callbackBlock = {
+      id: "44444444-4444-4444-8444-444444444444",
+      technician_id: STAFF[0].id,
+      technician_name: "Adam Benetti",
+      title: "Callback: Pat Sample",
+      notes: "Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM",
+      date: "2026-12-21",
+      start_time: "08:00:00",
+      end_time: "08:15:00",
+      block_type: "reminder",
+      source: "lead_callback",
+      source_id: "55555555-5555-4555-8555-555555555555",
+      reminder_minutes_before: null,
+      reminder_sent_at: null,
+    };
+
+    global.fetch
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ blocks: [callbackBlock] }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ deleted: callbackBlock }) });
+
+    const onChanged = vi.fn();
+    render(
+      <ScheduleBlockModal
+        open
+        onClose={() => {}}
+        onChanged={onChanged}
+        defaultDate="2026-12-21"
+        technicians={STAFF}
+      />,
+    );
+
+    expect(await screen.findByText("Callback: Pat Sample")).toBeTruthy();
+    expect(screen.getByText("Reminder only · Callback alert 15m before")).toBeTruthy();
+    expect(screen.queryByText("No alert")).toBeNull();
+    expect(screen.getByText("Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Remove Callback: Pat Sample" }));
+    await waitFor(() => {
+      expect(screen.queryByText("Callback: Pat Sample")).toBeNull();
+    });
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
 });

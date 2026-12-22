@@ -41,7 +41,11 @@ function serializeScheduleBlock(row) {
     date: dateOnlyString(row.date),
     startTime: String(row.start_time || '').slice(0, 5),
     endTime: String(row.end_time || '').slice(0, 5),
+    blockType: row.block_type || null,
+    source: row.source || null,
+    sourceId: row.source_id || null,
     title: row.title || null,
+    notes: row.notes || null,
   };
 }
 
@@ -56,7 +60,7 @@ async function loadRawScheduleBlocks(conn, { dates, req }) {
   if (isTechScoped(req)) {
     q.where((qb) => qb.where('technician_id', req.technicianId).orWhereNull('technician_id'));
   }
-  const rows = await q.select('id', 'date', 'technician_id', 'start_time', 'end_time', 'title');
+  const rows = await q.select('id', 'date', 'technician_id', 'start_time', 'end_time', 'block_type', 'source', 'source_id', 'title', 'notes');
   return Array.isArray(rows) ? rows.map(serializeScheduleBlock) : [];
 }
 

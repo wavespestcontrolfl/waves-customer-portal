@@ -21,6 +21,18 @@ function formatTime12(raw) {
   return `${h12}:${m[2]} ${suffix}`;
 }
 
+function blockAlertSummary(block) {
+  if (block?.source === "lead_callback") {
+    return "Reminder only · Callback alert 15m before";
+  }
+  if (block?.block_type === "reminder") {
+    if (block.reminder_minutes_before == null) return "Reminder only";
+    return block.reminder_sent_at ? "Reminder only · Alert sent" : `Reminder only · Alert ${block.reminder_minutes_before}m before`;
+  }
+  if (block?.reminder_minutes_before == null) return "No alert";
+  return block.reminder_sent_at ? "Alert sent" : `Alert ${block.reminder_minutes_before}m before`;
+}
+
 function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
   return (
     <div className="border-t border-[var(--border-default)] pt-4">
@@ -39,12 +51,11 @@ function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
                   {b.date} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
                 </p>
                 <p className="text-14 text-ink-secondary">
-                  {b.reminder_minutes_before == null
-                    ? "No alert"
-                    : b.reminder_sent_at
-                      ? "Alert sent"
-                      : `Alert ${b.reminder_minutes_before}m before`}
+                  {blockAlertSummary(b)}
                 </p>
+                {b.notes && (
+                  <p className="text-14 text-ink-secondary [overflow-wrap:anywhere]">{b.notes}</p>
+                )}
               </div>
               <Button
                 type="button"

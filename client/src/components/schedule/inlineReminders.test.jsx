@@ -290,3 +290,123 @@ describe('mobile reminder card tech button', () => {
     expect(screen.getByRole('button', { name: 'Assign teammate' })).toHaveTextContent(/^\+Assign$/);
   });
 });
+
+describe('lead callback schedule blocks rendered inline on calendar views', () => {
+  afterEach(cleanup);
+
+  const CALLBACK_BLOCK = {
+    id: 'blk-cb-1',
+    technicianId: TECH_1.id,
+    date: '2099-12-09',
+    startTime: '08:00',
+    endTime: '08:15',
+    blockType: 'reminder',
+    source: 'lead_callback',
+    sourceId: '55555555-5555-4555-8555-555555555555',
+    title: 'Callback: Pat Sample',
+    notes: 'Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM',
+  };
+  const MANUAL_BLOCK = {
+    id: 'blk-hard-1',
+    technicianId: TECH_1.id,
+    date: '2099-12-09',
+    startTime: '14:00',
+    endTime: '14:30',
+    blockType: 'blocked',
+    source: null,
+    title: 'Manual Hard Block',
+  };
+
+  it('renders callback reminder block in MobileDispatchList without closing the 8 AM open hour or firing reminder mutations', () => {
+    const onStatus = vi.fn();
+    const onReassign = vi.fn();
+    const onEdit = vi.fn();
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2099-12-09"
+        services={[]}
+        technicians={[TECH_1]}
+        reminders={[]}
+        scheduleBlocks={[CALLBACK_BLOCK, MANUAL_BLOCK]}
+        onReminderStatusChange={onStatus}
+        onReassignReminder={onReassign}
+        onEditReminder={onEdit}
+        onCreateSlot={() => {}}
+      />,
+    );
+    expect(screen.getByText('Callback: Pat Sample')).toBeInTheDocument();
+    expect(screen.getByText('Callback · 15 min · Reminder only')).toBeInTheDocument();
+    expect(screen.getByText('8:00–8:15 AM')).toBeInTheDocument();
+    expect(screen.queryByText('Manual Hard Block')).not.toBeInTheDocument();
+    // 8 AM remains open because the callback block is reminder-only, while 2 PM is closed by the manual hard block.
+    expect(screen.getByRole('button', { name: /Book open hour 8:00–9:00 AM/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Book open hour 2:00–3:00 PM/i })).not.toBeInTheDocument();
+    // Must never render Done, Dismiss, or Tech buttons that hit /api/admin/schedule/reminders/:id.
+    expect(screen.queryByRole('button', { name: /Done/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Dismiss/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Technician:/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByText('Callback: Pat Sample'));
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'block:blk-cb-1',
+      blockId: 'blk-cb-1',
+      isScheduleBlockCallback: true,
+    }));
+    expect(onStatus).not.toHaveBeenCalled();
+    expect(onReassign).not.toHaveBeenCalled();
+  });
+
+  it('renders callback block side-by-side with an 8 AM visit in TimeGridDay and in RouteListDay without shifting stop numbers', () => {
+    const onStatus = vi.fn();
+    const onEdit = vi.fn();
+    const visit8am = [{
+      id: 'svc-8am',
+      customerName: 'Morning Customer',
+      serviceType: 'Pest Control',
+      technicianId: TECH_1.id,
+      windowStart: '08:00',
+      windowEnd: '09:00',
+      estimatedDuration: 60,
+      status: 'confirmed',
+    }];
+
+    const { unmount } = render(
+      <TimeGridDay
+        date="2099-12-09"
+        services={visit8am}
+        technicians={[TECH_1]}
+        reminders={[]}
+        scheduleBlocks={[CALLBACK_BLOCK]}
+        onReminderStatusChange={onStatus}
+        onEditReminder={onEdit}
+        onCreateSlot={() => {}}
+      />,
+    );
+    const block = screen.getByTestId('inline-reminder-block');
+    expect(block).toBeInTheDocument();
+    expect(screen.getByText('Callback: Pat Sample')).toBeInTheDocument();
+    // Overlapping 8 AM visit splits into 2 lanes (50% width).
+    expect(block.style.width).toContain('50%');
+    expect(screen.queryByRole('button', { name: /Mark Callback/i })).not.toBeInTheDocument();
+    fireEvent.click(block);
+    expect(onEdit).toHaveBeenCalledWith(expect.objectContaining({ isScheduleBlockCallback: true }));
+    unmount();
+
+    render(
+      <RouteListDay
+        date="2099-12-09"
+        services={visit8am}
+        technicians={[TECH_1]}
+        reminders={[]}
+        scheduleBlocks={[CALLBACK_BLOCK]}
+        onReminderStatusChange={onStatus}
+        onEditReminder={onEdit}
+      />,
+    );
+    expect(screen.getAllByTestId('stop-number').map((el) => el.textContent)).toEqual(['1']);
+    expect(screen.getByText('Callback: Pat Sample')).toBeInTheDocument();
+    expect(screen.getByText('Callback · 15 min · Reminder only')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Done/i })).not.toBeInTheDocument();
+  });
+});

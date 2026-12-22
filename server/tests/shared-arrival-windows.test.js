@@ -983,6 +983,29 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       await loadTechDayForSharedCheck(fakeTrx, { dateStr: '2026-12-07', techId: 'tech-1', loadShift: true });
       expect(maxActive).toBe(1);
 
+      // Chainable Knex query excludes both 'available' and 'reminder' block_types.
+      const whereNotArgs = [];
+      const chainableConn = (table) => {
+        const q = {
+          where: () => q,
+          whereNot: (...args) => { whereNotArgs.push([table, ...args]); return q; },
+          select: async () => (table === 'tech_schedule_blocks'
+            ? [
+              { start_time: '08:00:00', end_time: '08:15:00', block_type: 'reminder' },
+              { start_time: '14:00:00', end_time: '14:30:00', block_type: 'blocked' },
+            ]
+            : []),
+          first: async () => (table === 'technicians' ? { role: 'admin' } : null),
+        };
+        return q;
+      };
+      const loaded = await loadTechDayForSharedCheck(chainableConn, { dateStr: '2026-12-07', techId: 'tech-1' });
+      expect(whereNotArgs).toEqual([
+        ['tech_schedule_blocks', 'block_type', 'available'],
+        ['tech_schedule_blocks', 'block_type', 'reminder'],
+      ]);
+      expect(loaded.blockedIntervals).toEqual([{ startMin: 840, endMin: 870 }]);
+
       jest.dontMock('../services/scheduling/day-stops');
       jest.dontMock('../services/scheduling/tech-start-point');
       jest.dontMock('../services/scheduling/departure-time');

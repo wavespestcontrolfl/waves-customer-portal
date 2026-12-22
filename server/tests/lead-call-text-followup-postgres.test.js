@@ -37,7 +37,7 @@ jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('lead call/text follow-up on PostgreSQL', () => {
   let database;
   const schema = `lead_cb_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['customers', 'leads', 'sms_log', 'customer_interactions', 'lead_callback_requests', 'current_customer_quote_texts'];
+  const tables = ['customers', 'leads', 'sms_log', 'customer_interactions', 'lead_callback_requests', 'current_customer_quote_texts', 'technicians', 'tech_schedule_blocks'];
 
   beforeAll(async () => {
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 3 } });
@@ -49,6 +49,9 @@ jest.setTimeout(30000);
       ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
     await database.raw(`CREATE UNIQUE INDEX ON ${t} (phone) WHERE state IN ('asked', 'scheduled')`);
     await database.raw(`CREATE UNIQUE INDEX ON ${t} (scheduled_for) WHERE state = 'scheduled'`);
+    const b = `"${schema}".tech_schedule_blocks`;
+    await database.raw(`ALTER TABLE ${b} ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await database.raw(`CREATE UNIQUE INDEX ON ${b} (source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL`);
     mockConn = database;
   });
   beforeEach(() => {
@@ -491,5 +494,41 @@ jest.setTimeout(30000);
     await reply(c, 'text', NIGHT);
     expect(sentBodies()).toEqual([TEXT_REPLY_BODY]);
     expect((await database('customers').where({ id: c.id }).first()).lead_intake_status).toBeNull();
+  });
+
+  test('booking a callback puts a reminder-only row on Adam under Block Time, and switching to TEXT removes it', async () => {
+    const adamId = randomUUID();
+    await database('technicians').insert({
+      id: adamId, name: 'Adam', email: `adam-${adamId}@waves.test`, role: 'admin', active: true, auth_token_version: 1,
+    });
+    const prevAdamEnv = process.env.ADAM_TECHNICIAN_ID;
+    delete process.env.ADAM_TECHNICIAN_ID;
+    try {
+      const c = await lead('+19415550155', { first: 'Pat', last: 'Sample' });
+      await expect(reply(c, 'call', NIGHT)).resolves.toMatchObject({ action: 'time_asked' });
+      await onTestClock(c, NIGHT);
+      await expect(reply(c, '8am', new Date(NIGHT.getTime() + 60000))).resolves.toMatchObject({ action: 'booked' });
+
+      const req = await database('lead_callback_requests').where({ customer_id: c.id }).first();
+      const blocks = await database('tech_schedule_blocks').where({ source: 'lead_callback', source_id: req.id });
+      expect(blocks).toHaveLength(1);
+      expect(blocks[0]).toMatchObject({
+        technician_id: adamId,
+        start_time: '08:00:00',
+        end_time: '08:15:00',
+        block_type: 'reminder',
+        title: 'Callback: Pat Sample',
+        reminder_minutes_before: null,
+        reminder_at: null,
+      });
+
+      // Switching to TEXT cancels the callback and deletes its Block Time reminder row.
+      await expect(reply(c, 'text', new Date(NIGHT.getTime() + 120000))).resolves.toMatchObject({ action: 'text_reply_sent' });
+      const remaining = await database('tech_schedule_blocks').where({ source: 'lead_callback', source_id: req.id });
+      expect(remaining).toHaveLength(0);
+    } finally {
+      if (prevAdamEnv === undefined) delete process.env.ADAM_TECHNICIAN_ID;
+      else process.env.ADAM_TECHNICIAN_ID = prevAdamEnv;
+    }
   });
 });

@@ -48,6 +48,7 @@ function reminderOccupiedRange(rem, dateStr) {
 
 function blockOccupiedRange(blk, dateStr) {
   if (!blk) return null;
+  if (blk.blockType === 'reminder' || blk.block_type === 'reminder') return null;
   if (dateStr && blk.date && blk.date !== dateStr) return null;
   const start = parseHHMM(blk.startTime || blk.start_time);
   const end = parseHHMM(blk.endTime || blk.end_time);

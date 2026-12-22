@@ -87,12 +87,14 @@ test('the banner kinds: two reminders and the stuck-booking alert keep the night
     sandy_transfer_no_context: { nightQuiet: false },
     // Happy customer SMS ready for 1-tap review ask approval (review-praise-card.js, GATE_REVIEW_PRAISE_CARD).
     review_praise_card: { nightQuiet: true, gate: 'reviewPraiseCardLive' },
+    // Booked lead callback 15-minute reminder (lead-callback-scheduler.js, owner 2026-12-21).
+    lead_callback_reminder: { nightQuiet: true },
   });
   expect(Object.isFrozen(BELL_BANNER_KINDS)).toBe(true);
 });
 
 describe('bannerAfterWrite: which writes send a banner', () => {
-  test.each(['sms_operational_followup', 'call_commitment_overdue', 'messenger_reply', 'estimate_stuck', 'call_phone_yes', 'live_call_next_step', 'sandy_transfer_no_context'])('a fresh unread %s row sends one pushOnly banner with the row\'s own words', async (kind) => {
+  test.each(['sms_operational_followup', 'call_commitment_overdue', 'messenger_reply', 'estimate_stuck', 'call_phone_yes', 'live_call_next_step', 'sandy_transfer_no_context', 'lead_callback_reminder'])('a fresh unread %s row sends one pushOnly banner with the row\'s own words', async (kind) => {
     const written = row({ id: 'n-77', title: 'Pat S. wrote on Facebook', body: 'Can you call me?', link: '/admin/communications#tab=messenger&thread=t-1' });
     await bannerAfterWrite(written, { metadata: meta(kind) });
     expect(triggerNotification).toHaveBeenCalledTimes(1);

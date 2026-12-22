@@ -11,6 +11,7 @@ import {
 import { anchoredMenuStyle, useDismissFloatingMenu } from './InlineTechPicker';
 
 const DRIVE_BY_ACCENT = '#0284C7';
+const CALLBACK_ACCENT = 'var(--waves-gold-border)';
 const REMINDER_ACCENT = '#475569';
 const DONE_ACCENT = '#A1A1AA';
 
@@ -18,16 +19,19 @@ const ACTION_BTN_CLASS = buttonStyles({ density: 'touch', className: 'flex-col !
 const BTN_STYLE = { height: 56, gap: 2, flex: '0 0 120px', width: 120 };
 
 function kindMeta(item) {
+  const isCallback = item?.kind === 'lead_callback' || Boolean(item?.isScheduleBlockCallback);
   const isDriveBy = item?.kind === 'drive_by';
   const done = item?.status === 'completed';
   const duration = reminderDurationMinutes(item);
+  const label = isCallback ? 'Callback' : (isDriveBy ? 'Drive-by' : 'Reminder');
   return {
+    isCallback,
     isDriveBy,
     done,
     duration,
-    label: isDriveBy ? 'Drive-by' : 'Reminder',
-    serviceLine: `${isDriveBy ? 'Drive-by' : 'Reminder'} · ${duration} min`,
-    accent: done ? DONE_ACCENT : (isDriveBy ? DRIVE_BY_ACCENT : REMINDER_ACCENT),
+    label,
+    serviceLine: isCallback ? `Callback · ${duration} min · Reminder only` : `${label} · ${duration} min`,
+    accent: done ? DONE_ACCENT : (isCallback ? CALLBACK_ACCENT : (isDriveBy ? DRIVE_BY_ACCENT : REMINDER_ACCENT)),
   };
 }
 
@@ -165,6 +169,7 @@ export function TimeGridReminderBlock({
   onEdit,
 }) {
   const { accent, serviceLine, done } = kindMeta(reminder);
+  const statusChange = reminder?.isScheduleBlockCallback ? undefined : onStatusChange;
   const windowLabel = formatReminderWindow(reminder) || formatReminderTime12(reminder.reminderTime);
   const widthPct = 100 / Math.max(1, laneCount);
   const blockHeight = Math.max(28, height - 2);
@@ -175,7 +180,7 @@ export function TimeGridReminderBlock({
       title={stopTitleTooltip(reminder, windowLabel)}
       {...editActionProps(onEdit, reminder)}
       className={cn(
-        'absolute z-[4] rounded-xs border border-zinc-200 bg-white shadow-xs overflow-hidden flex items-center justify-between gap-2 px-2 text-14 leading-tight',
+        'box-border absolute z-[4] rounded-xs border border-zinc-200 bg-white shadow-xs overflow-hidden flex items-center justify-between gap-2 px-2 text-14 leading-tight',
         onEdit && 'cursor-pointer hover:bg-zinc-50',
         done && 'bg-zinc-50 text-ink-tertiary',
       )}
@@ -190,7 +195,7 @@ export function TimeGridReminderBlock({
       }}
     >
       <GridReminderBody reminder={reminder} serviceLine={serviceLine} windowLabel={windowLabel} done={done} multiLine={blockHeight >= 48} />
-      {onStatusChange && !done && <ReminderStatusButtons reminder={reminder} busy={busy} onStatusChange={onStatusChange} compact />}
+      {statusChange && !done && <ReminderStatusButtons reminder={reminder} busy={busy} onStatusChange={statusChange} compact />}
     </div>
   );
 }
@@ -220,6 +225,7 @@ function MobileReminderIconButtons({ reminder, busy, onEdit, onStatusChange, don
 }
 
 function MobileReminderActions({ reminder, busy, onStatusChange, onEdit, onReassign, technicians, canAssign, done }) {
+  if (reminder?.isScheduleBlockCallback) return null;
   const canAssignTech = Boolean(canAssign && technicians?.length && onReassign);
   const showDone = Boolean(onStatusChange) && !done;
   const showMap = Boolean(reminder.address);
@@ -258,7 +264,11 @@ function MobileReminderCard({ reminder, busy = false, onStatusChange, onEdit, on
     <div data-testid="inline-reminder-row" className="flex items-stretch bg-white border-b border-hairline border-zinc-200">
       <span aria-hidden style={{ width: 4, background: accent, borderRadius: 2, flexShrink: 0 }} />
       <div className="flex-1 min-w-0" style={{ padding: '12px 14px' }}>
-        <button type="button" onClick={() => onEdit?.(reminder)} className="block w-full border-0 text-left bg-surface-card active:bg-surface-hover [overflow-wrap:anywhere] u-focus-ring">
+        <button
+          type="button"
+          onClick={() => onEdit?.(reminder)}
+          className="block w-full border-0 text-left bg-surface-card active:bg-surface-hover [overflow-wrap:anywhere] u-focus-ring"
+        >
           <span className="flex items-baseline gap-2 flex-wrap">
             <span className={cn('font-bold', done ? 'text-ink-tertiary' : 'text-zinc-900')} style={{ fontSize: 16 }}>{reminder.title}</span>
             {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
@@ -313,14 +323,17 @@ function DesktopRouteReminderRow({ reminder, busy, onStatusChange, onEdit, showG
 }
 
 export function RouteReminderRow({ reminder, busy = false, onStatusChange, onEdit, onReassign, technicians = [], canAssign = false, showGutter = false, mobile = false }) {
+  const statusChange = reminder?.isScheduleBlockCallback ? undefined : onStatusChange;
+  const reassign = reminder?.isScheduleBlockCallback ? undefined : onReassign;
   if (mobile) {
-    return <MobileReminderCard reminder={reminder} busy={busy} onStatusChange={onStatusChange} onEdit={onEdit} onReassign={onReassign} technicians={technicians} canAssign={canAssign} />;
+    return <MobileReminderCard reminder={reminder} busy={busy} onStatusChange={statusChange} onEdit={onEdit} onReassign={reassign} technicians={technicians} canAssign={canAssign} />;
   }
-  return <DesktopRouteReminderRow reminder={reminder} busy={busy} onStatusChange={onStatusChange} onEdit={onEdit} showGutter={showGutter} />;
+  return <DesktopRouteReminderRow reminder={reminder} busy={busy} onStatusChange={statusChange} onEdit={onEdit} showGutter={showGutter} />;
 }
 
 export function TechRouteReminderCard({ reminder, busy = false, onStatusChange, onEdit }) {
   const { accent, serviceLine, done } = kindMeta(reminder);
+  const statusChange = reminder?.isScheduleBlockCallback ? undefined : onStatusChange;
   const fallback = reminder.placement === 'nearby' ? 'Nearby stop' : 'Along route';
   const windowLabel = formatReminderWindow(reminder) || fallback;
 
@@ -346,13 +359,13 @@ export function TechRouteReminderCard({ reminder, busy = false, onStatusChange, 
               Directions
             </a>
           )}
-          {onStatusChange && !done && (
+          {statusChange && !done && (
             <>
-              <button type="button" className="tf-button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'completed')} style={{ minHeight: 44 }}>
+              <button type="button" className="tf-button" disabled={busy} onClick={() => statusChange(reminder.id, 'completed')} style={{ minHeight: 44 }}>
                 <Check size={16} aria-hidden="true" />
                 Done
               </button>
-              <button type="button" className="tf-button" disabled={busy} onClick={() => onStatusChange(reminder.id, 'dismissed')} aria-label={`Dismiss ${reminder.title}`} style={{ minHeight: 44 }}>
+              <button type="button" className="tf-button" disabled={busy} onClick={() => statusChange(reminder.id, 'dismissed')} aria-label={`Dismiss ${reminder.title}`} style={{ minHeight: 44 }}>
                 <X size={16} aria-hidden="true" />
                 Dismiss
               </button>

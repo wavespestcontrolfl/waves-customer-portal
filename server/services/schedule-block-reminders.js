@@ -9,7 +9,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { recordAuditEvent } = require('./audit-log');
-const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { validDateOnly, dateOnlyString } = require('../utils/date-only');
 const { occupiedRows } = require('./scheduling/visit-capacity');
 const { acquireOccupancyLock } = require('./scheduling/occupancy');
@@ -19,6 +19,9 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const TIME_RE = /^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/;
 const CLOSED_VISIT_STATUSES = ['cancelled', 'completed', 'skipped', 'no_show', 'rescheduled'];
 const CLAIM_LIMIT = 50;
+const LEAD_CALLBACK_SOURCE = 'lead_callback';
+const LEAD_CALLBACK_BLOCK_TYPE = 'reminder';
+const CALLBACK_BLOCK_DURATION_MIN = 15;
 
 class ScheduleBlockError extends Error {
   constructor(status, message, extra = {}) {
@@ -200,7 +203,7 @@ async function listBlocks({ from, to, technicianId } = {}, conn = db) {
     .select(
       'b.id', 'b.technician_id', 'b.date', 'b.start_time', 'b.end_time',
       'b.block_type', 'b.title', 'b.notes', 'b.reminder_minutes_before',
-      'b.reminder_at', 'b.reminder_sent_at', 'b.created_at',
+      'b.reminder_at', 'b.reminder_sent_at', 'b.source', 'b.source_id', 'b.created_at',
       't.name as technician_name', 't.role as technician_role',
     );
   if (validDateOnly(to)) q = q.where('b.date', '<=', to);
@@ -353,12 +356,136 @@ async function processDueScheduleBlockReminders(deps = {}) {
   return { claimed: claimed.length, delivered, errors };
 }
 
+function formatCallbackPhone(raw) {
+  const digits = String(raw || '').replace(/\D/g, '').slice(-10);
+  if (digits.length === 10) return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+  return String(raw || '').trim() || null;
+}
+
+function buildCallbackBlockWindow(scheduledFor) {
+  const dt = scheduledFor instanceof Date ? scheduledFor : new Date(scheduledFor);
+  if (Number.isNaN(dt.getTime())) return null;
+  const date = etDateString(dt);
+  const { hour, minute } = etParts(dt);
+  const startMin = hour * 60 + minute;
+  const endMin = Math.min(23 * 60 + 59, startMin + CALLBACK_BLOCK_DURATION_MIN);
+  const fmt = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}:00`;
+  return { date, startTime: fmt(startMin), endTime: fmt(endMin) };
+}
+
+async function resolveAdamTechnicianId(conn = db) {
+  const configured = String(process.env.ADAM_TECHNICIAN_ID || '').trim();
+  if (UUID_RE.test(configured)) {
+    const match = await conn('technicians').where({ id: configured, active: true }).first('id');
+    if (match?.id) return match.id;
+  }
+  const admins = await conn('technicians')
+    .where({ active: true, role: 'admin' })
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .select('id', 'name');
+  if (!Array.isArray(admins) || admins.length === 0) return null;
+  const adam = admins.find((a) => {
+    const n = String(a?.name || '').trim().toLowerCase();
+    return n === 'adam' || n.startsWith('adam ');
+  });
+  return adam?.id || admins[0].id;
+}
+
+/**
+ * Upsert a non-blocking `block_type = 'reminder'` row under Block Time for a
+ * booked lead callback (`source = 'lead_callback'`, `source_id = requestId`).
+ * Leaves `reminder_at` NULL so `lead-callback-scheduler.js` stays the sole
+ * T-15 alert emitter (portal bell + native iPhone push, zero double bells).
+ */
+async function upsertLeadCallbackReminderBlock({
+  requestId,
+  customerName = null,
+  phone = null,
+  scheduledFor,
+}, conn = db) {
+  if (!UUID_RE.test(String(requestId || ''))) return null;
+  const win = buildCallbackBlockWindow(scheduledFor);
+  if (!win) return null;
+  const technicianId = await resolveAdamTechnicianId(conn);
+  if (!technicianId) {
+    logger.warn(`[schedule-block-reminders] no active admin found for lead callback ${requestId}`);
+    return null;
+  }
+  const cleanName = String(customerName || '').replace(/\s+/g, ' ').trim();
+  const title = (cleanName ? `Callback: ${cleanName}` : 'Booked lead callback').slice(0, 80);
+  const phoneLabel = formatCallbackPhone(phone);
+  const notes = [
+    'Booked lead callback',
+    phoneLabel,
+    `Auto-rings at ${formatTime12(win.startTime)}`,
+  ].filter(Boolean).join(' · ').slice(0, 255);
+
+  const res = await conn.raw(`
+    INSERT INTO tech_schedule_blocks (
+      technician_id, date, start_time, end_time, block_type, title, notes,
+      reminder_minutes_before, reminder_at, source, source_id
+    )
+    VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)
+    ON CONFLICT (source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL
+    DO UPDATE SET
+      technician_id = EXCLUDED.technician_id,
+      date = EXCLUDED.date,
+      start_time = EXCLUDED.start_time,
+      end_time = EXCLUDED.end_time,
+      block_type = EXCLUDED.block_type,
+      title = EXCLUDED.title,
+      notes = EXCLUDED.notes,
+      reminder_minutes_before = NULL,
+      reminder_at = NULL,
+      updated_at = NOW()
+    RETURNING *
+  `, [
+    technicianId, win.date, win.startTime, win.endTime,
+    LEAD_CALLBACK_BLOCK_TYPE, title, notes,
+    LEAD_CALLBACK_SOURCE, requestId,
+  ]);
+  const row = res?.rows?.[0] || null;
+  if (!row) return null;
+  await recordAuditEvent({
+    actor_type: 'system',
+    actor_id: null,
+    action: 'schedule_block.callback_synced',
+    resource_type: 'tech_schedule_block',
+    resource_id: row.id,
+    metadata: {
+      request_id: requestId,
+      technician_id: technicianId,
+      date: win.date,
+      start_time: win.startTime,
+      end_time: win.endTime,
+    },
+  }).catch(() => null);
+  return { ...row, date: dateOnlyString(row.date) };
+}
+
+async function deleteLeadCallbackReminderBlocks(requestIds, conn = db) {
+  const list = Array.isArray(requestIds) ? requestIds : [requestIds];
+  const ids = [...new Set(list.map((id) => String(id || '').trim()).filter((id) => UUID_RE.test(id)))];
+  if (!ids.length) return 0;
+  return conn('tech_schedule_blocks')
+    .where({ source: LEAD_CALLBACK_SOURCE })
+    .whereIn('source_id', ids)
+    .del();
+}
+
 module.exports = {
+  LEAD_CALLBACK_SOURCE,
+  LEAD_CALLBACK_BLOCK_TYPE,
+  CALLBACK_BLOCK_DURATION_MIN,
   ScheduleBlockError,
   createBlock,
   listBlocks,
   listActiveStaff,
   deleteBlock,
+  resolveAdamTechnicianId,
+  upsertLeadCallbackReminderBlock,
+  deleteLeadCallbackReminderBlocks,
   claimDueBlocks,
   deliverBlockReminder,
   processDueScheduleBlockReminders,

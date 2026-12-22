@@ -140,7 +140,9 @@ function collectTechDayOpenBlocks({ day, techId, dayRows, blocks, techBlind, inc
   if ((!includePlannedStopCounts && own.length >= 2) || own.some((r) => !r.window_start)) return null;
   const toMin = (v) => { const [h, m] = String(v).slice(0, 5).split(':').map(Number); return h * 60 + m; };
   const held = new Set([...own.flatMap((r) => replan.rowHours(r)), ...replan.blockedHoursFor(dayRows, techId, techBlind)]);
+  const { isNonBlockingScheduleBlock } = require('../scheduling/day-blocks');
   for (const b of blocks) {
+    if (isNonBlockingScheduleBlock(b)) continue;
     if (b.day !== day || (b.technician_id != null && String(b.technician_id) !== String(techId))) continue;
     for (const h of blockHours({ startMin: toMin(b.start_time), endMin: toMin(b.end_time) })) held.add(h);
   }
@@ -159,8 +161,9 @@ async function unplannedDays(conn, planned, elig, { includePlannedStopCounts = f
     .whereNotIn('status', NOT_A_ROUTE_STOP_STATUSES), 'scheduled_services')
     .where((q) => q.whereNotNull('customer_id').orWhereNull('reservation_expires_at').orWhereRaw('reservation_expires_at > NOW()'))
     .select('id', 'technician_id', conn.raw("to_char(scheduled_date, 'YYYY-MM-DD') as day"), 'window_start', 'window_end', 'estimated_duration_minutes');
-  const blocks = await conn('tech_schedule_blocks').whereBetween('date', [elig.from, elig.to]).whereNot('block_type', 'available')
-    .select('technician_id', conn.raw("to_char(date, 'YYYY-MM-DD') as day"), 'start_time', 'end_time');
+  const { excludeNonBlockingScheduleBlocks } = require('../scheduling/day-blocks');
+  const blocks = await excludeNonBlockingScheduleBlocks(conn('tech_schedule_blocks').whereBetween('date', [elig.from, elig.to]))
+    .select('technician_id', conn.raw("to_char(date, 'YYYY-MM-DD') as day"), 'start_time', 'end_time', 'block_type');
   const techBlind = !require('../scheduling/occupancy').techScopedConfirmActive();
   const today = etDateString(now);
   const todayNextHourMin = (etParts(now).hour + 1) * 60;
