@@ -1785,3 +1785,19 @@ describe('the December large patch bag on the lawn brief', () => {
     expect(entryOf(await guidanceFor(), BLACK_OUT)).toMatchObject({ conditional: true, trigger: 'active_large_patch_mapped' });
   });
 });
+
+test('account flags read as plain words, never as raw codes', () => {
+  const { _test: { templateBriefBody } } = require('../services/previsit-brief');
+  const flags = [
+    { type: 'open_complaint', severity: 'high', detail: null },
+    { type: 'reschedule_history', severity: 'medium', detail: '5 reschedules in 30 days' },
+    { type: 'pet_alert', severity: 'info', detail: 'Two dogs' },
+    { type: 'brand_new_type', severity: 'info', detail: 'Example detail' },
+  ];
+  const text = JSON.stringify(templateBriefBody({ llmFacts: { flags, visit: {}, openScope: {} }, sinceLastVisit: null }));
+  expect(text).toContain('Account flag: Open complaint');
+  expect(text).toContain('Moved often: 5 reschedules in 30 days');
+  expect(text).toContain('Pets: Two dogs');
+  expect(text).toContain('"Example detail"');
+  expect(text).not.toMatch(/reschedule_history|pet_alert|open_complaint|brand_new_type/);
+});

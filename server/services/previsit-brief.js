@@ -1152,6 +1152,7 @@ const FLAG_LABELS = {
   cancel_save_active: 'Asked to cancel',
   pending_estimate: 'Estimate pending',
 };
+const flagDetail = (f) => f.detail || FLAG_LABELS[f.type] || 'check the account';
 const flagLine = (f) => (FLAG_LABELS[f.type] ? `${FLAG_LABELS[f.type]}: ${f.detail}` : f.detail);
 
 // The always-safe brief body: deterministic facts, no prose generation.
@@ -1160,7 +1161,7 @@ function templateBriefBody(grounding) {
   const priorities = [];
   const highFlags = (llmFacts.flags || []).filter((f) => f.severity === 'high');
   for (const f of highFlags.slice(0, 2)) {
-    priorities.push(`Account flag: ${f.detail || FLAG_LABELS[f.type] || 'check the account'}`);
+    priorities.push(`Account flag: ${flagDetail(f)}`);
   }
   if (llmFacts.visit.newCustomer) priorities.push('First visit — walk the property and set expectations');
   if (!priorities.length && llmFacts.lastVisit) {
