@@ -56,7 +56,7 @@ describe('formatParts & describePartDetail', () => {
     });
     expect(parts.map((p) => p.key)).toEqual(['callbacks', 'arrival', 'productUse', 'truck', 'closeout', 'reviews']);
     expect(parts.reduce((s, p) => s + p.weight, 0)).toBe(100);
-    expect(parts.find((p) => p.key === 'productUse').detail).toMatch(/waiting on office/i);
+    expect(parts.find((p) => p.key === 'productUse').detail).toBe('Full points for now. Product use is not scored yet.');
     expect(parts.find((p) => p.key === 'truck').detail).toMatch(/Re-weighted/i);
     expect(parts.find((p) => p.key === 'callbacks').detail).toContain('1 return visit across 60');
     expect(describePartDetail('truck', 'scored', { totalChecks: 4, passedChecks: 3, failedChecks: 1 })).toContain('3/4');
