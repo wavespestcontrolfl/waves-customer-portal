@@ -266,7 +266,7 @@ function petColumns({ changes, clear, stored, redact }) {
   }
   if (clear.includes('petsSecuredPlan')) columns.pets_secured_plan = null;
   // "No pets here" empties every pet fact the technician's brief reads: the list, the count, the note and the plan.
-  if (clear.includes('pets')) return { pets_secured_plan: null, ...columns, pets_structured: [], pet_count: 0, pet_details: null };
+  if (clear.includes('pets')) return { pets_structured: [], pet_count: 0, pet_details: null, pets_secured_plan: null };
   if (!isBlank(changes.pets)) Object.assign(columns, petListColumns(changes.pets, storedPets(stored), stored, redact));
   return columns;
 }
@@ -309,7 +309,6 @@ async function writePrimary(trx, req, customerId, stored, columns) {
     const changed = Confirm.changedSizingFields(stored || {}, columns);
     if (stored && changed.length) row.irrigation_confirmed_fields = Confirm.unconfirmedFieldsRaw(trx, changed);
   }
-  await trx('property_preferences').insert({ customer_id: customerId }).onConflict('customer_id').ignore();
   await trx('property_preferences').where({ customer_id: customerId }).update({ ...row, updated_at: trx.fn.now() });
   if (Scope.isTechnicianRequest(req)) {
     // The technician reads these at the timer, so they are confirmed for this home (owner 2026-12-07).
@@ -338,7 +337,12 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
   const input = parseSave(body);
   return db.transaction(async (trx) => {
     const { visit, customer, home } = await lockForSave(trx, req, visitId, input);
-    if (!home.isSecondary) await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
+    if (!home.isSecondary) {
+      // The row exists and is locked before the versions are compared: some writers lock only the row, and a missing row
+      // cannot be locked.
+      await trx('property_preferences').insert({ customer_id: visit.customer_id }).onConflict('customer_id').ignore();
+      await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
+    }
     const stored = await loadHomePrefs(trx, visit.customer_id, home);
     // Judged under the locks, on this connection. Its own savepoint: a failed lookup must not end the save.
     const showInches = await trx.transaction((sp) => Schema.customerQualifiesForLawnInches(customer, sp)).catch(() => null);

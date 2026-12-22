@@ -212,7 +212,8 @@ jest.setTimeout(30000);
     expect(await prefs()).toMatchObject({ pet_count: 2, pet_details: 'Two big dogs' });
     await save('pets', { pets: [] });
     expect((await prefs()).pet_count).toBe(2);
-    await save('pets', {}, { clear: ['pets'] });
+    // "No pets" wins over a plan typed in the same save.
+    await save('pets', { petsSecuredPlan: 'Dogs in the yard' }, { clear: ['pets'] });
     expect(await prefs()).toMatchObject({ pet_count: 0, pets_structured: [], pet_details: null, pets_secured_plan: null });
   });
 
@@ -270,6 +271,15 @@ jest.setTimeout(30000);
     }
   });
 
+  test("a first save locks the customer's record before it compares versions", async () => {
+    const info = await read();
+    const seen = [];
+    const note = ({ sql }) => { if (/insert into "property_preferences"/.test(sql)) seen.push('created'); else if (/"property_preferences".*for update/s.test(sql)) seen.push('locked'); };
+    database.on('query', note);
+    try { await save('pets', { pets: [{ from: null, name: 'Rex', type: 'Dog' }] }, { info }); } finally { database.removeListener('query', note); }
+    expect(seen.slice(0, 2)).toEqual(['created', 'locked']);
+  });
+
   test('numbers checked at the timer while the card was open count as a change', async () => {
     await trx('property_preferences').insert({ customer_id: customerId, irrigation_run_minutes: 20, irrigation_home_changed_at: new Date() });
     const opened = await read();
@@ -293,7 +303,7 @@ jest.setTimeout(30000);
     await file({ code: 'gate 6612, door 9043#', life: 'standing', status: 'active' });
     const [{ id: hood }] = await trx('neighborhoods').insert({ name: 'Sample Oaks', match_key: `sample-${randomUUID()}`, source: 'office' }).returning('id');
     await trx('customer_properties').where({ id: homeId }).update({ neighborhood_id: hood });
-    await trx('neighborhood_access').insert({ neighborhood_id: hood, access_type: 'keypad', code: 'QT88', instructions: 'Press 3177 at the box, then 55-20 or B-71, or 8-4-6. Use the side gate.', source: 'office' });
+    await trx('neighborhood_access').insert({ neighborhood_id: hood, access_type: 'keypad', code: 'QT88', instructions: 'Press 3177 at the box, then 55-20 or B-71, or 8-4-6. Use the side gate. Dial 5 for the guard, or show https://pass.example/v/kxw', source: 'office' });
     const shown = async (plan) => {
       await trx('property_preferences').insert({ customer_id: customerId, pets_secured_plan: plan }).onConflict('customer_id').merge();
       return (await read()).pets.petsSecuredPlan;
@@ -309,6 +319,8 @@ jest.setTimeout(30000);
     expect(await shown('Dog weighs 70 lb, see vitB2x')).toBe('Dog weighs 70 lb, see vitB2x');
     // The words beside a code are not codes.
     expect(await shown('Dog stays behind the side gate, door closed')).toBe('Dog stays behind the side gate, door closed');
+    expect(await shown('Cat in, dial 5 out front')).toBe('Cat in, dial [redacted] out front');
+    expect(await shown('Cat in, pass.example/v/kxw')).not.toMatch(/kxw/);
     expect(await shown('Two dogs. Use the side gate.')).toBe('Two dogs. Use the side gate.');
     await save('pets', { petsSecuredPlan: 'Use the side gate, dogs are inside' });
   });

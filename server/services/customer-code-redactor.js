@@ -22,11 +22,18 @@ const hasFigure = (form) => /\p{Nd}/u.test(form);
 const wordsWithFigure = (value) => value.split(/\s+/).filter(hasFigure);
 // Figures with only marks or spaces between them: "12-34", "1 2 3 4".
 const spacedFigures = (value) => value.match(/\p{Nd}(?:[^\p{L}\p{N}\n]{0,3}\p{Nd})+/gu) || [];
-// Directions are sentences ("Use side gate, press 12-34"): only their figures are codes. One word alone is a code too,
-// because the directory files a word code ("bluebird") that way.
+// A visitor pass is a link, filed as directions; it counts with or without its "https://".
+const linksIn = (value) => [...value.matchAll(/https?:\/\/(?:www\.)?([^\s<>"']+)/giu)].map(([, link]) => link);
+// A short figure is a code when it is keyed in: "press 7", "code is 12", "7#".
+const keyedFigures = (value) => [
+  ...[...value.matchAll(/\b(?:code|pin|press|enter|dial|punch|push|key|use)\s+(?:in\s+|is\s+)?([#*]?\p{Nd}+[#*]?)/giu)].map(([, figure]) => figure),
+  ...(value.match(/[#*]\p{Nd}+|\p{Nd}+[#*]/gu) || []),
+];
+// Directions are sentences ("Use side gate, press 12-34"): only their figures and links are codes. One word alone is a
+// code too, because the directory files a word code ("bluebird") that way.
 const directionCodes = (value) => (/\s/.test(value.trim())
-  ? [...wordsWithFigure(value), ...spacedFigures(value)].filter((part) => squeezed(part).length >= 3)
-  : [value]);
+  ? [...linksIn(value), ...keyedFigures(value), ...[...wordsWithFigure(value), ...spacedFigures(value)].filter((part) => squeezed(part).length >= 3)]
+  : [value, ...linksIn(value)]);
 
 async function filedCodes(conn, customerId) {
   const customer = await conn('customers').where({ id: customerId }).first('gate_code');
