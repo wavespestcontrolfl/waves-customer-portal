@@ -5638,20 +5638,37 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   })}
                 </div>,
               )}
-              <button
-                type="button"
-                onClick={addServiceLine}
-                className="font-medium"
-                style={{
-                  ...editorAction,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginBottom: 12,
-                }}
+              <div
+                role="group"
+                aria-label="Service actions"
+                className="flex gap-2 u-scroll-strip [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button]:-outline-offset-2"
+                style={{ marginBottom: 14 }}
               >
-                + Add service
-              </button>{" "}
+                <button type="button" onClick={addServiceLine} className="font-medium" style={editorAction}>
+                  + Add service
+                </button>
+                {onMarkPrepaid && !(service.prepaidAmount != null && Number(service.prepaidAmount) > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkPrepaid(service)}
+                    className="font-medium"
+                    style={editorAction}
+                  >
+                    Mark prepaid
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDiscountPresetId(discountPresetId || "custom")
+                  }
+                  disabled={saving || visitDiscountsLocked}
+                  className="font-medium"
+                  style={editorAction}
+                >
+                  Add discount
+                </button>
+              </div>
               {estimateSource && (
                 <EstimateProvenanceCard
                   quotedTotal={estimateSource.quotedTotal}
@@ -5711,37 +5728,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </button>
                 </div>
               )}
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  marginBottom: 14,
-                }}
-              >
-                {" "}
-                {onMarkPrepaid && !(service.prepaidAmount != null && Number(service.prepaidAmount) > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => onMarkPrepaid(service)}
-                    className="font-medium"
-                    style={editorAction}
-                  >
-                    Mark prepaid
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDiscountPresetId(discountPresetId || "custom")
-                  }
-                  disabled={saving || visitDiscountsLocked}
-                  className="font-medium"
-                  style={editorAction}
-                >
-                  Add discount
-                </button>{" "}
-              </div>{" "}
               <div
                 style={{
                   display: "grid",
