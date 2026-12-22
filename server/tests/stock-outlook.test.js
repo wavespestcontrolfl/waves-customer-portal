@@ -38,6 +38,12 @@ describe('what makes a product low', () => {
   test('finishing a visit does not count its product twice against the older snapshot', () => {
     expect(lowReason(entry({ ...spot, inventory_on_hand: 8 }, { demand: 6 }), 4, 'oz')).toBeNull();
   });
+  test('receiving what was on order does not count it twice', () => {
+    const short = entry({ ...spot, inventory_on_hand: 5, low_stock_threshold: 1 }, { demand: 20, onOrder: 10 });
+    expect(lowReason(short, 5, 'oz')).toBe('upcoming');
+    expect(lowReason(short, 15, 'oz')).toBe('upcoming');
+    expect(lowReason(short, 20, 'oz')).toBeNull();
+  });
   test('stock received after the snapshot clears the warning; an uncounted product or a changed unit says nothing', () => {
     const short = entry(spot, { demand: 6 });
     expect(lowReason(short, 10, 'oz')).toBeNull();

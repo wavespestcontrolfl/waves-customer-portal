@@ -53,13 +53,14 @@ function outlookEntry({ product, packSize, everyday, demand, onOrder, useLimit }
 
 /**
  * Why a counted product is low, or null: 'upcoming' (the next 7 days take more than there is) or 'level'.
- * The snapshot's need still includes visits finished since it was read, so it is held against the higher of the
- * two counts: finishing a visit must not count its product twice.
+ * The snapshot's need still includes visits finished since it was read, so it is held against the
+ * snapshot's own supply: finishing a visit, or receiving what was on order, must not count its product twice. Live stock
+ * above that supply (a delivery nobody had logged as ordered) counts by itself.
  */
 function lowReason(entry, onHand, unit) {
   // A stock unit changed since the snapshot makes its amounts another unit's.
   if (!entry || onHand == null || entry.unit !== normalizeInventoryUnit(unit)) return null;
-  if (entry.need > Math.max(onHand, entry.onHand ?? onHand) + entry.onOrder) return 'upcoming';
+  if (entry.need > Math.max(onHand, (entry.onHand ?? onHand) + entry.onOrder)) return 'upcoming';
   return entry.lowAt != null && onHand <= entry.lowAt ? 'level' : null;
 }
 
