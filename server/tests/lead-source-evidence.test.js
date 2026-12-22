@@ -2,6 +2,7 @@ const {
   EVIDENCE_KINDS,
   sourceEvidenceFromAttribution,
   shownSourceForLead,
+  sourceStrengthForLead,
   sourceEvidenceForLead,
   sourceEvidenceLabelSql,
   withSourceEvidence,
@@ -250,6 +251,30 @@ describe('sourceEvidenceForLead', () => {
     expect(shownSourceForLead({ heard_about: 'not an allowed answer' })).toMatchObject({ kind: 'unknown', label: 'Source unknown' });
   });
 
+  test('strength: only a recorded origin is proof, and an answer stays beside it', () => {
+    const strength = (lead) => { const { strength: s, said } = sourceStrengthForLead(lead); return [s, said && `${said.who}: ${said.answer}`]; };
+    const saved = (kind) => ({ extracted_data: { source_evidence: { kind, label: 'x', basis: 'x' } } });
+    expect(strength({ first_contact_channel: 'form', gclid: 'x' })).toEqual(['proven', null]);
+    expect(strength({ first_contact_channel: 'call', source_type: 'gbp', heard_about: 'yelp' })).toEqual(['proven', 'caller: Yelp']);
+    for (const kind of ['direct', 'website', 'email', 'unknown']) {
+      expect(strength(saved(kind))).toEqual(['unknown', null]);
+      expect(strength({ ...saved(kind), heard_about: 'friend_neighbor' })).toEqual(['said', 'customer: Friend or neighbor']);
+    }
+    expect(strength({ heard_about: 'radio' })).toEqual(['unknown', null]);
+    expect(strength({ source_type: 'referral', first_contact_channel: 'call' })).toEqual(['said', 'caller: Friend or neighbor']);
+    expect(strength({ source_type: 'referral', first_contact_channel: 'call', heard_about: 'nextdoor' })).toEqual(['said', 'caller: Nextdoor']);
+    expect(strength({ source_type: 'referral', first_contact_channel: 'call', heard_about: '' })).toEqual(['unknown', null]);
+    // The tag on an email's address is a hint, whatever source it names; an office-set source is not.
+    expect(strength({ ...saved('google_ads'), first_contact_channel: 'email' })).toEqual(['unknown', null]);
+    expect(strength({ source_type: 'referral', first_contact_channel: 'email' })).toEqual(['proven', null]);
+  });
+
+  test('a form lead that saved no visit reads as a website lead', () => {
+    for (const channel of ['lawn_assessment_funnel', 'pest_identifier_funnel']) {
+      expect(sourceEvidenceForLead({ first_contact_channel: channel }).label).toBe('Website');
+    }
+  });
+
   test('proof wins over the caller’s own answer', () => {
     expect(shownSourceForLead({ first_contact_channel: 'call', source_type: 'gbp', heard_about: 'yelp' }).label).toBe('Google Business Profile');
     expect(shownSourceForLead({ heard_about: 'yelp', extracted_data: { source_evidence: { kind: 'direct', label: 'Direct', basis: 'x' } } }).label).toBe('Direct');
@@ -348,7 +373,7 @@ describe('call leads on website sources: only a call that dialed a website-only 
 
   test('withSourceEvidence uses the dialed number but does not return it', () => {
     const [row] = withSourceEvidence([{ id: 1, ...callLead('+19412542617') }]);
-    expect(row.source_evidence).toMatchObject({ label: 'Website' });
+    expect(row.source_evidence).toMatchObject({ label: 'Website', strength: 'unknown' });
     expect(row).not.toHaveProperty('dialed_phone');
   });
 
@@ -374,7 +399,7 @@ describe('text leads: the line that got the text decides', () => {
     for (const number of ['+19412975749', '+19413187612', '+19412972817', null]) {
       expect(sourceEvidenceForLead(textLead(number))).toMatchObject({ kind: 'unknown', label: 'Source unknown' });
     }
-    expect(shownSourceForLead(textLead('+19412975749', { heard_about: 'yelp' })).label).toBe('Yelp (caller said)');
+    expect(shownSourceForLead(textLead('+19412975749', { heard_about: 'yelp' })).label).toBe('Yelp (customer said)');
     // A later quote's click id does not describe the text.
     expect(sourceEvidenceForLead(textLead('+19412975749', { gclid: 'later' })).label).toBe('Source unknown');
   });

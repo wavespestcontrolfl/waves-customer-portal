@@ -282,7 +282,11 @@ function ForecastWeeks({ forecast, hasHire }) {
   const cols = 4 + (forecast.expected_available ? 1 : 0) + (hasHire ? 1 : 0);
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>Week by week</div>
+      <div className="forecast-weeks-head">
+        <div style={heading}>Week by week</div>
+        {/* Names the one balance a closed week shows on a phone or tablet. */}
+        <span className="forecast-weeks-caption">{forecast.expected_available ? "End, expected" : "End, booked only"}</span>
+      </div>
       <Table layout="records" containerClassName="forecast-weeks">
         <THead>
           <TR>

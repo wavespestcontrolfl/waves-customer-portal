@@ -110,6 +110,7 @@ beforeEach(() => {
         when: 'Today, 9–11 AM',
         promised_window: { start_at: start9, end_at: end11 },
       },
+      visits: [{ id: 'svc-1', date: today, status: 'confirmed', customerId: 'cust-1', customerName: 'Jordan Example', customerFirstName: 'Jordan', customerPhone: '+19415550199', serviceType: 'Quarterly Pest Control', address: '100 Example Lane' }],
     },
   ];
   rainOutOptionsResponse = {
@@ -159,11 +160,13 @@ describe('TechHomePage — tracking card actions & deep link', () => {
     expect(optsArg.quickReplies.some((q) => q.label === 'Running behind')).toBe(true);
 
     // En Route routes through drivewayBridge (preserving earlier-stop guard).
-    fireEvent.click(screen.getByRole('button', { name: 'En Route' }));
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'En route' })).toBeEnabled());
+    fireEvent.click(within(card).getByRole('button', { name: 'En route' }));
     expect(mocks.bridgeEnRoute).toHaveBeenCalledWith('svc-1');
 
     // Quick Move pre-selects running_late (no ?reasonCode=weather_rain on initial fetch) and skips the 09:00 same-start slot.
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
+    await waitFor(() => expect(within(card).getByRole('button', { name: 'Quick Move' })).toBeEnabled());
+    fireEvent.click(within(card).getByRole('button', { name: 'Quick Move' }));
     await screen.findByText(/Today, 1:00 PM-3:00 PM/);
     const optionsCalls = fetchMock.mock.calls.filter(([u]) => String(u).includes('/rain-out-options'));
     expect(optionsCalls).toHaveLength(1);

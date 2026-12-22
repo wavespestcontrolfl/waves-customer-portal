@@ -25,52 +25,52 @@ import { AccountRow, DisclosureRow } from "./LedgerRows";
 
 const SUBTYPE_OPTIONS_BY_TYPE = {
   asset: [
-    { value: "checking", label: "Checking Bank Account (Reconcilable)" },
-    { value: "savings", label: "Savings Account (Reconcilable)" },
-    { value: "stripe_clearing", label: "Payment Clearing (Reconcilable)" },
-    { value: "undeposited_funds", label: "Undeposited Funds (Reconcilable)" },
-    { value: "ar", label: "Accounts Receivable" },
-    { value: "prepaid", label: "Prepaid / Other Current Asset" },
-    { value: "inventory", label: "Inventory / Materials on Hand" },
-    { value: "fixed_asset", label: "Fixed Asset (Vehicle / Equipment)" },
-    { value: "accum_depreciation", label: "Accumulated Depreciation (Contra)" },
-    { value: "other_asset", label: "Other Long-Term Asset" },
+    { value: "checking", label: "Checking bank account (reconcilable)" },
+    { value: "savings", label: "Savings account (reconcilable)" },
+    { value: "stripe_clearing", label: "Payment clearing (reconcilable)" },
+    { value: "undeposited_funds", label: "Undeposited funds (reconcilable)" },
+    { value: "ar", label: "Accounts receivable" },
+    { value: "prepaid", label: "Prepaid / other current asset" },
+    { value: "inventory", label: "Inventory / materials on hand" },
+    { value: "fixed_asset", label: "Fixed asset (vehicle / equipment)" },
+    { value: "accum_depreciation", label: "Accumulated depreciation (contra)" },
+    { value: "other_asset", label: "Other long-term asset" },
   ],
   liability: [
-    { value: "credit_card", label: "Credit Card (Reconcilable)" },
-    { value: "loan_payable", label: "Loan / Note Payable (Reconcilable)" },
-    { value: "ap", label: "Accounts Payable / Other Current Liability" },
-    { value: "sales_tax_payable", label: "Sales Tax Payable" },
-    { value: "payroll_liability", label: "Payroll Tax / Benefit Liability" },
-    { value: "net_pay_clearing", label: "Net Pay Clearing" },
-    { value: "unearned_revenue", label: "Unearned Revenue / Deposits" },
-    { value: "customer_credits", label: "Customer Account Credits" },
-    { value: "other_liability", label: "Other Long-Term Liability" },
+    { value: "credit_card", label: "Credit card (reconcilable)" },
+    { value: "loan_payable", label: "Loan / note payable (reconcilable)" },
+    { value: "ap", label: "Accounts payable / other current liability" },
+    { value: "sales_tax_payable", label: "Sales tax payable" },
+    { value: "payroll_liability", label: "Payroll tax / benefit liability" },
+    { value: "net_pay_clearing", label: "Net pay clearing" },
+    { value: "unearned_revenue", label: "Unearned revenue / deposits" },
+    { value: "customer_credits", label: "Customer account credits" },
+    { value: "other_liability", label: "Other long-term liability" },
   ],
   equity: [
-    { value: "owner_equity", label: "Owner Equity / Capital" },
-    { value: "owner_draw", label: "Owner Draws (Contra)" },
-    { value: "retained_earnings", label: "Retained Earnings" },
+    { value: "owner_equity", label: "Owner equity / capital" },
+    { value: "owner_draw", label: "Owner draws (contra)" },
+    { value: "retained_earnings", label: "Retained earnings" },
   ],
   revenue: [
-    { value: "service_revenue", label: "Service Revenue" },
-    { value: "surcharge_revenue", label: "Processing Surcharge Revenue" },
-    { value: "contra_revenue", label: "Refunds & Allowances (Contra)" },
-    { value: "other_revenue", label: "Other Revenue" },
+    { value: "service_revenue", label: "Service revenue" },
+    { value: "surcharge_revenue", label: "Processing surcharge revenue" },
+    { value: "contra_revenue", label: "Refunds & allowances (contra)" },
+    { value: "other_revenue", label: "Other revenue" },
   ],
   cogs: [
-    { value: "field_labor", label: "Field Labor" },
-    { value: "materials", label: "Materials & Chemicals" },
+    { value: "field_labor", label: "Field labor" },
+    { value: "materials", label: "Materials & chemicals" },
     { value: "subcontractors", label: "Subcontractors (1099)" },
-    { value: "merchant_fees", label: "Merchant Processing Fees" },
-    { value: "other_cogs", label: "Other Cost of Goods Sold" },
+    { value: "merchant_fees", label: "Merchant processing fees" },
+    { value: "other_cogs", label: "Other cost of goods sold" },
   ],
   expense: [
-    { value: "operating_expense", label: "Operating Expense" },
-    { value: "depreciation_expense", label: "Depreciation Expense (EBITDA Add-Back)" },
-    { value: "interest_expense", label: "Interest Expense (EBITDA Add-Back)" },
-    { value: "meals", label: "Business Meals (50% Deductible)" },
-    { value: "nondeductible", label: "Non-Deductible Expense (0%)" },
+    { value: "operating_expense", label: "Operating expense" },
+    { value: "depreciation_expense", label: "Depreciation expense (EBITDA add-back)" },
+    { value: "interest_expense", label: "Interest expense (EBITDA add-back)" },
+    { value: "meals", label: "Business meals (50% deductible)" },
+    { value: "nondeductible", label: "Non-deductible expense (0%)" },
   ],
 };
 
@@ -237,11 +237,11 @@ export default function ChartOfAccountsTab({ onChanged }) {
             {saveError ? <ActionFeedback error>{saveError}</ActionFeedback> : null}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-code">Account Code</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-code">Account code</label>
                 <Input id="coa-code" required placeholder="e.g. 6420" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-type">Account Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-type">Account type</label>
                 <Select
                   id="coa-type"
                   value={form.accountType}
@@ -255,7 +255,7 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-subtype">Account Subtype</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-subtype">Account subtype</label>
               <Select
                 id="coa-subtype"
                 value={form.subType}
@@ -267,16 +267,16 @@ export default function ChartOfAccountsTab({ onChanged }) {
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-name">Account Name</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-name">Account name</label>
               <Input id="coa-name" required placeholder="e.g. Storage Unit Rent" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-line">Schedule C Line (Optional)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-line">Schedule C line (optional)</label>
                 <Input id="coa-line" placeholder="e.g. 20b" value={form.scheduleCLine} onChange={(e) => setForm({ ...form, scheduleCLine: e.target.value })} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-ded">Tax Deductible %</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="coa-ded">Tax deductible %</label>
                 <Input id="coa-ded" type="number" min="0" max="100" required value={form.deductiblePct} onChange={(e) => setForm({ ...form, deductiblePct: e.target.value })} />
               </div>
             </div>
