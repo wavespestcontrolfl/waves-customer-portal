@@ -9,7 +9,7 @@ export function variantDraftId(templateKey, variantKey) {
 function VariantForm({ draft, savedKey, saving, onField, onSave, onCancel }) {
   return (
     <fieldset disabled={saving} className="m-0 min-w-0 flex-1 border-0 p-0">
-      <div className="grid gap-2 md:grid-cols-4">
+      <div className="grid gap-2 sm:grid-cols-2">
         <Input
           aria-label="Variant key"
           value={savedKey || draft.variantKey}

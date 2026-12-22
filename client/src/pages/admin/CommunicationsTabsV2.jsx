@@ -408,9 +408,9 @@ export function SmsTemplatesTabV2() {
           Recent template issues are unavailable.
         </ActionFeedback>
       ) : null}
-      <div className="grid items-start gap-4 md:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
-        {/* A phone shows the list or the open template; a desktop shows both. */}
-        <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-md:hidden")}>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
+        {/* A phone or tablet shows the list or the open template; a desktop shows both. */}
+        <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-lg:hidden")}>
           {templateIssues.length ? (
             <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} onRefresh={() => setIssuesAttempt((n) => n + 1)} />
           ) : null}
@@ -426,9 +426,9 @@ export function SmsTemplatesTabV2() {
           />
         </div>
         {selected ? (
-          <div className="flex min-w-0 flex-col items-start gap-2 md:sticky md:top-40 md:max-h-[calc(100vh-11rem)] md:overflow-y-auto [&>*]:w-full">
-            {/* On a phone, focus brings the top of the opened template into view. */}
-            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:!hidden" onClick={backToList}>Back to text templates</Button>
+          <div className="flex min-w-0 flex-col items-start gap-2 lg:sticky lg:top-40 lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto [&>*]:w-full">
+            {/* Below desktop width, focus brings the top of the opened template into view. */}
+            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:scroll-mt-40 lg:!hidden" onClick={backToList}>Back to text templates</Button>
             <SmsTemplateEditor
               template={selected}
               draft={drafts[selected.id]}
@@ -445,7 +445,7 @@ export function SmsTemplatesTabV2() {
             />
           </div>
         ) : (
-          <div className="text-14 text-ink-secondary max-md:hidden">Choose a template to read or change its text.</div>
+          <div className="text-14 text-ink-secondary max-lg:hidden">Choose a template to read or change its text.</div>
         )}
       </div>
     </div>
