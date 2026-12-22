@@ -37,6 +37,7 @@ import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
+const SopStepReports = lazyPanel(() => import("../../components/protocols/SopStepReports"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
@@ -89,13 +90,14 @@ const PLAIN_PANELS = {
   [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
-function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
+function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
       <div className="p-3 sm:p-4">
+        {isAdmin && <SopStepReports />}
         <ProtocolGlancePanel searchParams={searchParams} />
       </div>
     );
@@ -237,6 +239,7 @@ export default function AdminDispatchPage() {
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}
+            isAdmin={isAdmin}
           />
         </Suspense>
       </div>{" "}

@@ -3,6 +3,7 @@ import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
 import { stopEmailBounced, stopPropertyAlerts, stopStatusLabel, TERMINAL_STATUSES, visitActionService } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
+import VisitSopButtons from '../../components/protocols/VisitSop';
 
 function RouteError({ error, busy, onRetry }) {
   return <div className="tf-alert tf-error" role="alert">{error}{busy && <p role="status">Current action is still in progress.</p>}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>;
@@ -71,6 +72,7 @@ function VisitActionButtons({ stop, service, requested, status, outOfSync, liveC
       )}
       {onProtocols && (
         <div className="tf-actions">
+          {onJobCard && <VisitSopButtons services={stop.services} />}
           <button type="button" className="tf-button tf-btn-protocols" disabled={busy} onClick={onProtocols}>Protocols</button>
         </div>
       )}
