@@ -149,8 +149,9 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
   };
 }
 
-async function computeRecurringPlansBridge(months = 12, conn = db) {
-  const rows = await conn('customers as c')
+// Every plan member, live or former, with what exitDateOf and planRateOf read. `extra` adds columns.
+function planMemberRows(conn = db, extra = []) {
+  return conn('customers as c')
     .where((qb) => {
       qb.where((live) => live.where('c.monthly_rate', '>', 0).whereRaw(MEMBERSHIP_TIER_SQL))
         .orWhere((woundDown) => woundDown
@@ -176,11 +177,16 @@ async function computeRecurringPlansBridge(months = 12, conn = db) {
       conn.raw(`${CONVERSION_DATE_SQL} as conversion_date`),
       conn.raw("(c.pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date as stage_changed_et"),
       conn.raw("(c.deleted_at AT TIME ZONE 'America/New_York')::date as deleted_et"),
+      ...extra,
     );
-  return buildRecurringPlansSeries(rows, { months });
+}
+
+async function computeRecurringPlansBridge(months = 12, conn = db) {
+  return buildRecurringPlansSeries(await planMemberRows(conn), { months });
 }
 
 module.exports = {
+  planMemberRows,
   exitDateOf,
   planRateOf,
   buildRecurringPlansSeries,

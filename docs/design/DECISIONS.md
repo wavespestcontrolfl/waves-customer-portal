@@ -3733,3 +3733,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
 **Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
 **Revisit if** the messages push the visit note too far down on a phone.
+
+## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
+
+**Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
+**Retained** Data, endpoints, URLs, the picker's search and provider checks, and its accessible search name.
+**Next** Drafts, Shadow and Dispatch still need their own pass, one pull request each. Drafts already carries the standard marker but keeps its inline styles until then.
