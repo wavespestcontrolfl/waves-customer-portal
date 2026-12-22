@@ -2,11 +2,15 @@
  * Who must not get a text with a quote link (owner 2026-12-21: "why would they
  * get this ... if they booked an appt? or added a card, etc?"). The text is for
  * a person who saw a price and left. Asked by the quote tool's text
- * (quote-tool-text.js) and by an auto-sent form estimate's text.
+ * (quote-tool-text.js).
  *
  * The window starts a day before the quote: someone already talking with us
  * then is with a person, not lost. A query that fails throws, and every caller
  * reads that as "no text".
+ *
+ * Every way to reach us that names the person is here: text, call, email, the
+ * portal's messages and chat, the quote page, a form. Not here, because nothing
+ * ties them to a phone: Messenger, and the website chat before contact details.
  */
 
 const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql');
@@ -21,6 +25,9 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 const UNWORKED_LEAD_STATUSES = ['new', 'duplicate', 'estimate_sent', 'estimate_viewed'];
 const CONTACT_ACTIVITIES = ['note', 'status_change', 'first_response', 'callback_scheduled', 'sms_sent', 'email_sent'];
 
+// What a person does alone on the website; any other lead means contact with us.
+const SELF_SERVE_LEADS = ['form_submission', 'quote_wizard', 'lawn_diagnostic', 'pest_identifier'];
+
 const digitsOf = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 const last10Is = (column) => `RIGHT(regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10) = ?`;
 
@@ -30,7 +37,7 @@ const last10Is = (column) => `RIGHT(regexp_replace(COALESCE(${column}, ''), '[^0
  */
 async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
   const estimate = await conn('estimates').where({ id: estimateId })
-    .first('customer_id', 'customer_phone', 'status', 'archived_at', 'accepted_at', 'declined_at', 'created_at',
+    .first('customer_id', 'customer_phone', 'customer_email', 'status', 'archived_at', 'accepted_at', 'declined_at', 'created_at',
       conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
   if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
     || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
@@ -38,8 +45,10 @@ async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
   const since = new Date(new Date(estimate.created_at).getTime() - WINDOW_MS);
   const byPhone = (query, column) => query.whereRaw(last10Is(column), [phoneDigits]);
   const recent = (table, column = 'created_at') => conn(table).where(`${table}.${column}`, '>=', since);
-  const customers = await byPhone(conn('customers'), 'phone').select('id');
+  const customers = await byPhone(conn('customers'), 'phone').select('id', 'email');
   const customerIds = [estimate.customer_id, ...customers.map((c) => c.id)].filter(Boolean);
+  const leads = await byPhone(recent('leads'), 'phone').select('email');
+  const addresses = [estimate, ...customers, ...leads].map((r) => String(r.customer_email || r.email || '').trim().toLowerCase()).filter(Boolean);
   const theirs = (table) => recent(table).whereIn('customer_id', customerIds);
 
   const checks = [
@@ -55,6 +64,18 @@ async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
     ['paid', () => conn('estimate_deposits').where({ estimate_id: estimateId })],
     ['opted_out', () => conn('messaging_suppression').where({ active: true, phone: toE164(phoneDigits) })],
     ['they_texted', () => byPhone(deliveredTexts(conn).where({ direction: 'inbound' }).where('created_at', '>=', since), 'from_phone')],
+    // Our mailbox, both ways: their email, or a reply a person sent them (automated email does not go through it).
+    ['emailed', () => recent('emails', 'received_at').where((q) => q.whereIn('customer_id', customerIds)
+      .orWhereRaw('LOWER(TRIM(from_address)) = ANY(?)', [addresses])
+      .orWhereRaw("EXISTS (SELECT 1 FROM unnest(?::text[]) a WHERE strpos(LOWER(COALESCE(to_address, '')), a) > 0)", [addresses]))],
+    ['they_messaged', () => recent('messages').join('conversations as c', 'c.id', 'messages.conversation_id')
+      .where('messages.direction', 'inbound').whereNotIn('messages.channel', ['sms', 'voice'])
+      .where((q) => q.whereIn('c.customer_id', customerIds).orWhereRaw(last10Is('c.contact_phone'), [phoneDigits]))],
+    ['they_messaged', () => theirs('portal_chat_requests')],
+    // A form sent after the price, or a request that came in another way.
+    ['they_asked', () => byPhone(recent('leads'), 'phone').whereRaw(
+      "((lead_type = ANY(?)) IS NOT TRUE OR (lead_type = 'form_submission' AND created_at > ?))", [SELF_SERVE_LEADS, estimate.created_at],
+    )],
     // On the quote page or in the portal: a change or a callback, a new measurement, another service.
     ['they_asked', () => recent('service_requests').where((q) => q.whereIn('customer_id', customerIds).orWhere({ estimate_id: estimateId }))],
     ['they_asked', () => conn('activity_log').where({ estimate_id: estimateId, action: 'estimate_customer_still_deciding' })],

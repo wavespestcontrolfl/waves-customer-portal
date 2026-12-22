@@ -110,7 +110,29 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     customer_id: customerId, scheduled_date: '2027-01-04', service_type: 'Pest Control', status: 'pending', ...fields,
   });
   const text = (fields) => trx('sms_log').insert({ message_body: 'Hi', from_phone: '+19415550000', to_phone: '+19415550000', ...fields });
+  const email = (fields) => trx('emails').insert({
+    gmail_id: randomUUID(), gmail_thread_id: randomUUID(), from_address: 'office@example.com', received_at: new Date(), ...fields,
+  });
+  const portalMessage = async (fields) => {
+    const [thread] = await trx('conversations').insert({ channel: 'portal', customer_id: customerId }).returning('id');
+    await trx('messages').insert({ conversation_id: thread.id, channel: 'portal', direction: 'inbound', author_type: 'customer', body: 'Hi', ...fields });
+  };
+  const otherLead = (fields) => trx('leads').insert({ status: 'new', first_name: 'Sam', last_name: 'Sample', phone, ...fields });
   const STOPS = [
+    ['they emailed us, matched to their record', 'emailed', () => email({ from_address: 'other@example.com', customer_id: customerId })],
+    ['they emailed us from the address on the quote', 'emailed', async () => {
+      await trx('estimates').where({ id: quoteId }).update({ customer_email: 'Sam@Example.com' });
+      await email({ from_address: 'sam@example.com' });
+    }],
+    ['staff emailed the address on the lead', 'emailed', async () => {
+      await trx('leads').where({ id: leadId }).update({ email: 'sam@example.com' });
+      await email({ to_address: 'Sam Sample <Sam@example.com>' });
+    }],
+    ['they wrote in the portal', 'they_messaged', () => portalMessage()],
+    ['they used the portal chat', 'they_messaged', () => trx('portal_chat_requests')
+      .insert({ request_id: randomUUID(), customer_id: customerId, channel_identifier: 'c', scope_key: 's', message_hash: 'h' })],
+    ['they sent the form after the price', 'they_asked', () => otherLead({ lead_type: 'form_submission', created_at: new Date(Date.now() + 1000) })],
+    ['they reached us another way', 'they_asked', () => otherLead({ lead_type: 'voicemail' })],
     ['a visit is booked', 'booked', () => visit()],
     ['a visit was booked and cancelled', 'booked', () => visit({ status: 'cancelled' })],
     ['a time is held on the quote page', 'booked', () => visit({ customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() + 15 * MINUTE) })],
@@ -175,6 +197,10 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await trx('lead_activities').insert({ lead_id: leadId, activity_type: 'estimate_viewed', performed_by: 'system' });
     await text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'auto_reply', twilio_sid: SID });
     await visit({ customer_id: null, source_estimate_id: quoteId, reservation_expires_at: new Date(Date.now() - MINUTE) });
+    await otherLead({ lead_type: 'form_submission', created_at: new Date(Date.now() - 5 * MINUTE) });
+    await otherLead({ lead_type: 'lawn_diagnostic' });
+    await email({ from_address: 'someone-else@example.com' });
+    await portalMessage({ direction: 'outbound', author_type: 'system' });
     await estimate({ source: 'lead_webhook', status: 'draft', monthly_total: null, annual_total: null, created_at: new Date(Date.now() + 1000) });
     expect(await run()).toEqual({ sent: 1 });
   });

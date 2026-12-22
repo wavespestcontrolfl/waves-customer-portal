@@ -448,6 +448,8 @@ postgres('untouched web-form shell drafts and the quote wizard (live Postgres)',
         const [tech] = await trx('technicians').insert({ name: 'Sample Staff' }).returning('id');
         await ownLead(id, { assigned_to: tech.id });
       }],
+      ['has a lead with no customer: nothing proves it is theirs', (id) => ownLead(id, { customer_id: null })],
+      ['has a lead with no type', (id) => ownLead(id, { lead_type: null })],
       ['has a lead from a phone call', (id) => ownLead(id, { lead_type: 'inbound_call' })],
       ['has a lead with a staff note', async (id) => {
         const lead = await ownLead(id);

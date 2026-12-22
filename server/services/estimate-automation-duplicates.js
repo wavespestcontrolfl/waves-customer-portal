@@ -398,17 +398,18 @@ const UNTOUCHED_SHELL_SQL = `(${DRAFT_ELIGIBLE_SQL}
   AND updated_at = created_at
   AND NOT EXISTS (SELECT 1 FROM leads WHERE leads.estimate_id = estimates.id))`;
 // Nothing but the form's own lead points at the draft, and nobody has worked
-// that lead: still new, unassigned, no activity by a person.
+// that lead: still new, unassigned, no activity by a person. IS NOT TRUE: a lead
+// with a missing customer or type proves nothing, so it blocks.
 const FRESH_FORM_SHELL_SQL = `(${DRAFT_UNUSED_SQL}
   AND created_at >= ?
   AND ${ONLY_AUTOMATION_WROTE_SQL}
   AND NOT EXISTS (
     SELECT 1 FROM leads l
      WHERE l.estimate_id = estimates.id
-       AND NOT (l.lead_type = 'form_submission' AND l.status = 'new' AND l.deleted_at IS NULL
+       AND (l.lead_type = 'form_submission' AND l.status = 'new' AND l.deleted_at IS NULL
          AND l.assigned_to IS NULL AND l.customer_id = estimates.customer_id
          AND NOT EXISTS (SELECT 1 FROM lead_activities a
-           WHERE a.lead_id = l.id AND COALESCE(a.performed_by, '') <> 'system'))
+           WHERE a.lead_id = l.id AND COALESCE(a.performed_by, '') <> 'system')) IS NOT TRUE
   ))`;
 
 const phoneIs = (query, last10) => query.whereRaw(
