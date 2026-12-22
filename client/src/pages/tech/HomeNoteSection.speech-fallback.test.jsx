@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import HomeNoteSection from './HomeNoteSection';
 
@@ -46,43 +46,35 @@ afterEach(() => {
   delete window.webkitSpeechRecognition;
 });
 
-describe('HomeNoteSection SpeechRecognition fallback one-tap flow', () => {
-  it('preserves final speech results when stopping via the editor Stop dictation button after one-tap Speak note', async () => {
-    const request = vi.fn(async () => ({ note: NOTE, editable: true, customerId: 'cust-1' }));
-    render(<HomeNoteSection request={request} path={PATH} serviceId="svc-1" />);
+const setup = async () => {
+  const request = vi.fn(async (_path, options) => ({ note: options ? { ...NOTE, revision: 3 } : NOTE, editable: true, customerId: 'cust-1' }));
+  render(<HomeNoteSection request={request} path={PATH} serviceId="svc-1" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Tap to talk' }));
+  const rec = FakeSpeechRecognition.instances[0];
+  act(() => { rec.onstart?.(); });
+  return { rec, puts: () => request.mock.calls.filter(([, options]) => options?.method === 'PUT') };
+};
 
-    // One-tap start unmounts the read-view Speak note button and mounts the editor mic button.
-    fireEvent.click(await screen.findByRole('button', { name: /Speak note/i }));
-    const rec = FakeSpeechRecognition.instances[0];
-    expect(rec).toBeDefined();
-    expect(rec.start).toHaveBeenCalledTimes(1);
-
-    // Click inner label of the newly mounted editor Stop dictation button.
-    const stopLabel = screen.getByText('Stop dictation');
-    fireEvent.click(stopLabel);
-    expect(rec.stop).toHaveBeenCalledTimes(1);
-
-    // Browser delivers the trailing final result after stop(): must be kept, not discarded.
+describe('HomeNoteSection with the browser\'s own speech recognition', () => {
+  it('one tap records; the check mark saves what was said under the note, last words included', async () => {
+    const { rec, puts } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: /stop dictation|done|finish/i }));
     act(() => {
       fireFinalResult(rec, 'Two friendly labs in the yard.');
       rec.onend();
     });
-    expect(screen.getByLabelText('About this home')).toHaveValue('Side gate sticks. Two friendly labs in the yard.');
+    await waitFor(() => expect(puts()).toHaveLength(1));
+    expect(JSON.parse(puts()[0][1].body).body).toBe('Side gate sticks.\nTwo friendly labs in the yard.');
   });
 
-  it('still discards trailing speech results when another button like Cancel is clicked', async () => {
-    const request = vi.fn(async () => ({ note: NOTE, editable: true, customerId: 'cust-1' }));
-    render(<HomeNoteSection request={request} path={PATH} serviceId="svc-1" />);
-
-    fireEvent.click(await screen.findByRole('button', { name: /Speak note/i }));
-    const rec = FakeSpeechRecognition.instances[0];
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(rec.stop).toHaveBeenCalled();
-
+  it('a cancelled recording adds nothing', async () => {
+    const { rec, puts } = await setup();
+    fireEvent.click(screen.getByRole('button', { name: /cancel/i }));
     act(() => {
       fireFinalResult(rec, 'Should be dropped');
-      rec.onend();
+      rec.onend?.();
     });
-    expect(screen.queryByTestId('home-note-editor')).toBeNull();
+    expect(screen.getByLabelText('About this home')).toHaveValue('');
+    expect(puts()).toHaveLength(0);
   });
 });
