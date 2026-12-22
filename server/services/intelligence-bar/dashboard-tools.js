@@ -26,6 +26,7 @@ const { bookedWinSql } = require('../estimate-disposition');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('../pest-pressure/first-visit');
 const { INVOICE_UNCOLLECTIBLE_STATUSES } = require('../invoice-helpers');
 const { daysOverdueOn } = require('../collections/account-anchor');
+const { AGING_KEYS, agingBucketFor } = require('../../utils/aging-buckets');
 const { customerVisibleServiceRecordPredicate } = require('../pest-pressure/history-filter');
 const { CANONICAL_SIBLING } = require('../completion-record-invariants');
 const { REPORT_QUESTION_TOPICS } = require('../service-report/report-assistant');
@@ -1357,12 +1358,6 @@ async function getCustomerAcquisition(input) {
 }
 
 
-// Six ST-style buckets so the oldest, least-collectible debt (91-120, 121+) is
-// visible/chasable on its own instead of lumped into one "90+".
-const AGING_BUCKETS = [
-  [0, 'current'], [30, 'days_30'], [60, 'days_60'], [90, 'days_90'], [120, 'days_120'], [Infinity, 'days_120_plus'],
-];
-
 // The one receivables read: the dashboard's AR tile, aging card and 60-day
 // alert, Billing Recovery, and the Intelligence Bar all take their numbers here.
 async function getOutstandingBalances(input) {
@@ -1392,7 +1387,7 @@ async function getOutstandingBalances(input) {
     .orderByRaw('GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) desc');
 
   const now = new Date();
-  const aging = Object.fromEntries(AGING_BUCKETS.map(([, key]) => [key, 0]));
+  const aging = Object.fromEntries(AGING_KEYS.map((key) => [key, 0]));
   // Overdue is derived from whole ET days past the due date, NOT the
   // `status='overdue'` string, which only flips when a cron flips it. due_date
   // is a Postgres DATE (a 'YYYY-MM-DD' string, or a JS Date at UTC midnight):
@@ -1402,13 +1397,11 @@ async function getOutstandingBalances(input) {
     daysPastDue: row.due_date ? daysOverdueOn(now, dateOnlyString(row.due_date)) : 0,
   }));
   for (const { due, daysPastDue } of aged) {
-    aging[AGING_BUCKETS.find(([max]) => daysPastDue <= max)[1]] += due;
+    aging[agingBucketFor(daysPastDue)] += due;
   }
   const pastDue = (days) => aged.filter((row) => row.daysPastDue > days);
   const sumDue = (rows) => rows.reduce((sum, row) => sum + row.due, 0);
   const openDays = invoices.map((row) => (now - new Date(row.created_at)) / 86400000);
-  // Back-compat alias = the old "90+" (now 61+ split into three).
-  aging.days_90_plus = aging.days_90 + aging.days_120 + aging.days_120_plus;
 
   return {
     total_outstanding: sumDue(aged),
