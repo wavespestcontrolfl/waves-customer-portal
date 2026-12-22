@@ -11,6 +11,7 @@ const { VISIT_CARD_TYPES, staleVisitCardSql, rankedVisitCards, refreshVisitCards
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const { UUID_PATTERN, scopeRouteNotices, FEED_LIMIT } = require('../services/tech-notice-scope');
+const { attachCardVisits } = require('../services/tech-notice-visits');
 const UUID_RE = new RegExp(UUID_PATTERN, 'i');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -68,6 +69,7 @@ router.get('/', async (req, res, next) => {
     if (parsed.some((row) => ['scoreboard_win', 'tech_win'].includes(row.type))) {
       parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed, new Date(), q);
     }
+    parsed = await attachCardVisits(parsed, req.technicianId, db);
     parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
     res.json({ notifications: parsed });
   } catch (err) { next(err); }

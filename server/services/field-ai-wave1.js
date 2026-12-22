@@ -207,7 +207,8 @@ async function loadCallbackAndTsStats(asOfDay, dbh) {
 async function resolveTargetTech(technicianId, dbh) {
   const res = technicianId
     ? await dbh.raw(`SELECT id, name FROM technicians WHERE id = ? AND LOWER(COALESCE(role, '')) = 'technician' LIMIT 1`, [technicianId])
-    : await dbh.raw(`SELECT id, name FROM technicians WHERE LOWER(COALESCE(role, '')) = 'technician' AND COALESCE(employment_status, 'active') = 'active' ORDER BY created_at ASC LIMIT 1`);
+    // Field staff only: an office-only technician row (the test login) holds no route and has no paid stops to count.
+    : await dbh.raw(`SELECT id, name FROM technicians WHERE LOWER(COALESCE(role, '')) = 'technician' AND COALESCE(employment_status, 'active') = 'active' AND field_dispatchable IS TRUE ORDER BY created_at ASC LIMIT 1`);
   return res.rows?.[0] || null;
 }
 
@@ -220,14 +221,8 @@ function mondayOfWeek(ymd) {
 async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
   const tech = await resolveTargetTech(technicianId, dbh);
   const weekStart = mondayOfWeek(asOfDay);
-  const [paidStops, flagsRes, spotRes] = await Promise.all([
+  const [paidStops, spotRes] = await Promise.all([
     tech ? paidStopsForWindow(dbh, weekStart, asOfDay, { technicianId: tech.id }) : Promise.resolve(0),
-    dbh.raw(`
-      SELECT COUNT(DISTINCT COALESCE(metadata->>'flagId', id::text))::int AS cnt FROM audit_log
-      WHERE action = 'tech_saw_something_flagged'
-        AND (created_at AT TIME ZONE 'America/New_York')::date >= (?::date - INTERVAL '6 days')
-        AND (created_at AT TIME ZONE 'America/New_York')::date <= ?::date
-    `, [asOfDay, asOfDay]),
     tech && asOfDay <= MATT_SPOT_CHECK_END_DATE ? dbh.raw(`
       SELECT ss.id AS service_id, ss.service_type, TRIM(COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, '')) AS customer_name,
              EXISTS (
@@ -256,8 +251,8 @@ async function loadMattStatsAndSpotCheck(asOfDay, technicianId, dbh) {
     targetTechnician: tech ? { id: tech.id, name: tech.name } : null,
     mattPaidStopsThisWeek: Number(paidStops) || 0,
     mattTargetStopsPerWeek: 48,
-    techFlags7d: Number(flagsRes.rows?.[0]?.cnt) || 0,
-    mattEveningSpotCheck: { active: asOfDay <= MATT_SPOT_CHECK_END_DATE, endsOn: MATT_SPOT_CHECK_END_DATE, asOfDate: asOfDay, stops },
+    // No field technician to follow: the spot check is off, not "nothing to review".
+    mattEveningSpotCheck: { active: Boolean(tech) && asOfDay <= MATT_SPOT_CHECK_END_DATE, endsOn: MATT_SPOT_CHECK_END_DATE, asOfDate: asOfDay, stops },
   };
 }
 

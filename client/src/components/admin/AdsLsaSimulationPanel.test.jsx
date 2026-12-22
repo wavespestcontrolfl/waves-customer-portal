@@ -62,6 +62,7 @@ describe("AdsLsaSimulationPanel", () => {
     const monday = within(panel).getByRole("img", { name: "Mon Dec 21: 1:00 PM missed ($60)" });
     expect(monday.querySelector(".waves-progress-fill").style.width).toBe("50%"); // off at 1 PM, half of 7 AM to 7 PM
     expect(within(panel).getByText("ad on, 7 AM to 7 PM")).toBeInTheDocument();
+    expect(within(panel).getByText(/^Read at .*\. A new call shows a few minutes after it ends\.$/)).toBeInTheDocument();
     expect(monday.querySelector("[data-mark]").dataset.mark).toBe("missed");
     expect(within(panel).getByRole("img", { name: "Tue Dec 22: 10:00 AM answered" }).querySelector("[data-mark]").dataset.mark).toBe("customer");
     expect(within(panel).getByRole("row", { name: "After 14 days $300 a week $1,000 a week $60 is too low" })).toBeInTheDocument();
@@ -105,6 +106,7 @@ describe("AdsLsaSimulationPanel", () => {
     expect(within(panel).queryByText("came while the ad was off")).not.toBeInTheDocument();
     expect(within(panel).queryByText("ad on, 7 AM to 7 PM")).not.toBeInTheDocument();
     expect(within(panel).getByText("not matched yet")).toBeInTheDocument();
+    expect(within(panel).getByText(/^Read at .*\. Google's calls come in once an hour\.$/)).toBeInTheDocument();
   });
 
   it("a cost that Google has not sent yet is not shown as $0", async () => {

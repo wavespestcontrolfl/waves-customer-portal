@@ -257,7 +257,7 @@ function sumLine({ today, doneDays, ad: { kind, days, totals, costUntil } }) {
 function warningLines({ otherBudget, performanceMax, plan }) {
   return [
     ...(otherBudget != null ? [`Google's budget is now $${otherBudget} a week. The simulation still follows $${Math.round(plan.weekBudget)}`] : []),
-    ...(performanceMax ? ['Google moved this ad to Performance Max. The price limit is gone, so the simulation no longer fits'] : []),
+    ...(performanceMax ? ['There is a Performance Max campaign in the account. Its calls and cost may not be in these numbers'] : []),
   ];
 }
 

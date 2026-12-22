@@ -375,7 +375,7 @@ export default function useServicePhotoRecovery({
             setPendingPhoto(null);
             setDeviceSaveState('idle');
             if (stillActive()) {
-              onUploaded(data);
+              onUploaded(data, photo);
               refreshPhotos();
             }
           }
