@@ -11,7 +11,7 @@ const crypto = require('node:crypto');
 const db = require('../models/db');
 const { isTechnicianRequest, staffPastVisitFilter } = require('./technician-visit-scope');
 const { dateOnly } = require('./visit-groups');
-const { formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
+const { addETDays, formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
 
 const REVIEW_TEXT_WINDOW_DAYS = 60;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -72,7 +72,7 @@ async function technicianStop(req, { visit, customer }) {
     return newest?.technician_id === req.technicianId ? 'You have a newer visit with this customer. Send it from that one.'
       : 'Another technician has visited since. The office can send this one.';
   }
-  const asked = await lastAskAt(customer.id, new Date(Math.min(parseETDateTime(`${dateOnly(visit.scheduled_date)}T00:00:00`), Date.now() - 30 * 86400000)));
+  const asked = await lastAskAt(customer.id, new Date(Math.min(parseETDateTime(`${dateOnly(visit.scheduled_date)}T00:00:00`), addETDays(new Date(), -30))));
   if (asked) return `Not sent. A review text already went out ${askedOn(asked)}.`;
   // The same look back the automatic asks take: a customer who wrote in to cancel or complain hears from the office.
   const friction = await require('./review-ask-drafter').__private.checkRecentFriction(customer);
