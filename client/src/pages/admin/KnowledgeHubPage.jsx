@@ -71,6 +71,22 @@ function useIsMobile(breakpoint = 768) {
   return isMobile;
 }
 
+// The "saved" / "could not save" message: shown for a few seconds, the newest one wins.
+function useFeedback() {
+  const [feedback, setFeedback] = useState(null);
+  const timer = useRef(null);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const showFeedback = useCallback((message, error = false) => {
+    clearTimeout(timer.current);
+    setFeedback({ message, error });
+    timer.current = setTimeout(() => setFeedback(null), 3500);
+  }, []);
+  return [feedback, showFeedback];
+}
+
+// No Health issue asked for an article.
+const NO_ARTICLE = {};
+
 function CreateArticleDialog({ open, isMobile, showFeedback, onClose, onCreated }) {
   if (!open) return null;
   return (
@@ -106,15 +122,17 @@ export default function KnowledgeHubPage() {
 
   useRenderedTabBeacon("/admin/knowledge", wantsTokensRedirect ? null : tab, [searchParams]);
 
-  const [feedback, setFeedback] = useState(null);
+  const [feedback, showFeedback] = useFeedback();
   const [showQA, setShowQA] = useState(false);
   const [showCreate, setShowCreate] = useState(openCreateOnMount);
   const [refreshToken, setRefreshToken] = useState(0);
-  const feedbackTimer = useRef(null);
+  // The article a Health issue asked for: { id, collection }.
+  const [articleToOpen, setArticleToOpen] = useState(NO_ARTICLE);
   // The Articles tab's question about unsaved typing, asked before another section replaces it.
   const leaveArticlesRef = useRef(null);
 
-  const showTab = (nextTab) => {
+  const showTab = (nextTab, open = NO_ARTICLE) => {
+    setArticleToOpen(open);
     const next = new URLSearchParams(searchParams);
     next.delete("area");
     next.delete("kbTab");
@@ -124,14 +142,6 @@ export default function KnowledgeHubPage() {
     setSearchParams(next, { replace: true });
   };
   const setTab = (nextTab) => (leaveArticlesRef.current ? leaveArticlesRef.current(() => showTab(nextTab)) : showTab(nextTab));
-
-  useEffect(() => () => clearTimeout(feedbackTimer.current), []);
-
-  const showFeedback = useCallback((message, error = false) => {
-    clearTimeout(feedbackTimer.current);
-    setFeedback({ message, error });
-    feedbackTimer.current = setTimeout(() => setFeedback(null), 3500);
-  }, []);
 
   if (wantsTokensRedirect) {
     return <Navigate to="/admin/settings?tab=integrations" replace />;
@@ -146,7 +156,6 @@ export default function KnowledgeHubPage() {
         <KnowledgeQuestionDialog
           open
           onClose={() => setShowQA(false)}
-          canFileBack={isAdminRole}
         />
       )}
 
@@ -193,7 +202,8 @@ export default function KnowledgeHubPage() {
           showFeedback={showFeedback}
           isMobile={isMobile}
           canEdit={isAdminRole}
-          initialView={initialArticleView}
+          initialView={articleToOpen.collection || initialArticleView}
+          openId={articleToOpen.id}
           onOpenCreate={isAdminRole ? () => setShowCreate(true) : undefined}
           refreshToken={refreshToken}
           leaveGuardRef={leaveArticlesRef}
@@ -204,7 +214,7 @@ export default function KnowledgeHubPage() {
         <CompanyFactsTab showFeedback={showFeedback} />
       )}
 
-      {tab === "health" && isAdminRole && <HealthCheck />}
+      {tab === "health" && isAdminRole && <HealthCheck onOpenArticle={(issue) => showTab("articles", issue)} />}
     </UiSurface>
   );
 }
