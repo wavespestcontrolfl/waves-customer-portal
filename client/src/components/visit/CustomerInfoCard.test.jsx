@@ -4,6 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CustomerInfoCard from './CustomerInfoCard';
 
+// Reads and saves on its own path (SecondContactSection.test.jsx).
+vi.mock('./SecondContactSection', () => ({ default: () => null }));
+
 const PATH = '/admin/visit-customer-info/svc-1';
 const facts = () => ({
   customerId: 'c1', editable: true, reason: null, secondHome: false,
@@ -270,6 +273,15 @@ describe('CustomerInfoCard', () => {
     expect(await screen.findByText("This visit isn't matched to a home.")).toBeTruthy();
     expect(screen.queryByRole('button')).toBeNull();
     expect(screen.queryByText('Sprinklers')).toBeNull();
+  });
+
+  it('at a second home, only the sprinklers and pets are said to be for that home', async () => {
+    info.secondHome = true;
+    await show({ sections: ['sprinklers', 'pets'] });
+    expect(screen.getByText("Sprinklers and pets here are for this home only, not the customer's main home.")).toBeTruthy();
+    cleanup();
+    await show({ sections: ['sprinklers', 'pets', 'contact'] });
+    expect(screen.getByText(/The second contact is for the whole account\./)).toBeTruthy();
   });
 
   it('is read-only while the form is locked, and shows only the asked sections', async () => {
