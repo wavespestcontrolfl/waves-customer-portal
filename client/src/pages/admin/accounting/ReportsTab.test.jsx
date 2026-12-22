@@ -13,6 +13,7 @@ vi.mock("./api", () => ({
     const abs = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return n < 0 ? `($${abs})` : `$${abs}`;
   },
+  ACCOUNT_TYPE_LABELS: { asset: "Assets", liability: "Liabilities" },
 }));
 
 import { getJson, downloadCsv } from "./api";
@@ -53,11 +54,11 @@ describe("ReportsTab CashFlowView", () => {
 
     const { unmount } = render(<ReportsTab reportType="cash-flow" />);
     await waitFor(() => {
-      expect(screen.getByText("Non-Cash Owner-Paid Expenses")).toBeInTheDocument();
+      expect(screen.getByText("Non-cash owner-paid expenses")).toBeInTheDocument();
     });
     expect(screen.getByText("$249.99")).toBeInTheDocument();
     expect(screen.getByText("($249.99)")).toBeInTheDocument();
-    expect(screen.getByText("Reconciles to Cash")).toBeInTheDocument();
+    expect(screen.getByText("Reconciles to cash")).toBeInTheDocument();
     unmount();
 
     getJson.mockResolvedValueOnce({
@@ -85,12 +86,35 @@ describe("ReportsTab CashFlowView", () => {
 
     render(<ReportsTab reportType="cash-flow" />);
     await waitFor(() => {
-      expect(screen.getByText("Net Income")).toBeInTheDocument();
+      expect(screen.getByText("Net income")).toBeInTheDocument();
     });
-    expect(screen.queryByText("Non-Cash Owner-Paid Expenses")).not.toBeInTheDocument();
+    expect(screen.queryByText("Non-cash owner-paid expenses")).not.toBeInTheDocument();
   });
 
-  it("exports the active report CSV and GL Detail CSV via authenticated downloadCsv", async () => {
+  it("lists the trial balance one line per account under its type, with the word debit or credit", async () => {
+    getJson.mockResolvedValueOnce({
+      as_of: "2026-12-19", balanced: true, out_of_balance_cents: 0, total_debit_cents: 150000, total_credit_cents: 150000,
+      rows: [
+        { id: "a1", code: "1010", name: "Operating Checking", account_type: "asset", debit_balance_cents: 150000, credit_balance_cents: 0 },
+        { id: "a2", code: "1100", name: "Accounts Receivable", account_type: "asset", debit_balance_cents: 0, credit_balance_cents: 0 },
+        { id: "l1", code: "2000", name: "Credit Cards", account_type: "liability", debit_balance_cents: 0, credit_balance_cents: 150000 },
+      ],
+    });
+
+    render(<ReportsTab reportType="trial-balance" />);
+    const checking = (await screen.findByText("Operating Checking")).closest("tr");
+    expect(checking).toHaveTextContent("1010");
+    expect(checking).toHaveTextContent("$1,500.00 debit");
+    expect(screen.getByText("Credit Cards").closest("tr")).toHaveTextContent("$1,500.00 credit");
+    expect(screen.getByText("Accounts Receivable").closest("tr")).toHaveTextContent(/\$0\.00$/);
+    expect(screen.getAllByText("Assets")).toHaveLength(1);
+    expect(screen.getByText("Liabilities")).toBeInTheDocument();
+    expect(screen.getByText("Total debits").closest("tr")).toHaveTextContent("$1,500.00");
+    expect(screen.getByText("Total credits").closest("tr")).toHaveTextContent("$1,500.00");
+    expect(screen.getByText("As of 12/19/2026")).toBeInTheDocument();
+  });
+
+  it("exports the active report CSV and the ledger CSV via authenticated downloadCsv", async () => {
     getJson.mockResolvedValueOnce({
       from: "2026-01-01",
       to: "2026-12-19",
@@ -121,7 +145,7 @@ describe("ReportsTab CashFlowView", () => {
       );
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "GL Detail CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ledger CSV" }));
     await waitFor(() => {
       expect(downloadCsv).toHaveBeenCalledWith(
         expect.stringMatching(/^\/reports\/journal-entries\/export\.csv\?from=.*&to=.*$/),
@@ -130,7 +154,7 @@ describe("ReportsTab CashFlowView", () => {
     });
   });
 
-  it("omits hidden from-date when exporting GL Detail CSV from point-in-time Balance Sheet", async () => {
+  it("omits hidden from-date when exporting the ledger CSV from the point-in-time balance sheet", async () => {
     getJson.mockResolvedValueOnce({
       as_of: "2026-12-19",
       sections: { current_assets: [], fixed_assets: [], other_assets: [], current_liabilities: [], long_term_liabilities: [], equity: [] },
@@ -149,10 +173,10 @@ describe("ReportsTab CashFlowView", () => {
 
     render(<ReportsTab reportType="balance-sheet" />);
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "GL Detail CSV" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Ledger CSV" })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "GL Detail CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Ledger CSV" }));
     await waitFor(() => {
       expect(downloadCsv).toHaveBeenCalledWith(
         expect.stringMatching(/^\/reports\/journal-entries\/export\.csv\?to=[^&]+$/),

@@ -406,7 +406,7 @@ async function resolveStopPropertyAccess({ customer, todayService, techId, today
     return { lostOwnership: false, property: recheck.sameHome ? access : stripAccessCodesFromBriefBlock(access) };
   }
   if (techId && !visitLive) return { lostOwnership: false, property: null };
-  const prefs = await db('property_preferences').where({ customer_id: customer.id }).first();
+  const prefs = await require('../call-notes-by-house').loadPrefsForVisit(db, await db('property_preferences').where({ customer_id: customer.id }).first());
   const recheck = techId ? await recheckLiveAndHome() : { ok: true, sameHome: true };
   if (!recheck.ok) return { lostOwnership: true, property: null };
   return { lostOwnership: false, property: shapeRawPrefsForStop(recheck.sameHome ? prefs : stripAccessCodePrefs(prefs)) };

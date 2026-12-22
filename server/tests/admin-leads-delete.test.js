@@ -91,7 +91,7 @@ function makeListDb(recorded) {
     recorded.push({ table, calls });
     const builder = {};
     for (const method of [
-      'leftJoin', 'select', 'where', 'whereIn', 'whereNull', 'whereNotIn',
+      'leftJoin', 'joinRaw', 'select', 'where', 'whereIn', 'whereNull', 'whereNotIn',
       'whereRaw', 'orderBy', 'limit', 'offset', 'count',
     ]) {
       builder[method] = jest.fn((...args) => {

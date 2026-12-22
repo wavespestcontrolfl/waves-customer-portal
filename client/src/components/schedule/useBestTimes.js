@@ -70,7 +70,12 @@ export function normalizeOpenTimes(data, { date }) {
       ...(day.last_resort === true ? { last_resort: true } : {}),
       // The day's booked stops already arrive after their windows: a small tag.
       ...(day.already_late === true ? { alreadyLate: true } : {}),
-      hours: (day.hours || []).map((h) => ({ ...summaryHour({ ...h, date: day.date }), rainTier: h.rain_tier ?? null })),
+      ...(day.mow ? { mow: day.mow } : {}),
+      hours: (day.hours || []).map((h) => ({
+        ...summaryHour({ ...h, date: day.date }),
+        rainTier: h.rain_tier ?? null,
+        ...(day.mow ? { mow: day.mow } : {}),
+      })),
     })),
     best: null,
     picked: null,
