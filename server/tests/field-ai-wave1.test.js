@@ -171,12 +171,36 @@ describe('Wave 1 Field AI — Scoreboard SQL Compilation & Sunset', () => {
       }),
     });
     const active = await getWeeklyScoreboard({ asOfDate: '2027-01-15', dbh: spyDb });
-    expect(compiled.length).toBeGreaterThanOrEqual(6);
+    expect(compiled.length).toBeGreaterThanOrEqual(5);
     expect(active.closeUp).toMatchObject({ usableVisits: 7, unmeasuredVisits: 2, totalVisits: 10, ratePct: 70 });
     expect(active.mattPaidStopsThisWeek).toBe(24);
     expect(active.targetTechnician).toEqual({ id: TECH_A_ID, name: 'Field Tech' });
     expect(active.mattEveningSpotCheck.active).toBe(true);
     expect(active.mattEveningSpotCheck.stops).toHaveLength(1);
+    // The followed technician is field staff: an office-only technician row (a test login) is never picked.
+    expect(compiled.find((q) => q.sql.includes('FROM technicians')).sql).toMatch(/field_dispatchable IS TRUE/);
+    // Nothing writes field flags any more: the dead count is gone from the answer and from the queries.
+    expect(active).not.toHaveProperty('techFlags7d');
+    expect(compiled.some((q) => q.sql.includes('tech_saw_something_flagged'))).toBe(false);
     await pgCompiler.destroy();
+  });
+
+  test('no field technician on staff: no paid-stop count and no spot check, rather than a zero for the wrong person', async () => {
+    const ran = [];
+    const paidChain = { first: async () => { throw new Error('paid stops must not be read without a technician'); } };
+    const spyDb = Object.assign(() => paidChain, {
+      raw: jest.fn(async (sql) => {
+        ran.push(sql);
+        if (sql.includes('FROM technicians')) return { rows: [] };
+        if (sql.includes('total_visits')) return { rows: [{ total_visits: 0, usable_visits: 0, unmeasured_visits: 0 }] };
+        if (sql.includes('total_ts')) return { rows: [{ total_ts: 0, logged_ts: 0 }] };
+        return { rows: [{ cnt: 0 }] };
+      }),
+    });
+    const board = await getWeeklyScoreboard({ asOfDate: '2027-01-15', dbh: spyDb });
+    expect(board.targetTechnician).toBeNull();
+    expect(board.mattPaidStopsThisWeek).toBe(0);
+    expect(board.mattEveningSpotCheck).toMatchObject({ active: false, stops: [] });
+    expect(ran.some((sql) => sql.includes('used_curative'))).toBe(false);
   });
 });
