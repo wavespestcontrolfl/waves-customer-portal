@@ -42,6 +42,15 @@ function isConfirmed({ actorId, customerId, statedPrice, catalogPrice, requestSt
   return rec.requestStartedAt < requestStartedAt;
 }
 
+// Answered: the operator confirmed it since (`claimed`), or this is a card shown
+// again (`reproposal`) whose first card was made after the answer, while both
+// prices are still the ones asked about then.
+function isAnswered({ claimed, reproposal, ...asked }) {
+  const before = reproposal?.answeredPrice;
+  if (before && cents(before.statedPrice) === cents(asked.statedPrice) && cents(before.catalogPrice) === cents(asked.catalogPrice)) return true;
+  return claimed === true && isConfirmed(asked);
+}
+
 // The confirmed card was made: the next differing price asks again.
 function clear({ actorId, customerId, statedPrice }) {
   records.delete(keyOf(actorId, customerId, statedPrice));
@@ -49,4 +58,4 @@ function clear({ actorId, customerId, statedPrice }) {
 
 function _resetForTests() { records.clear(); }
 
-module.exports = { recordReadBack, isConfirmed, clear, TTL_MS, _resetForTests };
+module.exports = { recordReadBack, isConfirmed, isAnswered, clear, TTL_MS, _resetForTests };

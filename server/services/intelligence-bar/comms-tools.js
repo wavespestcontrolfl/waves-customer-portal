@@ -1921,6 +1921,7 @@ async function getCsrOverview(days) {
 
   try {
     // CSR stats
+    // sql-identifiers-allow: absent-table-caught
     overview = await db('csr_call_records')
       .where('created_at', '>=', since)
       .select(
@@ -1947,6 +1948,7 @@ async function getCsrOverview(days) {
 
   try {
     // Lead quality breakdown
+    // sql-identifiers-allow: absent-table-caught
     leadQuality = await db('csr_call_records')
       .where('created_at', '>=', since)
       .where('outcome', 'lost')
