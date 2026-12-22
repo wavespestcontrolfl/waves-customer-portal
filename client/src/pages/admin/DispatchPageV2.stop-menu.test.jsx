@@ -163,7 +163,7 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
     const search = screen.getByRole('searchbox', { name: 'Search' });
     expect(search).toHaveFocus();
-    expect(search).not.toHaveAttribute('placeholder');
+    expect(search).toHaveAttribute('placeholder', 'Search');
     expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
     expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/schedule?date='))).toHaveLength(1);
     expect(writes()).toEqual([]);

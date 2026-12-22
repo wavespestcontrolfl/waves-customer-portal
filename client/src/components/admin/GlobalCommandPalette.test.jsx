@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import React, { createRef } from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest';
 import GlobalCommandPalette from './GlobalCommandPalette';
+import ScheduleClientSearch from '../schedule/ScheduleClientSearch';
 import useIsMobile from '../../hooks/useIsMobile';
 import { IntelligenceBarPageDataProvider, useIntelligenceBarActions, usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
@@ -625,13 +626,16 @@ describe('auto-growing composer', () => {
     expect(box).toHaveValue('日本語');
   });
 
-  it('at rest shows no buttons; a tap shows photo and mic; a press outside hides them; typing swaps the mic for Ask', async () => {
+  it('at rest shows only the Waves face; a tap shows photo and mic; a press outside hides them; typing swaps the mic for Ask', async () => {
     const ref = createRef();
     render(<MemoryRouter><RouteHarness paletteRef={ref} /></MemoryRouter>);
     const photo = () => screen.queryByRole('button', { name: 'Add a photo' });
     expect(photo()).not.toBeInTheDocument();
     const box = screen.getByLabelText('Ask Waves AI');
+    expect(box).not.toHaveAttribute('placeholder');
+    expect(document.querySelector('.ask-bar [data-icon="waves-face"]')).toBeVisible();
     fireEvent.focus(box);
+    expect(box).toHaveAttribute('placeholder', 'Waves AI');
     expect(photo()).toBeInTheDocument();
     expect(document.querySelector('.ask-bar__mic')).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Ask', exact: true })).not.toBeInTheDocument();
@@ -682,34 +686,78 @@ describe('auto-growing composer', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it('the plus offers the camera and the photo library on a phone, and closes when the box is left', async () => {
-    await mount();
-    const plus = screen.getByRole('button', { name: 'Add a photo' });
-    fireEvent.click(plus);
-    const clicked = [];
-    const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function click() { clicked.push(this.getAttribute('capture')); });
-    try {
-      fireEvent.click(screen.getByRole('button', { name: 'Take photo' }));
-      expect(screen.queryByRole('button', { name: 'Photo library' })).not.toBeInTheDocument();
-      fireEvent.click(plus);
-      fireEvent.click(screen.getByRole('button', { name: 'Photo library' }));
-      expect(clicked).toEqual(['environment', null]);
-    } finally { spy.mockRestore(); }
-    fireEvent.change(document.querySelector('input[capture]'), { target: { files: [new File(['x'], 'fixture-camera.png', { type: 'image/png' })] } });
-    expect(await screen.findByRole('button', { name: 'Remove fixture-camera.png' })).toBeInTheDocument();
-    fireEvent.click(plus);
-    leave();
-    expect(screen.queryByRole('button', { name: 'Take photo' })).not.toBeInTheDocument();
-  });
-
-  it('on a computer the plus goes straight to the file picker', async () => {
-    vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: fine)', addEventListener() {}, removeEventListener() {} }));
+  it('the plus opens the device picker at once, which offers the camera and the photos itself', async () => {
     await mount();
     const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
-    fireEvent.click(screen.getByRole('button', { name: 'Add a photo' }));
-    expect(spy).toHaveBeenCalledOnce();
-    expect(screen.queryByRole('button', { name: 'Take photo' })).not.toBeInTheDocument();
-    spy.mockRestore();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Add a photo' }));
+      expect(spy).toHaveBeenCalledOnce();
+    } finally { spy.mockRestore(); }
+    const picker = document.querySelector('input[type=file]');
+    expect(picker).not.toHaveAttribute('capture');
+    fireEvent.change(picker, { target: { files: [new File(['x'], 'fixture-camera.png', { type: 'image/png' })] } });
+    expect(await screen.findByRole('button', { name: 'Remove fixture-camera.png' })).toBeInTheDocument();
+  });
+
+  describe('a photo added in the Schedule search', () => {
+    const png = () => [new File(['x'], 'fixture-search.png', { type: 'image/png' })];
+    const scheduleSearch = () => {
+      render(<MemoryRouter><IntelligenceBarPageDataProvider>
+        <RouteHarness paletteRef={createRef()} /><ScheduleClientSearch onSelect={() => {}} />
+      </IntelligenceBarPageDataProvider></MemoryRouter>);
+      const box = screen.getByRole('searchbox', { name: 'Search' });
+      const area = within(screen.getByRole('region', { name: 'Appointment search' }));
+      const addPhoto = () => fireEvent.change(screen.getByRole('region', { name: 'Appointment search' }).querySelector('input[type=file]'), { target: { files: png() } });
+      return { box, area, addPhoto };
+    };
+
+    it('moves to Waves AI with the typed words, sends nothing by itself, and asks for a card on every write', async () => {
+      const { box, addPhoto } = scheduleSearch();
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'Smith' } });
+      addPhoto();
+      expect(await screen.findByRole('button', { name: 'Remove fixture-search.png' })).toBeInTheDocument();
+      const ask = screen.getByLabelText('Ask Waves AI');
+      expect(ask).toHaveValue('Smith');
+      expect(ask).toHaveFocus();
+      expect(box).toHaveValue('');
+      expect(queryResolvers).toHaveLength(0);
+      fireEvent.keyDown(ask, { key: 'Enter' });
+      await waitFor(() => expect(queryResolvers).toHaveLength(1));
+      const sent = JSON.parse(fetchMock.mock.calls.find(([url]) => url.endsWith('/query'))[1].body);
+      expect(sent.pasted_text ?? sent.pastedText).toBe(true);
+    });
+
+    it('stays put while an earlier photo still loads in Waves AI, so that photo is not lost', async () => {
+      const { box, area, addPhoto } = scheduleSearch();
+      let finish;
+      encodeJpegDataUrl.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      const askPicker = screen.getByRole('region', { name: 'Ask Waves' }).querySelector('input[type=file]');
+      fireEvent.change(askPicker, { target: { files: [new File(['x'], 'fixture-first.png', { type: 'image/png' })] } });
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'Smith' } });
+      addPhoto();
+      expect(area.getByRole('status')).toHaveTextContent('Waves AI is busy');
+      expect(box).toHaveValue('Smith');
+      await waitFor(() => expect(finish).toBeTypeOf('function'));
+      await act(async () => finish('data:image/jpeg;base64,QUJD'));
+      expect(await screen.findByRole('button', { name: 'Remove fixture-first.png' })).toBeInTheDocument();
+      addPhoto();
+      expect(await screen.findByRole('button', { name: 'Remove fixture-search.png' })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Remove fixture-first.png' })).toBeInTheDocument();
+    });
+
+    it('stays put with a note while Waves AI is answering, so the answer cannot clear it', async () => {
+      const { box, area, addPhoto } = scheduleSearch();
+      submit('Which stops have no tech?');
+      await waitFor(() => expect(queryResolvers).toHaveLength(1));
+      fireEvent.focus(box);
+      fireEvent.change(box, { target: { value: 'Smith' } });
+      addPhoto();
+      expect(area.getByRole('status')).toHaveTextContent('Waves AI is busy');
+      expect(box).toHaveValue('Smith');
+      expect(screen.queryByRole('button', { name: 'Remove fixture-search.png' })).not.toBeInTheDocument();
+    });
   });
 
   it('the answer opens in the page, not in a dialog, and folds away without losing the conversation', async () => {
