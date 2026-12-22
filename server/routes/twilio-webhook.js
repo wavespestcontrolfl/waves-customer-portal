@@ -1098,7 +1098,7 @@ router.post('/sms', async (req, res) => {
         let landed = false;
         if (customer && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
           try {
-            const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body, isReaction: true, quietTechnicians: numberConfig.type === 'tech_line' });
+            const stats = await ringSmsReplyBell({ customer, From, MessageSid, message: Body, isReaction: true, techLine: techLineOf(numberConfig, To) });
             landed = Boolean(stats && !stats.error && (stats.suppressed || stats.bellWritten || Number(stats.push?.sent || 0) > 0));
           } catch (e) {
             if (e.alreadyRead) landed = true;
@@ -2252,11 +2252,14 @@ function shouldSendFallbackInboundAlert({
     && !(From === process.env.ADAM_PHONE && To === process.env.ADAM_PHONE);
 }
 
-async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference, quietTechnicians }) {
+// The technician line a text came to, or null for an office line.
+const techLineOf = (numberConfig, To) => (numberConfig?.type === 'tech_line' ? To : null);
+
+async function ringKnownCustomerBell({ customer, From, MessageSid, Body, mediaCount, leadPreference, techLine }) {
   try {
     const message = Body || `${mediaCount} photo${mediaCount === 1 ? '' : 's'}`;
     const stats = await ringSmsReplyBell({
-      customer, From, MessageSid, message, quietTechnicians,
+      customer, From, MessageSid, message, techLine,
       ...(leadPreference !== undefined ? { leadPreference } : {}),
     });
     return bellLanded(stats);
@@ -2297,7 +2300,7 @@ async function ringInboundNotifications(ctx) {
     if (customer && ringable && TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To)) {
       knownInboundNotified = await ringKnownCustomerBell({
         customer, From, MessageSid, Body, mediaCount, leadPreference,
-        quietTechnicians: lineType === 'tech_line', // that line's technician gets a card and a banner from tech-line.js below
+        techLine: techLineOf(numberConfig, To), // its holder gets a card and a banner from tech-line.js below
       });
     }
     if (lineType === 'tech_line' && ringable) {

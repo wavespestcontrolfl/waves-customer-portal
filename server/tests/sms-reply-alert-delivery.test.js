@@ -236,9 +236,9 @@ describe('known-sender thread bell', () => {
 
   test('a text to a technician\'s own line rings the office only: tech-line.js already told the technician', async () => {
     await ring();
-    expect(lastCall()[2].quietTechnicians).toBeUndefined();
-    await delivery.ringSmsReplyBell({ customer, From: input.From, MessageSid: 'SM-3', message: 'Hi', quietTechnicians: true });
-    expect(lastCall()[2]).toMatchObject({ quietTechnicians: true });
+    expect(lastCall()[2].techLine).toBeUndefined();
+    await delivery.ringSmsReplyBell({ customer, From: input.From, MessageSid: 'SM-3', message: 'Hi', techLine: '+19415550188' });
+    expect(lastCall()[2]).toMatchObject({ techLine: '+19415550188' });
   });
 
   test('keys the row on the customer and asks for an in-place refresh that bumps it, deciding the count under the lock', async () => {

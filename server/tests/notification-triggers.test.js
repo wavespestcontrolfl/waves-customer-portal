@@ -1005,9 +1005,18 @@ describe('triggerNotification bell outcome', () => {
       expect((await ring(async () => false))[0]).toEqual(['admin-1']);
       // A failed lookup drops the technician only; the office still hears it.
       expect((await ring(async () => { throw new Error('lookup down'); }))[0]).toEqual(['admin-1']);
-      // A text to the technician's own line: tech-line.js sends that banner. The list row still lands.
-      expect((await ring(async () => true, { quietTechnicians: true }))[0]).toEqual(['admin-1']);
+      // A text to a technician's own line: tech-line.js sends the holder's banner, so only that phone is left out. Another
+      // technician with the visit still rings, also when nobody holds the line. The list row always lands.
+      const holder = jest.spyOn(require('../services/tech-line'), 'technicianForLine').mockResolvedValue({ id: 'tech-1' });
+      const techLine = '+19415550188';
+      expect((await ring(async () => true, { techLine }))[0]).toEqual(['admin-1']);
       expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+      expect(holder).toHaveBeenLastCalledWith(techLine);
+      holder.mockResolvedValue({ id: 'tech-2' });
+      expect((await ring(async () => true, { techLine }))[0]).toEqual(['admin-1', 'tech-1']);
+      holder.mockResolvedValue(null);
+      expect((await ring(async () => true, { techLine }))[0]).toEqual(['admin-1', 'tech-1']);
+      holder.mockRestore();
     } finally {
       route.mockRestore();
       soon.mockRestore();

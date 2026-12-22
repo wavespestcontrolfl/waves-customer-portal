@@ -334,7 +334,7 @@ async function ringUnknownOfficeText(args) {
   }
 }
 
-async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead, leadPreference, isReaction, quietTechnicians }) {
+async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead, leadPreference, isReaction, techLine }) {
   if (!customer && typeof afterRead !== 'function') throw new Error('Unknown SMS delivery requires read reconciliation');
   const { triggerNotification } = require('./notification-triggers');
   const unifiedStillUnread = () => db('messages').where({ channel: 'sms', twilio_sid: MessageSid }).first('is_read')
@@ -349,7 +349,7 @@ async function ringSmsReplyBell({ customer, From, MessageSid, message, afterRead
     payload.message = formatLoudReactionPreview(message);
     payload.isReaction = true;
   }
-  const triggerOpts = { beforePush: unifiedStillUnread, dedupeKey, quietTechnicians };
+  const triggerOpts = { beforePush: unifiedStillUnread, dedupeKey, techLine };
   if (customer) {
     dedupeKey = threadBellKey(customer.id);
     const arrivedAtMs = await receivedAtMs(MessageSid);

@@ -169,6 +169,8 @@ async function sendClockNotices(now = new Date()) {
   const closedToday = await require('./scheduling/blackout-dates').isBlackoutDate(day);
   for (const tech of await techniciansNotClockedIn(now, closedToday)) {
     if (await truckWillStartShift(tech.id, now)) continue;
+    // Clocked in while the lookups and sends above ran: nothing to say.
+    if (!(await techniciansNotClockedIn(now, closedToday).where('t.id', tech.id)).length) continue;
     await sendStaffNotice({ id: tech.id }, {
       type: CLOCK_CARD_TYPE,
       dedupeKey: `tech_clock_in:${tech.id}:${day}`,

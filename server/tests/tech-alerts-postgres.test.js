@@ -11,9 +11,9 @@ jest.setTimeout(60000);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: jest.fn(() => true) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn().mockResolvedValue({}) }));
-const mockSignedAgreement = new Set();
+const mockSignedAgreement = new Map(); // technician id -> what the agreement check answers (none: not signed)
 jest.mock('../services/staff-onboarding', () => ({
-  ...jest.requireActual('../services/staff-onboarding'), hasCompletedIssuedRecord: async (_conn, id) => mockSignedAgreement.has(id),
+  ...jest.requireActual('../services/staff-onboarding'), hasCompletedIssuedRecord: async (_conn, id) => (mockSignedAgreement.get(id) || (() => false))(),
 }));
 
 const { randomUUID } = require('node:crypto');
@@ -46,7 +46,7 @@ describeDb('technician alerts on PostgreSQL', () => {
   // The truck starts the shift only for a linked truck and a signed vehicle agreement (truckStartsShiftFor).
   const makeDriver = async () => {
     const id = await makeTech({ bouncie_imei: `qa-${randomUUID().slice(0, 12)}` });
-    mockSignedAgreement.add(id);
+    mockSignedAgreement.set(id, () => true);
     return id;
   };
   const cards = (id) => db('tech_notifications').where({ technician_id: id }).select('type', 'message', 'payload');
@@ -177,6 +177,18 @@ describeDb('technician alerts on PostgreSQL', () => {
     await visit(id, 'confirmed');
     await sendClockNotices(at('08:15'));
     expect((await cards(id)).map((c) => c.payload.headline)).toEqual(['You are not clocked in']);
+  });
+
+  test('a technician who clocks in while the run looks things up gets nothing', async () => {
+    const id = await makeTech({ bouncie_imei: `qa-${randomUUID().slice(0, 12)}` });
+    mockSignedAgreement.set(id, async () => {
+      await db('time_entries').insert({
+        technician_id: id, entry_type: 'shift', status: 'active', clock_in: at('08:15'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
+      });
+      return false;
+    });
+    await sendClockNotices(at('08:15'));
+    expect(await cards(id)).toEqual([]);
   });
 
   test('a stop under way for 10 minutes with no shift reminds on any day; a newer one waits', async () => {

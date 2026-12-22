@@ -184,7 +184,7 @@ test('a loud reaction on a technician line: that technician hears it once, from 
   try {
     const sid = await receive('Questioned \u201cDoes 9am work?\u201d', numbers.fieldTech[0].number);
     expect(smsReplyRings()).toHaveLength(1);
-    expect(smsReplyRings()[0][2]).toMatchObject({ quietTechnicians: true });
+    expect(smsReplyRings()[0][2]).toMatchObject({ techLine: numbers.fieldTech[0].number });
     expect(ownBanner).toHaveBeenCalledWith(expect.objectContaining({ messageSid: sid }));
   } finally {
     lines.mockRestore();
