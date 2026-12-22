@@ -129,7 +129,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
+import SmsTemplatesScreen from "./SmsTemplatesScreen";
 import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
@@ -146,7 +146,7 @@ const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
 // These panels draw the Messages header themselves, with their sections as its second row.
-const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed"]);
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed", "templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -4835,7 +4835,7 @@ export default function CommunicationsPageV2() {
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "templates" && <SmsTemplatesTabV2 />}
+        {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>

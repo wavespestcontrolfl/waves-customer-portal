@@ -63,13 +63,13 @@ afterAll(() => { process.env = { ...ENV }; });
 describe('the refusal line', () => {
   const refused = [
     ['the staff user\'s day', { PICKER_ROAD_USER_DAILY_CAP_CENTS: '100' }, { rows: counted(80, 0, 101, 0) }, 'user_daily_cap',
-      'Google road times paused: your own daily limit reached. Times marked ~ use the estimate.'],
+      'Google road times paused: your own daily limit reached. Times marked "about" use the estimate.'],
     ['the account\'s day', { PICKER_ROAD_DAILY_CAP_CENTS: '100' }, { rows: counted(101, 0, 80, 0) }, 'daily_cap',
-      'Google road times paused: daily limit reached. Times marked ~ use the estimate.'],
+      'Google road times paused: daily limit reached. Times marked "about" use the estimate.'],
     ['the account\'s month', { PICKER_ROAD_MONTHLY_CAP_CENTS: '1000' }, { earlier: { pro: 990, plain: 0 }, rows: counted(11, 0) }, 'monthly_cap',
-      'Google road times paused: month limit reached. Times marked ~ use the estimate.'],
+      'Google road times paused: month limit reached. Times marked "about" use the estimate.'],
     ['no counter (fails closed)', {}, { fail: 'connection refused', rows: [] }, 'counter_unavailable',
-      'Google road times paused: the spending counter is unavailable. Times marked ~ use the estimate.'],
+      'Google road times paused: the spending counter is unavailable. Times marked "about" use the estimate.'],
   ];
 
   test.each(refused)('%s: the request carries the line', async (_name, env, conn, reason, note) => {

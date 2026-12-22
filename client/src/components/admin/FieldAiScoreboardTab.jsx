@@ -46,7 +46,7 @@ function ScoreTile({ label, value, detail, warn = false }) {
       <CardBody className="space-y-1">
         <p className="text-sm font-medium text-ink-secondary">{label}</p>
         <p className={`text-2xl font-semibold tabular-nums ${warn ? 'text-red-700' : 'text-ink-primary'}`}>{value}</p>
-        <p className="text-sm text-ink-secondary">{detail}</p>
+        {detail && <p className="text-sm text-ink-secondary">{detail}</p>}
       </CardBody>
     </Card>
   );
@@ -57,8 +57,7 @@ function techStopTileProps(board) {
   if (!tech) return { label: 'Tech paid stops (this wk)', value: 'Unavailable', detail: 'No active field technician configured' };
   const paid = board.mattPaidStopsThisWeek ?? 0;
   const target = board.mattTargetStopsPerWeek ?? 48;
-  const flags = board.techFlags7d ?? 0;
-  return { label: `${tech.name} paid stops (this wk)`, value: `${paid} / ${target}`, detail: `${flags} field flags sent in last 7d` };
+  return { label: `${tech.name} paid stops (this wk)`, value: `${paid} / ${target}` };
 }
 
 function ScoreboardGrid({ board }) {
@@ -151,11 +150,12 @@ export default function FieldAiScoreboardTab({ token }) {
   const [grass, setGrass] = useState(null);
   const [flagPhoto, setFlagPhoto] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [savingId, setSavingId] = useState(null);
 
   const load = useCallback(async () => {
-    setLoading(true); setError('');
+    setLoading(true); setLoadError(''); setError('');
     try {
       const [bRes, gRes] = await Promise.all([
         fetch('/api/admin/field-ai/scoreboard', { headers: authHeaders(token) }),
@@ -164,7 +164,7 @@ export default function FieldAiScoreboardTab({ token }) {
       if (!bRes.ok || !gRes.ok) throw new Error(`HTTP ${!bRes.ok ? bRes.status : gRes.status}`);
       const [bData, gData] = await Promise.all([bRes.json(), gRes.json()]);
       setBoard(bData); setGrass(gData);
-    } catch (err) { setError(err?.message || 'Could not load Field AI scoreboard.'); } finally { setLoading(false); }
+    } catch (err) { setLoadError(`Couldn't load Field AI: ${err?.message || 'no answer from the server'}`); } finally { setLoading(false); }
   }, [token]);
 
   useEffect(() => { load(); }, [load]);
@@ -184,20 +184,22 @@ export default function FieldAiScoreboardTab({ token }) {
       const res = await fetch(`/api/admin/field-ai/confirm-grass/${customerId}`, {
         method: 'POST', headers: authHeaders(token), body: JSON.stringify({ grassType, confirmedAsOf }),
       });
+      const data = res.ok ? null : await res.json().catch(() => ({}));
       if (res.status === 409) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.error || 'Customer address changed; reloading list.');
+        // Reload first: load() clears the message, so the reason is shown once the fresh list is in.
         await load();
+        setError(data.error || 'Customer address changed: the list was reloaded.');
         return;
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
       setGrass((prev) => prev ? { ...prev, unconfirmedCount: Math.max(0, prev.unconfirmedCount - 1), lawns: prev.lawns.filter((l) => l.customerId !== customerId) } : prev);
-    } catch (err) { setError(err?.message || 'Could not save grass type.'); } finally { setSavingId(null); }
+    } catch (err) { setError(`Couldn't save the grass type: ${err?.message || 'no answer from the server'}`); } finally { setSavingId(null); }
   };
 
   if (loading && !board) return <ActionFeedback>Loading Field AI scoreboard…</ActionFeedback>;
   return (
     <div className="space-y-4">
+      {loadError && <ActionFeedback error onRetry={load}>{loadError}</ActionFeedback>}
       {error && <ActionFeedback error>{error}</ActionFeedback>}
       <FlagPhotoCard photo={flagPhoto} onClose={() => setFlagPhoto(null)} />
       {board && <ScoreboardGrid board={board} />}

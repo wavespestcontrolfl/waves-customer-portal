@@ -27,9 +27,9 @@ function extraction(scheduling, extra = {}) {
 const PROMPT = buildExtractionPrompt('Agent: hi', '+19415550100', '2026-10-05', { callTimeET: '1:12 PM' });
 
 describe('version stamp', () => {
-  test('prompt v38 is current', () => {
-    expect(PROMPT_VERSION).toBe('v38');
-    expect(PROMPT_HASH).toMatch(/^v38-[a-f0-9]{12}$/);
+  test('prompt v39 is current', () => {
+    expect(PROMPT_VERSION).toBe('v39');
+    expect(PROMPT_HASH).toMatch(/^v39-[a-f0-9]{12}$/);
   });
 });
 
