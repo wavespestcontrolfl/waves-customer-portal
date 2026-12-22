@@ -176,8 +176,9 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
       if (!hold.stageId) return;
       void request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`)
         .then((res) => {
+          // The visit already reads completed: a stage still finishing its last steps went out too.
+          if (['committing', 'committed'].includes(res?.staged?.status)) onCommittedRef.current?.(hold.serviceId);
           if (res?.staged?.status === 'committed') {
-            onCommittedRef.current?.(hold.serviceId);
             return clearSettledBackgroundAttempt(hold.serviceId, operatorId, res.staged.idempotencyKey || hold.idempotencyKey);
           }
           return null;

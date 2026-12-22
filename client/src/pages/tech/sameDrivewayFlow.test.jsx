@@ -253,6 +253,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
     it.each([
       ['the check hears it went', 'on_site', 'committed', true],
       ['the schedule says completed first', 'completed', 'committed', true],
+      ['the schedule says completed while the last steps run', 'completed', 'committing', true],
       ['completed some other way', 'completed', 'cancelled', false],
     ])('a held visit that went out is offered for its review code: %s', async (_label, status, stage, offered) => {
       window.sessionStorage.setItem('waves_tech_bg_holds_v1:tech-1', JSON.stringify({

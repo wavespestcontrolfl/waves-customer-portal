@@ -37,7 +37,8 @@ function candidates() {
     .whereNotExists(customerRows('notification_prefs')
       .whereRaw("(notification_prefs.review_request IS FALSE OR notification_prefs.sms_enabled IS FALSE OR notification_prefs.review_request_channel = 'email')"))
     .distinctOn('customers.id')
-    .orderBy(['customers.id', { column: 'visit.scheduled_date', order: 'desc' }])
+    .orderBy(['customers.id', { column: 'visit.scheduled_date', order: 'desc' }, // same order as staff-review-text.js
+      { column: 'visit.completed_at', order: 'desc', nulls: 'last' }, { column: 'visit.id', order: 'desc' }])
     .select('customers.*', 'visit.id as visit_id', 'visit.service_type', 'visit.scheduled_date');
 }
 

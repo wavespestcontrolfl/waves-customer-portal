@@ -64,6 +64,15 @@ postgres('never asked for a review', () => {
     expect(await listed()).toEqual([]);
   });
 
+  it('two visits on one day: the one finished last', async () => {
+    const id = await customer({}, 3);
+    const at = (hours) => new Date(Date.now() - hours * 3600000);
+    await trx('scheduled_services').where({ customer_id: id }).update({ completed_at: at(5) });
+    const last = await add('scheduled_services', { customer_id: id, scheduled_date: day(-3), status: 'completed', completed_at: at(1), service_type: 'Lawn Care' });
+    await trx('scheduled_services').insert([1, 2, 3, 4].map((n) => ({ customer_id: id, scheduled_date: day(-3), status: 'completed', completed_at: at(5 + n), service_type: 'Pest Control' })));
+    expect(await listed()).toEqual([expect.objectContaining({ customerId: id, visitId: last })]);
+  });
+
   it('people already asked by hand do not use up the list', async () => {
     // Newer than everyone else, so they come first; more of them than the list shows.
     const many = await trx('customers').insert(Array.from({ length: 301 }, (_, i) => ({
