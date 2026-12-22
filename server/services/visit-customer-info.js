@@ -1,0 +1,327 @@
+'use strict';
+
+/**
+ * The "Customer info" card on a visit (owner 2026-12-21): sprinkler settings and pets, read and saved from the visit by
+ * the assigned technician or an admin. Nothing else is readable or writable here: no gate codes, prices, lawn size,
+ * notification or billing fields. Nothing is sent to anyone.
+ *
+ * Which home: the facts belong to the home the visit is at. The primary home's facts are property_preferences; a second
+ * home's are its own property_preference_overrides row (property-preferences-store.js), shown only when saved for that
+ * home, never borrowed from the primary. A visit that cannot be matched to one home shows no facts and takes no save.
+ *
+ * Stale guard: each section carries a `version`, a digest of what the reader was shown. A save whose version no longer
+ * matches is 409 with the current facts and writes nothing, so two phones (or the customer's app) never overwrite each
+ * other unseen. A blank value is ignored; removing a saved value takes its name in `clear`.
+ */
+const { createHash } = require('crypto');
+const { DAY_KEYS } = require('@waves/irrigation-runtime');
+const Schema = require('./property-preferences-schema');
+const Store = require('./property-preferences-store');
+const Scope = require('./technician-visit-scope');
+const Timer = require('./controller-timer');
+const Confirm = require('./irrigation-schedule-confirmation');
+const { parsePets } = require('./pet-name-line');
+const { recordAuditEvent } = require('./audit-log');
+
+const VISIT_COLUMNS = [
+  'id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id', 'source_estimate_id',
+  'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+];
+const CUSTOMER_COLUMNS = ['id', 'waveguard_tier', 'lawn_type', 'address_line1', 'address_line2', 'city', 'zip'];
+const SPRINKLER_FIELDS = {
+  irrigationInchesPerWeek: 'Inches per week must be a number from 0 to 5.',
+  irrigationRunMinutes: 'Minutes per zone must be a whole number from 1 to 240.',
+  irrigationZones: 'Zones must be a whole number from 0 to 100.',
+  irrigationControllerBrand: 'Pick a timer brand from the list.',
+  irrigationControllerModel: 'Pick a timer model from the list.',
+  wateringDays: 'Pick watering days from the list.',
+};
+const PET_KINDS = ['Dog', 'Cat', 'Birds', 'Grass eater', 'Fish pond', 'Beehives', 'Other'];
+const MAX_PETS = 20;
+// The line the dog flag's "Right, save to file" tap writes (visit-access-flags.js): a real list replaces it.
+const TAP_PET_LINE = /^Animal on property \(tech confirmed \d{1,2}\/\d{1,2}\)$/;
+const NO_HOME = "This visit isn't matched to one of the customer's homes, so there is nothing to show or change here. Ask the office to fix the visit's address.";
+const CODE_IN_TEXT = 'Leave gate and door codes out of this. If a code is already in it, ask the office to change it.';
+
+const refuse = (status, error, extra = {}) => Object.assign(new Error(error), { refusal: { status, body: { error, ...extra } } });
+const numberOrNull = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+const textOf = (v) => (typeof v === 'string' ? v.trim() : '');
+const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArray(v) && !v.length);
+const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
+
+// A technician never reads a code through this card, whatever the visit's day; an admin reads the text as saved.
+function redactorFor(req, prefs) {
+  if (!Scope.isTechnicianRequest(req)) return (value) => value;
+  const codes = Scope.collectStoredAccessCodes(prefs);
+  return (value) => (value ? Scope.redactFreeTextAccessCodes(value, codes) : value);
+}
+
+// { propertyId, isSecondary } for the home this visit is at, or null when it cannot be told.
+async function resolveVisitHome(conn, visit, customer) {
+  const byCustomer = await Scope.loadActiveHomesByCustomerIds(conn, [visit.customer_id]);
+  if (!byCustomer) return null;
+  const homes = byCustomer.get(visit.customer_id) || [];
+  if (await Scope.visitMatchesPrimaryHomeForTechAccess(conn, visit, homes, customer)) return { propertyId: null, isSecondary: false };
+  const home = homes.length > 1 && homes.find((h) => !h.is_primary && String(h.id) === String(visit.property_id));
+  return home && Scope.visitStampMatchesHome(visit, home) ? { propertyId: home.id, isSecondary: true } : null;
+}
+
+// The facts saved for that home itself. A second home's row holds only what was saved for it.
+async function loadHomePrefs(conn, customerId, home) {
+  if (!home.isSecondary) return conn('property_preferences').where({ customer_id: customerId }).first();
+  const effective = await Store.readEffectivePreferences(conn, customerId, home.propertyId);
+  if (effective.error) throw refuse(409, NO_HOME, { code: 'home_unknown' });
+  return effective.explicitOverrides;
+}
+
+function sprinklerView(prefs) {
+  const days = Store.hydrateJsonFields({ watering_days: prefs?.watering_days }).watering_days;
+  return {
+    irrigationInchesPerWeek: numberOrNull(prefs?.irrigation_inches_per_week),
+    irrigationRunMinutes: numberOrNull(prefs?.irrigation_run_minutes),
+    irrigationZones: numberOrNull(prefs?.irrigation_zones),
+    irrigationControllerBrand: prefs?.irrigation_controller_brand ?? null,
+    irrigationControllerModel: prefs?.irrigation_controller_model ?? null,
+    wateringDays: DAY_KEYS.filter((day) => Array.isArray(days) && days.includes(day)),
+  };
+}
+
+// Stored rows, padded to the count on file: "2 pets" with no names is two rows with nothing filled in.
+function storedPets(prefs) {
+  const rows = parsePets(prefs?.pets_structured).filter((pet) => pet && typeof pet === 'object');
+  const missing = Math.min(Number(prefs?.pet_count) || 0, MAX_PETS) - rows.length;
+  return missing > 0 ? [...rows, ...Array.from({ length: missing }, () => ({}))] : rows;
+}
+const petKind = (pet) => textOf(pet.type) || textOf(pet.species);
+
+function petsView(prefs, redact) {
+  return {
+    pets: storedPets(prefs).map((pet) => ({ name: redact(textOf(pet.name)), type: redact(petKind(pet)), breed: redact(textOf(pet.breed)) })),
+    petsSecuredPlan: redact(textOf(prefs?.pets_secured_plan)),
+    petDetails: redact(textOf(prefs?.pet_details)),
+  };
+}
+
+function shapeInfo({ req, visit, home, prefs, showInches }) {
+  const base = { customerId: visit.customer_id, editable: false, reason: null };
+  if (!home) return { ...base, reason: NO_HOME };
+  const finished = Scope.isTechnicianRequest(req) && visit.status === 'completed';
+  const key = [visit.customer_id, home.propertyId];
+  const sprinklers = sprinklerView(prefs);
+  const movedAt = prefs?.irrigation_home_changed_at ? new Date(prefs.irrigation_home_changed_at).toISOString() : null;
+  const confirmed = Confirm.parseConfirmedFields(prefs?.irrigation_confirmed_fields);
+  const pets = petsView(prefs, redactorFor(req, prefs));
+  return {
+    ...base,
+    editable: !finished,
+    reason: finished ? 'This visit is finished. Ask the office to change these.' : null,
+    secondHome: home.isSecondary,
+    sprinklers: {
+      ...sprinklers,
+      irrigationInchesPerWeek: showInches ? sprinklers.irrigationInchesPerWeek : null,
+      showInches,
+      // Numbers saved at the customer's last address, not yet checked at this one.
+      fromLastHome: Boolean(movedAt) && Confirm.IRRIGATION_SIZING_FIELDS
+        .some((f) => f !== 'irrigation_system_type' && !isBlank(sprinklers[Schema.snakeToCamel(f)]) && !confirmed.includes(f)),
+      version: digest('sprinklers', key, sprinklers, movedAt),
+    },
+    pets: { ...pets, version: digest('pets', key, pets) },
+  };
+}
+
+const liveCustomer = (conn, id) => conn('customers').where({ id }).whereNull('deleted_at').first(CUSTOMER_COLUMNS);
+const visitRefusal = (req) => (Scope.isTechnicianRequest(req)
+  ? refuse(403, 'Not assigned to this service', { code: 'service_not_assigned' })
+  : refuse(404, 'Scheduled service not found'));
+const scopedVisit = (conn, req, visitId) => conn('scheduled_services')
+  .where({ 'scheduled_services.id': visitId })
+  .modify((q) => Scope.technicianCurrentVisitFilter(req, q))
+  .first(VISIT_COLUMNS.map((c) => `scheduled_services.${c}`));
+
+async function readVisitCustomerInfo(conn, req, visitId) {
+  const visit = await scopedVisit(conn, req, visitId);
+  if (!visit) throw visitRefusal(req);
+  const customer = visit.customer_id && await liveCustomer(conn, visit.customer_id);
+  if (!customer) return { customerId: null, editable: false, reason: 'This visit has no customer on file.' };
+  const home = await resolveVisitHome(conn, visit, customer);
+  const prefs = home ? await loadHomePrefs(conn, visit.customer_id, home) : null;
+  // A failed lawn lookup hides the field; the save checks again and refuses.
+  const showInches = home ? await Schema.customerQualifiesForLawnInches(customer).catch(() => false) : false;
+  // The last read before the answer: facts read for a visit reassigned or moved to another customer meanwhile are never sent.
+  const still = await scopedVisit(conn, req, visitId);
+  if (!still || String(still.customer_id) !== String(visit.customer_id)) throw visitRefusal(req);
+  return shapeInfo({ req, visit: still, home, prefs, showInches });
+}
+
+function timerColumns(value, stored) {
+  if (!('irrigationControllerBrand' in value) && !('irrigationControllerModel' in value)) return {};
+  const was = Timer.controllerTimerOf(stored);
+  const brand = 'irrigationControllerBrand' in value ? value.irrigationControllerBrand : was.irrigation_controller_brand;
+  const sameBrand = brand === was.irrigation_controller_brand;
+  const keptModel = sameBrand ? was.irrigation_controller_model : null;
+  const model = 'irrigationControllerModel' in value ? value.irrigationControllerModel : keptModel;
+  // The phone-app answer is about one box: it stays only when the box is the same.
+  const sameBox = sameBrand && model === was.irrigation_controller_model;
+  const next = {
+    irrigation_controller_brand: brand,
+    irrigation_controller_model: model,
+    irrigation_controller_app: sameBox ? was.irrigation_controller_app : null,
+  };
+  const [problem] = Timer.settleControllerTimer(next, { stored, seen: Timer.controllerTimerKey(stored) });
+  if (problem) throw refuse(400, problem.message);
+  return next;
+}
+
+function sprinklerColumns({ changes, clear, stored }) {
+  const sent = Object.fromEntries(Object.entries(changes).filter(([, v]) => !isBlank(v)));
+  const schemas = Object.fromEntries(Object.keys(SPRINKLER_FIELDS).map((f) => [f, Schema.PREFS_FIELD_SCHEMAS[f]]));
+  const { value, rejected } = Schema.validatePrefsBody(schemas, sent);
+  if (rejected.length) throw refuse(400, SPRINKLER_FIELDS[rejected[0].field]);
+  for (const field of clear) value[field] = field === 'wateringDays' ? [] : null;
+  const columns = { ...Schema.transformKeys(value, Schema.camelToSnake), ...timerColumns(value, stored) };
+  // Any sprinkler edit means a system exists (owner 2026-08-27: no toggle).
+  if (Confirm.IRRIGATION_INPUT_FIELDS.some((f) => f in columns)) columns.irrigation_system = true;
+  return columns;
+}
+
+// One edited row over the stored one, so breed, temperament and where the pet lives are kept.
+function mergedPet(row, rows, redact) {
+  const before = isBlank(row?.from) ? {} : rows[row.from];
+  if (!before) throw refuse(400, 'Reload this card, then edit the pets again.');
+  const name = textOf(row.name);
+  const type = textOf(row.type);
+  const next = !Object.keys(before).length ? { name: '', type: '', breed: '', indoor: '', temperament: '', ...before } : { ...before };
+  if (name.length > 60) throw refuse(400, 'A pet name can be at most 60 characters.');
+  if (name !== redact(textOf(before.name))) {
+    if (redact(name) !== name) throw refuse(400, CODE_IN_TEXT);
+    next.name = name;
+  }
+  if (type !== redact(petKind(before))) {
+    if (type && !PET_KINDS.includes(type)) throw refuse(400, 'Pick the kind of pet from the list.');
+    next.type = type;
+    if (!type) delete next.species;
+    // A breed belongs to the old kind.
+    if ('breed' in next) next.breed = '';
+  }
+  return next;
+}
+
+function petListColumns(list, rows, stored, redact) {
+  if (!Array.isArray(list) || list.length > MAX_PETS) throw refuse(400, `Save at most ${MAX_PETS} pets.`);
+  const kept = list.map((row) => row?.from).filter((from) => from !== null && from !== undefined);
+  if (new Set(kept).size !== kept.length) throw refuse(400, 'Reload this card, then edit the pets again.');
+  const merged = list.map((row) => mergedPet(row, rows, redact));
+  return {
+    pets_structured: merged,
+    pet_count: merged.length,
+    ...(TAP_PET_LINE.test(textOf(stored?.pet_details)) ? { pet_details: null } : {}),
+  };
+}
+
+function petColumns({ changes, clear, stored, redact }) {
+  const columns = {};
+  const plan = textOf(changes.petsSecuredPlan);
+  if (plan && plan !== redact(textOf(stored?.pets_secured_plan))) {
+    if (plan.length > 2000) throw refuse(400, 'The plan can be at most 2,000 characters.');
+    if (redact(plan) !== plan || /\[(?:redacted|code)\]/i.test(plan)) throw refuse(400, CODE_IN_TEXT);
+    columns.pets_secured_plan = plan;
+  }
+  if (clear.includes('petsSecuredPlan')) columns.pets_secured_plan = null;
+  // "No pets here" empties every pet fact the technician's brief reads: the list, the count and the free-text note.
+  if (clear.includes('pets')) return { ...columns, pets_structured: [], pet_count: 0, pet_details: null };
+  if (!isBlank(changes.pets)) Object.assign(columns, petListColumns(changes.pets, storedPets(stored), stored, redact));
+  return columns;
+}
+
+const SECTIONS = {
+  sprinklers: { fields: Object.keys(SPRINKLER_FIELDS), columns: sprinklerColumns },
+  pets: { fields: ['pets', 'petsSecuredPlan'], columns: petColumns },
+};
+
+function parseSave(body) {
+  const { section, version, customerId, changes = {}, clear = [] } = body || {};
+  const spec = Object.prototype.hasOwnProperty.call(SECTIONS, String(section)) ? SECTIONS[section] : null;
+  const shaped = spec && typeof version === 'string' && changes && typeof changes === 'object' && !Array.isArray(changes) && Array.isArray(clear);
+  if (!shaped || [...Object.keys(changes), ...clear].some((f) => !spec.fields.includes(f))) {
+    throw refuse(400, 'That is not something this card can save.');
+  }
+  return { section, version, customerId, changes, clear, spec };
+}
+
+// The visit, its customer and its home, locked in the house order: preference lock, customer, visit.
+async function lockForSave(trx, req, visitId, input) {
+  const peek = await scopedVisit(trx, req, visitId);
+  if (!peek) throw visitRefusal(req);
+  await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(peek.customer_id)]);
+  const customer = await trx('customers').where({ id: peek.customer_id }).whereNull('deleted_at').forShare().first(CUSTOMER_COLUMNS);
+  const visit = await Scope.lockOwnedLiveVisit(trx, req, visitId, VISIT_COLUMNS);
+  const sameCustomer = customer && [visit.customer_id, input.customerId].every((id) => String(id) === String(peek.customer_id));
+  if (!sameCustomer) throw refuse(409, 'This visit now belongs to another customer. Reload it.', { code: 'customer_changed' });
+  const home = await resolveVisitHome(trx, visit, customer);
+  if (!home) throw refuse(409, NO_HOME, { code: 'home_unknown' });
+  return { visit, customer, home };
+}
+
+async function writePrimary(trx, req, customerId, stored, columns) {
+  const row = Schema.normalizeUpdatesForStorage({ ...columns });
+  if (!Scope.isTechnicianRequest(req)) {
+    // An office edit is not a check at the timer: a changed number goes back to unconfirmed (admin-customers.js does the same).
+    const changed = Confirm.changedSizingFields(stored || {}, columns);
+    if (stored && changed.length) row.irrigation_confirmed_fields = Confirm.unconfirmedFieldsRaw(trx, changed);
+  }
+  await trx('property_preferences').insert({ customer_id: customerId }).onConflict('customer_id').ignore();
+  await trx('property_preferences').where({ customer_id: customerId }).update({ ...row, updated_at: trx.fn.now() });
+  if (Scope.isTechnicianRequest(req)) {
+    // The technician reads these at the timer, so they are confirmed for this home (owner 2026-12-07).
+    await Confirm.confirmIrrigationFields(trx, customerId, Confirm.IRRIGATION_SIZING_FIELDS.filter((f) => !isBlank(columns[f])));
+  }
+}
+
+async function auditSave(trx, req, { visit, home, section, columns }) {
+  await recordAuditEvent({
+    trx,
+    critical: true,
+    actor_type: Scope.isTechnicianRequest(req) ? 'technician' : 'admin',
+    actor_id: req.technicianId || null,
+    action: 'customer.visit_info.updated',
+    resource_type: 'customer',
+    resource_id: visit.customer_id,
+    // Field names only, never the values.
+    metadata: { visit_id: visit.id, property_id: home.propertyId, section, fields: Object.keys(columns) },
+    ip_address: req.ip,
+    user_agent: req.get('user-agent') || null,
+  });
+}
+
+/** Saves one section. Returns the card's facts as they are now; throws a `refusal` ({ status, body }) and writes nothing. */
+async function saveVisitCustomerInfo(db, req, visitId, body) {
+  const input = parseSave(body);
+  return db.transaction(async (trx) => {
+    const { visit, customer, home } = await lockForSave(trx, req, visitId, input);
+    if (!home.isSecondary) await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
+    const stored = await loadHomePrefs(trx, visit.customer_id, home);
+    const showInches = await Schema.customerQualifiesForLawnInches(customer).catch(() => null);
+    const current = shapeInfo({ req, visit, home, prefs: stored, showInches: showInches === true });
+    if (current[input.section].version !== input.version) {
+      throw refuse(409, 'Someone else changed this while you had it open.', { code: 'info_changed', info: current });
+    }
+    if (!isBlank(input.changes.irrigationInchesPerWeek) && showInches !== true) {
+      throw showInches === null
+        ? refuse(503, "Couldn't check this customer's lawn service just now. Try again.")
+        : refuse(400, 'Inches per week is only kept for lawn customers.');
+    }
+    const columns = input.spec.columns({ ...input, stored, redact: redactorFor(req, stored) });
+    if (!Object.keys(columns).length) return current;
+    if (home.isSecondary) {
+      const primaryRow = await trx('property_preferences').where({ customer_id: visit.customer_id }).first();
+      await Store.writeSecondaryPreferences(trx, visit.customer_id, home.propertyId, columns, { primaryRow: primaryRow || null });
+    } else {
+      await writePrimary(trx, req, visit.customer_id, stored, columns);
+    }
+    await auditSave(trx, req, { visit, home, section: input.section, columns });
+    const prefs = await loadHomePrefs(trx, visit.customer_id, home);
+    return shapeInfo({ req, visit, home, prefs, showInches: showInches === true });
+  });
+}
+
+module.exports = { readVisitCustomerInfo, saveVisitCustomerInfo };

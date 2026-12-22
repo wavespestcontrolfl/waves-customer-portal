@@ -1,0 +1,222 @@
+const SKIP = !process.env.DATABASE_URL;
+// The "Customer info" card's service on the real migrated schema. Every test runs inside one outer transaction that is
+// rolled back, so nothing is left behind. Names are synthetic.
+const { randomUUID } = require('crypto');
+
+let mockDb;
+jest.mock('../models/db', () => new Proxy(function db() {}, {
+  apply: (_t, _this, args) => mockDb(...args),
+  get: (_t, prop) => mockDb[prop],
+}));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { etDateString, addETDays } = require('../utils/datetime-et');
+const { readVisitCustomerInfo, saveVisitCustomerInfo } = require('../services/visit-customer-info');
+
+jest.setTimeout(30000);
+(SKIP ? describe.skip : describe)('visit customer info on PostgreSQL', () => {
+  let database;
+  let trx;
+  let techId;
+  let customerId;
+  let homeId;
+  let visitId;
+
+  const requester = (role, id) => ({ techRole: role, technicianId: id, ip: '127.0.0.1', get: () => 'jest' });
+  const tech = () => requester('technician', techId);
+  const admin = () => requester('admin', techId);
+  const read = (req = tech(), id = visitId) => readVisitCustomerInfo(trx, req, id);
+  const prefs = () => trx('property_preferences').where({ customer_id: customerId }).first();
+  const addHome = async (fields) => (await trx('customer_properties').insert({
+    customer_id: customerId, address_line1: '10 Sample St', city: 'Bradenton', state: 'FL', zip: '34205', active: true, ...fields,
+  }).returning('id'))[0].id;
+  const addVisit = async (fields = {}) => (await trx('scheduled_services').insert({
+    customer_id: customerId, technician_id: techId, property_id: homeId, scheduled_date: etDateString(), service_type: 'Lawn Care Service', status: 'confirmed', ...fields,
+  }).returning('id'))[0].id;
+  // Reads the card, then saves one section the way the card does.
+  const save = async (section, changes, { clear = [], req = tech(), id = visitId, info = null } = {}) => {
+    const seen = info || await read(req, id);
+    return saveVisitCustomerInfo(trx, req, id, { section, customerId: seen.customerId, version: seen[section].version, changes, clear });
+  };
+  const refused = (work) => work.then(() => { throw new Error('expected a refusal'); }, (err) => err.refusal || { status: err.status, body: { code: err.code } });
+
+  beforeAll(() => {
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+  });
+  afterAll(() => database.destroy());
+  beforeEach(async () => {
+    trx = await database.transaction();
+    mockDb = trx;
+    [{ id: techId }] = await trx('technicians').insert({ name: 'Ada Example' }).returning('id');
+    [{ id: customerId }] = await trx('customers').insert({
+      first_name: 'Pat', last_name: 'Sample', phone: '+15555550100', waveguard_tier: 'Gold',
+      address_line1: '10 Sample St', city: 'Bradenton', state: 'FL', zip: '34205',
+    }).returning('id');
+    homeId = await addHome({ is_primary: true });
+    visitId = await addVisit();
+  });
+  afterEach(() => trx.rollback());
+
+  test('a first save on a customer with nothing on file writes only the sent fields and names them in the audit', async () => {
+    const before = await read();
+    expect(before).toMatchObject({ editable: true, reason: null, secondHome: false, sprinklers: { showInches: true, irrigationRunMinutes: null, wateringDays: [] }, pets: { pets: [] } });
+    const after = await save('sprinklers', { irrigationRunMinutes: '20', irrigationZones: '6', wateringDays: ['Sat', 'Tue'], irrigationInchesPerWeek: '' });
+    expect(after.sprinklers).toMatchObject({ irrigationRunMinutes: 20, irrigationZones: 6, wateringDays: ['Tue', 'Sat'], irrigationInchesPerWeek: null });
+    const row = await prefs();
+    expect(row).toMatchObject({ irrigation_run_minutes: 20, irrigation_zones: 6, irrigation_system: true });
+    // The technician reads the timer, so what was saved counts as checked at this home.
+    expect([...row.irrigation_confirmed_fields].sort()).toEqual(['irrigation_run_minutes', 'watering_days']);
+    const audit = await trx('audit_log').where({ resource_id: customerId, action: 'customer.visit_info.updated' });
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ actor_type: 'technician', metadata: { visit_id: visitId, section: 'sprinklers' } });
+  });
+
+  test('a blank never removes a saved value; naming it in clear does', async () => {
+    await save('sprinklers', { irrigationRunMinutes: '20', irrigationZones: '6' });
+    await save('sprinklers', { irrigationRunMinutes: '', irrigationZones: '7' });
+    expect(await prefs()).toMatchObject({ irrigation_run_minutes: 20, irrigation_zones: 7 });
+    await save('sprinklers', {}, { clear: ['irrigationRunMinutes'] });
+    expect(await prefs()).toMatchObject({ irrigation_run_minutes: null, irrigation_zones: 7 });
+  });
+
+  test('two phones: the second save is 409 with the current facts and writes nothing', async () => {
+    const opened = await read();
+    await save('sprinklers', { irrigationRunMinutes: '20' }, { info: opened });
+    const late = await refused(save('sprinklers', { irrigationRunMinutes: '35' }, { info: opened }));
+    expect(late).toMatchObject({ status: 409, body: { code: 'info_changed', info: { sprinklers: { irrigationRunMinutes: 20 } } } });
+    expect((await prefs()).irrigation_run_minutes).toBe(20);
+    // The other section was not touched, so an editor open on it still saves.
+    await save('pets', { pets: [{ from: null, name: 'Biscuit', type: 'Dog' }] }, { info: opened });
+    expect((await prefs()).pet_count).toBe(1);
+  });
+
+  test('a technician cannot write anything but the listed fields', async () => {
+    const info = await read();
+    const body = (extra) => ({ section: 'sprinklers', customerId, version: info.sprinklers.version, changes: {}, clear: [], ...extra });
+    for (const bad of [{ changes: { propertyGateCode: '1234' } }, { changes: { lawn_sqft: 9000 } }, { clear: ['lockboxCode'] }, { section: 'billing' }, { section: 'constructor' }, { changes: { petsSecuredPlan: 'x' } }]) {
+      expect(await refused(saveVisitCustomerInfo(trx, tech(), visitId, body(bad)))).toMatchObject({ status: 400 });
+    }
+    expect(await prefs()).toBeUndefined();
+  });
+
+  test("only the technician's own live visit: another's is refused, a finished one is read-only, an admin is not limited", async () => {
+    const other = requester('technician', randomUUID());
+    expect(await refused(read(other))).toMatchObject({ status: 403 });
+    const info = await read();
+    expect(await refused(save('sprinklers', { irrigationZones: '4' }, { req: other, info }))).toMatchObject({ status: 403 });
+    await trx('scheduled_services').where({ id: visitId }).update({ status: 'completed' });
+    expect(await read()).toMatchObject({ editable: false, reason: expect.stringContaining('finished') });
+    expect(await refused(save('sprinklers', { irrigationZones: '4' }, { info }))).toMatchObject({ status: 403 });
+    await trx('scheduled_services').where({ id: visitId }).update({ scheduled_date: etDateString(addETDays(new Date(), -30)) });
+    expect(await refused(read())).toMatchObject({ status: 403 });
+    expect((await save('sprinklers', { irrigationZones: '4' }, { req: admin() })).sprinklers.irrigationZones).toBe(4);
+  });
+
+  test("a second home's facts stay on the second home, and the main home's are not shown there", async () => {
+    await save('pets', { pets: [{ from: null, name: 'Biscuit', type: 'Dog' }] });
+    await save('sprinklers', { irrigationZones: '6' });
+    const secondHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const secondVisit = await addVisit({ property_id: secondHome, service_address_line1: '99 Other Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    const there = await read(tech(), secondVisit);
+    expect(there).toMatchObject({ editable: true, secondHome: true, sprinklers: { irrigationZones: null }, pets: { pets: [] } });
+    const saved = await save('sprinklers', { irrigationZones: '2', wateringDays: ['Mon'] }, { id: secondVisit });
+    expect(saved.sprinklers).toMatchObject({ irrigationZones: 2, wateringDays: ['Mon'] });
+    expect((await prefs()).irrigation_zones).toBe(6);
+    const override = await trx('property_preference_overrides').where({ property_id: secondHome }).first();
+    expect(override.overrides).toEqual({ irrigation_zones: 2, watering_days: ['Mon'], irrigation_system: true });
+  });
+
+  test('a visit that matches no home shows no facts and takes no save, for a technician or an admin', async () => {
+    await save('sprinklers', { irrigationZones: '6' });
+    const info = await read();
+    await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const lost = await addVisit({ property_id: null });
+    for (const req of [tech(), admin()]) {
+      const seen = await read(req, lost);
+      expect(seen).toMatchObject({ editable: false, reason: expect.stringContaining("isn't matched") });
+      expect(seen.sprinklers).toBeUndefined();
+      expect(await refused(save('sprinklers', { irrigationZones: '1' }, { req, id: lost, info }))).toMatchObject({ status: 409, body: { code: 'home_unknown' } });
+    }
+    expect((await prefs()).irrigation_zones).toBe(6);
+  });
+
+  test('weekly inches needs a lawn customer', async () => {
+    await trx('customers').where({ id: customerId }).update({ waveguard_tier: null, lawn_type: null });
+    await trx('scheduled_services').where({ id: visitId }).update({ service_type: 'Quarterly Pest Control' });
+    expect((await read()).sprinklers.showInches).toBe(false);
+    expect(await refused(save('sprinklers', { irrigationInchesPerWeek: '1' }))).toMatchObject({ status: 400, body: { error: expect.stringContaining('lawn customers') } });
+    expect((await save('sprinklers', { irrigationRunMinutes: '15' })).sprinklers.irrigationRunMinutes).toBe(15);
+  });
+
+  test.each([['irrigationRunMinutes', '0'], ['irrigationRunMinutes', '241'], ['irrigationInchesPerWeek', '6'], ['irrigationZones', '2.5'], ['irrigationControllerBrand', 'acme'], ['wateringDays', ['Monday']]])('%s = %j is refused in plain words', async (field, value) => {
+    const out = await refused(save('sprinklers', { [field]: value }));
+    expect(out.status).toBe(400);
+    expect(out.body.error).not.toMatch(/irrigation|"/);
+  });
+
+  test('the timer saves as one record: a new brand drops the old model and phone-app answer', async () => {
+    await save('sprinklers', { irrigationControllerBrand: 'hunter', irrigationControllerModel: 'x2' });
+    await trx('property_preferences').where({ customer_id: customerId }).update({ irrigation_controller_app: 'yes' });
+    await save('sprinklers', { irrigationZones: '3' });
+    expect((await prefs()).irrigation_controller_app).toBe('yes');
+    await save('sprinklers', { irrigationControllerBrand: 'rachio' }, { clear: ['irrigationControllerModel'] });
+    expect(await prefs()).toMatchObject({ irrigation_controller_brand: 'rachio', irrigation_controller_model: null, irrigation_controller_app: null });
+    expect(await refused(save('sprinklers', { irrigationControllerModel: 'x2' }))).toMatchObject({ status: 400 });
+  });
+
+  test("an office edit does not count as checked at the timer, a technician's does", async () => {
+    await save('sprinklers', { irrigationRunMinutes: '20' });
+    await save('sprinklers', { irrigationRunMinutes: '30' }, { req: admin() });
+    expect((await prefs()).irrigation_confirmed_fields).toEqual([]);
+    await trx('property_preferences').where({ customer_id: customerId }).update({ irrigation_home_changed_at: new Date() });
+    expect((await read()).sprinklers.fromLastHome).toBe(true);
+    // Saving the same number again confirms it for this home.
+    expect((await save('sprinklers', { irrigationRunMinutes: '30' })).sprinklers.fromLastHome).toBe(false);
+  });
+
+  test('pets: an edit keeps each pet\'s other details, and the count follows the list', async () => {
+    await trx('property_preferences').insert({
+      customer_id: customerId, pet_count: 2, pet_details: 'Animal on property (tech confirmed 12/20)',
+      pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle', temperament: 'Cautious' }, { name: 'Mochi', species: 'cat', friendly: true }]),
+    });
+    const after = await save('pets', { pets: [{ from: 1, name: 'Mochi', type: 'cat' }, { from: 0, name: 'Biscotti', type: 'Dog' }, { from: null, name: 'Koi', type: 'Fish pond' }], petsSecuredPlan: 'Inside with the owner' });
+    expect(after.pets.pets.map((p) => p.name)).toEqual(['Mochi', 'Biscotti', 'Koi']);
+    const row = await prefs();
+    expect(row.pets_structured).toEqual([
+      { name: 'Mochi', species: 'cat', friendly: true },
+      { name: 'Biscotti', type: 'Dog', breed: 'Beagle', temperament: 'Cautious' },
+      { name: 'Koi', type: 'Fish pond', breed: '', indoor: '', temperament: '' },
+    ]);
+    // The dog-flag line is replaced by the real list; a person's own note would stay.
+    expect(row).toMatchObject({ pet_count: 3, pet_details: null, pets_secured_plan: 'Inside with the owner' });
+  });
+
+  test('pets: another kind drops the breed that went with the old one', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1, pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle', indoor: 'Yes' }]) });
+    await save('pets', { pets: [{ from: 0, name: 'Biscuit', type: 'Cat' }] });
+    expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Cat', breed: '', indoor: 'Yes' }]);
+  });
+
+  test('pets: a count with no names opens as blank rows, and "no pets" empties the list, the count and the note', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 2, pet_details: 'Two big dogs' });
+    expect((await read()).pets).toMatchObject({ pets: [{ name: '', type: '' }, { name: '', type: '' }], petDetails: 'Two big dogs' });
+    await save('pets', { pets: [{ from: 0, name: 'Rex', type: 'Dog' }, { from: 1, name: '', type: '' }] });
+    expect(await prefs()).toMatchObject({ pet_count: 2, pet_details: 'Two big dogs' });
+    await save('pets', { pets: [] });
+    expect((await prefs()).pet_count).toBe(2);
+    await save('pets', {}, { clear: ['pets'] });
+    expect(await prefs()).toMatchObject({ pet_count: 0, pets_structured: [], pet_details: null });
+  });
+
+  test('a technician never reads or writes a gate code through the pet text; the office still sees it', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, property_gate_code: '4821', pets_secured_plan: 'Dog inside, gate code 4821' });
+    const seen = await read();
+    expect(JSON.stringify(seen)).not.toContain('4821');
+    expect((await read(admin())).pets.petsSecuredPlan).toContain('4821');
+    // Sending back what was shown changes nothing; editing it, or typing a code, is refused.
+    await save('pets', { petsSecuredPlan: seen.pets.petsSecuredPlan });
+    expect(await refused(save('pets', { petsSecuredPlan: `${seen.pets.petsSecuredPlan} now` }))).toMatchObject({ status: 400 });
+    expect(await refused(save('pets', { petsSecuredPlan: 'Side gate code is 9911' }))).toMatchObject({ status: 400 });
+    expect((await prefs()).pets_secured_plan).toBe('Dog inside, gate code 4821');
+  });
+});
