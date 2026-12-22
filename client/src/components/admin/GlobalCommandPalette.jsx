@@ -66,7 +66,6 @@ import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
 import ToolActivityList from "./ToolActivityList";
 import { renderAnswerInline } from "./answerInline";
 import KnowledgeGapPrompt, { useKnowledgeGaps } from "./KnowledgeGapPrompt";
-import { filesToImageParts, MAX_ATTACHMENTS } from "../../utils/ibImages";
 import { formatETDateTime } from "../../lib/timezone";
 import { getAdminUser } from "../../lib/adminAuth";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
@@ -74,6 +73,7 @@ import AdminPageFinder from "./AdminPageFinder";
 import AskBarTools from "./AskBarTools";
 import { WavesFace } from "../WavesIcons";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
+import useAskAttachments from "../../hooks/useAskAttachments";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Thread id the operator dismissed with "New chat" — a reload must not
@@ -467,15 +467,10 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const [historyFailed, setHistoryFailed] = useState({});
   const [threadOpenError, setThreadOpenError] = useState(null);
   const historyLoadRef = useRef(0);
-  const [attachments, setAttachments] = useState([]);
-  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const { attachments, attachmentsLoading, attachmentsLoadingRef, attachmentNotice, addAttachments, removeAttachment, resetAttachments } = useAskAttachments();
   useAskDraftHold(prompt, attachments.length, attachmentsLoading);
-  // Why picked files did not attach (unreadable, or past the photo limit).
-  const [attachmentNotice, setAttachmentNotice] = useState(null);
   const inputRef = useRef(null);
   const barRef = useRef(null);
-  const attachmentConversionRef = useRef(0);
-  const attachmentsLoadingRef = useRef(false);
   const location = useLocation();
   useAutoGrowTextarea(inputRef, prompt, composerMaxHeight);
 
@@ -534,18 +529,6 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       listeners.forEach(([name, run]) => document.removeEventListener(name, run, true));
     };
   }, [open]);
-
-  const setAttachmentBusy = useCallback((busy) => {
-    attachmentsLoadingRef.current = busy;
-    setAttachmentsLoading(busy);
-  }, []);
-
-  const resetAttachments = useCallback(() => {
-    attachmentConversionRef.current += 1;
-    setAttachments([]);
-    setAttachmentNotice(null);
-    setAttachmentBusy(false);
-  }, [setAttachmentBusy]);
 
   // The free "Send to Claude" beside Ask: no model call, nothing on the Ask path.
   // Admin-only endpoint: skip probing /admin/claude-ideas/status for technicians.
@@ -1022,48 +1005,16 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       .catch(() => setTasksAvailable(false));
   }, [open, isTechnician]);
 
-  const addAttachments = useCallback(
-    async (files) => {
-      const conversionId = attachmentConversionRef.current + 1;
-      attachmentConversionRef.current = conversionId;
-      setAttachmentBusy(true);
-      setAttachmentNotice(null);
-      try {
-        const { parts, failed, skipped } = await filesToImageParts(files, attachments.length);
-        if (attachmentConversionRef.current === conversionId) {
-          if (parts.length) setAttachments((prev) => [...prev, ...parts].slice(0, MAX_ATTACHMENTS));
-          setAttachmentNotice(attachmentProblem(failed, skipped));
-        }
-      } finally {
-        if (attachmentConversionRef.current === conversionId) {
-          setAttachmentBusy(false);
-        }
-      }
-    },
-    [attachments.length, setAttachmentBusy],
-  );
-
-  // A photo added in the Schedule search comes here with the words typed there (owner 2026-12-22), ready to send.
-  // Those words may be dictated or pasted, so they carry both flags. False while a question runs: its answer clears the box.
-  const takeSearchPhoto = (files, text) => {
+  // A photo from the Schedule search lands here with its typed words, unsent (owner 2026-12-22). Those words may be
+  // dictated or pasted, so they carry both flags. False while a question runs: its answer clears the box.
+  useImperativeHandle(askPhotoRef, () => (files, text) => {
     if (submittingRef.current) return false;
     focusBar();
-    if (text) {
-      appendTranscript(text);
-      pastedRef.current = true;
-    }
+    appendTranscript(text);
+    if (text) pastedRef.current = true;
     addAttachments(files);
     return true;
-  };
-  useEffect(() => {
-    if (!askPhotoRef) return undefined;
-    askPhotoRef.current = takeSearchPhoto;
-    return () => { askPhotoRef.current = null; };
   });
-
-  const removeAttachment = useCallback((index) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index));
-  }, []);
 
   const handleKeyDown = (e) => {
     // isComposing / keyCode 229 is the Enter that confirms an IME
@@ -1298,21 +1249,6 @@ function ChoiceButtons({ choices, onChoose, disabled: locked }) {
       ))}
     </div>
   );
-}
-
-// What to tell the operator about picked files that did not attach; null
-// when every file attached.
-function attachmentProblem(failed, skipped) {
-  const notes = [];
-  if (failed.length === 1) {
-    notes.push(`${failed[0]} could not be attached because it is not a readable image. Attach a JPG or PNG, or a screenshot of it.`);
-  } else if (failed.length) {
-    notes.push(`${failed.length} files could not be attached because they are not readable images. Attach JPGs or PNGs, or screenshots of them.`);
-  }
-  if (skipped) {
-    notes.push(`A question can carry ${MAX_ATTACHMENTS} photos; ${skipped} ${skipped === 1 ? "was" : "were"} not added.`);
-  }
-  return notes.length ? notes.join(" ") : null;
 }
 
 // Thumbnail strip for attached photos, with per-item remove.
