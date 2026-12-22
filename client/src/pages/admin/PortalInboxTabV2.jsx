@@ -5,6 +5,7 @@ import { ActionFeedback, Badge, Button, buttonStyles, Card, CardBody, Textarea, 
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { uuid } from "../../utils/ibSession";
 import { formatETDateTime } from "../../lib/timezone";
+import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 
 // Communications -> Portal tab. Lists what customers asked
@@ -94,8 +95,33 @@ function replyHref(customer) {
   return null;
 }
 
+// Where a request came from, in staff words. A source listed here files text our server wrote, not the
+// customer's own words, so its text shows without quote marks.
+const REQUEST_ORIGIN = {
+  public_estimate: "From their online estimate",
+  service_report_cta: "From their service report",
+  portal_chat: "From the portal chat",
+  customer_portal_reschedule: "From the customer portal",
+};
+const inWords = (code) => String(code || "").replace(/_/g, " ");
+const isCallRequest = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
+const rowLabel = (item) => (isCallRequest(item) ? "Call requested" : KIND_LABEL[item.kind]);
+
+// The customer pressed "call me" on an estimate: there is no message to quote.
+function CallRequestDetails({ item }) {
+  const number = item.subject.match(/EST-[\d-]*\d/)?.[0];
+  return (
+    <>
+      <div className="text-14 font-medium text-zinc-900 mt-1">Wants a phone call about {number ? `estimate ${number}` : "their estimate"}</div>
+      <div className="text-14 text-ink-secondary mt-1">They asked from their online estimate and did not write a message.</div>
+    </>
+  );
+}
+
 function RequestDetails({ item }) {
-  const meta = [item.category, item.requestedService, item.source && `via ${item.source}`, item.urgency === "urgent" && "urgent"]
+  if (isCallRequest(item)) return <CallRequestDetails item={item} />;
+  const origin = REQUEST_ORIGIN[item.source];
+  const meta = [origin || (item.source && `From ${inWords(item.source)}`), inWords(item.category), item.urgency === "urgent" && "urgent"]
     .filter(Boolean)
     .join(" · ");
   return (
@@ -107,7 +133,9 @@ function RequestDetails({ item }) {
           {item.property.isPrimary ? "" : " (secondary property)"}
         </div>
       )}
-      {item.description && <blockquote className="text-14 text-zinc-800 mt-1 border-l-2 border-zinc-300 pl-3">&ldquo;{item.description}&rdquo;</blockquote>}
+      {item.description && (origin
+        ? <div className="text-14 text-zinc-800 mt-1">{item.description}</div>
+        : <blockquote className="text-14 text-zinc-800 mt-1 border-l-2 border-zinc-300 pl-3">&ldquo;{item.description}&rdquo;</blockquote>)}
       {meta && <div className="text-14 text-ink-secondary mt-1">{meta}</div>}
     </>
   );
@@ -304,17 +332,24 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
   const Details = DETAILS[item.kind];
   const hasCustomer = Boolean(item.customer?.id);
   const canReply = Boolean(replyHref(item.customer));
-  const canPortalReply = replies && hasCustomer && REPLY_KINDS.includes(item.kind);
+  // They asked for a call and wrote nothing in the portal: Call takes the place of Reply in portal.
+  const wantsCall = isCallRequest(item);
+  const canPortalReply = replies && hasCustomer && !wantsCall && REPLY_KINDS.includes(item.kind);
   const [replying, setReplying] = useState(false);
   return (
     <div className="py-4 first:pt-0 last:pb-0" data-testid={`portal-row-${item.kind}-${item.id}`}>
       <div className="flex items-center gap-2 flex-wrap">
-        <Badge tone="neutral">{KIND_LABEL[item.kind]}</Badge>
+        <Badge tone="neutral">{rowLabel(item)}</Badge>
         <span className="text-14 font-medium text-zinc-900">{customerName(item.customer)}</span>
         <span className="text-14 text-ink-tertiary">{formatWhen(item.createdAt)}</span>
       </div>
       <Details item={item} />
       <div className="u-mobile-slider u-action-row mt-3 flex gap-2 md:flex-wrap">
+        {wantsCall && (
+          <CallBridgeLink styledButton className={buttonStyles({ density: "comfortable", variant: "primary" })} phone={item.customer.phone} customerName={customerName(item.customer)} customerIdHint={item.customer.id}>
+            Call
+          </CallBridgeLink>
+        )}
         {canPortalReply && !replying && (
           <Button type="button" density="comfortable" variant="primary" onClick={() => setReplying(true)}>
             Reply in portal
