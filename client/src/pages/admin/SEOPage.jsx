@@ -2824,7 +2824,7 @@ function LinkBuildingBoard({ canRun }) {
 
       {/* View filters + actions */}
       <div className="flex justify-between items-center flex-wrap [gap:8px]">
-        <div className="flex [gap:4px] flex-wrap">
+        <div className="u-mobile-slider flex [gap:4px] flex-wrap">
           {PROSPECT_VIEWS.map((v) => (
             <Button
               key={v.key}
@@ -6178,7 +6178,7 @@ function BySiteTab() {
   );
   return (
     <div className="flex flex-col [gap:16px]">
-      <div className="seo-analytics-period flex max-sm:flex-wrap [gap:8px]">
+      <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
         {[7, 30, 90].map((d) => (
           <Button
             key={d}
@@ -6524,7 +6524,7 @@ function AnalyticsTab() {
   return (
     <div className="flex flex-col [gap:16px]">
       {/* Period selector */}
-      <div className="seo-analytics-period flex max-sm:flex-wrap [gap:8px]">
+      <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
         {[7, 14, 28, 30, 90].map((d) => (
           <Button
             key={d}

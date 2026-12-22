@@ -375,7 +375,7 @@ function HomeOfficeBox({ ask }) {
           <div className="text-sm" data-testid="home-office-deduction">
             Deduction for {year}: <strong>{money(previewDeduction(form))}</strong>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="u-mobile-slider flex flex-wrap items-center gap-2">
             <Button type="submit" variant="primary" disabled={busy || loading}>Save home office</Button>
             {saved && <Button variant="ghost" disabled={busy || loading} onClick={remove}>Remove {year}</Button>}
             {loading && error && <Button onClick={load}>Try again</Button>}

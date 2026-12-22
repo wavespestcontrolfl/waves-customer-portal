@@ -508,7 +508,7 @@ function BidDetail({ bidId, onChanged, onClose, onProgress, onDirtyChange }) {
           <Field id="bid-due" label="Due date (Eastern time)" help="Type the date from the bid documents. Reminders start only after the date is confirmed.">
             <Input type="datetime-local" value={dueInput} onChange={(event) => { setDueInput(event.target.value); setDueEditedAt((at) => at || bid.updated_at); }} />
           </Field>
-          <div className="flex flex-wrap gap-2">
+          <div className="u-mobile-slider flex flex-wrap gap-2">
             <Button disabled={busy || !dueInput} onClick={() => save({ due_at: dueInput, expected_updated_at: dueEditedAt || bid.updated_at }, "Due date saved and confirmed")}>Save as confirmed</Button>
             {bid.due_at && !bid.due_confirmed && (
               <Button disabled={busy} onClick={() => save({ confirm_due: true, expected_updated_at: bid.updated_at }, "Date confirmed as read")}>Confirm date as read</Button>

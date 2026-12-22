@@ -164,7 +164,7 @@ export default function PortalUsageTab({ canAdmin }) {
 
       <PhoneTabTimings />
 
-      <div className="flex flex-wrap gap-2">
+      <div className="u-mobile-slider flex flex-wrap gap-2">
         {WINDOWS.map((window) => (
           <Button
             key={window.days}

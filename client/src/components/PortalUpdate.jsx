@@ -12,9 +12,9 @@ import { notePageInView, notePageMove, onPageUse, usedOnPageInView } from '../li
 // page closes and the new one does not start, then reloads. When something
 // holds the reload, the routes come back and the Reload bar stays. The first
 // page this tab loaded never reloads. The fallback drops nothing a move keeps:
-// App.jsx's RoutesErrorBoundary keys the route tree on the pathname, so every
-// page move already remounts the staff layout and all it holds in React state
-// (the Ask Waves prompt included). Work that outlives a move is in a module,
+// App.jsx starts every page fresh on its pathname, so a page move already drops
+// what the old page held in React state. The admin frame stays mounted, and its
+// unsent Ask Waves question holds the reload (useAskDraftHold). Work that outlives a move is in a module,
 // in storage or in a send still running, and holds the reload
 // (reloadHolds.js). A held move opens the next page in the old code. If the
 // deploy removed that page's code, the stale-chunk reload obeys the same

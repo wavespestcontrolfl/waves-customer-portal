@@ -381,7 +381,7 @@ function Editor({ entry, busy, onSave, onArchive, onCancel, onDirtyChange }) {
       {!row && form.kind === "document" && <p className="text-ui-caption text-ink-secondary">Save the details first, then use Upload file on the item.</p>}
       <p className="text-ui-caption text-ink-secondary">Saving a change to the value, dates, limits, details or source clears the sign-off.</p>
       {problem && <ActionFeedback error>{problem}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
+      <div className="u-mobile-slider flex flex-wrap gap-2">
         <Button type="submit" disabled={busy || (isCustom && !form.label.trim())}>Save</Button>
         <Button type="button" variant="ghost" onClick={onCancel}>Cancel</Button>
         {row && <Button type="button" variant="ghost" disabled={busy} onClick={onArchive}>Archive</Button>}
