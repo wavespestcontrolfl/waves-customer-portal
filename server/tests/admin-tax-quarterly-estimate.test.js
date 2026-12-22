@@ -132,13 +132,14 @@ describe('GET /admin/tax/revenue/quarterly-estimate', () => {
     expect(queues.tax_filing_calendar).toBeUndefined();
   });
 
-  test('the estimate note says what is left out, names no database table, and makes no claim about where deductions come from', async () => {
+  test('the estimate note says what is left out and which way that pushes the figure, with no guarantee and no database table', async () => {
     stageRevenueWindow();
     stage('expenses', { total: '5000' });
     const res = await get('/admin/tax/revenue/quarterly-estimate?quarter=Q1&year=2026');
-    expect(res.body.note).toContain('Synced processing fees and equipment depreciation (which the P&L deducts) are NOT subtracted here, so the recommendation errs toward overpayment, never underpayment.');
-    // Deductions also come from pay runs when GATE_PNL_PAY_RUN_WAGES is on, so the note must not say "only".
-    expect(res.body.note).not.toMatch(/Deductions count|-table\b|[a-z]+\.[a-z]+_[a-z_]+/);
+    expect(res.body.note).toContain('Synced processing fees and equipment depreciation (which the P&L deducts) are NOT subtracted here, so on that count the recommendation runs high, not low.');
+    // Deductions also come from pay runs when GATE_PNL_PAY_RUN_WAGES is on, and a flat-rate
+    // projection cannot promise enough was paid: no "only", no "never underpayment".
+    expect(res.body.note).not.toMatch(/Deductions count|never underpayment|-table\b|[a-z]+\.[a-z]+_[a-z_]+/);
   });
 
   test('Q2 credits prior filed/paid 1040-ES payments against the required cumulative', async () => {
@@ -211,10 +212,10 @@ describe('revenue basis agreement across surfaces', () => {
     expect(res.body.taxOwed).toBeNull(); // still not computable from portal data
   });
 
-  test('the reconcile note says tax collected is net of full refunds and disputes, and names no database table or column', async () => {
+  test('the reconcile note says tax collected is net of recorded refund and dispute reversals, and names no database table or column', async () => {
     stageRevenueWindow();
     const res = await get('/admin/tax/revenue/reconcile?month=2026-03');
-    expect(res.body.note).toContain('Tax collected is the sales tax on invoices paid this month, less the tax on invoices fully refunded or disputed this month (commercial customers).');
+    expect(res.body.note).toContain('Tax collected is the sales tax on invoices paid this month, less any sales tax reversed by refunds or disputes recorded this month (commercial customers).');
     expect(res.body.note).not.toMatch(/[a-z]+\.[a-z]+_[a-z_]+/);
   });
 
