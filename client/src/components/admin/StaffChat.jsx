@@ -53,7 +53,7 @@ export function StaffChatPhotos({ photos }) {
   );
 }
 
-function PhotoTray({ photos, onRemove }) {
+function PhotoTray({ photos, disabled, onRemove }) {
   if (!photos.length) return null;
   return (
     <div className="mt-2">
@@ -61,7 +61,7 @@ function PhotoTray({ photos, onRemove }) {
         {photos.map((photo, i) => (
           <div key={photo.previewUrl} className="flex items-center gap-1">
             <img src={photo.previewUrl} alt={photo.file.name} className="h-14 w-14 rounded-md object-cover" />
-            <Button variant="ghost" size="sm" className="min-h-11" aria-label={`Remove ${photo.file.name}`} onClick={() => onRemove(i)}>Remove</Button>
+            <Button variant="ghost" size="sm" className="min-h-11" disabled={disabled} aria-label={`Remove ${photo.file.name}`} onClick={() => onRemove(i)}>Remove</Button>
           </div>
         ))}
       </div>
@@ -85,7 +85,7 @@ function AddPhotoMenu({ disabled, onFiles }) {
       <Button variant="primary" className="ui-icon-action" aria-label="Add attachment" aria-haspopup="menu" disabled={disabled} onClick={() => setOpen((v) => !v)}>
         <Plus size={18} strokeWidth={2.25} aria-hidden />
       </Button>
-      {open && (
+      {open && !disabled && (
         <div className="absolute bottom-full left-0 z-10 mb-2 w-[180px] overflow-hidden rounded-md border border-[color:var(--border-default)] bg-[var(--surface-primary)] shadow-lg">
           <button type="button" className={item} onClick={() => pick(cameraRef)}>Take photo</button>
           <button type="button" className={item} onClick={() => pick(libraryRef)}>Photo library</button>
@@ -211,7 +211,7 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
         />
       </SmsTalkComposer>
       <SmsDictationAssist dict={dict} busyFlags={sending} />
-      <PhotoTray photos={photos} onRemove={remove} />
+      <PhotoTray photos={photos} disabled={sending} onRemove={remove} />
       {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
       <div className="mt-2 flex items-center gap-2">
         {paragraphBreak && (

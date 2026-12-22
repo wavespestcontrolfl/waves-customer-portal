@@ -217,3 +217,22 @@ test("the owner cannot leave a thread during a send", async () => {
   fireEvent.click(screen.getByText("Send"));
   await waitFor(() => expect(screen.getByText("Back").disabled).toBe(true));
 });
+
+test("photos cannot be added or removed during a send", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:photo");
+  URL.revokeObjectURL = vi.fn();
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
+  await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
+  fireEvent.click(screen.getByLabelText("Add attachment"));
+  expect(screen.getByText("Photo library")).toBeTruthy();
+  let fail;
+  adminFetch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(screen.getByLabelText("Remove gate.png").disabled).toBe(true));
+  expect(screen.queryByText("Photo library")).toBeNull();
+  fail(new TypeError("Load failed"));
+  await waitFor(() => expect(screen.getByLabelText("Remove gate.png").disabled).toBe(false));
+});
