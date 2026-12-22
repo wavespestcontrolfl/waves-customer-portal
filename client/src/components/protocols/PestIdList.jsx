@@ -8,6 +8,12 @@ function EntryBody({ entry }) {
   return (
     <div className="grid gap-2 px-3 pb-4 text-ui-body text-zinc-900">
       {entry.safetyLine && <div className="tf-alert px-2.5 py-2">{entry.safetyLine}</div>}
+      {(entry.photos || []).map((photo) => (
+        <figure key={photo.id} className="m-0 max-w-xs">
+          <img src={photo.photoUrl} alt={entry.title} loading="lazy" className="block w-full" style={{ borderRadius: 10 }} />
+          {photo.caption && <figcaption>{photo.caption}</figcaption>}
+        </figure>
+      ))}
       <PestPhotoStrip photos={entry.libraryPhotos} name={entry.title} />
       {entry.whatItMeans && <div>{entry.whatItMeans}</div>}
       {entry.traits?.length > 0 && <div><strong>How to recognize:</strong> {entry.traits.join("; ")}</div>}
@@ -23,7 +29,9 @@ export function PestIdRow({ item, expanded, onToggle }) {
   return (
     <Card style={{ borderRadius: 14 }}>
       <button type="button" aria-expanded={expanded} onClick={onToggle} className="flex min-h-[72px] w-full items-center gap-3 border-0 bg-transparent p-3 text-left text-zinc-900">
-        {entry.libraryPhotos?.length > 0 && <PestPhotoThumb photo={entry.libraryPhotos[0]} />}
+        {entry.libraryPhotos?.length > 0
+          ? <PestPhotoThumb photo={entry.libraryPhotos[0]} />
+          : entry.photos?.length > 0 && <img src={entry.photos[0].photoUrl} alt="" loading="lazy" className="h-14 w-14 shrink-0 object-cover" style={{ borderRadius: 10 }} />}
         <span className="min-w-0 flex-1">
           <span className="block text-16 font-medium">{name}</span>
           {detail && <span className="block text-ui-caption text-ink-secondary">{detail}</span>}

@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useRowDialogs } from "../../hooks/useRowDialogs";
+import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -1274,9 +1275,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         ...(append ? { appendDraft: initialDraft } : { initialDraft }),
         onSent: () => {
           loadLeads();
-          loadLeadActivities(lead.id, {
-            silent: true,
-          });
+          loadLeadActivities(lead.id, { silent: true });
         },
       },
     );
@@ -2141,7 +2140,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                               colSpan={renderedColumns.length}
                               className="p-[0px]"
                             >
-                              {" "}
+                              <OpenRecordForAsk lead_id={lead.id} />
                               <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
                                 {/* In the order staff use them. */}
                                 <ActionSlider

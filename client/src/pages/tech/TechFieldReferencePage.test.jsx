@@ -555,6 +555,25 @@ describe('TechFieldReferencePage', () => {
       });
     });
 
+    it('shows our own approved picture next to the library one', async () => {
+      const both = withPhotos([PHOTO]);
+      both.species[0].photos = [{ id: 'own-1', caption: 'From one of our visits', photoUrl: 'https://photos.example.org/own-1.jpg' }];
+      fetch.mockImplementation(async (url, options) => (String(url).includes('/species-photos/') ? okPhoto() : referenceFetchImpl(both)(url, options)));
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.getByText('From one of our visits').closest('figure').querySelector('img')).toHaveAttribute('src', 'https://photos.example.org/own-1.jpg');
+      expect(screen.getByText('Photo: Pat Sample, Bugwood.org. Resized.')).toBeInTheDocument();
+    });
+
+    it('uses our own picture in the list when the library has none', async () => {
+      const own = withPhotos([]);
+      own.species[0].photos = [{ id: 'own-1', caption: null, photoUrl: 'https://photos.example.org/own-1.jpg' }];
+      fetch.mockImplementation(referenceFetchImpl(own));
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      expect(row.querySelector('img')).toHaveAttribute('src', 'https://photos.example.org/own-1.jpg');
+    });
+
     it('shows a list picture, then the credited photo, and enlarges it on tap', async () => {
       servePhotos([PHOTO], okPhoto);
       renderPage();

@@ -25,6 +25,7 @@ jest.mock('../models/db', () => jest.fn((table) => {
     },
     whereNull() { return qb; },
     whereNotIn() { return qb; },
+    whereNotNull() { return qb; },
     whereRaw() { return qb; },
     orderBy() { return qb; },
     select() { return qb; },

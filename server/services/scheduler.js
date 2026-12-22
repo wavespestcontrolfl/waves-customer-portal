@@ -1156,14 +1156,7 @@ async function runAppointmentRemindersAndCatcherTick() {
   await runRescheduleLeftTick();
 }
 
-async function runThreeMinuteInboxAndRescueTick() {
-  try {
-    await runExclusive('messenger-inbox', async () => {
-      await require('./messenger-inbox').pollMessenger();
-    });
-  } catch (err) {
-    logger.error(`[messenger-inbox] poll failed: ${err.message}`);
-  }
+async function runThreeMinuteRescueTick() {
   // Fast 3-minute office rescue alerts (Phase 1a, owner 2026-12-18 "go all", $0/mo).
   try {
     const result = await require('./call-booking-rescue').runCallBookingRescueWatchdog();
@@ -1173,7 +1166,7 @@ async function runThreeMinuteInboxAndRescueTick() {
   } catch (err) {
     logger.error(`[call-booking-rescue] tick failed (${err?.code || err?.name || 'error'})`);
   }
-  // Deliver non-urgent milestones only after inbox polling and booking rescue.
+  // Deliver non-urgent milestones only after booking rescue.
   try {
     await require('./tech-win-alerts').dispatchTechWins();
   } catch (err) {
@@ -1735,8 +1728,8 @@ function initScheduledJobs() {
     }
   }, { timezone: 'America/New_York' });
 
-  // EVERY 3 MIN — Facebook Messenger intake + fast 3-minute call booking rescue alerts.
-  cron.schedule('*/3 * * * *', runThreeMinuteInboxAndRescueTick, { timezone: 'America/New_York' });
+  // EVERY 3 MIN — fast call booking rescue alerts, then tech wins.
+  cron.schedule('*/3 * * * *', runThreeMinuteRescueTick, { timezone: 'America/New_York' });
 
   // EVERY 2 MIN — Lock Screen visit cards (GATE_VISIT_LIVE_ACTIVITY, read in the sweep): the repair pass
   // behind the tracker's own pokes. Each live card is checked against its visit (a missed step is sent, a

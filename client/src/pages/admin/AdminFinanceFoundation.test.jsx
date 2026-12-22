@@ -972,8 +972,8 @@ describe("Taxes overview", () => {
     expect(screen.queryByRole("combobox", { name: /section/i })).not.toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "Filings" }));
     expect(await screen.findByText("Synthetic filing")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Export tax package" }));
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Export tax package" }));
     expect(screen.getByRole("button", { name: "Exports" })).toHaveAttribute("aria-current", "page");
   });
 

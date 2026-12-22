@@ -982,7 +982,7 @@ async function workflows(page, server, state, report, device) {
     page,
     state,
     "POST /api/admin/tax/bank-import/upload",
-    () => page.locator('input[type="file"]').setInputFiles(file),
+    () => page.locator('input[type="file"]:not(.ask-bar input)').setInputFiles(file),
     async () =>
       assert.equal(
         await page.getByLabel("Account label", { exact: true }).inputValue(),

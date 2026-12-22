@@ -66,7 +66,7 @@ async function completeVisitInBrowser(page, ctx) {
   // Scoreboard tab of Schedule (owner 2026-12-21).
   await page.goto(`${baseUrl}/admin/dashboard`);
   await page.waitForURL((url) => url.pathname === '/admin/dispatch' && url.searchParams.get('tab') === 'scoreboard');
-  await page.getByRole('button', { name: 'Ask Waves', exact: true }).waitFor();
+  await page.getByLabel('Ask Waves AI', { exact: true }).waitFor();
   assert.equal(await page.getByText('QA Unrelated').count(), 0, 'Owner tech customer must not appear on Tech #2 first screen');
 
   await page.goto(`${baseUrl}/admin/today`);
