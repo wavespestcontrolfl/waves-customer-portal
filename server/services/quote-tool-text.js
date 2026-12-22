@@ -15,6 +15,7 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { quoteTextStop } = require('./quote-text-stops');
+const { lockCustomerComms, lockSmsPhone } = require('../utils/customer-comms-lock');
 const { takeQuoteDeliveryClaim, releaseQuoteDeliveryClaim } = require('./quote-delivery-claim');
 
 const TEMPLATE = 'quote_wizard_booking_invite';
@@ -78,7 +79,33 @@ async function dropWaiting(to, conn = db) {
   await mine().where({ outcome: 'sending' }).update({ due_at: new Date(0) });
 }
 
-async function deliver({ to, body, leadId, providerPreSendCheck }) {
+// They started to book a one-time visit: the booking page keeps no record of that
+// itself (booking.js /capture-intent). This quote's text never goes. Never throws.
+async function bookingStarted(phone) {
+  try {
+    const mine = () => db(TEXTS).where({ phone_digits: last10(phone) });
+    await mine().whereNull('outcome').update({ outcome: 'checkout_started', decided_at: new Date() });
+    await mine().where({ outcome: 'sending' }).update({ due_at: new Date(0) });
+  } catch (err) {
+    logger.warn(`[quote-tool-text] booking start not recorded: ${err.code || err.name || 'error'}`);
+  }
+}
+
+// Held through the last check and the provider call, in the shared order
+// (customer-comms-lock.js): a STOP or a corrected phone lands before the check, which
+// sees it, or after the text. A row someone is changing now = no text (never a wait
+// while others are held).
+const lockedHandoff = (row) => (dispatch) => db.transaction(async (trx) => {
+  const { customer_id: customerId } = await trx('estimates').where({ id: row.estimate_id }).first('customer_id') || {};
+  if (customerId) await lockCustomerComms(trx, customerId);
+  await lockSmsPhone(trx, row.to_phone);
+  for (const [table, id] of [['customers', customerId], ['leads', row.lead_id], ['estimates', row.estimate_id]]) {
+    if (id) await trx(table).where({ id }).forNoKeyUpdate().noWait().first('id');
+  }
+  return dispatch(trx);
+});
+
+async function deliver({ to, body, leadId, providerPreSendCheck, withSmsHandoff }) {
   // No quiet-hours requeue: public_quote_booking_sms is a customer-action entry
   // point (owner rulings 2026-08-29, 2026-11-02: a quote request is answered at
   // any hour), so QUIET_HOURS_HOLD cannot surface here.
@@ -91,7 +118,7 @@ async function deliver({ to, body, leadId, providerPreSendCheck }) {
     leadId,
     identityTrustLevel: 'phone_provided_unverified',
     entryPoint: 'public_quote_booking_sms',
-    ...(providerPreSendCheck ? { providerPreSendCheck } : {}),
+    ...(providerPreSendCheck ? { providerPreSendCheck, withSmsHandoff } : {}),
     metadata: { original_message_type: 'auto_reply' },
   });
 }
@@ -142,7 +169,7 @@ async function sendUnderClaim(row) {
     late = await ranAgain(dbi || db, row) || await stopFor(dbi || db, row);
     return late ? { ok: false, code: late.toUpperCase(), reason: `Quote text stopped: ${late}` } : { ok: true };
   };
-  const result = await deliver({ to: row.to_phone, body, leadId: row.lead_id, providerPreSendCheck })
+  const result = await deliver({ to: row.to_phone, body, leadId: row.lead_id, providerPreSendCheck, withSmsHandoff: lockedHandoff(row) })
     .catch((err) => err?.providerOutcome || null);
   const settle = claimSettlement(result);
   if (settle.release) logger.warn(`[quote-tool-text] not sent for lead ${row.lead_id}: ${result.code || result.reason || 'unknown'}`);
@@ -220,4 +247,4 @@ async function wizardPriceShown(run) {
   }
 }
 
-module.exports = { queueWizardText, waitAgain, processWizardTexts, wizardPriceShown };
+module.exports = { queueWizardText, waitAgain, bookingStarted, processWizardTexts, wizardPriceShown };

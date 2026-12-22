@@ -22,7 +22,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 const { randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { withdrawFlaggedPublications } = require('../services/website-quote-withdrawal');
-const { processWizardTexts, waitAgain, wizardPriceShown } = require('../services/quote-tool-text');
+const { bookingStarted, processWizardTexts, waitAgain, wizardPriceShown } = require('../services/quote-tool-text');
 
 const MINUTE = 60000;
 const GATE = 'GATE_QUOTE_TOOL_TEXT_SINCE';
@@ -39,6 +39,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
   let quoteId;
   let sent;
   let beforeProvider;
+  let atProvider;
   const gateBefore = process.env[GATE];
 
   beforeAll(() => {
@@ -49,7 +50,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     const ci = process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(target.hostname) && target.pathname === '/waves_test';
     if (!privateQa && !ci) throw new Error("Use this worktree's private QA database or the isolated CI database");
     if (target.search) throw new Error('DATABASE_URL must not carry query parameters');
-    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
   });
   afterAll(async () => {
     if (gateBefore === undefined) delete process.env[GATE]; else process.env[GATE] = gateBefore;
@@ -84,15 +85,21 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     quoteId = await estimate();
     sent = [];
     beforeProvider = async () => {};
+    atProvider = async () => {};
     sendCustomerMessage.mockReset().mockImplementation(async (input) => {
       await beforeProvider();
-      const verdict = input.providerPreSendCheck ? await input.providerPreSendCheck({ dbi: trx }) : { ok: true };
+      let verdict = { ok: false, code: 'SMS_HANDOFF_CHECK_FAILED' };
+      await input.withSmsHandoff(async (held) => {
+        verdict = await input.providerPreSendCheck({ dbi: held });
+        if (!verdict.ok) return;
+        await atProvider();
+        sent.push(input);
+      }).catch(() => {});
       if (!verdict.ok) return { sent: false, blocked: true, code: verdict.code, deliveryOutcome: 'not_sent' };
-      sent.push(input);
       return { sent: true, providerMessageId: SID, deliveryOutcome: 'accepted' };
     });
   });
-  afterEach(() => trx.rollback());
+  afterEach(async () => { if (!trx.isCompleted()) await trx.rollback(); });
 
   test('nothing goes when the price shows; ten minutes later one text goes, once', async () => {
     await priceShown();
@@ -161,6 +168,8 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
       to_hash: 'synthetic', to_last4: '0000', lead_id: leadId, audience: 'lead', purpose: 'conversational', channel: 'sms',
       entry_point: 'public_quote_booking_sms', body_hash: 'synthetic', sent_at: new Date(),
     })],
+    ['staff emailed the same quote again', 'staff_contact', () => trx('estimates').where({ id: quoteId })
+      .update({ estimate_data: JSON.stringify({ deliveryState: { lastDeliveredAt: new Date().toISOString() } }) })],
     ['staff logged a follow-up on the quote', 'staff_contact', () => trx('estimates').where({ id: quoteId }).update({ last_follow_up_at: new Date() })],
     ['the office corrected the phone on the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
     ['staff changed something on the lead', 'staff_contact', () => trx('lead_activities').insert({ lead_id: leadId, activity_type: 'updated', description: 'Lead updated: notes', performed_by: 'Staff' })],
@@ -203,6 +212,64 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await priceShown();
     expect(await run(30)).toEqual({});
     expect(sent).toHaveLength(0);
+  });
+
+  test('they started to book a one-time visit: no text, then or later', async () => {
+    await priceShown();
+    await bookingStarted(digits);
+    expect(await run()).toEqual({});
+    await priceShown();
+    expect(await run(30)).toEqual({});
+    expect(await row()).toMatchObject({ outcome: 'checkout_started' });
+  });
+
+  test('they started to book a one-time visit while the text was on its way out: the last check stops it', async () => {
+    await priceShown();
+    beforeProvider = () => bookingStarted(phone);
+    expect(await run()).toEqual({ newer_run: 1 });
+    expect(await run(30)).toEqual({});
+    expect(sent).toHaveLength(0);
+  });
+
+  // Rows other connections can see, so really saved here and removed after.
+  describe('with a second connection', () => {
+    beforeEach(async () => { await priceShown(); await trx.commit(); mockConnection = database; });
+    afterEach(async () => {
+      await database('quote_wizard_texts').where({ phone_digits: digits }).del();
+      await database('estimates').where({ id: quoteId }).del();
+      await database('leads').where({ id: leadId }).del();
+      await database('customers').where({ id: customerId }).del();
+    });
+    // How another person's change to this row or lock fares right now.
+    const change = (work) => database.transaction(async (other) => {
+      await other.raw("SET LOCAL lock_timeout = '150ms'");
+      await work(other);
+      return 'done';
+    }).catch((err) => err.code);
+    const { lockCustomerComms, lockSmsPhone } = require('../utils/customer-comms-lock');
+    const CHANGES = [
+      ['the phone on the lead', (c) => c('leads').where({ id: leadId }).update({ phone: '+19415550199' })],
+      ['the phone on the customer', (c) => c('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
+      ['the phone on the quote', (c) => c('estimates').where({ id: quoteId }).update({ customer_phone: '+19415550199' })],
+      ['a STOP', (c) => lockSmsPhone(c, phone)],
+      ['a text setting on the customer', (c) => lockCustomerComms(c, customerId)],
+    ];
+
+    test.each(CHANGES)('%s cannot change between the last check and the provider call, and can right after', async (_label, work) => {
+      let during;
+      atProvider = async () => { during = await change(work); };
+      expect(await run()).toEqual({ sent: 1 });
+      expect(during).toBe('55P03');
+      expect(await change(work)).toBe('done');
+    });
+
+    test('someone is changing the lead right then: no text', async () => {
+      const other = await database.transaction();
+      beforeProvider = () => other('leads').where({ id: leadId }).update({ phone: '+19415550199' });
+      expect(await run()).toEqual({ not_sent: 1 });
+      await other.commit();
+      expect(sent).toHaveLength(0);
+    });
   });
 
   test('booked while the text was on its way out: the last check stops it', async () => {

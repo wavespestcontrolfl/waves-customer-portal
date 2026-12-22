@@ -43,7 +43,7 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
   if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
     || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
   if (estimate.status === 'draft' && !wizardDraftSelfServeBookable(estimate)) return 'not_bookable';
-  if (estimate.last_follow_up_at) return 'staff_contact';
+  if (estimate.staff_at) return 'staff_contact';
   const lead = await conn('leads').where({ id: leadId }).first('phone');
   if (digitsOf(lead?.phone) !== phoneDigits) return 'phone_changed';
   // A number taken off the customer counts as changed too.
@@ -57,7 +57,9 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
 async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatuses }) {
   const estimate = await conn('estimates').where({ id: estimateId })
     .first('source', 'service_interest', 'estimate_data', 'customer_id', 'customer_phone', 'customer_email', 'status',
-      'archived_at', 'accepted_at', 'declined_at', 'created_at', 'last_follow_up_at', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
+      'archived_at', 'accepted_at', 'declined_at', 'created_at', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`),
+      // A logged follow-up, or staff delivered the quote (admin-estimates.js), an email-only resend included.
+      conn.raw("COALESCE(last_follow_up_at::text, estimate_data #>> '{deliveryState,lastDeliveredAt}') AS staff_at"));
   const closed = await linkStop(conn, estimate, { leadId, phoneDigits, openStatuses });
   if (closed) return closed;
 
