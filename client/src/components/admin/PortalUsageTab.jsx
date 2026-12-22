@@ -136,7 +136,6 @@ export default function PortalUsageTab({ canAdmin }) {
 
   const pages = data?.pages || [];
   const insights = useMemo(() => {
-    if (!pages.length) return null;
     const regular = pages.slice(0, 3).map((page) => labelFor(page.pageKey));
     const opens = [...pages]
       .filter((page) => (page.sources?.load || 0) > 0)
@@ -215,22 +214,20 @@ export default function PortalUsageTab({ canAdmin }) {
               : null}
           </p>
 
-          {insights && (
-            <Card>
-              <CardBody className="space-y-2">
-                <p><span className="font-medium">Most regular:</span> {insights.regular.join(", ")}</p>
-                {insights.opens.length > 0 && (
-                  <p><span className="font-medium">App opens land on:</span> {insights.opens.join(", ")}</p>
-                )}
-                {insights.buried.length > 0 && (
-                  <p>
-                    <span className="font-medium">Used often but not in the nav you tap:</span>{" "}
-                    {insights.buried.join(", ")} — candidates for a promotion to the dashboard or tab bar.
-                  </p>
-                )}
-              </CardBody>
-            </Card>
-          )}
+          <Card>
+            <CardBody className="space-y-2">
+              <p><span className="font-medium">Most regular:</span> {insights.regular.join(", ")}</p>
+              {insights.opens.length > 0 && (
+                <p><span className="font-medium">App opens land on:</span> {insights.opens.join(", ")}</p>
+              )}
+              {insights.buried.length > 0 && (
+                <p>
+                  <span className="font-medium">Used often but not in the nav you tap:</span>{" "}
+                  {insights.buried.join(", ")} — candidates for a promotion to the dashboard or tab bar.
+                </p>
+              )}
+            </CardBody>
+          </Card>
 
           <Card>
             <CardBody className="p-0">

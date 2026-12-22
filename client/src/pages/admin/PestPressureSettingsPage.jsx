@@ -1,4 +1,3 @@
-// admin-ui-standard: v1
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -75,8 +74,8 @@ function SectionHeading({ icon: Icon, label, description }) {
   return (
     <div>
       <div className="flex items-center gap-2">
-        {Icon ? <Icon size={17} aria-hidden className="text-ink-primary" /> : null}
-        <h2 className="text-16 leading-[1.4] font-medium text-ink-primary">{label}</h2>
+        {Icon ? <Icon size={17} aria-hidden className="text-zinc-900" /> : null}
+        <h2 className="text-16 leading-[1.4] font-medium text-zinc-900">{label}</h2>
       </div>
       {description ? (
         <p className="mt-1 text-ui-body text-ink-secondary">{description}</p>
@@ -87,9 +86,9 @@ function SectionHeading({ icon: Icon, label, description }) {
 
 function Toggle({ checked, onChange, label, description }) {
   return (
-    <div className="flex min-h-14 items-center justify-between gap-4 border-b border-hairline border-[color:var(--border-default)] py-3 last:border-b-0">
+    <div className="flex min-h-14 items-center justify-between gap-4 border-b border-hairline border-zinc-200 py-3 last:border-b-0">
       <div className="min-w-0 flex-1">
-        <div className="font-medium text-ink-primary">{label}</div>
+        <div className="font-medium text-zinc-900">{label}</div>
         {description ? (
           <div className="mt-1 text-ui-caption text-ink-secondary">{description}</div>
         ) : null}
@@ -540,7 +539,7 @@ export default function PestPressureSettingsPage() {
           icon={ShieldAlert}
           sticky={false}
           actions={[
-            { key: "restore", label: "Restore defaults", icon: RotateCcw, variant: "ghost", onClick: handleRestoreDefaults },
+            { key: "restore", label: "Restore defaults", icon: RotateCcw, variant: "secondary", onClick: handleRestoreDefaults },
             {
               key: "save",
               label: saving ? "Saving…" : "Save changes",
@@ -550,6 +549,9 @@ export default function PestPressureSettingsPage() {
             },
           ]}
         />
+        <p className="max-w-3xl text-ui-body text-ink-secondary">
+          Configure the 0–5 Pest Pressure score that appears on customer service reports.
+        </p>
 
         {saveError ? <ActionFeedback error>{saveError}</ActionFeedback> : null}
         {saveMessage ? <ActionFeedback>{saveMessage}</ActionFeedback> : null}
@@ -622,7 +624,7 @@ export default function PestPressureSettingsPage() {
               const enabledLines = Array.isArray(config.enabledServiceLines) ? config.enabledServiceLines : [];
               const checked = enabledLines.includes(line.key);
               return (
-                <label key={line.key} className={cn("flex min-h-11 cursor-pointer items-center gap-3 rounded-sm border-hairline px-3 py-2", checked ? "border-[color:var(--waves-ocean)] bg-[var(--waves-ice)]" : "border-[color:var(--border-default)] bg-[var(--surface-primary)]")}>
+                <label key={line.key} className={cn("flex min-h-11 cursor-pointer items-center gap-3 rounded-sm border-hairline px-3 py-2", checked ? "border-zinc-900 bg-zinc-100" : "border-zinc-300 bg-white")}>
                   <Checkbox
                     checked={checked}
                     onChange={(e) => {
@@ -632,7 +634,7 @@ export default function PestPressureSettingsPage() {
                       setField("enabledServiceLines", next);
                     }}
                   />
-                  <span className="text-ui-body text-ink-primary">{line.label}</span>
+                  <span className="text-ui-body text-zinc-900">{line.label}</span>
                 </label>
               );
             })}
@@ -688,7 +690,7 @@ export default function PestPressureSettingsPage() {
             {config.labels.map((row, idx) => (
               <div
                 key={row.key || idx}
-                className="grid items-end gap-3 border-b border-hairline border-[color:var(--border-default)] pb-4 last:border-b-0 last:pb-0 sm:grid-cols-2 lg:grid-cols-[1.2fr_0.6fr_0.6fr_2fr]"
+                className="grid items-end gap-3 border-b border-hairline border-zinc-200 pb-4 last:border-b-0 last:pb-0 sm:grid-cols-2 lg:grid-cols-[1.2fr_0.6fr_0.6fr_2fr]"
               >
                 <TextField
                   label={`Name (${row.key})`}
@@ -822,9 +824,9 @@ export default function PestPressureSettingsPage() {
             <ActionFeedback error className="mt-4">{previewError}</ActionFeedback>
           ) : null}
           {previewResult ? (
-            <div className="mt-4 rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-4">
+            <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
               <div className="flex flex-wrap items-center gap-3">
-                <div className="text-28 leading-none font-medium text-ink-primary u-nums">
+                <div className="text-28 leading-none font-medium text-zinc-900 u-nums">
                   {previewResult.score === null ? "—" : previewResult.score.toFixed(1)}
                 </div>
                 <div className="text-ui-body text-ink-secondary">/ 5</div>
@@ -840,11 +842,11 @@ export default function PestPressureSettingsPage() {
                 ) : null}
               </div>
               {previewResult.summary ? (
-                <p className="mt-3 text-ui-body text-ink-secondary">{previewResult.summary}</p>
+                <p className="mt-3 text-ui-body text-zinc-700">{previewResult.summary}</p>
               ) : null}
-              <details className="mt-3 rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-primary)] p-3">
+              <details className="mt-3 rounded-md border-hairline border-zinc-200 bg-white p-3">
                 <summary className="min-h-11 cursor-pointer py-2 text-ui-body text-ink-secondary u-focus-ring">Calculation breakdown</summary>
-                <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-hover)] p-3 text-14 leading-relaxed text-ink-secondary u-nums">
+                <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded-md bg-zinc-50 p-3 text-14 leading-relaxed text-zinc-700 u-nums">
                   {JSON.stringify({
                     componentScores: previewResult.componentScores,
                     componentWeights: previewResult.componentWeights,
@@ -897,7 +899,7 @@ export default function PestPressureSettingsPage() {
                           {row.service_date ? String(row.service_date).slice(0, 10) : "—"}
                         </TD>
                         <TD>
-                          <Link className="inline-flex min-h-11 items-center font-medium text-ink-primary underline decoration-[color:var(--border-default)] underline-offset-2 u-focus-ring" to={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>
+                          <Link className="inline-flex min-h-11 items-center font-medium text-zinc-900 underline decoration-zinc-300 underline-offset-2 u-focus-ring" to={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>
                             {row.customer_name || row.customer_id}
                           </Link>
                         </TD>
@@ -961,15 +963,15 @@ export default function PestPressureSettingsPage() {
           ) : (
             <div className="grid gap-3">
               {auditEvents.map((evt) => (
-                <details key={evt.id} className="rounded-md border-hairline border-[color:var(--border-default)] p-3">
-                  <summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-3 py-2 text-ui-body text-ink-secondary u-focus-ring">
+                <details key={evt.id} className="rounded-md border-hairline border-zinc-200 p-3">
+                  <summary className="flex min-h-11 cursor-pointer flex-wrap items-center justify-between gap-3 py-2 text-ui-body text-zinc-700 u-focus-ring">
                     <span className="flex flex-wrap items-center gap-2">
                       <Pill tone={evt.action.includes("override") ? "warning" : "neutral"}>{evt.action}</Pill>
                       <span className="text-ink-secondary">{evt.actor_type} {evt.actor_id ? `· ${String(evt.actor_id).slice(0, 8)}` : ""}</span>
                     </span>
                     <span className="text-ui-caption text-ink-secondary u-nums">{evt.created_at ? new Date(evt.created_at).toLocaleString("en-US", { timeZone: "America/New_York" }) : ""}</span>
                   </summary>
-                  <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[var(--surface-hover)] p-3 text-14 leading-relaxed text-ink-secondary u-nums">
+                  <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded-md bg-zinc-50 p-3 text-14 leading-relaxed text-zinc-700 u-nums">
                     {JSON.stringify(evt.metadata, null, 2)}
                   </pre>
                 </details>
@@ -988,12 +990,12 @@ export default function PestPressureSettingsPage() {
               <div className="min-w-0">
                 <DialogTitle>Override Pest Pressure score</DialogTitle>
                 <p className="mt-2 text-ui-body text-ink-secondary">
-                  Customer: <strong className="font-medium text-ink-primary">{overrideTarget.customer_name || overrideTarget.customer_id}</strong>
+                  Customer: <strong className="font-medium text-zinc-900">{overrideTarget.customer_name || overrideTarget.customer_id}</strong>
                   {" · "}Service date: {overrideTarget.service_date ? String(overrideTarget.service_date).slice(0, 10) : "—"}
                 </p>
                 <p className="mt-1 text-ui-body text-ink-secondary">
-                  Calculated: <strong className="font-medium text-ink-primary u-nums">{overrideTarget.calculated_score == null ? "—" : Number(overrideTarget.calculated_score).toFixed(1)}</strong>
-                  {" · "}Currently shown: <strong className="font-medium text-ink-primary u-nums">{overrideTarget.displayed_score == null ? "—" : Number(overrideTarget.displayed_score).toFixed(1)}</strong>
+                  Calculated: <strong className="font-medium text-zinc-900 u-nums">{overrideTarget.calculated_score == null ? "—" : Number(overrideTarget.calculated_score).toFixed(1)}</strong>
+                  {" · "}Currently shown: <strong className="font-medium text-zinc-900 u-nums">{overrideTarget.displayed_score == null ? "—" : Number(overrideTarget.displayed_score).toFixed(1)}</strong>
                 </p>
               </div>
               <Button variant="ghost" onClick={closeOverrideModal} aria-label="Close" className="shrink-0 px-3">
