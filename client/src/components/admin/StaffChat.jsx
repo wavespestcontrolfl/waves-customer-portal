@@ -136,11 +136,20 @@ function useAutoListen(autoListen, dictation) {
   }, [ready, dictation]);
 }
 
+// The composer can stay mounted behind another Messages tab: the mic must not go on listening there.
+function useMicOffWhenHidden(active, { listening, starting, toggle, cancel }) {
+  useEffect(() => {
+    if (active) return;
+    if (listening) toggle();
+    else if (starting) cancel();
+  }, [active, listening, starting, toggle, cancel]);
+}
+
 /**
  * path: where the message posts. fields: extra form fields. onSent(message) runs after the server saved it.
  * A failed send keeps the words and photos and the same clientId, so tapping Send again never sends twice.
  */
-export function StaffChatComposer({ path, fields, onSent, autoListen = false, paragraphBreak = false }) {
+export function StaffChatComposer({ path, fields, onSent, active = true, autoListen, paragraphBreak }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -150,6 +159,7 @@ export function StaffChatComposer({ path, fields, onSent, autoListen = false, pa
   const { photos, preparing, add, remove, clear } = useDraftPhotos(setError);
   const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText, disabled: sending });
   useAutoListen(autoListen, dict.dictation);
+  useMicOffWhenHidden(active, dict.dictation);
 
   const post = async () => {
     const form = new FormData();

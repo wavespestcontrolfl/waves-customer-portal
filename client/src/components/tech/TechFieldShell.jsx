@@ -104,6 +104,7 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
     : todayRoute ? 'today' : 'tools';
   return (
     <div className="tech-field" ref={rootRef}>
+      <MessageOfficeButton chat={messageOffice} />
       <div className="tf-top-strip">
         <nav className="tf-tabs" aria-label="Field sections">
           {[
@@ -132,7 +133,6 @@ export default function TechFieldShell({ staffProfile = null, techRole, document
             : <Outlet context={{ techRole, staffProfile, documentsAvailable, setNavigationBusy }} />}
         </div>
       </div>
-      <MessageOfficeButton chat={messageOffice} />
       <MessageOfficeSheet chat={messageOffice} stopKey={visitKey} />
       <TechWalkupQrDrawer open={qrOpen} onClose={() => setQrOpen(false)} staffProfile={staffProfile} />
       <TechMixCalcDrawer open={mixOpen} onClose={() => setMixOpen(false)} serviceId={visitKey} reporterId={staffProfile?.id || null} />

@@ -5,11 +5,13 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
 import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffInboxPane, useStaffChatInbox } from "./StaffChatInbox";
+import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { shrinkServicePhotoFile } from "../../utils/imageCompression";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
 import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessageOffice } from "../tech/MessageOffice";
 
 vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
+vi.mock("../../hooks/useSpeechDictation", async (original) => { const real = await original(); return { ...real, default: vi.fn(real.default) }; });
 vi.mock("../../utils/imageCompression", async (original) => ({ ...(await original()), shrinkServicePhotoFile: vi.fn(async (file) => file) }));
 
 const question = { id: "q1", sender: "technician", body: "Side gate is locked", photos: [], visitLabel: "Dana Sample", createdAt: new Date(Date.now() - 120000).toISOString(), gotItAt: null };
@@ -138,4 +140,27 @@ test("a half-written reply is still there after a visit to another Messages tab"
   view.rerender(page(false));
   view.rerender(page(true));
   expect(screen.getByLabelText("Message").value).toBe("Ring the");
+});
+
+test("a long thread opens at its newest message", async () => {
+  const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  await screen.findByText("At Dana Sample");
+  expect(document.getElementById("sms-message-q1").parentElement.scrollTop).toBe(900);
+  height.mockRestore();
+});
+
+test("leaving the Messages tab stops the mic", async () => {
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
+  const real = useSpeechDictation.getMockImplementation();
+  const toggle = vi.fn();
+  useSpeechDictation.mockImplementation((...args) => ({ ...real(...args), listening: true, toggle }));
+  const page = (active) => <MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox active={active} /></MemoryRouter>;
+  const view = render(page(true));
+  await screen.findByText("At Dana Sample");
+  expect(toggle).not.toHaveBeenCalled();
+  view.rerender(page(false));
+  expect(toggle).toHaveBeenCalled();
+  useSpeechDictation.mockImplementation(real);
 });

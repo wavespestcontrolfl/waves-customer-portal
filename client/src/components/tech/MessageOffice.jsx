@@ -78,7 +78,7 @@ export function MessageOfficeSheet({ chat, stopKey }) {
   const close = () => chat.setOpen(false);
   return (
     <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Message office">
-      <div className="tf-drawer tf-ask-drawer">
+      <div className="tf-drawer">
         <div className="tf-drawer-head">
           <strong>Office</strong>
           <button type="button" className="tf-button" onClick={close}>Cancel</button>

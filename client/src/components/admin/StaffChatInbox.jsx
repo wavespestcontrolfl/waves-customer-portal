@@ -128,8 +128,13 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   useVisiblePoll(load, THREAD_MS, active);
   const newest = data?.messages.at(-1);
   const newestAsk = data?.messages.filter((message) => message.sender === "technician").at(-1)?.id;
+  const listRef = useRef(null);
   const endRef = useRef(null);
-  useEffect(() => { endRef.current?.scrollIntoView?.({ block: "end" }); }, [newest?.id]);
+  // The messages scroll in their own box on a computer, and with the page on a phone.
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
+    endRef.current?.scrollIntoView?.({ block: "end" });
+  }, [newest?.id]);
   useEffect(() => {
     if (!newestAsk) return;
     // A read that fails is made again when the thread is next opened.
@@ -143,10 +148,10 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
         {data && <Badge tone="neutral">Tech</Badge>}
       </div>
       {failed && !data && <ActionFeedback error onRetry={load}>Could not open this thread.</ActionFeedback>}
-      <div className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
+      <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
         {data?.messages.map((message) => <Bubble key={message.id} message={message} />)}
       </div>
-      {data && <div ref={endRef} className="mt-4 scroll-mb-36"><StaffChatComposer path={`${base}/reply`} onSent={load} paragraphBreak /></div>}
+      {data && <div ref={endRef} className="mt-4 scroll-mb-36"><StaffChatComposer path={`${base}/reply`} onSent={load} active={active} paragraphBreak /></div>}
     </Card>
   );
 }
