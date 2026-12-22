@@ -31,6 +31,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/EquipmentPage.jsx',
   'components/admin/AccessCodePanels.jsx',
   'components/protocols/PestIdList.jsx',
+  'components/protocols/SopStepReports.jsx',
+  'components/protocols/VisitSop.jsx',
   'components/admin/ActionSlider.jsx',
   'components/admin/AdminBellActions.jsx',
   'components/admin/AdminBellPanel.jsx',
