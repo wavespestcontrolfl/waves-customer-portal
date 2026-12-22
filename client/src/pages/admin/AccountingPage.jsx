@@ -1,83 +1,79 @@
 // admin-ui-standard: v1
 import React, { useState, useEffect, useCallback } from "react";
-import { BookOpen } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { AlertTriangle, BookOpen, Check } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import {
   ActionFeedback,
-  Badge,
   Card,
   CardHeader,
   CardTitle,
   CardBody,
-  Tabs,
-  TabList,
-  Tab,
-  TabPanel,
   UiSurface,
 } from "../../components/ui";
-import { getJson, formatCents } from "./accounting/api";
+import { formatETDateOnly } from "../../lib/timezone";
+import { getJson } from "./accounting/api";
 import ReportsTab from "./accounting/ReportsTab";
 import ChartOfAccountsTab from "./accounting/ChartOfAccountsTab";
 import JournalEntriesTab from "./accounting/JournalEntriesTab";
 import ReconcileTab from "./accounting/ReconcileTab";
 import VendorsAndPeriodsTab from "./accounting/VendorsAndPeriodsTab";
 
-const VALID_TABS = new Set(["reports", "coa", "journal", "reconcile", "close"]);
-const VALID_REPORTS = new Set(["pnl", "balance-sheet", "trial-balance", "cash-flow", "sales-tax", "monthly-packet"]);
+const SECTIONS = [
+  { key: "reports", label: "Statements" },
+  { key: "coa", label: "Accounts" },
+  { key: "journal", label: "Journal" },
+  { key: "reconcile", label: "Reconcile" },
+  { key: "close", label: "Close" },
+];
+const STATEMENTS = [
+  { key: "pnl", label: "Profit & loss" },
+  { key: "balance-sheet", label: "Balance sheet" },
+  { key: "cash-flow", label: "Cash flow" },
+  { key: "sales-tax", label: "Sales tax" },
+  { key: "trial-balance", label: "Trial balance" },
+  { key: "monthly-packet", label: "Close packet" },
+];
+const SECTION_PANELS = { coa: ChartOfAccountsTab, journal: JournalEntriesTab, reconcile: ReconcileTab, close: VendorsAndPeriodsTab };
 const MONTH_PARAM_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
-function readInitialAccountingQuery() {
-  if (typeof window === "undefined") return { tab: "reports", report: "pnl", month: null };
-  const params = new URLSearchParams(window.location.search);
-  const rawTab = params.get("tab");
-  const rawReport = params.get("report");
-  const rawMonth = params.get("month");
+const knownKey = (items, key) => (items.some((item) => item.key === key) ? key : items[0].key);
+
+function readLedgerQuery(params) {
+  const month = params.get("month") || "";
   return {
-    tab: VALID_TABS.has(rawTab) ? rawTab : "reports",
-    report: VALID_REPORTS.has(rawReport) ? rawReport : "pnl",
-    month: MONTH_PARAM_RE.test(rawMonth || "") ? rawMonth : null,
+    tab: knownKey(SECTIONS, params.get("tab")),
+    report: knownKey(STATEMENTS, params.get("report")),
+    month: MONTH_PARAM_RE.test(month) ? month : null,
   };
 }
 
-function LedgerSummary({ overview }) {
-  const balanced = overview.trial_balance_ok && overview.balance_sheet_ok;
-  const kpis = [
-    { label: "Cash & Clearing", value: formatCents(overview.cash_total_cents) },
-    { label: "Accounts Receivable", value: formatCents(overview.accounts_receivable_cents) },
-    { label: "Sales Tax Payable", value: formatCents(overview.sales_tax_payable_cents) },
-    { label: "Unearned Revenue", value: formatCents(overview.unearned_revenue_cents) },
-    { label: "YTD Net Income", value: formatCents(overview.ytd?.net_income_cents || 0) },
-  ];
-
+function LedgerStatus({ overview }) {
+  if (!overview.trial_balance_ok || !overview.balance_sheet_ok) {
+    return (
+      <p role="alert" className="m-0 flex items-center gap-1.5 pb-2 text-14 font-medium text-alert-fg">
+        <AlertTriangle size={16} strokeWidth={1.9} aria-hidden className="shrink-0" />
+        Out of balance. Check the trial balance.
+      </p>
+    );
+  }
+  const locked = overview.locked_through
+    ? `locked through ${formatETDateOnly(`${overview.locked_through}-01`, { month: "long", year: "numeric" })}`
+    : "no months locked";
   return (
-    <section aria-label="Ledger summary" className="overflow-hidden rounded-[14px] border border-[var(--waves-ice-border)] shadow-[var(--waves-shadow-panel)]">
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--waves-ice)] px-4 py-2.5">
-        <span className="text-14 font-medium text-[var(--waves-navy)]">
-          {overview.as_of ? `As of ${overview.as_of}` : "Ledger summary"}
-        </span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={balanced ? "accent" : "alert"}>{balanced ? "Books Balanced" : "Ledger Out of Balance"}</Badge>
-          <Badge tone="neutral">{overview.locked_through ? `Locked through ${overview.locked_through}` : "No Locked Periods"}</Badge>
-        </div>
-      </div>
-      <dl className="grid grid-cols-2 xl:grid-cols-5 gap-px bg-[var(--border-subtle)] m-0">
-        {kpis.map(({ label, value }) => (
-          <div key={label} className="min-w-0 bg-[var(--surface-primary)] px-3 py-2.5 last:col-span-2 xl:last:col-span-1">
-            <dt className="text-14 text-[var(--text-secondary)]">{label}</dt>
-            <dd className="m-0 mt-0.5 font-mono u-nums text-16 sm:text-18 font-medium text-[var(--waves-navy)]">{value}</dd>
-          </div>
-        ))}
-      </dl>
-    </section>
+    <p className="m-0 flex items-center gap-1.5 pb-2 text-14 text-[var(--text-secondary)]">
+      <Check size={16} strokeWidth={1.9} aria-hidden className="shrink-0" />
+      Balanced, {locked}
+    </p>
   );
 }
 
 export default function AccountingPage() {
-  const [initialQuery] = useState(readInitialAccountingQuery);
+  const [params, setParams] = useSearchParams();
+  const { tab, report, month } = readLedgerQuery(params);
   const [status, setStatus] = useState(null);
   const [overview, setOverview] = useState(null);
-  const [tab, setTab] = useState(initialQuery.tab);
   const [error, setError] = useState("");
 
   const loadOverview = useCallback(async () => {
@@ -125,41 +121,30 @@ export default function AccountingPage() {
     );
   }
 
+  const Panel = SECTION_PANELS[tab];
   return (
     <UiSurface
       density="compact"
       className="max-w-7xl mx-auto [overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]
         [&_h3]:min-w-0 [&_h3]:text-[var(--waves-navy)] [&_.ui-records-table_td[data-label]::before]:text-[var(--text-secondary)]"
     ><MobileActionScope className="space-y-4">
-      <AdminCommandHeader title="Ledger" icon={BookOpen} sticky={false} className="max-md:sr-only md:!mb-0 md:!pb-0" />
+      <AdminCommandHeader
+        title="Ledger"
+        icon={BookOpen}
+        sticky={false}
+        className="md:!mb-0 md:!pb-0"
+        ariaLabel="Ledger sections"
+        beforeSections={overview ? <LedgerStatus overview={overview} /> : null}
+        sections={SECTIONS}
+        activeKey={tab}
+        onSectionChange={(key) => setParams({ tab: key })}
+        secondarySections={tab === "reports" ? STATEMENTS : []}
+        secondaryAriaLabel="Statements"
+        secondaryActiveKey={report}
+        onSecondaryChange={(key) => setParams({ tab: "reports", report: key })}
+      />
       {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
-      {overview ? <LedgerSummary overview={overview} /> : null}
-
-      <Tabs variant="section" value={tab} onValueChange={setTab}>
-        <TabList scrollable>
-          <Tab value="reports">Financial Statements</Tab>
-          <Tab value="coa">Chart of Accounts</Tab>
-          <Tab value="journal">Journal Entries</Tab>
-          <Tab value="reconcile">Reconcile</Tab>
-          <Tab value="close">Vendors &amp; Close Books</Tab>
-        </TabList>
-
-        <TabPanel value="reports" className="pt-4">
-          <ReportsTab initialReportType={initialQuery.report} initialMonth={initialQuery.month} />
-        </TabPanel>
-        <TabPanel value="coa" className="pt-4">
-          <ChartOfAccountsTab onChanged={loadOverview} />
-        </TabPanel>
-        <TabPanel value="journal" className="pt-4">
-          <JournalEntriesTab onChanged={loadOverview} />
-        </TabPanel>
-        <TabPanel value="reconcile" className="pt-4">
-          <ReconcileTab onChanged={loadOverview} />
-        </TabPanel>
-        <TabPanel value="close" className="pt-4">
-          <VendorsAndPeriodsTab onChanged={loadOverview} />
-        </TabPanel>
-      </Tabs>
+      {Panel ? <Panel onChanged={loadOverview} /> : <ReportsTab reportType={report} linkedMonth={month} />}
     </MobileActionScope></UiSurface>
   );
 }

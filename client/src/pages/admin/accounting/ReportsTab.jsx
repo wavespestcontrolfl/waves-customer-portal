@@ -19,15 +19,6 @@ import {
 import { etDateString } from "../../../lib/timezone";
 import { getJson, downloadCsv, formatCents } from "./api";
 
-const REPORT_TYPES = [
-  { value: "pnl", label: "Profit & Loss" },
-  { value: "balance-sheet", label: "Balance Sheet" },
-  { value: "trial-balance", label: "Trial Balance" },
-  { value: "cash-flow", label: "Statement of Cash Flows" },
-  { value: "sales-tax", label: "FL Sales Tax Liability (DR-15)" },
-  { value: "monthly-packet", label: "Monthly Close Packet" },
-];
-
 function defaultPacketMonth(today) {
   const y = Number(today.slice(0, 4));
   const m = Number(today.slice(5, 7));
@@ -377,19 +368,13 @@ function ReportBody({ reportType, activeData, loading }) {
 
 function ReportControlsCard(props) {
   const {
-    reportType, onReportTypeChange, basis, onBasisChange, month, onMonthChange,
+    reportType, basis, onBasisChange, month, onMonthChange,
     from, onFromChange, to, onToChange, isPointInTime, isPacket,
     loading, exporting, onExportCsv, onRefresh,
   } = props;
   return (
     <Card>
       <CardBody className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
-        <div className="min-w-0 sm:col-span-2 lg:min-w-[220px] lg:flex-1">
-          <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-type">Report</label>
-          <Select id="gl-report-type" value={reportType} onChange={(e) => onReportTypeChange(e.target.value)}>
-            {REPORT_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-          </Select>
-        </div>
         {reportType === "pnl" ? (
           <div className="min-w-0 lg:min-w-[160px]">
             <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="gl-report-basis">Basis</label>
@@ -437,11 +422,10 @@ function ReportControlsCard(props) {
   );
 }
 
-export default function ReportsTab({ initialReportType = "pnl", initialMonth = null } = {}) {
+export default function ReportsTab({ reportType = "pnl", linkedMonth = null }) {
   const today = etDateString(new Date());
-  const [reportType, setReportType] = useState(initialReportType || "pnl");
   const [basis, setBasis] = useState("accrual");
-  const [month, setMonth] = useState(initialMonth || defaultPacketMonth(today));
+  const [month, setMonth] = useState(linkedMonth || defaultPacketMonth(today));
   const [from, setFrom] = useState(`${today.slice(0, 4)}-01-01`);
   const [to, setTo] = useState(today);
   const [result, setResult] = useState({ key: null, reportType: null, data: null });
@@ -449,6 +433,7 @@ export default function ReportsTab({ initialReportType = "pnl", initialMonth = n
   const [exporting, setExporting] = useState("");
   const [error, setError] = useState("");
   const requestSeqRef = useRef(0);
+  useEffect(() => { if (linkedMonth) setMonth(linkedMonth); }, [linkedMonth]);
 
   const isPointInTime = reportType === "balance-sheet" || reportType === "trial-balance";
   const isPacket = reportType === "monthly-packet";
@@ -497,7 +482,6 @@ export default function ReportsTab({ initialReportType = "pnl", initialMonth = n
     <div className="space-y-4">
       <ReportControlsCard
         reportType={reportType}
-        onReportTypeChange={setReportType}
         basis={basis}
         onBasisChange={setBasis}
         month={month}
