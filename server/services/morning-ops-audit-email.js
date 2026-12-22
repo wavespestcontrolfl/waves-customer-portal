@@ -6,7 +6,8 @@
  * One internal email to contact@wavespestcontrol.com covering money, billing,
  * schedule hygiene, holds, ads/leads, crons/spend, and (on Fridays) supplies
  * auto-order + weekly bell/ads hygiene. Zero customer comms, $0 API spend,
- * Day-1 baseline + NEW-only delta persisted in system_settings, idempotent per
+ * Day-1 baseline + NEW-only delta persisted in system_settings, plus the top 3
+ * old dollar items every day (STILL OPEN, owner 2026-12-19), idempotent per
  * ET day via ops_email_send_state ('morning-ops-audit-email').
  *
  * Kill switch: MORNING_OPS_AUDIT_EMAIL_DISABLED=1.
@@ -22,7 +23,7 @@ const SEND_MARKER_KEY = 'morning-ops-audit-email';
 const AUTO_DISPATCH_MARKER_KEY = 'auto-dispatch-audit-email';
 const STATE_KEY = 'morning_ops_audit.state';
 const MAX_PER_BUCKET = 5;
-const DAY1_TOP_STANDING = 3;
+const TOP_STANDING = 3;
 
 const isDisabled = () => ['1', 'true', 'on']
   .includes(String(process.env.MORNING_OPS_AUDIT_EMAIL_DISABLED || '').toLowerCase());
@@ -105,18 +106,30 @@ function sortDisplayPriority(a, b) {
   return (displayRank(b) - displayRank(a)) || (itemDollarValue(b) - itemDollarValue(a));
 }
 
+function backlogOf(rest) {
+  return { oldBacklogCount: rest.length, oldBacklogDollars: rest.reduce((sum, i) => sum + itemDollarValue(i), 0) };
+}
+
 function selectSurfacedItems(allItems, priorState) {
   const sortStanding = (a, b) => itemDollarValue(b) - itemDollarValue(a);
   if (!priorState || !Array.isArray(priorState.seenKeys)) {
     const urgent = allItems.filter((i) => i.urgent48h).sort(sortDisplayPriority);
     const standing = allItems.filter((i) => !i.urgent48h).sort(sortStanding);
-    const surfaced = [...urgent, ...standing.slice(0, DAY1_TOP_STANDING)].sort(sortDisplayPriority);
-    return { isDay1: true, surfaced, oldBacklogCount: Math.max(0, standing.length - DAY1_TOP_STANDING) };
+    const surfaced = [...urgent, ...standing.slice(0, TOP_STANDING)].sort(sortDisplayPriority);
+    return { isDay1: true, surfaced, stillOpen: [], ...backlogOf(standing.slice(TOP_STANDING)) };
   }
   const seen = new Set(priorState.seenKeys);
-  const surfaced = allItems.filter((i) => !seen.has(i.key) || i.urgent48h).sort(sortDisplayPriority);
-  const oldBacklogCount = allItems.length - surfaced.length;
-  return { isDay1: false, surfaced, oldBacklogCount };
+  const isOld = (i) => seen.has(i.key) && !i.urgent48h;
+  const surfaced = allItems.filter((i) => !isOld(i)).sort(sortDisplayPriority);
+  const old = allItems.filter(isOld).sort(sortStanding);
+  const stillOpen = old.filter((i) => itemDollarValue(i) > 0).slice(0, TOP_STANDING);
+  return { isDay1: false, surfaced, stillOpen, ...backlogOf(old.slice(stillOpen.length)) };
+}
+
+function formatBacklogLine({ isDay1, oldBacklogCount, oldBacklogDollars }) {
+  if (oldBacklogCount === 0) return null;
+  const dollars = oldBacklogDollars > 0 ? ` · ${fmtDollars(oldBacklogDollars)}` : '';
+  return `Old backlog: ${oldBacklogCount} standing (${isDay1 ? 'Day-1 baseline saved' : 'unchanged'})${dollars}`;
 }
 
 function buildSubject({ brokenCount, surfacedCount, totalDollars, nowDate }) {
@@ -172,28 +185,29 @@ function renderQuietBody(subject, backlogLine, footerLine, adFillerRecap = []) {
   return { text, html };
 }
 
-function renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
+function renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine }) {
   const base = portalUrl();
   const blocks = [
     renderSection('ADAM DECIDES', adamAll.slice(0, MAX_PER_BUCKET), adamAll.length, base),
     renderSection('OFFICE (VIRGINIA) DOES', officeAll.slice(0, MAX_PER_BUCKET), officeAll.length, base),
+    renderSection('STILL OPEN', stillOpen, stillOpen.length, base),
     renderLinesBlock('AD FILLER 14-DAY TEST RECAP', adFillerRecap),
     renderLinesBlock('FRIDAY SUPPLIES', fridaySupplies),
     renderLinesBlock('WEEKLY BELL & ADS HYGIENE', fridayHygiene),
     renderLinesBlock('CHECK BROKE', brokenChecks.map((c) => `${c.label} (${c.error})`), '#b91c1c'),
   ];
   const textParts = [
-    subject, ...blocks[0].text, ...blocks[1].text,
+    subject, ...blocks[0].text, ...blocks[1].text, ...blocks[2].text,
     ...(oldestHoldLine ? ['', oldestHoldLine] : []),
-    ...blocks[2].text, ...blocks[3].text, ...blocks[4].text, ...blocks[5].text,
+    ...blocks[3].text, ...blocks[4].text, ...blocks[5].text, ...blocks[6].text,
     ...(backlogLine ? ['', backlogLine] : []), '', footerLine,
   ];
   const htmlParts = [
     '<div style="max-width:600px;font-family:-apple-system,BlinkMacSystemFont,sans-serif;font-size:16px;line-height:1.5;color:#0f172a;">',
     `<p style="margin:0 0 12px;font-size:18px;"><strong>${esc(subject)}</strong></p>`,
-    ...blocks[0].html, ...blocks[1].html,
+    ...blocks[0].html, ...blocks[1].html, ...blocks[2].html,
     ...(oldestHoldLine ? [`<p style="margin:14px 0;padding:10px 12px;background:#fef3c7;border-left:4px solid #d97706;"><strong>${esc(oldestHoldLine)}</strong></p>`] : []),
-    ...blocks[2].html, ...blocks[3].html, ...blocks[4].html, ...blocks[5].html,
+    ...blocks[3].html, ...blocks[4].html, ...blocks[5].html, ...blocks[6].html,
     ...(backlogLine ? [`<p style="margin:16px 0 4px;font-size:14px;color:#475569;">${esc(backlogLine)}</p>`] : []),
     `<p style="margin:6px 0 0;font-size:14px;color:#64748b;">${esc(footerLine)}</p></div>`,
   ];
@@ -211,18 +225,20 @@ function extractMetaLines(checks, isFriday, nowDate) {
 function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatchNote, nowDate = new Date() }) {
   const allItems = checks.flatMap((c) => c.items || []);
   const brokenChecks = checks.filter((c) => !c.ok);
-  const { isDay1, surfaced, oldBacklogCount } = selectSurfacedItems(allItems, priorState);
+  const selection = selectSurfacedItems(allItems, priorState);
+  const { isDay1, surfaced, stillOpen, oldBacklogCount } = selection;
+  const shownItems = [...surfaced, ...stillOpen];
   const adamAll = surfaced.filter((i) => i.bucket === 'adam');
   const officeAll = surfaced.filter((i) => i.bucket !== 'adam');
-  const totalDollars = surfaced.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
-  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: surfaced.length, totalDollars, nowDate });
+  const totalDollars = shownItems.reduce((s, i) => s + Number(i.dollarImpact || 0), 0);
+  const subject = buildSubject({ brokenCount: brokenChecks.length, surfacedCount: shownItems.length, totalDollars, nowDate });
   const { oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene } = extractMetaLines(checks, isFriday, nowDate);
   const footerLine = `Checks run: ${checks.length - brokenChecks.length} of ${checks.length} · ${autoDispatchNote}`;
-  const backlogLine = oldBacklogCount > 0 ? `Old backlog: ${oldBacklogCount} standing (${isDay1 ? 'Day-1 baseline saved' : 'unchanged'})` : null;
-  const isQuiet = !brokenChecks.length && !surfaced.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
+  const backlogLine = formatBacklogLine(selection);
+  const isQuiet = !brokenChecks.length && !shownItems.length && !oldestHoldLine && !fridaySupplies.length && !fridayHygiene.length;
   const body = isQuiet
     ? renderQuietBody(subject, backlogLine, footerLine, adFillerRecap)
-    : renderFullBody({ subject, adamAll, officeAll, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
+    : renderFullBody({ subject, adamAll, officeAll, stillOpen, oldestHoldLine, adFillerRecap, fridaySupplies, fridayHygiene, brokenChecks, backlogLine, footerLine });
   const shownKeys = [
     ...adamAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
     ...officeAll.slice(0, MAX_PER_BUCKET).map((i) => i.key),
@@ -234,7 +250,7 @@ function composeMorningOpsAuditEmail({ checks, isFriday, priorState, autoDispatc
     : [...new Set([...priorSeen.filter((k) => activeKeySet.has(k)), ...shownKeys])];
   return {
     subject, ...body, isQuiet,
-    brokenCount: brokenChecks.length, surfacedCount: surfaced.length,
+    brokenCount: brokenChecks.length, surfacedCount: shownItems.length,
     allKeys: nextSeenKeys, oldBacklogCount,
   };
 }
