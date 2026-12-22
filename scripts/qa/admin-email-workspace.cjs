@@ -7,6 +7,9 @@ const { previewServer, launchBrowser, waitForFonts, evidence } = require('./brow
 const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
 const output = path.join(root, '.tmp/email-workspace', baseline ? 'before' : 'after');
+// Inbox rows carry only what the real list route selects: a field it leaves out must be missing here too.
+const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g);
+const listRow = (mail) => Object.fromEntries(Object.entries(mail).filter(([name]) => listColumns.includes(name)));
 const stamp = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const fixtureMail = [
   { id: '00000000-0000-4000-8000-000000000001', gmail_thread_id: 'thread-a', from_address: 'avery@example.invalid', from_name: 'Avery Sample', subject: 'A question before tomorrow’s visit', snippet: 'Should I move the patio furniture before you arrive?', body_text: 'Hi Waves,\n\nShould I move the patio furniture before you arrive tomorrow? The side gate will be unlocked and the dog will be inside.\n\nThanks,\nAvery', classification: 'customer_request', is_read: false, is_starred: false, received_at: stamp(6), to_address: 'office@example.invalid', has_attachments: true, attachments: [{ id: 'fixture-file', gmail_attachment_id: 'fixture-attachment', filename: 'Patio notes.pdf', size_bytes: 24576 }] },
@@ -68,7 +71,7 @@ async function main() {
         let emails = state.emails.filter((mail) => !search || `${mail.subject} ${mail.from_name}`.toLowerCase().includes(search));
         if (url.searchParams.get('category') === 'unread') emails = emails.filter((mail) => !mail.is_read);
         if (url.searchParams.get('category') === 'starred') emails = emails.filter((mail) => mail.is_starred);
-        body = { emails, total: state.total ?? emails.length };
+        body = { emails: emails.map(listRow), total: state.total ?? emails.length };
       }
       else if (api === '/admin/email/stats') body = { total: 42, unread: 7, today: 12, vendor: 4, starred: 3 };
       else if (api === '/admin/email/daily-digest') body = { total_received: 12, leads_created: 2, spam_quarantined: 1, invoices_processed: 2, domains_blocked_today: 0 };

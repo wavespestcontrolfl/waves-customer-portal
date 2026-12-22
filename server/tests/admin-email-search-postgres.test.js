@@ -48,7 +48,7 @@ jest.setTimeout(30000);
     await database.schema.createTable('emails', (t) => {
       t.uuid('id').primary().defaultTo(database.raw('gen_random_uuid()'));
       ['gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'reply_to', 'subject', 'snippet', 'classification', 'auto_action'].forEach((name) => t.string(name));
-      ['to_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
+      ['to_address', 'cc_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
       ['has_attachments', 'is_read', 'is_starred', 'is_archived'].forEach((name) => t.boolean(name).defaultTo(false));
       ['extracted_data', 'label_ids'].forEach((name) => t.jsonb(name));
       ['customer_id', 'expense_id'].forEach((name) => t.uuid(name));
@@ -59,7 +59,7 @@ jest.setTimeout(30000);
     const mail = (gmailId, over = {}) => ({ gmail_id: gmailId, from_name: 'Pat Sample', from_address: 'pat@example.invalid', subject: 'Hello', snippet: 'Short', ...over });
     await database('emails').insert([
       mail('body', { body_text: 'Please check the palmetto hedge by the gate' }),
-      mail('recipient', { to_address: 'office-two@example.invalid' }),
+      mail('recipient', { to_address: 'office-two@example.invalid', cc_address: 'sam@example.invalid' }),
       mail('lead', { classification: 'lead_inquiry' }),
       mail('invoice', { classification: 'vendor_invoice' }),
       mail('hold', { auto_action: 'spam_quarantined', is_archived: true }),
@@ -104,6 +104,10 @@ jest.setTimeout(30000);
     ['no link address of such mail', 'shop.example.invalid', []],
   ])('search finds %s', async (_label, search, found) => {
     expect(await list({ search })).toEqual(found);
+  });
+
+  test('a row says who was copied, for Reply all', async () => {
+    expect((await read({ search: 'office-two' })).emails).toEqual([expect.objectContaining({ gmail_id: 'recipient', cc_address: 'sam@example.invalid' })]);
   });
 
   test('Archived lists mail that was put away, and a search there finds sent mail too', async () => {
