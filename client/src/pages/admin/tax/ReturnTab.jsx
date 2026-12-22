@@ -17,6 +17,7 @@ import {
   TD,
 } from "../../../components/ui";
 import { etParts, formatETDateOnly } from "../../../lib/timezone";
+import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 
 // Federal return: the year's inputs, the return the
 // server computes from the books, the FreeTaxUSA entry sheet, the carryovers
@@ -401,6 +402,14 @@ export default function ReturnTab() {
     }
   };
 
+  // Unmarking deletes the saved copy of the filed return and its filed date,
+  // and next year's default carry-ins are read from that copy: ask first.
+  const { ask, dialog } = useAdminDialogs(year);
+  const unmark = async () => {
+    const yes = await ask(`Unmark ${year} as filed? The saved copy of the filed return and its filed date are removed. The ${year + 1} default carry-ins come from that copy and can change.`, { confirmLabel: "Unmark filed" });
+    if (yes) run(() => post(`${T}/tax-years/${year}/unfile`, {}));
+  };
+
   const filed = detail?.row?.status === "filed";
   const years = [];
   for (let y = thisYear; y >= FIRST_YEAR; y -= 1) years.push(y);
@@ -444,17 +453,11 @@ export default function ReturnTab() {
               {/* on a phone the line about what the button does reads before the button */}
               <div className="flex flex-col-reverse items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 {filed ? (
-                  <Button variant="ghost" disabled={busy} onClick={() => run(() => post(`${T}/tax-years/${year}/unfile`, {}))}>Unmark filed</Button>
+                  <Button variant="ghost" disabled={busy} onClick={unmark}>Unmark filed</Button>
                 ) : (
                   <Button variant="primary" disabled={busy || !detail || dirty} onClick={() => run(() => post(`${T}/tax-years/${year}/file`, { fingerprint: ret.fingerprint }))}>Mark filed</Button>
                 )}
-                <div className="text-sm text-ink-secondary">
-                  {filed
-                    ? "Unmarking lets you edit this year again."
-                    : dirty
-                      ? "Save the year first. The return above does not include your changes."
-                      : "Marking a year filed freezes these numbers and passes the carryovers to the next year."}
-                </div>
+                {!filed && <div className="text-sm text-ink-secondary">{dirty ? "Save the year first. The return above does not include your changes." : "Marking a year filed freezes these numbers and passes the carryovers to the next year."}</div>}
               </div>
             </>
           )}
@@ -462,6 +465,7 @@ export default function ReturnTab() {
       </Card>
 
       {ret?.entry_sheet && <EntrySheetCard sheet={ret.entry_sheet} />}
+      {dialog}
     </div>
   );
 }
