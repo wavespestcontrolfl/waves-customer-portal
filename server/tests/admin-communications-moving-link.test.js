@@ -61,6 +61,7 @@ jest.mock('../services/sms-auto-send', () => ({
   hasActiveAutoSendClaim: jest.fn(async () => false),
 }));
 jest.mock('../config/feature-gates', () => ({
+  techQuickLinkTextsLive: () => false,
   isEnabled: () => true,
   gates: {},
   logGateStatus: jest.fn(),
