@@ -76,7 +76,7 @@ export default function VoiceWaiting({ request, currentTask, onResolved }) {
               ? <div className="-mb-3"><PendingActionsCard waiting actions={[cards[item.id]]} onResolved={onResolved} /></div>
               : (
                 <div className="flex flex-wrap items-center gap-2 mt-2">
-                  <Button variant="secondary" density="comfortable" type="button" disabled={busy === item.id} onClick={() => open(item)}>
+                  <Button variant="primary" density="comfortable" type="button" disabled={busy === item.id} onClick={() => open(item)}>
                     {busy === item.id ? "One moment…" : "Review"}
                   </Button>
                   <span className="text-14 text-zinc-500">Said {said(item.saidAt)}</span>
@@ -89,7 +89,7 @@ export default function VoiceWaiting({ request, currentTask, onResolved }) {
         ))}
       </ul>
       {!all && rows.length > FIRST_SHOWN && (
-        <Button variant="secondary" density="comfortable" type="button" className="mt-2" onClick={() => setAll(true)}>
+        <Button variant="ghost" density="comfortable" type="button" className="mt-2" onClick={() => setAll(true)}>
           Show {rows.length - FIRST_SHOWN} more
         </Button>
       )}
