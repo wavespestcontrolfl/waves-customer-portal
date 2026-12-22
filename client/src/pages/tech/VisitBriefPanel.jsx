@@ -1341,63 +1341,16 @@ export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }
   );
 }
 
-// Set texts (GATE_TECH_SET_TEXTS): one tap texts the visit's customer fixed
-// wording from the tech's line. The panel names only the kind; the server
-// renders the words and keeps one duplicate check per visit and kind. The
-// confirm names the customer and the text first, like the line Call does.
 const setTextBtnStyle = {
   minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`,
   background: 'transparent', color: DARK.text, fontSize: 14,
 };
-function SetTextRow({ options, line, customerName, onSend, onBusyChange, onSent, confirm }) {
-  const [state, setState] = useState({ busyKind: '', sent: '', error: '' });
-  const sendLockRef = useRef(false);
-  async function send(option) {
-    if (state.busyKind || sendLockRef.current) return;
-    sendLockRef.current = true;
-    try {
-      const ok = await confirm(`Text ${customerName} "${option.label}" from ${line.formatted}?`, {
-        title: 'Send customer text?',
-        confirmLabel: 'Send text',
-      });
-      if (!ok) return;
-      setState({ busyKind: option.kind, sent: '', error: '' });
-      onBusyChange?.(true);
-      try {
-        const out = await onSend(option.kind);
-        setState({ busyKind: '', sent: out?.body || option.label, error: '' });
-        onSent?.();
-      } catch (err) {
-        setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
-      } finally {
-        onBusyChange?.(false);
-      }
-    } finally {
-      sendLockRef.current = false;
-    }
-  }
-  return (
-    <div data-testid="set-text-row" style={{ marginTop: 8 }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Set texts from your line</div>
-      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
-        {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
-            {state.busyKind === o.kind ? 'Sending…' : o.label}
-          </button>
-        ))}
-      </div>
-      {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent: {state.sent}</p>}
-      {state.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{state.error}</p>}
-    </div>
-  );
-}
-
 // Last reply: the customer's answer to the newest set text for THIS stop. All
 // the stop's visit ids go up, so the card holds when the member the panel
 // leads with finishes. The server shows a reply only when it cannot belong to
 // another visit of the same customer; otherwise it says so and the tech checks
 // the thread. Check again stays on the card: a customer often answers twice.
-function SetTextReply({ request, visitIds, customerName, refreshKey }) {
+function SetTextReply({ request, visitIds, customerName }) {
   const [tick, setTick] = useState(0);
   const [state, setState] = useState({ data: null, error: '' });
   const idsKey = visitIds.join(',');
@@ -1407,7 +1360,7 @@ function SetTextReply({ request, visitIds, customerName, refreshKey }) {
       .then((data) => { if (live) setState({ data, error: '' }); })
       .catch((err) => { if (live) setState({ data: null, error: String(err?.message || err).slice(0, 160) }); });
     return () => { live = false; };
-  }, [request, idsKey, refreshKey, tick]);
+  }, [request, idsKey, tick]);
   const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check again</button>;
   if (state.error) return <p role="alert" style={{ ...factMutedStyle, color: DARK.amber, marginTop: 6 }}>Couldn't check for a reply.{again}</p>;
   const d = state.data;
@@ -1429,27 +1382,12 @@ function SetTextReply({ request, visitIds, customerName, refreshKey }) {
   );
 }
 
-// The set texts the line lists, for a visit still to be done, and the Last
-// reply card under them. Renders nothing while the gate is off (no list).
-function SetTextsSection({ line, service, visitIds, request, onBusyChange, confirm }) {
-  const [sends, setSends] = useState(0);
-  const options = Array.isArray(line.setTexts) ? line.setTexts : [];
-  if (!options.length || TERMINAL_STATUSES.has(service.status)) return null;
-  const customerName = service.customer_name || service.customerName || 'the customer';
-  return (
-    <>
-      <SetTextRow
-        options={options}
-        line={line.line}
-        customerName={customerName}
-        onSend={(kind) => request('/tech/line/set-text', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, kind }) })}
-        onBusyChange={onBusyChange}
-        onSent={() => setSends((n) => n + 1)}
-        confirm={confirm}
-      />
-      <SetTextReply request={request} visitIds={visitIds} customerName={customerName} refreshKey={sends} />
-    </>
-  );
+// The Last reply card for a visit still to be done. The set texts themselves go
+// out from the Waves Tech voice line; the brief has no buttons for them (owner
+// 2026-12-22). Renders nothing while GATE_TECH_SET_TEXTS is off (no list).
+function SetTextReplySection({ line, service, visitIds, request }) {
+  if (!line.setTexts?.length || TERMINAL_STATUSES.has(service.status)) return null;
+  return <SetTextReply request={request} visitIds={visitIds} customerName={service.customer_name || service.customerName || 'the customer'} />;
 }
 
 // After Twilio accepts a bridge the tech's phone rings for up to ~40s and
@@ -1541,11 +1479,11 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [composeOpen, setComposeOpen] = useState(false);
   const [textBusy, setTextBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
-  const [presetBusy, setPresetBusy] = useState(false); const [onSiteBusy, setOnSiteBusy] = useState(false);
+  const [onSiteBusy, setOnSiteBusy] = useState(false);
   const [photoBusy, setPhotoBusy] = useState(false); const [confirmAndRun, confirmDialog, confirm] = useLockedConfirm();
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
-  const lineBusy = [textBusy, callState.busy, presetBusy, onSiteBusy].some(Boolean);
+  const lineBusy = [textBusy, callState.busy, onSiteBusy].some(Boolean);
   // …and the panel itself keeps the line mode the action started in while
   // it is in flight: a schedule refresh answering { line: null } (gate off,
   // assignment cleared) or a failed lookup mid-send must not unmount the
@@ -1666,7 +1604,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           onBusyChange={setTextBusy}
         />
       )}
-      {line && <SetTextsSection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} onBusyChange={setPresetBusy} confirm={confirm} />}
+      {line && <SetTextReplySection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} />}
       <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onRetry} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />

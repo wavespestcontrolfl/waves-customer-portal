@@ -402,10 +402,6 @@ html[data-keyboard-open] .customer-sms-mobile .customer-sms-textarea,
   overflow-y: auto;
   resize: none;
 }
-/* Typed words wrap before the shared mic in the corner (FocusedBoxMic puts its anchor right after the box). */
-.customer-sms-textarea:has(+ [data-focused-box-mic-anchor]) {
-  padding-right: 68px;
-}
 @media (max-height: 400px) {
   html[data-keyboard-open] .customer-sms-mobile .customer-sms-textarea,
   .customer-sms-mobile[data-composer-focused="true"] .customer-sms-textarea {
