@@ -47,8 +47,9 @@ const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b(?:\d{3}[\s.,/-]+)?\d{3}[\s.,/-]*\d{4}\b/g
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
   const digits = parts.join('').length;
-  // Seven digits: all said singly, or three said singly and then the last four together.
-  const isPhone = digits >= 10 || (digits >= 7 && /^1+4?$/.test(parts.map((p) => p.length).join('')));
+  // Seven digits count when they split 3 + 4 the way a local number is said ("555 zero one zero zero").
+  const splits = parts.reduce((sums, p) => [...sums, (sums.at(-1) || 0) + p.length], []);
+  const isPhone = digits >= 10 || (digits === 7 && splits.includes(3)) || (digits > 7 && parts.every((p) => p.length === 1));
   return isPhone ? '[redacted-phone]' : run;
 }
 
@@ -57,26 +58,35 @@ function maskSaidNumber(run) {
 const plainCharacters = (text) => String(text || '').normalize('NFKC')
   .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(/\p{Zs}/gu, ' ');
 
-// Fail closed where the card scrubber needs a clean run: 8+ digits in words that talk about a card, or 15+
-// digits said singly or in groups of 4 or more with at most 3 words between them, lose the whole text, not one
-// span. Dates, clock times and amounts like 1,200 are not card digits.
+// Fail closed where the card scrubber needs a clean run. The whole text goes, not one span, on: 8+ digits in
+// words that talk about a card; 13+ digits in any grouping with only filler words between; or 15+ digits said
+// singly or in groups of 4 or more with at most 3 words between. Dates, clock times and 1,200 do not count.
 const CARD_WORDS_RE = /\b(?:card|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
 const NOT_CARD_DIGITS_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,3}(?:,\d{3})+\b/g;
-const DIGIT_TOKEN_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d+)$/i;
-function looksLikeCardReadback(text) {
-  const digitsOf = (w) => (DIGIT_TOKEN_RE.test(w) ? w.replace(/[a-z]+/i, '0').length : 0);
-  const sizes = (text.replace(NOT_CARD_DIGITS_RE, ' ').match(/[a-z]+|\d+/gi) || []).map(digitsOf);
-  let run = 0;
-  let gap = 0;
-  let longest = 0;
+const ONE_DIGIT_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/i;
+const TWO_DIGIT_RE = /^(?:ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|hundred)$/i;
+const FILLER_RE = /^(?:then|and|um+|uh+|ah|erm|okay|ok|so|dash|space|slash|next|again|after|that)$/i;
+function digitsSaid(word) {
+  if (/^\d+$/.test(word)) return word.length;
+  if (TWO_DIGIT_RE.test(word)) return 2;
+  return ONE_DIGIT_RE.test(word) ? 1 : 0;
+}
+function longestDigitRun(sizes, maxGap) {
+  let [run, gap, longest] = [0, 0, 0];
   for (const n of sizes) {
-    const counts = n === 1 || n >= 4;
-    gap = counts ? 0 : gap + 1;
-    if (gap > 3) run = 0;
-    if (counts) run += n;
+    gap = n ? 0 : gap + 1;
+    run = gap > maxGap ? 0 : run + n;
     longest = Math.max(longest, run);
   }
-  return longest >= 15 || (CARD_WORDS_RE.test(text) && sizes.reduce((sum, n) => sum + n, 0) >= 8);
+  return longest;
+}
+function looksLikeCardReadback(text) {
+  const words = text.replace(NOT_CARD_DIGITS_RE, ' x ').match(/[a-z]+|\d+/gi) || [];
+  const sizes = words.map(digitsSaid);
+  const total = sizes.reduce((sum, n) => sum + n, 0);
+  return (total >= 8 && CARD_WORDS_RE.test(text))
+    || longestDigitRun(words.filter((w) => !FILLER_RE.test(w)).map(digitsSaid), 0) >= 13
+    || longestDigitRun(sizes.map((n) => (n === 1 || n >= 4 ? n : 0)), 3) >= 15;
 }
 
 /** Every word this pilot keeps or compares goes through here: links first, while their digits are still whole. */
