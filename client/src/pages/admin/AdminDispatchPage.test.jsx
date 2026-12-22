@@ -33,6 +33,9 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
   ),
 }));
 
+const mockLock = vi.hoisted(() => ({ navigationBusy: false }));
+vi.mock("../../components/tech/TechNavigationLock", () => ({ useTechNavigationLock: () => mockLock }));
+vi.mock("./FieldNotices", () => ({ default: () => <div>Field notices</div> }));
 vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service reports workspace</div> }));
 
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
@@ -216,6 +219,24 @@ describe("AdminDispatchPage", () => {
     expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+  });
+
+  it("shows a technician what waits above Schedule, and holds the section while a reply is sending", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    mockLock.navigationBusy = true;
+    try {
+      renderSchedule("/admin/dispatch?tab=schedule");
+      expect(await screen.findByText("Field notices")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Protocols" }));
+      expect(screen.getByRole("button", { name: "Schedule" })).toHaveAttribute("aria-current", "page");
+      expect(screen.getByText("Field notices")).toBeInTheDocument();
+    } finally { mockLock.navigationBusy = false; }
+  });
+
+  it("shows the office no field notices", async () => {
+    renderSchedule("/admin/dispatch?tab=schedule");
+    expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
+    expect(screen.queryByText("Field notices")).toBeNull();
   });
 
   it("keeps a technician out of the Gate codes tab", async () => {
