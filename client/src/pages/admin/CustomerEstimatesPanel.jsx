@@ -32,7 +32,7 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { formatETDate } from "../../lib/timezone";
-import { GmailMark, sourceMark } from "../../components/admin/brandMarks";
+import { GmailMark, SourceMark } from "../../components/admin/brandMarks";
 import CallBridgeLink from "../../components/admin/CallBridgeLink";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 
@@ -169,7 +169,6 @@ export default function CustomerEstimatesPanel({
   const estimates = data?.estimates || [];
   const stats = data?.stats;
   const lastContact = data?.lastContact;
-  const SourceIcon = sourceMark({ kind: c?.lead_source }) || Tag;
   const openCustomerMessages = () => {
     if (!c?.phone) return;
     openMessages?.(
@@ -305,7 +304,9 @@ export default function CustomerEstimatesPanel({
               {c.lead_source && (
                 <div className="flex items-center gap-2">
                   {" "}
-                  <SourceIcon
+                  <SourceMark
+                    kind={c.lead_source}
+                    fallback={Tag}
                     size={16}
                     strokeWidth={1.75}
                     className="text-ink-tertiary flex-shrink-0"

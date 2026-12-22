@@ -57,3 +57,9 @@ const PROVIDER_FIELD = { organic_search: "detail", organic_social: "detail", oth
 export function sourceMark(source) {
   return BY_KEY[source.kind] || BY_PROVIDER[source[PROVIDER_FIELD[source.kind]]] || null;
 }
+
+/** The logo for a source key, or the `fallback` icon when it has none. */
+export function SourceMark({ kind, fallback, ...props }) {
+  const Mark = sourceMark({ kind }) || fallback;
+  return <Mark {...props} />;
+}

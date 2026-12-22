@@ -3850,7 +3850,6 @@ export function MobileEstimateRow({
         )}
       >
         <div className="flex items-center gap-1.5">
-        {" "}
         <div className="flex-1 min-w-0 flex flex-col gap-0.5">
           {hasCustomer ? (
             <Button
