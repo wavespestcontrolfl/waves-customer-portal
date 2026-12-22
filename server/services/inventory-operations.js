@@ -920,7 +920,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   return db.transaction(async trx => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
     const request = await loadRequest(requestId, trx, true);
-    if (input.expectedQuantity) await assertAsShown(trx, request, input.expectedQuantity);
+    await assertAsShown(trx, request, input.expectedQuantity);
     const dispatch = require('./procurement/order-dispatch');
     const guard = await dispatch.assertManualActionAllowed(trx, requestId, input.action);
     const product = await loadProduct(request.product_id, trx, true);
@@ -974,7 +974,9 @@ async function assertCountChangeable(trx, request) {
 }
 
 // `shownQuantity`: the amount the screen showed, so two people changing one line never overwrite each other.
+// A screen that sends none (the Order tab's own buttons) is not held to it.
 async function assertAsShown(trx, request, shownQuantity) {
+  if (shownQuantity === undefined) return;
   await assertCountChangeable(trx, request);
   if (numberOrNull(request.requested_quantity) !== shownQuantity) {
     throw inventoryError('Someone else just changed this amount. Check it and try again.', 409, 'request_changed');

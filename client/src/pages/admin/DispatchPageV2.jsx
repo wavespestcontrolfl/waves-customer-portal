@@ -41,6 +41,7 @@ import {
   useState,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useCallback,
   useMemo,
@@ -1531,8 +1532,7 @@ export default function DispatchPageV2({
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
-  const [lawnSaves, setLawnSaves] = useState(0);
-  const rereadChecks = useCallback(() => setLawnSaves((n) => n + 1), []);
+  const [lawnSaves, rereadChecks] = useReducer((n) => n + 1, 0);
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
@@ -2049,8 +2049,7 @@ export default function DispatchPageV2({
             )}{" "}
           </div>
           ) : (
-          <div>
-            <StockOrdersProvider isAdmin={isAdminRole} onStale={rereadChecks}>
+          <StockOrdersProvider isAdmin={isAdminRole} onStale={rereadChecks}>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
               dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
@@ -2076,8 +2075,7 @@ export default function DispatchPageV2({
                 })
               }
             />
-            </StockOrdersProvider>{" "}
-          </div>
+          </StockOrdersProvider>
           )}
         </div>
       )}
@@ -2553,7 +2551,7 @@ export default function DispatchPageV2({
         <ProtocolPanel
           service={protocolService}
           initialSection={protocolSection}
-          onLawnSaved={() => setLawnSaves((n) => n + 1)}
+          onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
         />
       )}
