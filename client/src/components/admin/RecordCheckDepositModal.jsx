@@ -32,11 +32,13 @@ function buildCheckFormData({ customerId, selectedInvoices, submitCents, checkNu
   if (photo) fd.append("photo", photo);
   return fd;
 }
-function CustomerPicker({ query, setQuery, results, loading, onPick, disabled }) {
+function CustomerPicker({ query, setQuery, results, loading, failed, onPick, disabled }) {
   return (
     <div className="space-y-2">
       <Field label="Customer" htmlFor="check-customer-search"><SearchInput aria-label="Customer" value={query} onChange={(e) => setQuery(e.target.value)} disabled={disabled} /></Field>
       {loading && <div className="text-ui-body text-ink-secondary">Searching customers…</div>}
+      {failed && <ActionFeedback error>Customers could not be searched. Change the text to try again.</ActionFeedback>}
+      {!loading && !failed && query.trim().length >= 2 && results.length === 0 && <ActionFeedback>No customers found.</ActionFeedback>}
       {results.length > 0 && (
         <div className="border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200 max-h-44 overflow-y-auto bg-white">
           {results.map((c) => {
@@ -71,7 +73,7 @@ function OpenInvoiceList({ invoices, loading, error, selectedIds, onToggle, disa
   );
 }
 function CustomerInvoiceSection({ customer, query, setQuery, search, invState, selectedIds, onPickCustomer, onChangeCustomer, onToggleInvoice, saving }) {
-  if (!customer) return <CustomerPicker query={query} setQuery={setQuery} results={search.results} loading={search.loading} onPick={onPickCustomer} disabled={saving} />;
+  if (!customer) return <CustomerPicker query={query} setQuery={setQuery} results={search.results} loading={search.loading} failed={search.failed} onPick={onPickCustomer} disabled={saving} />;
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-2 pb-2 border-b border-zinc-200 min-w-0"><div className="font-medium text-zinc-900 truncate">{customer.name}</div><Button variant="ghost" onClick={onChangeCustomer} disabled={saving}>Change</Button></div>
@@ -143,19 +145,21 @@ function useCustomerInvoices(open, customer, orphanMode, adminFetch, setSelected
   return { invoices, loading, error };
 }
 function useCustomerSearch(open, customer, query, adminFetch) {
-  const [results, setResults] = useState([]); const [loading, setLoading] = useState(false);
+  const [results, setResults] = useState([]); const [loading, setLoading] = useState(false); const [failed, setFailed] = useState(false);
   useEffect(() => {
-    if (!open || customer || query.trim().length < 2) { setResults([]); return undefined; }
+    // New text shows no rows until its own search answers.
+    setResults([]); setFailed(false);
+    if (!open || customer || query.trim().length < 2) { setLoading(false); return undefined; }
     let alive = true; setLoading(true);
     const t = setTimeout(() => {
       adminFetch(`/admin/invoices/customers/search?q=${encodeURIComponent(query.trim())}`)
         .then((d) => { if (alive) setResults(Array.isArray(d?.customers) ? d.customers : []); })
-        .catch(() => { if (alive) setResults([]); })
+        .catch(() => { if (alive) setFailed(true); })
         .finally(() => { if (alive) setLoading(false); });
     }, 220);
     return () => { alive = false; clearTimeout(t); };
   }, [open, customer, query, adminFetch]);
-  return { results, loading };
+  return { results, loading, failed };
 }
 function resolveOrphanContext(prefill, receivedDate, todayEt) {
   const orphanId = prefill?.orphanId || null; const expectedCents = orphanId ? Number(prefill?.expectedAmountCents || 0) : 0;

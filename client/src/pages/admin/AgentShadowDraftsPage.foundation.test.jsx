@@ -453,22 +453,34 @@ it('renders Handed to staff for draft_abstained and shows safe-reply accuracy se
   expect(screen.getByText(/handled \(3 staff\)/)).toBeInTheDocument();
 });
 
-it('searches the loaded drafts without another request and says when none match', async () => {
-  mockShadowData(undefined, async (url) => (url.endsWith('/shadow-drafts')
-    ? { drafts: [draftFor('scheduling', 'Scheduling Caller'), draftFor('general_question', 'General Caller')] }
-    : undefined));
+it('searches every draft, not only the loaded ones, and tells a failed search from no matches', async () => {
+  let down = false;
+  mockShadowData(undefined, async (url) => {
+    if (url.includes('/shadow-drafts?search=older')) return { drafts: [draftFor('scheduling', 'Older Caller')] };
+    if (url.includes('/shadow-drafts?search=')) {
+      if (down) throw new Error('Synthetic outage');
+      return { drafts: [] };
+    }
+    if (url.endsWith('/shadow-drafts')) {
+      return { drafts: [draftFor('scheduling', 'Scheduling Caller'), draftFor('general_question', 'General Caller')] };
+    }
+    return undefined;
+  });
   render(<AgentShadowDraftsPage />);
   await screen.findByText('General Caller');
-  await screen.findByRole('heading', { name: 'Sealed exam' });
-  const reads = adminFetch.mock.calls.length;
 
   const search = screen.getByRole('searchbox', { name: 'Search drafts' });
   fireEvent.change(search, { target: { value: 'general text' } });
   expect(screen.getByText('General Caller')).toBeInTheDocument();
   expect(screen.queryByText('Scheduling Caller')).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: 'older' } });
+  expect(await screen.findByText('Older Caller')).toBeInTheDocument();
   fireEvent.change(search, { target: { value: 'nobody' } });
-  expect(screen.getByText('No loaded drafts match your search.')).toBeInTheDocument();
-  expect(adminFetch.mock.calls).toHaveLength(reads);
+  expect(await screen.findByText('No drafts match your search.')).toBeInTheDocument();
+  down = true;
+  fireEvent.change(search, { target: { value: 'nobody else' } });
+  expect(await screen.findByText(/Older drafts could not be searched: Synthetic outage/)).toBeInTheDocument();
+  expect(screen.queryByText('No drafts match your search.')).not.toBeInTheDocument();
 });
 
 it('shows a locked intent as a plain fact, not an alert, with no action', async () => {

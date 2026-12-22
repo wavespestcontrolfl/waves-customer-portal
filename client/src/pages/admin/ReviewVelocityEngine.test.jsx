@@ -384,4 +384,35 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     render(<ReviewVelocityEngine />);
     expect(await screen.findByText(/Couldn't load candidates: HTTP 502/)).toBeInTheDocument();
   });
+
+  it("Pipeline search finds a customer the page did not load, who can be opened and stays out of the unsearched list", async () => {
+    const far = { ...customer, id: "customer-900", name: "Harper Faraway", firstName: "Harper", phone: "+19415550900" };
+    let down = false;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("outreach-candidates?search=")) {
+        return down ? response({ error: "Synthetic outage" }, 503) : response({ customers: path.includes("0900") ? [far] : [] });
+      }
+      if (path.includes("outreach-candidates")) return response({ customers: [customer], reviewSequencesEnabled: true });
+      return response({ items: [] });
+    }));
+    render(<ReviewVelocityEngine />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Pipeline/ }));
+    await screen.findByText("Taylor Example");
+    const search = screen.getByRole("searchbox", { name: "Search customers" });
+
+    fireEvent.change(search, { target: { value: "941-555-0117" } });
+    expect(screen.getByText("Taylor Example")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "941-555-0900" } });
+    expect(await screen.findByText("Harper Faraway")).toBeInTheDocument();
+    expect(screen.queryByText("Taylor Example")).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.queryByText("Harper Faraway")).not.toBeInTheDocument();
+    expect(screen.getByText("Taylor Example")).toBeInTheDocument();
+
+    down = true;
+    fireEvent.change(search, { target: { value: "nobody" } });
+    expect(await screen.findByText(/Couldn't search all customers: Synthetic outage/)).toBeInTheDocument();
+    expect(screen.queryByText("No customers match your filters")).not.toBeInTheDocument();
+  });
 });

@@ -39,16 +39,20 @@ router.get('/stats', async (req, res, next) => {
 // ═══════════════════════════════════════════
 router.get('/search', async (req, res, next) => {
   try {
-    const { q, category, source, excludeSources, limit } = req.query;
+    const { category, source, excludeSources, limit, status } = req.query;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (!q) return res.status(400).json({ error: 'q param required' });
     // A technician reads explicitly tech-visible active rows only, vendor prices removed.
     const technician = Boolean(knowledgeAudience(req));
     const results = await KBService.search(q, {
       category,
       limit: parseInt(limit) || 20,
+      partialWords: true,
       ...(technician
         ? { visibleToTechs: true, excludeSources: RETIRED_MIRRORS }
         : {
+          allStatuses: true,
+          status,
           source: source || undefined,
           excludeSources: mergeExcludedSources(source, excludeSources),
         }),

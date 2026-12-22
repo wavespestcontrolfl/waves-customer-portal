@@ -25,7 +25,9 @@ import {
   UiSurface,
 } from "../../components/ui";
 import StatusStrip from "./agents/StatusStrip";
+import { matchesRecordQuery } from "@search-query";
 import { adminFetch } from "../../utils/admin-fetch";
+import useServerSearch from "../../hooks/useServerSearch";
 
 const VERDICT_TONES = {
   draft_better: { label: "Draft better" },
@@ -41,15 +43,13 @@ function intentLabel(intent) {
   return String(intent || "GENERAL").replace(/_/g, " ");
 }
 
-// Search covers the loaded drafts: who wrote, what was said and the verdict.
+// Loaded drafts match at once, also by verdict label; the server finds the rest.
 function matchesSearch(draft, query) {
-  const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const { verdict, humanReplyText, notes } = draft.judgment || {};
-  const hay = [
+  return matchesRecordQuery([
     draft.customerName, intentLabel(draft.intent), draft.inboundMessage, draft.draftResponse,
     VERDICT_TONES[verdict]?.label, humanReplyText, notes,
-  ].join(" ").toLowerCase();
-  return words.every((word) => hay.includes(word));
+  ], query);
 }
 
 function Chip({ children, tone }) {
@@ -141,7 +141,13 @@ function DraftCard({ draft }) {
   );
 }
 
-function DraftList({ loading, drafts, query }) {
+function DraftList({ loading, drafts, query, intent }) {
+  const searchDrafts = useCallback(async (text) => {
+    const params = new URLSearchParams({ search: text, limit: "200" });
+    if (intent) params.set("intent", intent);
+    return (await adminFetch(`/admin/agents/shadow-drafts?${params}`)).drafts || [];
+  }, [intent]);
+  const search = useServerSearch(query, searchDrafts);
   if (loading) return <ActionFeedback>Loading shadow drafts...</ActionFeedback>;
   if (!drafts.length) {
     return (
@@ -150,9 +156,16 @@ function DraftList({ loading, drafts, query }) {
       </ActionFeedback>
     );
   }
-  const visible = drafts.filter((draft) => matchesSearch(draft, query));
-  if (!visible.length) return <ActionFeedback>No loaded drafts match your search.</ActionFeedback>;
-  return <div className="space-y-3">{visible.map((draft) => <DraftCard key={draft.id} draft={draft} />)}</div>;
+  const found = [...drafts.filter((draft) => matchesSearch(draft, query)), ...(search.rows || [])];
+  const visible = [...new Map(found.map((draft) => [draft.id, draft])).values()];
+  return (
+    <div className="space-y-3">
+      {search.error && <ActionFeedback error onRetry={search.retry}>Older drafts could not be searched: {search.error}</ActionFeedback>}
+      {search.loading && <ActionFeedback>Searching all drafts…</ActionFeedback>}
+      {!visible.length && !search.loading && !search.error && <ActionFeedback>No drafts match your search.</ActionFeedback>}
+      {visible.map((draft) => <DraftCard key={draft.id} draft={draft} />)}
+    </div>
+  );
 }
 
 function IntentScoreCard({ row }) {
@@ -1083,7 +1096,7 @@ export default function AgentShadowDraftsPage() {
           chips={[{ key: "", label: "All intents" }, ...intents.map((intent) => ({ key: intent, label: intentLabel(intent) }))]}
           alertKeys={[]}
         />
-        <DraftList loading={loading && !data} drafts={data?.drafts || []} query={query} />
+        <DraftList loading={loading && !data} drafts={data?.drafts || []} query={query} intent={intentFilter} />
       </section>
 
       <ShadowConfirmationDialog
