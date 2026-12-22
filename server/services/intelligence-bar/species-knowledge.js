@@ -14,21 +14,21 @@ const MAX_SPECIES = 2;
 // The plant a question mentions ("chinch bugs in St. Augustine") comes after its problem.
 const HOST_KINDS = new Set(['turfgrass', 'host_plant']);
 
-// Lower case, letters and digits only, plurals folded: "Chinch bugs?" gives chinch, bug.
-function words(text) {
+// Lower case, letters and digits only, plurals folded: "Chinch bugs?" gives " chinch bug ".
+// The outer spaces make includes() match whole words, and only as a phrase: "bugs in
+// my flower bed" is not a bed bug.
+function phrase(text) {
   const list = String(text || '').toLowerCase().replace(/[’']/g, '').split(/[^a-z0-9]+/).filter(Boolean);
-  return [...new Set(list.map((w) => (w.length > 3 ? w.replace(/ies$/, 'y').replace(/(ch|sh|x)es$/, '$1').replace(/([^s])s$/, '$1') : w)))];
+  return ` ${list.map((w) => (w.length > 3 ? w.replace(/ies$/, 'y').replace(/(ch|sh|x)es$/, '$1').replace(/([^s])s$/, '$1') : w)).join(' ')} `;
 }
-
-const within = (few, many) => few.every((word) => many.includes(word));
 
 // "Whitefly" is a nickname of one species but the name of the whole group, so it
 // picks no species. "Sod webworm" and "bud rot" name one thing and stay.
 function namesGroup(nickname) {
   const found = catalog.resolveName(nickname);
   if (!found || found.node.level === 'entry') return false;
-  const own = words(nickname).join(' ');
-  return [found.node.label, ...(found.node.aliases || [])].some((name) => words(name).join(' ') === own);
+  const own = phrase(nickname);
+  return [found.node.label, ...(found.node.aliases || [])].some((name) => phrase(name) === own);
 }
 
 // A name in parentheses is often only a host, "Magnesium Deficiency (palm)", so it
@@ -37,15 +37,15 @@ function entryNames(entry) {
   const [shortName] = entry.common_name.split('(');
   const nicknames = [...(entry.aka || []), ...(entry.aliases || [])].filter((name) => !namesGroup(name));
   return [entry.common_name, shortName, entry.scientific_name, ...nicknames]
-    .map(words)
-    .filter((name) => name.length);
+    .map(phrase)
+    .filter((name) => name.trim());
 }
 
 // The catalog is fixed while the server runs, so the names are worked out once.
 let named = null;
 function namedEntries() {
   named ||= catalog.listEntries().map((entry) => ({
-    entry, names: entryNames(entry), not: (entry.not_matches || []).map(words), host: HOST_KINDS.has(entry.kind),
+    entry, names: entryNames(entry), not: (entry.not_matches || []).map(phrase), host: HOST_KINDS.has(entry.kind),
   }));
   return named;
 }
@@ -61,20 +61,19 @@ function speciesSnippet(entry) {
   ].filter(Boolean).join('\n');
 }
 
-// Entries with a name whose every word is in the question, the fullest name first,
-// so "whitefly on ficus" finds Ficus Whitefly and not every whitefly. Drafts take
-// part in the match and are dropped last: a question that names a draft gets no
-// entry, never a different approved one with a shorter name.
+// Entries the question names, the longest name first. Drafts take part in the match
+// and are dropped last: a question that names a draft gets no entry, never a
+// different approved one with a shorter name.
 function searchApprovedSpecies(query) {
-  const asked = words(query);
+  const asked = phrase(query);
   const hits = namedEntries().flatMap(({ entry, names, not, host }) => {
     // "Plaster bagworm" is an indoor casebearer, not the outdoor bagworm.
-    if (not.some((phrase) => within(phrase, asked))) return [];
-    const [matched] = names.filter((name) => within(name, asked)).sort((a, b) => b.length - a.length);
+    if (not.some((other) => asked.includes(other))) return [];
+    const [matched] = names.filter((name) => asked.includes(name)).sort((a, b) => b.length - a.length);
     return matched ? [{ entry, matched, host }] : [];
   });
   return hits
-    .filter(({ matched }) => !hits.some((other) => other.matched.length > matched.length && within(matched, other.matched)))
+    .filter(({ matched }) => !hits.some((other) => other.matched.length > matched.length && other.matched.includes(matched)))
     .filter(({ entry }) => isApproved(entry))
     .sort((a, b) => Number(a.host) - Number(b.host) || b.matched.length - a.matched.length)
     .slice(0, MAX_SPECIES)

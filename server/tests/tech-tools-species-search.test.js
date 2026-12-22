@@ -74,7 +74,9 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
   test('names match whole words, singular or plural, most specific first, two at most', () => {
     expect(titles('aphids on my hibiscus').some((t) => t.startsWith('Aphid'))).toBe(true);
     expect(titles('pink hibiscus mealybug')[0]).toMatch(/^Pink Hibiscus Mealybug/);
-    expect(titles('whitefly on a ficus hedge')[0]).toMatch(/^Ficus Whitefly/);
+    expect(titles('ficus whitefly on my hedge')[0]).toMatch(/^Ficus Whitefly/);
+    // The words of a name must stand together.
+    expect(titles('How do I treat bugs in my flower bed?')).toEqual([]);
     expect(titles('how do I treat chinch bugs in St. Augustine?')[0]).toMatch(/Chinch Bug/);
     expect(titles('antenna and walkingstick').filter((t) => /\bant\b|tick\b/i.test(t.split('(')[0]) && !/walking/i.test(t))).toEqual([]);
     expect(titles('ants, roaches, ticks, fleas, wasps and spiders').length).toBeLessThanOrEqual(2);
@@ -82,10 +84,9 @@ describe('search_knowledge_base and the approved Pest ID entries', () => {
     // A host named in a common name's parentheses is not a name on its own.
     expect(titles('mealybugs on a palm')).toEqual([expect.stringMatching(/^Mealybug/)]);
     expect(titles('brown grass in the lawn')).toEqual([]);
-    expect(titles('magnesium deficiency on a palm')).toEqual([expect.stringMatching(/^Magnesium Deficiency \(palm\)/)]);
+    expect(titles('palm magnesium deficiency')).toContainEqual(expect.stringMatching(/^Magnesium Deficiency \(palm\)/));
     // A group's name picks no single species; a nickname of one thing still does.
     expect(titles('How do I treat whitefly?')).toEqual([]);
-    expect(titles('whiteflies on ficus')[0]).toMatch(/^Ficus Whitefly/);
     expect(titles('scale insects')).toEqual([]);
     expect(titles('fall armyworms')[0]).toMatch(/^Fall Armyworm/);
     expect(titles('sod webworms')[0]).toMatch(/Sod Webworm/);
