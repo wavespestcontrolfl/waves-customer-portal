@@ -52,47 +52,45 @@
   background: transparent;
   padding: 2px 12px;
 }
-/* A late drive (owner 2026-12-22): a stretch of the route between two cards.
-   The dashes run from card to card behind the car; only its ring moves. */
-.phone-drive-late {
-  position: relative;
-  gap: 12px;
-  padding: 10px 14px;
-  background: var(--surface-page, #fafafa);
+/* The gauge of a late drive and of a low product (owner 2026-12-22). */
+.phone-gauge { display: flex; align-items: center; gap: 3px; min-height: 22px; }
+.phone-gauge > [data-segment] {
+  flex: 1;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--waves-ice-border);
+  border-radius: 5px;
+  background: var(--waves-ice);
 }
-[data-compact-day="true"] .phone-drive-late { margin-block: -8px; padding-block: 14px; background: transparent; }
-.phone-drive-late::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  left: 31px;
-  border-left: 2px dashed var(--border-strong);
-}
-.phone-drive-late-by { color: var(--waves-tint-warn-ink); line-height: 1.35; }
-.phone-drive-node {
+.phone-gauge > [data-segment="filled"] { background: var(--waves-ocean); border-color: var(--waves-ocean); }
+.phone-gauge > [data-segment="past"] { background: var(--waves-gold); border-color: var(--waves-gold-border); }
+.phone-gauge-title { font-size: 16px; font-weight: 700; line-height: 1.35; color: var(--text-primary); }
+.phone-drive-late { gap: 14px; padding: 6px 14px; background: var(--surface-page, #fafafa); }
+[data-compact-day="true"] .phone-drive-late { background: transparent; }
+/* The car and only its ring moves. */
+.phone-drive-car {
   position: relative;
   display: flex;
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 28px;
+  height: 28px;
   border-radius: 50%;
-  color: var(--waves-tint-warn-ink);
-  background: linear-gradient(var(--waves-tint-warn-bg), var(--waves-tint-warn-bg)) var(--surface-primary);
-  box-shadow: inset 0 0 0 1px var(--waves-tint-warn-border);
+  color: var(--surface-primary);
+  background: var(--waves-navy);
 }
-.phone-drive-node::after {
+.phone-drive-car::after {
   content: "";
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2px solid var(--waves-tint-warn-ink);
+  border: 2px solid var(--waves-ocean);
   opacity: 0;
   animation: phone-drive-pulse 2s ease-out infinite;
 }
-@keyframes phone-drive-pulse { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(1.4); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .phone-drive-node::after { animation: none; } }
+@keyframes phone-drive-pulse { 0% { transform: scale(1); opacity: .6; } 70%, 100% { transform: scale(1.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .phone-drive-car::after { animation: none; } }
 [data-compact-day="true"] { background: transparent; }
 [data-compact-day="true"] .open-hour-book { color: var(--waves-ocean); }
 [data-compact-day="true"] section > header {

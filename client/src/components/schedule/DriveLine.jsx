@@ -7,11 +7,12 @@
 // "0 min".
 //
 // When the tech would land past the customer's 2-hour arrival window
-// (driveLateMin) it becomes a stretch of the route (owner 2026-12-22): an
-// amber car on a dashed line, how far past the window's end, and Message.
+// (driveLateMin) it becomes a gauge (owner 2026-12-22, look "G"): the window
+// in blue, the time past it in Waves yellow, a car at the end, and Message.
 import { useState } from 'react';
 import { Car } from 'lucide-react';
 import { Button } from '../ui';
+import SegmentBar, { SEGMENTS } from './SegmentBar';
 import { customerMessageHref } from './customerMessageHref';
 import { formatTimeWindow } from './timeWindow';
 
@@ -67,20 +68,37 @@ function LateMessageButton({ onMessage }) {
   );
 }
 
+const minutesOf = (hhmm) => {
+  const [h, m] = String(hhmm || '').split(':').map(Number);
+  return Number.isFinite(h) && Number.isFinite(m) ? h * 60 + m : null;
+};
+const clockOf = (min) => formatTimeWindow(`${Math.floor(min / 60) % 24}:${String(min % 60).padStart(2, '0')}`);
+
+// The missed window as the server measured it (a split visit's later member
+// or a visit group's shared range, not always this card's own): when it was
+// due, when the tech lands, and how many segments the window takes against
+// the time past it. No window in the payload, no clock times.
+function lateFigures({ driveLateMin, driveLateWindowStart, driveLateWindowEnd }) {
+  const late = Math.round(driveLateMin);
+  const start = minutesOf(driveLateWindowStart);
+  const end = minutesOf(driveLateWindowEnd);
+  if (start == null || end == null) return { due: 'the arrival window', arrival: '', windowSegments: SEGMENTS / 2 };
+  const share = Math.round((SEGMENTS * (end - start)) / (end - start + late));
+  return { due: clockOf(end), arrival: `, about ${clockOf(end + late)}`, windowSegments: Math.min(SEGMENTS - 1, Math.max(1, share)) };
+}
+
 // `prevName` is the card drawn just above: the line names where the drive
 // starts only when that is some other stop (two techs' stops interleaved).
 function LateLine({ service, prevName, onMessage }) {
-  // The window the stop misses, as the server measured it (a split visit's
-  // later member or a visit group's shared range, not always this card's).
-  const due = formatTimeWindow(service.driveLateWindowEnd) || 'the arrival window';
+  const { due, arrival, windowSegments } = lateFigures(service);
   const from = service.drivePrevName && service.drivePrevName !== prevName ? ` from ${service.drivePrevName}` : '';
   return (
     <div data-drive-line="true" data-drive-late="true" className="phone-drive-late flex items-center text-14 u-nums">
-      <span className="phone-drive-node" aria-hidden="true"><Car size={20} /></span>
-      <span className="min-w-0 flex-1">
-        <span className="phone-drive-late-by block text-16 font-bold">{lateLabel(service.driveLateMin)} past {due}</span>
-        <span className="block text-ink-secondary">{service.driveFromPrevMin} min drive{from}</span>
-      </span>
+      <div className="min-w-0 flex-1">
+        <div className="phone-gauge-title">{lateLabel(service.driveLateMin)} past {due}</div>
+        <SegmentBar filled={windowSegments} rest="past" end={<span className="phone-drive-car"><Car size={16} /></span>} />
+        <div className="text-ink-secondary">{service.driveFromPrevMin} min drive{from}{arrival}</div>
+      </div>
       {onMessage && <LateMessageButton onMessage={onMessage} />}
     </div>
   );

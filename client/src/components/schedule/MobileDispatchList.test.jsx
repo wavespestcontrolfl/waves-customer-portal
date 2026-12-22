@@ -606,8 +606,11 @@ describe('MobileDispatchList drive legs', () => {
     );
     const line = screen.getByText('2h 36m past 6:00 PM').closest('[data-drive-late]');
     // The card above is not Sample One, so the line says where the drive starts.
-    expect(line).toHaveTextContent('2h 36m past 6:00 PM23 min drive from Sample One');
+    expect(line).toHaveTextContent('2h 36m past 6:00 PM23 min drive from Sample One, about 8:36 PM');
     expect(line.innerHTML).not.toMatch(/alert/);
+    // A 2-hour window against 2h 36m past it: 3 of 8 segments.
+    expect(line.querySelectorAll('[data-segment="filled"]')).toHaveLength(3);
+    expect(line.querySelectorAll('[data-segment="past"]')).toHaveLength(5);
   });
 
   it('keeps the plain centered line on time, and leaves the name of the card just above off a late one', () => {
@@ -629,7 +632,7 @@ describe('MobileDispatchList drive legs', () => {
     expect(normalLine).toHaveAttribute('data-drive-line', 'true');
     expect(normalLine).not.toHaveAttribute('data-drive-late');
     expect(normalLine).not.toHaveClass('bg-zinc-50');
-    expect(screen.getByText('15 min past 1:00 PM').closest('[data-drive-late]')).toHaveTextContent(/^15 min past 1:00 PM23 min drive$/);
+    expect(screen.getByText('15 min past 1:00 PM').closest('[data-drive-late]')).toHaveTextContent(/^15 min past 1:00 PM23 min drive, about 1:15 PM$/);
   });
 
   it("names the window the server measured, not the card's own, and never guesses one", () => {
