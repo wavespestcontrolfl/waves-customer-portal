@@ -7,10 +7,10 @@ import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { Button } from '../ui';
 
 const C = {
-  card: 'var(--tfx-card, var(--surface-primary, #ffffff))',
-  border: 'var(--tfx-border, var(--border-default, #d6d3d1))',
-  text: 'var(--tfx-text, var(--text-primary, #1c1917))',
-  muted: 'var(--tfx-muted, var(--text-secondary, #57534e))',
+  card: 'var(--tfx-card, var(--surface-primary))',
+  border: 'var(--tfx-border, var(--border-default))',
+  text: 'var(--tfx-text, var(--text-primary))',
+  muted: 'var(--tfx-muted, var(--text-secondary))',
 };
 const S = {
   box: { border: `1px solid ${C.border}`, borderRadius: 14, background: C.card, color: C.text, padding: '12px 14px', marginBottom: 12, fontSize: 14, lineHeight: 1.45 },
