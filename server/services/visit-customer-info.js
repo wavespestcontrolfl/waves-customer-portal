@@ -50,20 +50,29 @@ const isBlank = (v) => v === null || v === undefined || v === '' || (Array.isArr
 const digest = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 32);
 
 // A technician never reads a code through this card, whatever the visit's day; an admin reads the text as saved.
-function redactorFor(req, prefs) {
+// Every code on the account counts, whichever home or record holds it: people type them into any note.
+async function redactorFor(conn, req, customerId) {
   if (!Scope.isTechnicianRequest(req)) return (value) => value;
-  const codes = Scope.collectStoredAccessCodes(prefs);
+  const [customer, sources] = await Promise.all([
+    conn('customers').where({ id: customerId }).first('gate_code'),
+    Store.readAllCustomerAccessCodeSources(conn, customerId),
+  ]);
+  const codes = [...new Set([customer, ...sources].flatMap((source) => Scope.collectStoredAccessCodes(source, source)))];
   return (value) => (value ? Scope.redactFreeTextAccessCodes(value, codes) : value);
 }
 
-// { propertyId, isSecondary } for the home this visit is at, or null when it cannot be told.
+// { propertyId, isSecondary, place } for the home this visit is at, or null when it cannot be told. `place` names the
+// home itself, so facts read at one address are never saved over another after a move or a change of main home.
+const placeOf = (home) => [home?.id, home?.address_line1, home?.address_line2, home?.city, home?.zip].map((part) => part || null);
 async function resolveVisitHome(conn, visit, customer) {
   const byCustomer = await Scope.loadActiveHomesByCustomerIds(conn, [visit.customer_id]);
   if (!byCustomer) return null;
   const homes = byCustomer.get(visit.customer_id) || [];
-  if (await Scope.visitMatchesPrimaryHomeForTechAccess(conn, visit, homes, customer)) return { propertyId: null, isSecondary: false };
+  if (await Scope.visitMatchesPrimaryHomeForTechAccess(conn, visit, homes, customer)) {
+    return { propertyId: null, isSecondary: false, place: [homes.find((h) => h.is_primary)?.id || null, ...placeOf(customer)] };
+  }
   const home = homes.length > 1 && homes.find((h) => !h.is_primary && String(h.id) === String(visit.property_id));
-  return home && Scope.visitStampMatchesHome(visit, home) ? { propertyId: home.id, isSecondary: true } : null;
+  return home && Scope.visitStampMatchesHome(visit, home) ? { propertyId: home.id, isSecondary: true, place: placeOf(home) } : null;
 }
 
 // The facts saved for that home itself. A second home's row holds only what was saved for it.
@@ -102,15 +111,15 @@ function petsView(prefs, redact) {
   };
 }
 
-function shapeInfo({ req, visit, home, prefs, showInches }) {
+function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
   const base = { customerId: visit.customer_id, editable: false, reason: null };
   if (!home) return { ...base, reason: NO_HOME };
   const finished = Scope.isTechnicianRequest(req) && visit.status === 'completed';
-  const key = [visit.customer_id, home.propertyId];
   const sprinklers = sprinklerView(prefs);
   const movedAt = prefs?.irrigation_home_changed_at ? new Date(prefs.irrigation_home_changed_at).toISOString() : null;
+  const key = [visit.customer_id, home.place, movedAt];
   const confirmed = Confirm.parseConfirmedFields(prefs?.irrigation_confirmed_fields);
-  const pets = petsView(prefs, redactorFor(req, prefs));
+  const pets = petsView(prefs, redact);
   return {
     ...base,
     editable: !finished,
@@ -123,7 +132,8 @@ function shapeInfo({ req, visit, home, prefs, showInches }) {
       // Numbers saved at the customer's last address, not yet checked at this one.
       fromLastHome: Boolean(movedAt) && Confirm.IRRIGATION_SIZING_FIELDS
         .some((f) => f !== 'irrigation_system_type' && !isBlank(sprinklers[Schema.snakeToCamel(f)]) && !confirmed.includes(f)),
-      version: digest('sprinklers', key, sprinklers, movedAt),
+      // The timer's phone-app answer is not shown here, but it is part of the one timer record a save writes.
+      version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs)),
     },
     pets: { ...pets, version: digest('pets', key, pets) },
   };
@@ -145,12 +155,13 @@ async function readVisitCustomerInfo(conn, req, visitId) {
   if (!customer) return { customerId: null, editable: false, reason: 'This visit has no customer on file.' };
   const home = await resolveVisitHome(conn, visit, customer);
   const prefs = home ? await loadHomePrefs(conn, visit.customer_id, home) : null;
+  const redact = await redactorFor(conn, req, visit.customer_id);
   // A failed lawn lookup hides the field; the save checks again and refuses.
   const showInches = home ? await Schema.customerQualifiesForLawnInches(customer).catch(() => false) : false;
   // The last read before the answer: facts read for a visit reassigned or moved to another customer meanwhile are never sent.
   const still = await scopedVisit(conn, req, visitId);
   if (!still || String(still.customer_id) !== String(visit.customer_id)) throw visitRefusal(req);
-  return shapeInfo({ req, visit: still, home, prefs, showInches });
+  return shapeInfo({ req, visit: still, home, prefs, showInches, redact });
 }
 
 function timerColumns(value, stored) {
@@ -301,7 +312,8 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
     if (!home.isSecondary) await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
     const stored = await loadHomePrefs(trx, visit.customer_id, home);
     const showInches = await Schema.customerQualifiesForLawnInches(customer).catch(() => null);
-    const current = shapeInfo({ req, visit, home, prefs: stored, showInches: showInches === true });
+    const redact = await redactorFor(trx, req, visit.customer_id);
+    const current = shapeInfo({ req, visit, home, prefs: stored, showInches: showInches === true, redact });
     if (current[input.section].version !== input.version) {
       throw refuse(409, 'Someone else changed this while you had it open.', { code: 'info_changed', info: current });
     }
@@ -310,7 +322,7 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
         ? refuse(503, "Couldn't check this customer's lawn service just now. Try again.")
         : refuse(400, 'Inches per week is only kept for lawn customers.');
     }
-    const columns = input.spec.columns({ ...input, stored, redact: redactorFor(req, stored) });
+    const columns = input.spec.columns({ ...input, stored, redact });
     if (!Object.keys(columns).length) return current;
     if (home.isSecondary) {
       const primaryRow = await trx('property_preferences').where({ customer_id: visit.customer_id }).first();
@@ -320,7 +332,7 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
     }
     await auditSave(trx, req, { visit, home, section: input.section, columns });
     const prefs = await loadHomePrefs(trx, visit.customer_id, home);
-    return shapeInfo({ req, visit, home, prefs, showInches: showInches === true });
+    return shapeInfo({ req, visit, home, prefs, showInches: showInches === true, redact });
   });
 }
 

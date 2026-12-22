@@ -219,4 +219,45 @@ jest.setTimeout(30000);
     expect(await refused(save('pets', { petsSecuredPlan: 'Side gate code is 9911' }))).toMatchObject({ status: 400 });
     expect((await prefs()).pets_secured_plan).toBe('Dog inside, gate code 4821');
   });
+
+  test("a code saved on the customer or on another home is hidden from a technician too, in every pet field", async () => {
+    await trx('customers').where({ id: customerId }).update({ gate_code: 'K7QX' });
+    const otherHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    await trx('property_preference_overrides').insert({ customer_id: customerId, property_id: otherHome, overrides: JSON.stringify({ lockbox_code: 'ZB19' }) });
+    await trx('property_preferences').insert({
+      customer_id: customerId, pets_secured_plan: 'Dog inside, let yourself in with K7QX', pet_details: 'Cat hides by the box, ZB19',
+      pets_structured: JSON.stringify([{ name: 'Biscuit K7QX', type: 'Dog', breed: 'Beagle ZB19' }]), pet_count: 1,
+    });
+    const seen = JSON.stringify(await read());
+    expect(seen).toContain('Biscuit');
+    expect(seen).not.toMatch(/K7QX|ZB19/);
+    expect(JSON.stringify(await read(admin()))).toMatch(/K7QX.*ZB19|ZB19.*K7QX/);
+    // Nor typed back in, where the next technician would read it.
+    expect(await refused(save('pets', { petsSecuredPlan: 'Use ZB19' }))).toMatchObject({ status: 400 });
+  });
+
+  test("a phone-app answer the customer gave while the card was open is not wiped by a timer save", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, irrigation_controller_brand: 'hunter', irrigation_controller_model: 'x2' });
+    const opened = await read();
+    await trx('property_preferences').where({ customer_id: customerId }).update({ irrigation_controller_app: 'yes' });
+    expect(await refused(save('sprinklers', { irrigationControllerBrand: 'rain_bird' }, { info: opened }))).toMatchObject({ status: 409, body: { code: 'info_changed' } });
+    expect(await prefs()).toMatchObject({ irrigation_controller_brand: 'hunter', irrigation_controller_app: 'yes' });
+  });
+
+  test('an editor opened before the customer moved saves nothing at the new home', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 1 });
+    const opened = await read();
+    const moveTo = async (address) => {
+      await trx('customers').where({ id: customerId }).update({ address_line1: address });
+      await trx('customer_properties').where({ id: homeId }).update({ address_line1: address });
+    };
+    await moveTo('77 New Home Rd');
+    const pets = { pets: [{ from: null, name: 'Biscuit', type: 'Dog' }] };
+    expect(await refused(save('pets', pets, { info: opened }))).toMatchObject({ status: 409, body: { code: 'info_changed' } });
+    // Back at the same address, the move stamp alone still tells the two apart.
+    await moveTo('10 Sample St');
+    await trx('property_preferences').where({ customer_id: customerId }).update({ irrigation_home_changed_at: new Date() });
+    expect(await refused(save('pets', pets, { info: opened }))).toMatchObject({ status: 409, body: { code: 'info_changed' } });
+    expect((await prefs()).pet_count).toBe(1);
+  });
 });
