@@ -71,6 +71,8 @@ describeOrSkip('Staff search reach', () => {
       kb(2, { tags: JSON.stringify([`${tag}tagword`, 'synthetic']) }),
       ...[3, 4, 5].map((n) => kb(n, { category: `${tag}-paged`, visible_to_techs: n !== 5 })),
       { ...kb(6, { category: `${tag}-paged`, visible_to_techs: true }), path: `wiki/_${tag}-summary` },
+      // A written article filed under wiki/<name>: not one of the compiler's wiki/_ pages.
+      { ...kb(7, { category: `${tag}-ask` }), path: `wiki/${tag}-strategy.md` },
     ]);
     await db('message_drafts').insert([
       { status: 'shadow', drafter: 'house_voice', customer_id: target, inbound_message: `${tag} gate question`, intent: 'general_question', created_at: '2020-01-01' },
@@ -137,6 +139,25 @@ describeOrSkip('Staff search reach', () => {
       expect([body.total, body.results.map((r) => r.slug).sort()]).toEqual([2, [`${tag}-more-3`, `${tag}-more-4`]]);
     } finally {
       await db('technicians').where({ id: tech.id }).del();
+    }
+  });
+
+  test('Ask offers an article filed under wiki/<name> and still leaves out the wiki/_ pages', async () => {
+    const WikiQA = require('../services/knowledge/wiki-qa');
+    const hadKey = process.env.ANTHROPIC_API_KEY;
+    // A key only so the question takes the routing path; routing itself is stubbed, nothing is sent.
+    process.env.ANTHROPIC_API_KEY = hadKey || 'test-key-never-sent';
+    const route = jest.spyOn(WikiQA, 'routeArticlePaths').mockResolvedValue([]);
+    const quiet = ['speciesContext', 'liveOperationalContext'].map((name) => jest.spyOn(WikiQA, name).mockResolvedValue([]));
+    quiet.push(jest.spyOn(WikiQA, 'logQuery').mockResolvedValue());
+    try {
+      await WikiQA.query(`${tag} question`, { source: 'admin_manual' });
+      const offered = route.mock.calls[0][1].map((row) => row.path).filter((path) => path.includes(tag));
+      expect(offered).toContain(`wiki/${tag}-strategy.md`);
+      expect(offered).not.toContain(`wiki/_${tag}-summary`);
+    } finally {
+      [route, ...quiet].forEach((spy) => spy.mockRestore());
+      if (hadKey === undefined) delete process.env.ANTHROPIC_API_KEY;
     }
   });
 

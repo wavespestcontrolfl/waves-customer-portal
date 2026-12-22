@@ -24,7 +24,7 @@ import MobileListFilters from "../../../components/admin/MobileListFilters";
 import SafeMarkdown from "../../../components/SafeMarkdown";
 import { useUnsavedLeaveGuard } from "../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { formatDate, parseArray } from "./config";
+import { ADMIN_ARTICLE_THEME, formatDate, parseArray } from "./config";
 
 const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
 
@@ -147,6 +147,21 @@ function useKnowledgeEntries({ canEdit, view, filterStatus, searchQuery, page, s
   return { entries, total, loading, loadError, load };
 }
 
+// The open article. A Health issue names one by id: it opens whether or not the list's page holds it.
+function useSelectedEntry(openId, showFeedback) {
+  const [selected, setSelected] = useState(null);
+  useEffect(() => {
+    if (!openId) return undefined;
+    let active = true;
+    adminFetch(`/admin/kb/${openId}`)
+      // An article the person opened meanwhile stays: the late answer never replaces it.
+      .then((data) => { if (active && data?.entry) setSelected((current) => current || data.entry); })
+      .catch(() => { if (active) showFeedback?.("That article could not be opened.", true); });
+    return () => { active = false; };
+  }, [openId, showFeedback]);
+  return [selected, setSelected];
+}
+
 const entryIdOf = (key) => key.split(":").slice(1).join(":");
 
 // One write per article at a time: a second press, on the same button or on
@@ -228,15 +243,6 @@ function EntryDetailMeta({ selected, readOnlyLabel }) {
     </div>
   );
 }
-
-const ADMIN_ARTICLE_THEME = {
-  "--safe-md-navy": "var(--waves-navy)",
-  "--safe-md-ink": "var(--text-primary)",
-  "--safe-md-soft": "var(--surface-hover)",
-  "--safe-md-rule": "var(--border-default)",
-  "--safe-md-accent": "var(--waves-navy)",
-  "--safe-md-link-rule": "var(--waves-ocean)",
-};
 
 function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, writing, isMobile }) {
   if (editing && editable) {
@@ -589,6 +595,7 @@ export default function BrowseTab({
   onOpenCreate,
   refreshToken = 0,
   leaveGuardRef,
+  openId,
 }) {
   const [view, setView] = useState(canEdit ? initialView : "written");
   const [page, setPage] = useState(1);
@@ -598,7 +605,7 @@ export default function BrowseTab({
   const { entries, total, loading, loadError, load } = useKnowledgeEntries({
     canEdit, view, filterStatus, searchQuery, page, setPage, refreshToken,
   });
-  const [selected, setSelected] = useState(null);
+  const [selected, setSelected] = useSelectedEntry(openId, showFeedback);
   const [pendingDelete, setPendingDelete] = useState(null);
   const { runEntryWrite, busy, writing, actionError, setActionError } = useEntryWrites({ showFeedback, onWritten: load });
   const { editing, setEditingId, editContent, setEditContent, leaveThen, confirmDialog } = useEntryEditor(selected, leaveGuardRef);
@@ -670,10 +677,9 @@ export default function BrowseTab({
       () => adminFetch(`/admin/kb/${entry.id}`, { method: "DELETE" }),
       "Entry deleted",
     );
-    if (deleted) {
-      setPendingDelete(null);
-      setSelected((current) => (current?.id === entry.id ? null : current));
-    }
+    if (!deleted) return;
+    setPendingDelete(null);
+    setSelected((current) => (current?.id === entry.id ? null : current));
   };
 
   // Every move away from the open article: another row, the list, another collection.

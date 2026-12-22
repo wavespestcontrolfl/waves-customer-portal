@@ -182,6 +182,45 @@ describe("Unified Knowledge interactions", () => {
     expect(screen.getByText(/236 docs · 236 chunks/)).toBeInTheDocument();
   });
 
+  it("lists every health issue, and a tap on one hands its article to the page to open", async () => {
+    const issues = Array.from({ length: 20 }, (_, n) => ({
+      type: "stale", id: `kb-${n}`, collection: n === 19 ? "lawn-archive" : "written", title: `Stale article ${n}`, detail: "Never verified", severity: "medium",
+    }));
+    adminFetch.mockResolvedValue({ healthScore: 0, totalArticles: 20, issues: [...issues, { title: "No article behind this one", detail: "Old server answer", severity: "low" }], gaps: [], corpora: [] });
+    const onOpenArticle = vi.fn();
+    surface(<HealthCheck onOpenArticle={onOpenArticle} />);
+
+    // The list used to stop at 15 with "… and N more" and no way to see the rest.
+    expect(await screen.findAllByRole("button", { name: /Stale article \d+/ })).toHaveLength(20);
+    expect(screen.queryByText(/more$/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Stale article 19/ }));
+    expect(onOpenArticle).toHaveBeenCalledWith(expect.objectContaining({ id: "kb-19", collection: "lawn-archive" }));
+    // An issue with no article id stays plain text.
+    expect(screen.getByText("No article behind this one").closest("button")).toBeNull();
+  });
+
+  it("opens the article a Health issue names by id, even when the list's page does not hold it", async () => {
+    const named = { ...ENTRY, id: "kb-9", title: "Article from a health issue", status: "flagged" };
+    const showFeedback = vi.fn();
+    adminFetch.mockImplementation(async (path) => {
+      if (path === "/admin/kb/kb-9") return { entry: named, audits: [] };
+      if (path === "/admin/kb/gone") throw new Error("Not found");
+      return { entries: [ENTRY], total: 1 };
+    });
+    const { unmount } = surface(<BrowseTab showFeedback={showFeedback} isMobile={false} canEdit initialView="lawn-archive" openId="kb-9" />);
+
+    expect(await screen.findByRole("button", { name: "Close entry details" })).toBeInTheDocument();
+    expect(screen.getByText("Article from a health issue")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archived Lawn Notes" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
+    unmount();
+
+    // Deleted since the check ran: say so, open nothing.
+    surface(<BrowseTab showFeedback={showFeedback} isMobile={false} canEdit openId="gone" />);
+    await waitFor(() => expect(showFeedback).toHaveBeenCalledWith("That article could not be opened.", true));
+    expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
+  });
+
   it("paginates collections larger than 50 entries so rows 51+ stay browsable", async () => {
     const pageTwoEntry = { ...ENTRY, id: "kb-51", title: "Page two cited fact" };
     adminFetch.mockImplementation(async (path) => {

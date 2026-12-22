@@ -32,7 +32,14 @@ vi.mock("./knowledge-base/company-facts/CompanyFactsTab", () => ({
 }));
 
 vi.mock("./knowledge/KnowledgeReader", () => ({
-  HealthCheck: () => <div>Health and Gaps Workspace</div>,
+  HealthCheck: ({ onOpenArticle }) => (
+    <div>
+      Health and Gaps Workspace
+      <button type="button" onClick={() => onOpenArticle({ id: "kb-7", collection: "lawn-archive", title: "Lawn note" })}>
+        Open the flagged lawn note
+      </button>
+    </div>
+  ),
 }));
 
 import KnowledgeHubPage from "./KnowledgeHubPage";
@@ -79,6 +86,9 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
       ok: true,
       json: async () => {
         const u = String(url);
+        if (u.includes("/admin/kb/kb-7")) {
+          return { entry: { id: "kb-7", title: "Lawn note", status: "flagged", source: "lawn-archive", content: "Mow high.", tags: [] }, audits: [] };
+        }
         if (u.includes("/admin/kb?")) {
           return {
             entries: [{
@@ -159,6 +169,24 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     await waitFor(() => {
       expect(screen.getByTestId("location")).toHaveTextContent("/admin/knowledge?source=alert");
     });
+  });
+
+  it("opens the article behind a Health issue on the Articles tab, in its own collection", async () => {
+    renderHub("/admin/knowledge?tab=health", "admin");
+    fireEvent.click(screen.getByRole("button", { name: "Open the flagged lawn note" }));
+
+    expect(await screen.findByRole("button", { name: "Close entry details" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Articles" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("location")).toHaveTextContent(/\/admin\/knowledge$/);
+    expect(screen.getByRole("button", { name: "Archived Lawn Notes" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("Mow high.")).toBeInTheDocument();
+
+    // Leaving and coming back by the tabs does not reopen it.
+    fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Articles" }));
+    await screen.findByText("Rodent Guarantee SOP");
+    expect(screen.queryByRole("button", { name: "Close entry details" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Written SOPs" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("opens the Create dialog on legacy ?kbTab=create for admin only", async () => {
