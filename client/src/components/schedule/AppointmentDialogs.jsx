@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { isCustomAmountPreset, isCustomPercentagePreset } from '../../lib/discountStack';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../ui';
@@ -118,4 +118,22 @@ export function useJobCostRetry(visitId) {
     return visit.active && await ask(message, { title: 'Refresh job costs?', confirmLabel: 'Retry refresh', cancelLabel: 'Skip' }) && visit.active;
   }
   return { askRetry, retryDialog };
+}
+
+// Asks before leaving the editor with edits that were not saved. The first touch
+// marks the start, so values that finish loading before it never count as edits.
+export function useLeaveEditor(visitId, inputs) {
+  const { ask, dialog: leaveDialog } = useAdminDialogs(visitId);
+  const start = useRef(null);
+  const latest = useRef(inputs);
+  latest.current = inputs;
+  const markStart = () => { start.current ??= latest.current; };
+  async function confirmLeave() {
+    const before = start.current || latest.current;
+    const edited = Object.keys(before).some((key) => !Object.is(before[key], latest.current[key]));
+    return !edited || Boolean(await ask('Your changes to this appointment are not saved.', {
+      title: 'Leave without saving?', confirmLabel: 'Leave without saving', cancelLabel: 'Keep editing',
+    }));
+  }
+  return { confirmLeave, leaveDialog, markStart };
 }
