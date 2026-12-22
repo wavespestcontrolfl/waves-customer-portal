@@ -7,12 +7,13 @@
 const fs = require('fs');
 const path = require('path');
 const {
-  buildCatalog, serialize, routeTable, routerRoutes, judgeRoute, validateReviewedRow, endpointFingerprint, checkReview, resetCaches, loadReviewed, OUT_FILE, REVIEWED_FILE, CENSUS_FILE,
+  buildCatalog, serialize, routeTable, routerRoutes, judgeRoute, validateReviewedRow, endpointFingerprint, checkReview, resetCaches, loadReviewed, OUT_FILE, REVIEWED_FILE,
 } = require('../../scripts/build-ib-admin-read-catalog');
+const { loadCapabilities } = require('../../scripts/lib/ib-capabilities');
 const rules = require('../utils/admin-read-rules');
 
 const committed = JSON.parse(fs.readFileSync(OUT_FILE, 'utf8'));
-const census = JSON.parse(fs.readFileSync(CENSUS_FILE, 'utf8'));
+const census = loadCapabilities();
 
 jest.setTimeout(60000);
 

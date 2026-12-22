@@ -329,7 +329,7 @@ export default function AdminCommandHeader(rawProps) {
             className={cn(
               presentation.nav,
               // The second row is plain words, so it reads as part of the selected section.
-              "ui-workspace-subnav border-t border-hairline border-zinc-200",
+              "ui-workspace-subnav",
               secondaryNavGridClassName,
             )}
           >

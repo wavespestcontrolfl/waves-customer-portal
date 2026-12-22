@@ -16,7 +16,7 @@ export const InlineSearchInput = forwardRef(function InlineSearchInput({ wrapSty
           style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none', opacity: 0.6 }}
         />
       )}
-      <input ref={ref} data-search-bar={icon ? "true" : undefined} {...rest} style={{ ...style, ...(icon ? { paddingLeft: 40, paddingRight: 40 } : null) }} />
+      <input ref={ref} data-search-bar={icon ? "true" : undefined} {...rest} style={{ ...style, ...(icon ? { paddingLeft: 40, paddingRight: 44 } : null) }} />
     </span>
   );
 });

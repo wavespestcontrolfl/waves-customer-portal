@@ -150,6 +150,7 @@ const logger = require('./logger');
 const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
+const { CALL_REQUEST_BELL_SQL, isCallRequestBell } = require('./admin-alert-retention');
 // The dedupeKey prefix call-last-name-lookup.js gives its suggestion (its
 // SUGGESTION_KEY_PREFIX). Repeated here, not imported: that module pulls in
 // the county parcel lookup, and this one loads in the scheduler, the triggers
@@ -1837,6 +1838,15 @@ const CLASSES = [
     contact: 'customer', contactRule: portalItemAnswered,
     onRetired: (bell, reason) => resolveRequestOf(bell, reason),
   },
+  { // estimate-change-request.js — a customer's call request on an estimate (owner 2026-12-22). Closed by a person's
+    // contact with that customer after the bell, like a portal request; its request row closes with it.
+    key: 'estimate_call_request', categories: ['estimate_change_request'],
+    match: (meta, row) => isCallRequestBell(row, meta) && !!uuidOrNull(meta.requestId) && !!uuidOrNull(meta.customerId),
+    narrow: (cq) => cq.whereRaw(CALL_REQUEST_BELL_SQL),
+    contact: 'customer', contactRule: portalItemAnswered,
+    onRetired: (bell) => require('./portal-inbox').closeCallRequestsOfDoneAlerts([bell.id]),
+    onPutBack: (bell) => require('./portal-inbox').reopenCallRequestsOfAlerts([bell.id]),
+  },
   { // notification-triggers.js bundle_quote_requested — an add-service request. Closed by
     // an estimate handed to that customer after the bell; its request row is resolved quietly as "Estimate sent".
     key: 'portal_add_service_request', categories: ['estimate'], triggerKey: BUNDLE_QUOTE_TRIGGER, match: isBundleRequestBell,
@@ -2158,16 +2168,19 @@ const undone = (ourDone) => ({
 // Puts back one retired row whose subject is relevant again onto exactly the
 // version read (category, link, metadata) and only while the row's done is
 // still the one this module wrote (the stamp's `at`): a row a person reopened
-// is theirs, on this run and every later one. Nothing is pushed.
-function putBack(row) {
+// is theirs, on this run and every later one. Nothing is pushed. A class that
+// settled its request with the bell (`onRetired`) opens it again (`onPutBack`).
+async function putBack(row, cls) {
   const ourDone = new Date(parseMeta(row.metadata).retired?.at || NaN);
   if (Number.isNaN(ourDone.getTime())) return 0;
-  return sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }), row)
+  const back = await sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }), row)
     .where({ done_at: ourDone })
     // A re-arm is news: it also stamps the quiet fall-off's hold (admin-alert-retention.js), so a row older than
     // 72 hours is not closed again 10 minutes after the put-back. The retire's own after-write put-back (above) is
     // not: that restores the bell exactly as it was.
     .update({ ...undone(ourDone), metadata: db.raw("(metadata - 'retired') || ?::jsonb", [JSON.stringify({ [doneState().QUIET_HOLD_KEY]: new Date().toISOString() })]) });
+  if (back && cls.onPutBack) await cls.onPutBack(row);
+  return back;
 }
 
 // The emitters in the table are one-shot: a booking cancelled or a visit or
@@ -2203,7 +2216,7 @@ async function rearmRelevantAgain(now, todayET) {
         if ([CALL_QUOTE_CLASS, LIVE_CALL_NEXT_STEP_CLASS].includes(cls.key) && subject.callQuoteUnknown) continue;
         if (cls.key === SMS_QUOTE_CLASS && subject.smsQuoteUnknown) continue;
         if (judge(cls, subject).reason) continue;
-        rearmed += await putBack(row);
+        rearmed += await putBack(row, cls);
       } catch (err) {
         logger.warn(`[alert-relevance] notification ${row.id} not re-armed: ${errSummary(err)}`);
       }

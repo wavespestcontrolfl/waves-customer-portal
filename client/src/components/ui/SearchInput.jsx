@@ -12,7 +12,7 @@ export const SearchInput = forwardRef(function SearchInput(
   ref
 ) {
   return (
-    <span className={cn('relative block min-w-0', className)}>
+    <span className={cn('ui-search relative block min-w-0', className)}>
       <Search
         aria-hidden
         size={18}
@@ -27,7 +27,7 @@ export const SearchInput = forwardRef(function SearchInput(
         type="search"
         aria-label={ariaLabel}
         placeholder={undefined}
-        className="!pl-10 !pr-10"
+        className="!pl-10 !pr-11"
       />
     </span>
   );
