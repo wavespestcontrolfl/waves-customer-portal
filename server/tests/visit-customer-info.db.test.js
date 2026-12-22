@@ -203,6 +203,11 @@ jest.setTimeout(30000);
     await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ name: 'Biscuit', type: 'dog', breed: 'Beagle' }]) });
     await save('pets', { pets: [{ from: 0, type: 'Dog' }] });
     expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle' }]);
+    // A kind filled in for the first time takes nothing away.
+    await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ name: 'Biscuit', type: '', breed: 'Beagle' }]) });
+    await save('pets', { pets: [{ from: 0, type: 'Dog' }] });
+    expect((await prefs()).pets_structured).toEqual([{ name: 'Biscuit', type: 'Dog', breed: 'Beagle' }]);
+    expect(await refused(save('pets', { petsSecuredPlan: ['x'] }))).toMatchObject({ status: 400 });
   });
 
   test('pets: a count with no names opens as blank rows, and "no pets" empties the list, the count, the note and the plan', async () => {
@@ -355,6 +360,16 @@ jest.setTimeout(30000);
     expect(opened.sprinklers.wateringDays).toEqual(['Mon', 'Thu']);
     await trx('property_preferences').where({ customer_id: customerId }).update({ watering_days: JSON.stringify(['Monday', 'Friday']) });
     expect(await refused(save('sprinklers', { wateringDays: ['Tue'] }, { info: opened }))).toMatchObject({ status: 409 });
+  });
+
+  test("a second home's first pet list does not keep the main home's note or plan", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_details: 'Two dogs', pets_secured_plan: 'Dogs in the garage' });
+    const secondHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const secondVisit = await addVisit({ property_id: secondHome, service_address_line1: '99 Other Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    await save('pets', { pets: [{ from: null, name: 'Mochi', type: 'Cat' }] }, { id: secondVisit });
+    const { prefs: there } = await require('../services/property-preferences-store').readEffectivePreferences(trx, customerId, secondHome);
+    expect(there).toMatchObject({ pet_count: 1, pet_details: null, pets_secured_plan: null });
+    expect(await prefs()).toMatchObject({ pet_details: 'Two dogs', pets_secured_plan: 'Dogs in the garage' });
   });
 
   test('a first save with nothing in it leaves no record behind', async () => {

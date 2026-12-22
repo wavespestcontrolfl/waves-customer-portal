@@ -134,6 +134,8 @@ function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
       // Numbers shown here that were saved at the customer's last address and not yet checked at this one.
       fromLastHome: Boolean(movedAt) && Confirm.IRRIGATION_SIZING_FIELDS
         .some((f) => f !== 'irrigation_system_type' && !isBlank(shown[Schema.snakeToCamel(f)]) && !confirmed.includes(f)),
+      // Only a technician's save counts as a check at the timer.
+      canConfirm: Scope.isTechnicianRequest(req),
       // Not shown here but changed by a save: the timer's phone-app answer, and which numbers were checked at this home.
       version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs), Confirm.IRRIGATION_SIZING_FIELDS.filter((f) => confirmed.includes(f))),
     },
@@ -240,8 +242,9 @@ function mergedPet(row, rows, redact) {
     if (type.next && !PET_KINDS.includes(type.next)) throw refuse(400, 'Pick the kind of pet from the list.');
     next.type = type.next;
     if (!type.next) delete next.species;
-    // A breed belongs to the old kind; "dog" picked as "Dog" is the same kind.
-    if ('breed' in next && type.next.toLowerCase() !== petKind(before).toLowerCase()) next.breed = '';
+    // A breed belongs to the old kind. "dog" picked as "Dog" is the same kind, and so is a kind filled in for the first time.
+    const was = petKind(before).toLowerCase();
+    if (was && next.breed && was !== type.next.toLowerCase()) next.breed = '';
   }
   return next;
 }
@@ -274,6 +277,7 @@ function petColumns({ changes, clear, stored, redact }) {
     return { pets_structured: [], pet_count: 0, pet_details: null, pets_secured_plan: null };
   }
   const columns = {};
+  if (!isTextOrMissing(changes.petsSecuredPlan)) throw refuse(400, 'The plan must be text.');
   const plan = textOf(changes.petsSecuredPlan);
   if (plan && plan !== redact(textOf(stored?.pets_secured_plan))) {
     if (plan.length > 2000) throw refuse(400, 'The plan can be at most 2,000 characters.');
@@ -331,6 +335,13 @@ async function writePrimary(trx, req, customerId, stored, columns) {
   }
 }
 
+// A second home takes what it has no answer of its own for from the main home. Once its pets are saved, the main home's
+// pet note and plan are not about them.
+function ownPetFacts(stored, columns) {
+  if (!('pets_structured' in columns)) return columns;
+  return { pet_details: stored?.pet_details ?? null, pets_secured_plan: stored?.pets_secured_plan ?? null, ...columns };
+}
+
 async function auditSave(trx, req, { visit, home, section, columns }) {
   await recordAuditEvent({
     trx,
@@ -376,7 +387,7 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
     if (!Object.keys(columns).length) return current;
     if (home.isSecondary) {
       const primaryRow = await trx('property_preferences').where({ customer_id: visit.customer_id }).first();
-      await Store.writeSecondaryPreferences(trx, visit.customer_id, home.propertyId, columns, { primaryRow: primaryRow || null });
+      await Store.writeSecondaryPreferences(trx, visit.customer_id, home.propertyId, ownPetFacts(stored, columns), { primaryRow: primaryRow || null });
     } else {
       await writePrimary(trx, req, visit.customer_id, stored, columns);
     }
