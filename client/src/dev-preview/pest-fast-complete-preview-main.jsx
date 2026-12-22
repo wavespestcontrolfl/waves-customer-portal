@@ -77,10 +77,6 @@ const EXACT_PREVIEW_ROUTES = {
     composerServiceId: 'svc-preview',
     composerCustomer: { id: 'cust-preview', firstName: 'Ronni', lastName: 'Sample' },
     pendingFollowups: [],
-    composerPestChips: [
-      { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' },
-      { key: 'wasps', label: 'Wasps', middle: 'Glad we handled those wasps for you.' },
-    ],
   },
   '/admin/reviews/compose-ai-options': {
     enabled: true,

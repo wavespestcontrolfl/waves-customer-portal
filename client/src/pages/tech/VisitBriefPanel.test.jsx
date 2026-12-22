@@ -5,6 +5,9 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
 import TechFieldVisit from './TechFieldVisit';
+// Reads its own facts (CustomerInfoCard.test.jsx); here it would only add to the request counts.
+const infoCard = vi.hoisted(() => ({ props: null }));
+vi.mock('../../components/visit/CustomerInfoCard', () => ({ default: (props) => { infoCard.props = props; return null; } }));
 
 // The call-notes box makes its own read; these tests count and order the panel's other requests (BeforeYouGoBox.test.jsx covers it).
 vi.mock('../../components/schedule/BeforeYouGoBox', () => ({ default: () => null }));
@@ -128,6 +131,19 @@ describe('VisitBriefPanel', () => {
     expect(screen.getByText(/\$115 \/application/)).toBeInTheDocument();
     expect(screen.getByText(/\$89 \/mo/)).toBeInTheDocument();
     expect(screen.getByText(/Deposit paid \$100 · \$40 credit remaining/)).toBeInTheDocument();
+  });
+
+  it('reads the brief again when the Customer info card changes what is on file', () => {
+    const onRetry = vi.fn();
+    render(
+      <VisitBriefPanel
+        stop={stopOf(BASE_SERVICE)} detail={detailFor({})} request={vi.fn(async () => ({}))}
+        onRetry={onRetry} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={vi.fn()}
+      />,
+    );
+    expect(infoCard.props).toMatchObject({ serviceId: 'svc-1' });
+    infoCard.props.onChanged();
+    expect(onRetry).toHaveBeenCalledOnce();
   });
 
   it('unlinked estimate shows NO Quoted row — never a catalog price', () => {

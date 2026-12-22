@@ -99,6 +99,7 @@ import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import HomeNoteSection from "../tech/HomeNoteSection";
+import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
@@ -1960,6 +1961,9 @@ const editorAction = {
   border: "1px solid var(--waves-gold-border)", fontSize: 14, fontWeight: 600,
 };
 
+// Equal widths while they fit; the phone bar scrolls when they do not.
+const editorBarAction = { ...editorAction, flex: "1 0 0", minWidth: "max-content", whiteSpace: "nowrap" };
+
 function AppointmentSections() {
   const jump = (button, key) => {
     const header = button.closest("[data-editor-header]");
@@ -1983,17 +1987,21 @@ function AppointmentSections() {
 
 const EDIT_MODAL_COMPLETE_BLOCKED = new Set(["completed", "cancelled", "canceled", "skipped", "no_show"]);
 
-function EditModalCompleteButton({ service, onComplete, busy }) {
+function EditModalCompleteButton({ service, onComplete, busy, confirmLeave, className = "font-medium flex-1 md:flex-initial", style }) {
   if (!onComplete || EDIT_MODAL_COMPLETE_BLOCKED.has(String(service?.status || ""))) return null;
   const disabled = Boolean(busy?.saving || busy?.cancelling || busy?.newPayerSaving);
   return (
     <button
       type="button"
-      onClick={() => onComplete(service)}
+      onClick={async (event) => {
+        event.currentTarget.focus({ preventScroll: true });
+        if (await confirmLeave()) onComplete(service);
+      }}
       disabled={disabled}
-      className="font-medium flex-1 md:flex-initial"
+      className={className}
       style={{
         ...editorAction,
+        ...style,
         cursor: disabled ? "wait" : "pointer",
         opacity: disabled ? 0.6 : 1,
         whiteSpace: "nowrap",
@@ -2004,7 +2012,7 @@ function EditModalCompleteButton({ service, onComplete, busy }) {
   );
 }
 
-import { CardSetupButton, useDiscountEntry, useJobCostRetry } from "../../components/schedule/AppointmentDialogs";
+import { CardSetupButton, useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
 
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
@@ -3565,6 +3573,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     // How a combo stop moves (together / separate) decides which write runs.
     comboMove,
   };
+  const { confirmLeave, leaveDialog, markStart } = useLeaveEditor(service.id, {
+    ...saveInputsRef.current, onSiteContact, autoDispatchLocked,
+  });
   const saveInputsDrifted = (before) => {
     const after = saveInputsRef.current;
     return Object.keys(before).some((k) => !Object.is(before[k], after[k]));
@@ -5036,6 +5047,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       }}
     >
       {retryDialog}
+      {leaveDialog}
       {discountEntry.renderDiscount((preset, amount, key) => setLineDiscount(key, preset.id, amount))}
       {" "}
       <div
@@ -5043,6 +5055,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         // Frozen for the whole save: a save is up to three writes, and a
         // field changed between them would not be in any of them.
         inert={saving ? "" : undefined}
+        onPointerDownCapture={markStart}
+        onKeyDownCapture={markStart}
+        onFocusCapture={markStart}
         data-testid="edit-appointment-body"
         style={{ height: "100%", overflow: "auto" }}
       >
@@ -5140,7 +5155,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 justifyContent: "flex-end",
               }}
             >
-              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }} />{" "}
+              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }} confirmLeave={confirmLeave} />{" "}
               {canCancelAppointment && (
                 <button
                   onClick={(event) => {
@@ -5316,38 +5331,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 marginBottom: 16,
               }}
             >
-              {" "}
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  marginBottom: 8,
-                }}
-              >
-                {" "}
-                <div style={{ fontSize: 15, fontWeight: 500 }}>
-                  Customer notes
-                </div>{" "}
-                <button
-                  type="button"
-                  style={{
-                    border: 0,
-                    background: "transparent",
-                    color: D.teal,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
-                >
-                  Add note
-                </button>{" "}
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                {customer.notes ||
-                  customer.customerNotes ||
-                  "No customer notes"}
-              </div>{" "}
+              {customerDetailsId && (
+                <HomeNoteSection request={adminFetch} path={`/admin/customers/${encodeURIComponent(customerDetailsId)}/home-note`} />
+              )}
+              <div className="empty:hidden" style={{ fontSize: 14, color: D.muted, marginTop: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                {customer.crmNotes}
+              </div>
             </div>{" "}
             <div
               style={{
@@ -5369,19 +5358,20 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 <div style={{ fontSize: 15, fontWeight: 500 }}>
                   Cards on file
                 </div>{" "}
-                <button
-                  type="button"
-                  style={{
-                    border: 0,
-                    background: "transparent",
-                    color: D.teal,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
-                >
-                  Add card
-                </button>{" "}
+                {customerDetailsId && (
+                  // The customer enters a card through the Auto Pay link, which lives in Documents.
+                  <a
+                    href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}&tab=contracts`}
+                    onClick={async (event) => {
+                      event.preventDefault();
+                      const { href } = event.currentTarget;
+                      if (await confirmLeave()) window.location.assign(href);
+                    }}
+                    style={{ color: D.teal, fontSize: 14, fontWeight: 500, textDecoration: "none" }}
+                  >
+                    Add card
+                  </a>
+                )}
               </div>
               {cards.length ? (
                 cards.slice(0, 2).map((card, i) => (
@@ -5389,7 +5379,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     key={card.id || i}
                     style={{ fontSize: 14, color: D.text, marginBottom: 6 }}
                   >
-                    Card ending in {card.last4 || card.card_last4 || "----"}
+                    {card.method_type === "ach" ? "Bank account" : "Card"} ending in {card.last_four || "----"}
                   </div>
                 ))
               ) : (
@@ -5638,20 +5628,37 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   })}
                 </div>,
               )}
-              <button
-                type="button"
-                onClick={addServiceLine}
-                className="font-medium"
-                style={{
-                  ...editorAction,
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  marginBottom: 12,
-                }}
+              <div
+                role="group"
+                aria-label="Service actions"
+                className="flex gap-2 u-scroll-strip [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button]:-outline-offset-2"
+                style={{ marginBottom: 14 }}
               >
-                + Add service
-              </button>{" "}
+                <button type="button" onClick={addServiceLine} className="font-medium" style={editorAction}>
+                  + Add service
+                </button>
+                {onMarkPrepaid && !(service.prepaidAmount != null && Number(service.prepaidAmount) > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => onMarkPrepaid(service)}
+                    className="font-medium"
+                    style={editorAction}
+                  >
+                    Mark prepaid
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDiscountPresetId(discountPresetId || "custom")
+                  }
+                  disabled={saving || visitDiscountsLocked}
+                  className="font-medium"
+                  style={editorAction}
+                >
+                  Add discount
+                </button>
+              </div>
               {estimateSource && (
                 <EstimateProvenanceCard
                   quotedTotal={estimateSource.quotedTotal}
@@ -5711,37 +5718,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </button>
                 </div>
               )}
-              <div
-                style={{
-                  display: "flex",
-                  flexWrap: "wrap",
-                  gap: 8,
-                  marginBottom: 14,
-                }}
-              >
-                {" "}
-                {onMarkPrepaid && !(service.prepaidAmount != null && Number(service.prepaidAmount) > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => onMarkPrepaid(service)}
-                    className="font-medium"
-                    style={editorAction}
-                  >
-                    Mark prepaid
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDiscountPresetId(discountPresetId || "custom")
-                  }
-                  disabled={saving || visitDiscountsLocked}
-                  className="font-medium"
-                  style={editorAction}
-                >
-                  Add discount
-                </button>{" "}
-              </div>{" "}
               <div
                 style={{
                   display: "grid",
@@ -6838,6 +6814,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         {isMobile && (
           <div
             data-testid="edit-mobile-bottom-bar"
+            className="flex u-scroll-strip [&>button]:outline-offset-[-2px]"
             style={{
               position: "sticky",
               bottom: 0,
@@ -6846,9 +6823,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               borderTop: `1px solid ${D.border}`,
               padding: "12px 16px",
               paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
-              display: "grid",
-              gridTemplateColumns: "1fr 1fr",
-              gap: 10,
+              gap: 8,
             }}
           >
             <button
@@ -6856,7 +6831,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onClick={() => handleSave({ takePayment: true })}
               disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
-                ...editorAction,
+                ...editorBarAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                 opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
@@ -6868,13 +6843,15 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               onClick={() => handleSave()}
               disabled={saving || cancelling || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
-                ...editorAction,
+                ...editorBarAction,
                 cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
                 opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
               }}
             >
               {saving ? "Saving..." : "Save"}
             </button>
+            <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, cancelling, newPayerSaving }}
+              confirmLeave={confirmLeave} className="" style={editorBarAction} />
           </div>
         )}
       </div>{" "}
@@ -7793,7 +7770,7 @@ function JobCardMixSection({ card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest }) {
+export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest, onInfoChanged }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7808,6 +7785,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
       <JobCardStrip strip={card.strip} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} framed />
+      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} onChanged={onInfoChanged} />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
@@ -8388,7 +8366,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             card={jobCard}
             loading={jobCardLoading}
             error={jobCardError}
-            D={D}
+            D={D} onInfoChanged={rereadCard}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,

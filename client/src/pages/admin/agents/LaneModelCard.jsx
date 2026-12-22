@@ -2,6 +2,7 @@
 import React from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { Badge, Button, cn } from "../../../components/ui";
+import { SourceLabel } from "../../../components/admin/brandMarks";
 import { UNPIN, modelLabel } from "./modelDraft";
 
 // One AI lane on the Models tab, as a row in its area's card: the lane, the
@@ -17,13 +18,13 @@ export const CONTINUITY = {
   unchecked: { label: "Unchecked", tone: "neutral", help: "Nothing catches a regression after a switch except you." },
 };
 
-// The model's name only (owner: no provider / id text under the name).
+// The maker's logo and the model's name (owner: no provider / id text under the name).
 export function ModelChip({ catalog, id }) {
   if (!id) return <span className="text-ink-tertiary">—</span>;
   const m = catalog[id];
   return (
     <span className="inline-flex flex-wrap items-baseline gap-1.5">
-      <span className="text-zinc-900">{m?.label || id}</span>
+      <SourceLabel kind={m?.provider} className="text-zinc-900">{m?.label || id}</SourceLabel>
       {m?.discovered && <Badge className="whitespace-nowrap">new</Badge>}
     </span>
   );

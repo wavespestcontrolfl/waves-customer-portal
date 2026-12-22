@@ -66,7 +66,7 @@ import { withVisitProducts } from "../../components/schedule/VisitProductCatalog
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
-import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
+import { runningLateText } from "../../lib/lateText";
 import { lateTextFigures } from "../../components/schedule/DriveLine";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
@@ -610,7 +610,7 @@ function useScheduleMessages(isAdminRole) {
     const late = lateTextFigures(fresh?.services || [lineService], svc.id);
     setMessageTarget((prev) => {
       const next = buildScheduleMessageTarget(svc, isAdminRole);
-      return next ? { ...next, late } : prev;
+      return next ? { ...next, late: late && { ...late, text: runningLateText(next.customer.id && svc.customerFirstName, late) } } : prev;
     });
   }, [isAdminRole]);
   const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
@@ -619,10 +619,6 @@ function useScheduleMessages(isAdminRole) {
 
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   const sender = useTechnicianSender(target, isAdmin);
-  const quickReplies = useMemo(
-    () => (target && !target.onSiteVisitId ? buildScheduleQuickReplies(target.greetingFirstName, target.late) : null),
-    [target],
-  );
   if (!target) return null;
   return (
     <CustomerSmsPanel
@@ -631,8 +627,7 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
       subtitle={sender ? [target.subtitle, `From ${formatPhone(sender)}`].filter(Boolean).join(" · ") : target.subtitle}
       fromNumber={sender || undefined}
       onSiteVisitId={target.onSiteVisitId || null}
-      quickReplies={quickReplies}
-      initialDraft={target.late ? quickReplies.find((reply) => reply.id === "running_behind").fullText : undefined}
+      initialDraft={target.late?.text}
       draftNote={target.late?.minutes > LATE_CHECK_MIN ? LATE_CHECK_NOTE : undefined}
       link={target.link}
       layout="sheet"

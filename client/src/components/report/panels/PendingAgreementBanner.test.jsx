@@ -2,6 +2,7 @@
 import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import PendingAgreementBanner from './PendingAgreementBanner';
+import { staffViewTokens } from './reportPanelUtils';
 
 describe('PendingAgreementBanner', () => {
   afterEach(() => {
@@ -41,5 +42,15 @@ describe('PendingAgreementBanner', () => {
         body: JSON.stringify({ contractId: 'ctr-1' }),
       }),
     );
+  });
+
+  test('a staff viewer is told about the button and cannot email the customer', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    staffViewTokens.add('tok-staff');
+    render(<PendingAgreementBanner data={{ pendingAgreements: [{ id: 'ctr-1', title: 'Agreement' }] }} token="tok-staff" mode="live" />);
+    expect(screen.getByText('Staff view: the customer gets the signing button here.')).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    staffViewTokens.delete('tok-staff');
   });
 });

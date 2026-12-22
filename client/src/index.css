@@ -398,77 +398,15 @@ html[data-keyboard-open] .customer-sms-mobile .customer-sms-composer,
 }
 html[data-keyboard-open] .customer-sms-mobile .customer-sms-textarea,
 .customer-sms-mobile[data-composer-focused="true"] .customer-sms-textarea {
-  max-height: 96px;
+  max-height: 120px;
   overflow-y: auto;
   resize: none;
 }
 @media (max-height: 400px) {
-  html[data-keyboard-open] .customer-sms-mobile .quick-reply-strip-wrap,
-  .customer-sms-mobile[data-composer-focused="true"] .quick-reply-strip-wrap {
-    display: none;
-  }
   html[data-keyboard-open] .customer-sms-mobile .customer-sms-textarea,
   .customer-sms-mobile[data-composer-focused="true"] .customer-sms-textarea {
     max-height: 56px;
   }
-}
-
-/* One-tap quick-reply chip row in the schedule message sheet: sideways-scrolling
-   strip with isolated horizontal pan, edge fades to signal overflow, and an
-   automatic two-row layout when closed with >6 chips (collapses to one row
-   while typing). */
-.quick-reply-strip-wrap {
-  position: relative;
-  --sms-strip-bg: #ffffff;
-}
-html.admin-app[data-admin-theme="dark"] .quick-reply-strip-wrap {
-  --sms-strip-bg: #181b1f;
-}
-.quick-reply-strip {
-  scrollbar-width: none;
-  -webkit-overflow-scrolling: touch;
-  touch-action: pan-x;
-  overscroll-behavior-x: contain;
-  scroll-snap-type: x proximity;
-  scroll-padding-inline: 1rem;
-}
-.quick-reply-strip > button {
-  touch-action: pan-x;
-  scroll-snap-align: start;
-  user-select: none;
-  -webkit-user-select: none;
-}
-.quick-reply-strip::-webkit-scrollbar {
-  display: none;
-}
-.quick-reply-strip--two-row {
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(2, auto);
-  grid-auto-columns: max-content;
-  align-items: center;
-}
-html[data-keyboard-open] .quick-reply-strip--two-row,
-.customer-sms-mobile[data-composer-focused="true"] .quick-reply-strip--two-row {
-  display: flex;
-  flex-wrap: nowrap;
-}
-.quick-reply-fade-left,
-.quick-reply-fade-right {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 28px;
-  pointer-events: none;
-  z-index: 1;
-}
-.quick-reply-fade-left {
-  left: -1rem;
-  background: linear-gradient(to right, var(--sms-strip-bg), transparent);
-}
-.quick-reply-fade-right {
-  right: -1rem;
-  background: linear-gradient(to left, var(--sms-strip-bg), transparent);
 }
 
 /* Horizontal-scroll affordance for wide admin tables. Overlay scrollbars on

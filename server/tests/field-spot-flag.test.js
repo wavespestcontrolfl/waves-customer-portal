@@ -1,3 +1,7 @@
+// Scan credit runs on every save and needs real SQL: walkup-scan-credit-postgres.test.js covers it.
+jest.mock('../services/walkup-scan-credit', () => ({
+  ...jest.requireActual('../services/walkup-scan-credit'), creditWalkupScan: jest.fn(async () => null),
+}));
 jest.mock('../services/logger', () => ({
   info: jest.fn(),
   warn: jest.fn(),
