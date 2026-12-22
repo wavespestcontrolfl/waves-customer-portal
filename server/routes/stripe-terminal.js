@@ -438,7 +438,7 @@ router.post('/handoff', adminAuthenticate, async (req, res) => {
     if (!ownershipHeld) return res.status(404).json({ error: 'Invoice not found' });
     handoffAppliedCredit = handoffCreditResult?.applied || 0;
     if (handoffCreditResult?.fullyCovered) {
-      await require('../services/tech-billing').alertTechPrepay(req, invoice, { what: 'prepay paid by account credit', did: 'covered it with account credit' });
+      await require('../services/tech-billing').alertTechPrepay(req, invoice, { what: 'prepay paid by account credit', did: `covered it with $${handoffAppliedCredit.toFixed(2)} of account credit` });
       try {
         await runPostFullCoverageSideEffects(invoice_id);
       } catch (e) {
