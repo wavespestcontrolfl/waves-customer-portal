@@ -464,9 +464,8 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
   const [busy, setBusy] = useState(false);
   const [dismissing, setDismissing] = useState(false);
 
-  const searchSeq = useRef(0);
+  const searchSeq = useRef(0); // only the newest text's answer shows, never older rows under new text
   const runSearch = async (q) => {
-    // Only the newest text's answer shows; the last search's rows never sit under new text.
     const seq = ++searchSeq.current;
     setSearch(q);
     setResults([]);

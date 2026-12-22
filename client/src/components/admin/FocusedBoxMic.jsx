@@ -79,7 +79,9 @@ function hostFor(el) {
   return dialog || document.body;
 }
 
-function spotHasControl(x, y, el) {
+// True when the mic may not sit beside the box: a control is already there, or the box is a search bar.
+function besideTaken(x, y, el) {
+  if (isSearchBar(el)) return true;
   if (typeof document.elementsFromPoint !== "function") return false;
   return document.elementsFromPoint(x, y).some(
     (node) => node !== el && !node.closest?.("[data-focused-box-mic]") && Boolean(node.closest?.('button, a, input, select, textarea, [role="button"]')),
@@ -107,7 +109,7 @@ function placeFor(el) {
     // A search bar always carries the mic inside its right edge. Other one-line boxes place it beside
     // the input when viewport space is clear, and inside if an adjacent button sits there.
     const outsideLeft = rect.right + 6;
-    const canSitOutside = !isSearchBar(el) && outsideLeft + size <= window.innerWidth - 4 && !spotHasControl(outsideLeft + size / 2, top + size / 2, el);
+    const canSitOutside = outsideLeft + size <= window.innerWidth - 4 && !besideTaken(outsideLeft + size / 2, top + size / 2, el);
     const left = canSitOutside ? outsideLeft : rect.right - size - 6;
     return { top, left, size, room: rect.width, singleLine: true, ...box };
   }
