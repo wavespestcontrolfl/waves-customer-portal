@@ -578,10 +578,7 @@ describe('completion defaults with the v13 protocol resolved', () => {
 
 describe('v13 safety rules reach the reference tab through the catalog payload', () => {
   test('every track carries the same non-empty list; the old tracks carry none (the tab keeps its static list)', () => {
-    // St. Augustine alone also carries the SpeedZone ban (owner 2026-12-22).
-    const shared = v13.st_augustine.safety_rules.filter((line) => !line.startsWith('SpeedZone Southern:'));
-    expect(shared).toHaveLength(v13.st_augustine.safety_rules.length - 1);
-    for (const grass of V13_GRASSES.filter((key) => key !== 'st_augustine')) expect(v13[grass].safety_rules).toEqual(shared);
+    for (const grass of V13_GRASSES) expect(v13[grass].safety_rules).toEqual(v13.st_augustine.safety_rules);
     for (const grass of GRASSES) expect(protocolsJson.lawn[grass].safety_rules).toBeUndefined();
   });
 });

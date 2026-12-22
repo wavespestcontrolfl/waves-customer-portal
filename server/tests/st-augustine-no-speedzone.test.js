@@ -23,10 +23,11 @@ describe('no SpeedZone on St. Augustine', () => {
   });
 
   // The protocol page and the tank sheet print the live plan's own safety_rules, not the static list, when the plan has them.
-  test('the live v13 plan states the ban in its safety rules, for St. Augustine only', () => {
+  // The three v13 tracks are one program (a mixed or unknown lawn may read any of them), so each carries the same line.
+  test.each(['st_augustine', 'bermuda', 'zoysia'])('the live v13 plan states the ban in its safety rules and nowhere else: %s', (track) => {
     const ban = 'SpeedZone Southern: never on any St. Augustine lawn, whatever the variety (Waves rule).';
-    expect(v13.st_augustine.safety_rules).toContain(ban);
-    for (const track of ['bermuda', 'zoysia']) expect(JSON.stringify(v13[track])).not.toMatch(SPEEDZONE);
+    expect(v13[track].safety_rules.filter((line) => SPEEDZONE.test(line))).toEqual([ban]);
+    expect(JSON.stringify({ ...v13[track], safety_rules: [] })).not.toMatch(SPEEDZONE);
   });
 
   // Both visits carry K-Flow, a fertilizer, and Celsius never mixes with fertilizer (product_mix_rules).
