@@ -11758,7 +11758,7 @@ export function StationMarkingStep({
       return;
     }
     setDragPreview(null);
-    const pt = svgPointFromClient({ clientX: evt.clientX, clientY: evt.clientY, rect: svgRef.current?.getBoundingClientRect(), view });
+    const pt = svgPointFromClient({ clientX: evt.clientX, clientY: evt.clientY, rect: evt.currentTarget.getBoundingClientRect(), view });
     if (pt) applyCanvasTap(pt);
   };
 
