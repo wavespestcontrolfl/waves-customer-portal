@@ -37,6 +37,8 @@ function visitFacts(row) {
  * What a card's buttons need of its visit as it is NOW: one read by primary key for the whole page of cards, because
  * every open phone polls the feed. Only the caller's own visits that the schedule still lets them open: another
  * technician's, an ended or held visit, or one waiting for the customer to pick a day adds nothing, so no button shows.
+ * `customerPhone` is the customer's phone the schedule already gives this technician for the same visit (GET /admin/schedule);
+ * an on-site contact's or unknown sender's number is never here, and the route still strips it from a text's payload.
  */
 async function attachCardVisits(cards, technicianId, conn) {
   const idsByCard = cards.map(cardVisitIds);
