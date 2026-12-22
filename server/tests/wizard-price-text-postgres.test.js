@@ -110,7 +110,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(await run()).toEqual({ sent: 1 });
     expect(await run(12)).toEqual({});
     expect(sent).toHaveLength(1);
-    expect(sent[0].body).toMatch(/^Hi Sam, your Waves pest control quote is \$108 a visit plus a one-time \$99 setup fee\. See it and pick a time: /);
+    expect(sent[0].body).toMatch(/^Hi Sam, your Waves pest control quote is \$108 per application plus a one-time \$99 setup fee\. See it and pick a time: /);
     expect(await row()).toMatchObject({ outcome: 'sent', twilio_sid: SID });
   });
 

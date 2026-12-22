@@ -6892,7 +6892,7 @@ only by the form's own automation (its stamp equals the row's `updated_at`),
 and the only lead on it is the form's own, new, unassigned, with no activity
 by a person. The run locks those drafts while it writes its own estimate and
 still never writes them. The run sends no text: it writes a waiting row, and
-ten minutes later a job texts the price per visit from the quote page this run
+ten minutes later a job texts the price per application from the quote page this run
 published (`quote_wizard_price_link`), at most one per phone in 24 hours, and
 only when the person has not booked, accepted, added a card, paid or been in
 touch (`server/services/quote-text-stops.js`). No new request or

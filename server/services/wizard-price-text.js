@@ -68,7 +68,7 @@ function textPriceOf(bundle, row) {
 }
 
 function priceWords({ amount, setupFee }) {
-  return `${dollars(amount)} a visit${setupFee > 0 ? ` plus a one-time ${dollars(setupFee)} setup fee` : ''}`;
+  return `${dollars(amount)} per application${setupFee > 0 ? ` plus a one-time ${dollars(setupFee)} setup fee` : ''}`;
 }
 
 async function renderWizardText({ firstName, serviceLabel, price, link, leadId }, opts) {
