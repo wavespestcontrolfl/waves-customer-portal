@@ -227,6 +227,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-pill-qr { border-color: var(--tf-line-strong); background: var(--tf-surface); color: var(--tf-ink); }
 .tf-pill-sos { border: 1.5px solid var(--tf-ink); background: var(--tf-surface); color: var(--tf-ink); font-weight: 700; }
 .tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
+.tf-qr-error { margin: 0; font-size: 14px; color: #1b2c5b; }
 .tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .tf-qr-badge { margin: 0; font-size: 14px; font-weight: 500; color: var(--tf-muted); text-align: center; }
 @media (max-width: 450px) {

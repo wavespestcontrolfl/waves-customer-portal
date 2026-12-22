@@ -48,7 +48,7 @@ describe('buildWalkupQrUrl', () => {
 describe('TechWalkupQrDrawer', () => {
   it('renders nothing when closed', () => {
     render(<TechWalkupQrDrawer open={false} onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
-    expect(screen.queryByRole('dialog', { name: 'Walk-up Quote QR' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Quote' })).not.toBeInTheDocument();
   });
 
   it('renders QR code, first-name-only credit label, and zero raw UUID in visible text', async () => {
@@ -60,7 +60,7 @@ describe('TechWalkupQrDrawer', () => {
       />,
     );
 
-    const dialog = screen.getByRole('dialog', { name: 'Walk-up Quote QR' });
+    const dialog = screen.getByRole('dialog', { name: 'Quote' });
     expect(dialog).toBeInTheDocument();
     expect(screen.getByText('Credited to Jordan')).toBeInTheDocument();
     expect(screen.queryByText(/Jordan Lee/)).not.toBeInTheDocument();
@@ -72,7 +72,7 @@ describe('TechWalkupQrDrawer', () => {
     });
     expect(mockToDataURL).toHaveBeenCalledWith(
       buildWalkupQrUrl(VALID_UUID),
-      expect.objectContaining({ errorCorrectionLevel: 'M', width: 260 }),
+      expect.objectContaining({ errorCorrectionLevel: 'M', margin: 4, color: { dark: '#1b2c5b', light: '#ffffff' } }),
     );
   });
 
@@ -83,7 +83,7 @@ describe('TechWalkupQrDrawer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('dialog', { name: 'Walk-up Quote QR' }));
+    fireEvent.click(screen.getByRole('dialog', { name: 'Quote' }));
     expect(onClose).toHaveBeenCalledTimes(2);
 
     fireEvent.keyDown(window, { key: 'Escape' });
@@ -101,6 +101,15 @@ describe('TechWalkupQrDrawer', () => {
     });
     expect(writeText).toHaveBeenCalledWith(buildWalkupQrUrl(VALID_UUID));
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('says so when the code or the copy fails', async () => {
+    mockToDataURL.mockRejectedValue(new Error('no canvas'));
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+    expect(await screen.findByText(/The code did not load/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
+    expect(await screen.findByText(/The link did not copy/)).toBeInTheDocument();
   });
 
   it('hides Hand phone to customer when walk-up setup is disabled', async () => {

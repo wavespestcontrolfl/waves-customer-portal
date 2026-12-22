@@ -9,6 +9,7 @@ import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
 import './tech-field.css';
 
 export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
+const QR_NAVY = '#1b2c5b'; // --waves-navy in light mode; the code never changes with the theme
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GOLD_BTN_CLASS =
@@ -41,19 +42,22 @@ function RouterNavigateBridge({ navRef }) {
 
 function useWalkupQrData(open, url) {
   const [qrSrc, setQrSrc] = useState('');
+  const [qrFailed, setQrFailed] = useState(false);
   const [walkupSetup, setWalkupSetup] = useState(null);
 
   useEffect(() => {
     if (!open) return undefined;
     let cancelled = false;
+    setQrFailed(false);
+    // Navy on white in light and dark mode, a 4-module white border, and 4x pixels so it stays sharp on a phone.
     QRCode.toDataURL(url, {
       errorCorrectionLevel: 'M',
-      margin: 3,
-      width: 260,
-      color: { dark: '#000000', light: '#ffffff' },
+      margin: 4,
+      width: 1040,
+      color: { dark: QR_NAVY, light: '#ffffff' },
     })
       .then((dataUrl) => { if (!cancelled) setQrSrc(dataUrl); })
-      .catch(() => { if (!cancelled) setQrSrc(''); });
+      .catch(() => { if (!cancelled) { setQrSrc(''); setQrFailed(true); } });
     return () => { cancelled = true; };
   }, [open, url]);
 
@@ -71,21 +75,21 @@ function useWalkupQrData(open, url) {
     return () => { cancelled = true; };
   }, [open]);
 
-  return { qrSrc, walkupSetup };
+  return { qrSrc, qrFailed, walkupSetup };
 }
 
-function QrDrawerCard({ qrSrc, hasValidTechId, firstName, canHandPhone, copied, onClose, onHandPhone, onCopy }) {
+function QrDrawerCard({ qrSrc, qrFailed, hasValidTechId, firstName, canHandPhone, copied, copyFailed, onClose, onHandPhone, onCopy }) {
   return (
     <div
       className="tf-drawer-backdrop admin-shell-v2"
       role="dialog"
       aria-modal="true"
-      aria-label="Walk-up Quote QR"
+      aria-label="Quote"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="tf-drawer mb-[84px] md:mb-0 rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
         <div className="tf-drawer-head border-b border-[var(--border-subtle)]">
-          <strong className="text-16 font-semibold text-[var(--text-primary)]">Walk-up Quote QR</strong>
+          <strong className="text-16 font-semibold text-[var(--text-primary)]">Quote</strong>
           <Button type="button" variant="ghost" className="min-h-[44px]" onClick={onClose}>
             Close
           </Button>
@@ -95,7 +99,9 @@ function QrDrawerCard({ qrSrc, hasValidTechId, firstName, canHandPhone, copied, 
             {qrSrc ? (
               <img src={qrSrc} alt="QR code for walk-up quote form" width={260} height={260} className="tf-qr-img" />
             ) : null}
+            {qrFailed && <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>}
           </div>
+          {copyFailed && <p role="alert" className="text-14 text-center m-0">The link did not copy. Show the code instead.</p>}
           {hasValidTechId && (
             <p className="text-14 font-medium text-[var(--text-secondary)] text-center m-0">
               {firstName ? `Credited to ${firstName}` : 'Credited to your profile'}
@@ -122,13 +128,14 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
   const navRef = useRef(null);
   const copyTimerRef = useRef(null);
   const [copied, setCopied] = useState(false);
+  const [copyFailed, setCopyFailed] = useState(false);
   const [handPhoneOpen, setHandPhoneOpen] = useState(false);
 
   const rawId = typeof staffProfile?.id === 'string' ? staffProfile.id.trim() : '';
   const hasValidTechId = TECH_UUID_RE.test(rawId);
   const url = buildWalkupQrUrl(hasValidTechId ? rawId : null);
   const firstName = techFirstName(staffProfile);
-  const { qrSrc, walkupSetup } = useWalkupQrData(open, url);
+  const { qrSrc, qrFailed, walkupSetup } = useWalkupQrData(open, url);
 
   useLockBodyScroll(open && !handPhoneOpen);
 
@@ -144,14 +151,14 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
   }, []);
 
   const handleCopy = async () => {
+    setCopyFailed(false);
     try {
-      if (!navigator.clipboard?.writeText) return;
       await navigator.clipboard.writeText(url);
       setCopied(true);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
       copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard unavailable in restricted contexts.
+      setCopyFailed(true);
     }
   };
 
@@ -161,6 +168,8 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
       {open && !handPhoneOpen && (
         <QrDrawerCard
           qrSrc={qrSrc}
+          qrFailed={qrFailed}
+          copyFailed={copyFailed}
           hasValidTechId={hasValidTechId}
           firstName={firstName}
           canHandPhone={walkupSetup?.enabled === true}

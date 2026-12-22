@@ -237,10 +237,10 @@ export default function GlassesStatusPill({
         aria-label="Waves Vision glasses controls"
         aria-expanded={open}
         onClick={() => { setOpen((v) => !v); if (!open) refresh(); }}
-        className="inline-flex h-11 min-w-[44px] items-center gap-1.5 rounded-md border border-hairline border-zinc-200 bg-white px-2.5 text-14 font-medium text-zinc-900 hover:bg-zinc-50"
+        className="inline-flex h-11 min-w-[44px] items-center gap-1.5 rounded-md border border-hairline border-zinc-200 bg-white px-2.5 text-14 font-medium text-zinc-900 max-md:justify-center hover:bg-zinc-50"
       >
         <Glasses size={17} aria-hidden />
-        <span>{formatBatteryLabel(status)}</span>
+        <span className="max-md:sr-only">{formatBatteryLabel(status)}</span>
         {isAlert && <span aria-label="Glasses health warning" className="h-2 w-2 rounded-full bg-red-600" />}
       </button>
       {open && (

@@ -107,6 +107,7 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
 }
 @media (max-width: 359px) {
   .admin-shell-v2 .admin-mobile-title { font-size: 16px; }
+  .admin-shell-v2 .admin-mobile-topbar > img { display: none; }
 
 }
 .admin-shell-v2 .admin-mobile-topbar-action { color: var(--waves-navy); border-radius: 10px; }

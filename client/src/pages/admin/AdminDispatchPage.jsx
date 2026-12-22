@@ -86,7 +86,7 @@ const PLAIN_PANELS = {
   [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
-function DispatchTabContent({ calendarRef, tab, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
+function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
@@ -97,6 +97,7 @@ function DispatchTabContent({ calendarRef, tab, searchParams, handleOpenCloseout
       </div>
     );
   }
+  if (checking) return <p role="status" className="p-4 text-14">Loading scoreboard…</p>;
   const Panel = PLAIN_PANELS[tab];
   if (Panel) return <div className="p-3 sm:p-4"><Panel /></div>;
   return (
@@ -128,8 +129,9 @@ export default function AdminDispatchPage() {
 
   const scoreboard = useTechScoreboardAvailability();
   const tabList = TAB_LIST.filter((t) => (isAdmin || !t.adminOnly)
-    && (t.key !== TABS.SCOREBOARD || scoreboard.status === "ready"));
+    && (t.key !== TABS.SCOREBOARD || ["ready", "loading"].includes(scoreboard.status)));
 
+  // The tab stays while its check runs, so a technician who lands on it is not sent to Schedule first.
   // The first allowed tab is Board for an admin or Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
   const calendarRef = useRef(null);
@@ -182,9 +184,9 @@ export default function AdminDispatchPage() {
         ariaLabel="Schedule section"
         navGridClassName={isAdmin ? "grid-cols-7" : "grid-cols-5"}
         {...gateCodes}
-        // Creating an appointment is office-only on the server; a technician login never sees the button.
-        actions={gateCodes.actions || (tab === TABS.SCHEDULE && isAdmin
-          ? [{ label: "Add Appointment", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate }]
+        // Creating an appointment is office-only on the server; a technician adds a reminder here instead.
+        actions={gateCodes.actions || (tab === TABS.SCHEDULE
+          ? [{ label: isAdmin ? "Add Appointment" : "Add Reminder", icon: CalendarPlus, onClick: openCreate, disabled: !openCreate }]
           : [])}
       />{" "}
     </div>
@@ -211,6 +213,7 @@ export default function AdminDispatchPage() {
           <DispatchTabContent
             calendarRef={calendarRef}
             tab={tab}
+            checking={tab === TABS.SCOREBOARD && scoreboard.status === "loading"}
             searchParams={searchParams}
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}

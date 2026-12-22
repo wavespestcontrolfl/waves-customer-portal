@@ -8,7 +8,7 @@ import { readFieldViewAssets } from './fieldViewAssets';
 // shell checks the login with the server.
 
 // Where a signed-in technician lands (owner 2026-12-21).
-export const TECHNICIAN_HOME = '/admin/dispatch?tab=schedule';
+export const TECHNICIAN_HOME = '/admin/dispatch?tab=scoreboard';
 
 export const adminNavigationPreferenceKey = (accountId) => `waves_admin_navigation:${accountId}`;
 

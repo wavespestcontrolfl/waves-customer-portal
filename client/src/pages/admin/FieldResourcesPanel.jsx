@@ -36,7 +36,7 @@ export default function FieldResourcesPanel() {
           </Link>
         ))}
       </Card>
-      <Card className="pt-3" aria-label="Photo ID"><TechSnapId /></Card>
+      <Card className="pt-3 empty:hidden"><TechSnapId /></Card>
       {documentsAvailable && <div className="tech-field"><StaffDocumentLibrary /></div>}
       <div className="tech-field">
         <TechEmergencySosDrawer open={drawer === "sos"} onClose={close} reporterId={user?.id || null} />

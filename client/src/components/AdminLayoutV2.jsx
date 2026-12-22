@@ -544,7 +544,7 @@ export default function AdminLayoutV2() {
           }}
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
-              (owner 2026-10-29), so the top bar keeps search, Quote QR and the bell.
+              (owner 2026-10-29), so the top bar keeps search, Quote and the bell.
               Ask is the bar under it on every screen (owner 2026-12-21). */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} />
@@ -553,7 +553,7 @@ export default function AdminLayoutV2() {
             type="button"
             className="admin-mobile-topbar-action"
             onClick={() => { if (!fieldBusy) setQrOpen(true); }}
-            aria-label="Quote QR"
+            aria-label="Quote"
             style={{
               background: "none",
               border: "none",
@@ -566,7 +566,7 @@ export default function AdminLayoutV2() {
               cursor: "pointer",
             }}
           >
-            <QrCode size={20} strokeWidth={1.75} />
+            <QrCode size={20} strokeWidth={1.75} aria-hidden />
           </button>
           {/* Only the verified bell starts polling, once per page. */}
           {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (

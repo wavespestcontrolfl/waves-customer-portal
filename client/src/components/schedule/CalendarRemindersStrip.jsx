@@ -504,6 +504,23 @@ export function patchCalendarReminder(request, id, patch) {
   });
 }
 
+// "new" opens an empty form: a technician cannot open Add Appointment, so Schedule gives them this one (owner 2026-12-21).
+export function ReminderModal({ reminder, ...props }) {
+  if (reminder !== "new") return <EditReminderModal reminder={reminder} {...props} />;
+  const { date, isAdmin, currentUserId, request, onSaved, onClose } = props;
+  return (
+    <Dialog open onClose={onClose}>
+      <DialogHeader className="px-4 py-3 border-[var(--border-default)]">
+        <DialogTitle className="font-semibold">Add Reminder</DialogTitle>
+      </DialogHeader>
+      <DialogBody className="p-4 max-md:portrait:pb-[140px]">
+        <ReminderModalPanel {...{ date, isAdmin, currentUserId, request }} onCancel={onClose}
+          onCreated={(saved) => { onSaved?.(saved); onClose(); }} />
+      </DialogBody>
+    </Dialog>
+  );
+}
+
 export function EditReminderModal({
   reminder,
   isAdmin = false,
