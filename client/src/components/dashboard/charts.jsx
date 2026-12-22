@@ -644,19 +644,16 @@ export function TechLeaderboardBars({ leaderboard = [] }) {
   );
 }
 
-// ─── Where to put ad dollars ──────────────────────────────────────
+// ─── Lead sources ─────────────────────────────────────────────────
 
-// Channels banded by lifetime gross profit per marketing dollar (server/services/capital-allocation.js).
-const CAP_TONE_COLOR = { great: CHART_SUCCESS, good: CHART_SUCCESS, warn: CHART_WARN, bad: CHART_ALERT, neutral: CHART_PRIOR };
-const capColor = (tone) => CAP_TONE_COLOR[tone] || CHART_PRIOR;
-const fmtRatio = (v) => (v == null ? '—' : `${v}:1`);
-// The ratio covers 12 months of gross profit, so a longer payback has no exact number.
-function fmtPaybackShort(m) {
-  if (m == null || !Number.isFinite(Number(m))) return null;
-  if (m > 12) return '>12 mo payback';
-  if (m < 1) return '<1 mo payback';
-  return `${Math.round(Number(m) * 10) / 10} mo payback`;
+// Lead sources ranked by first-year profit after the cost to win, last 90 days
+// (server/services/capital-allocation.js, dashboard plan step 3).
+const signedMoney = (v) => (v < 0 ? `−${fmtMoney(-v)}` : fmtMoney(v));
+function profitColor(v) {
+  if (v < 0) return CHART_ALERT;
+  return v > 0 ? CHART_SUCCESS : CHART_PRIOR;
 }
+
 // The warning is the badge itself, never a tooltip.
 function LowSamplePill({ n }) {
   return (
@@ -666,60 +663,44 @@ function LowSamplePill({ n }) {
   );
 }
 
-function CapitalHeadline({ h }) {
-  const known = h.blendedLtvCac != null;
-  const facts = [
-    h.blendedCac != null && `CAC ${fmtMoney(h.blendedCac)}`,
-    fmtPaybackShort(h.blendedPaybackMonths),
-    h.blendedCustomers != null && `${fmtInt(h.blendedCustomers)} paid customers`,
-  ].filter(Boolean).join(' · ');
-  return (
-    <div className="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <div className="text-14 text-ink-secondary">Blended LTV : CAC</div>
-        <div className="mt-1 u-nums text-28 font-medium leading-none" style={{ color: known ? capColor(h.blendedTone) : undefined }}>
-          {fmtRatio(h.blendedLtvCac)}
-        </div>
-        {known && <div className="mt-2 text-14 text-ink-secondary">{facts}</div>}
-      </div>
-      <div className="flex flex-wrap gap-2">
-        {h.blendedBandLabel && <Badge tone="neutral">{h.blendedBandLabel}</Badge>}
-        {known && h.blendedConfidence === 'low' && <LowSamplePill n={h.blendedCustomers} />}
-      </div>
-    </div>
-  );
+// Cost per new plan customer, or why there is none. Only the costs recorded for
+// a source without ad spend count, so its true cost is at least that much.
+function planCostText(c, spend) {
+  if (!(spend > 0)) return 'No cost recorded';
+  const floor = c.partialCost ? 'At least ' : '';
+  if (c.costPerPlanCustomer == null) return `${floor}${fmtMoney(spend)} spent, no plan customer`;
+  return `${floor}${fmtMoney(c.costPerPlanCustomer)} per new plan customer`;
 }
 
-function CapitalChannel({ c }) {
-  const spend = c.allInSpend ?? c.adSpend;
-  const facts = [
-    c.bandLabel,
-    c.cac > 0 && `CAC ${fmtMoney(c.cac)}`,
-    fmtPaybackShort(c.paybackMonths),
-    spend > 0 && `${fmtMoney(spend)} spend`,
-    `${fmtInt(c.customers)} customer${c.customers === 1 ? '' : 's'}`,
-  ].filter(Boolean).join(' · ');
+function LeadSourceRow({ c }) {
+  const spend = c.allInSpend ?? c.adSpend ?? 0;
+  // Non-breaking spaces keep each number with its word, and each dot with the words
+  // before it, so a wrapped phone line never starts with a dot.
+  const leads = c.leads > 0 ? `${c.closeRate}%\u00a0close\u00a0· ${fmtInt(c.leads)}\u00a0lead${c.leads === 1 ? '' : 's'}` : 'No leads';
   return (
     <li className="border-0 border-t border-solid border-[var(--border-default)] py-3">
       <div className="flex items-center gap-2 text-14">
-        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: capColor(c.tone) }} />
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: profitColor(c.profitAfterCost) }} />
         <span className="min-w-0 truncate text-zinc-900">{c.source}</span>
-        {c.confidence === 'low' && c.ltvCac != null && <LowSamplePill n={c.customers} />}
-        <span className="ml-auto shrink-0 u-nums font-medium text-zinc-900">{fmtRatio(c.ltvCac)}</span>
+        {c.confidence === 'low' && spend > 0 && c.customers > 0 && <LowSamplePill n={c.customers} />}
+        <span className="ml-auto shrink-0 u-nums font-medium text-zinc-900">{signedMoney(c.profitAfterCost)}</span>
       </div>
-      <div className="mt-1 pl-4 text-14 text-ink-secondary">{facts}</div>
+      <div className="mt-1 pl-4 text-14 text-ink-secondary">{planCostText(c, spend)}&nbsp;· {leads}</div>
     </li>
   );
 }
 
 export function CapitalAllocationCard({ data }) {
   const channels = data?.channels || [];
-  if (!channels.length) return <EmptyState>No ad spend tracked yet</EmptyState>;
+  if (!channels.length) return <EmptyState>No leads in the last 90 days</EmptyState>;
   return (
     <UiSurface density="comfortable">
-      <CapitalHeadline h={data.headline || {}} />
-      <ul className="m-0 mt-3 list-none p-0">
-        {channels.map((c) => <CapitalChannel key={c.sourceKey} c={c} />)}
+      <div className="flex justify-between gap-3 text-14 text-ink-secondary">
+        <span>Lead source</span>
+        <span>First-year profit after cost</span>
+      </div>
+      <ul className="m-0 mt-2 list-none p-0">
+        {channels.map((c) => <LeadSourceRow key={c.sourceKey} c={c} />)}
       </ul>
     </UiSurface>
   );

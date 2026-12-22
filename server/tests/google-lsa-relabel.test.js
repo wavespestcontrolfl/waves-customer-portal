@@ -367,8 +367,8 @@ describe('lsaSummary', () => {
   });
 });
 
-// The exclusion fragment the campaigns route hands to lsaSummary is the one the
-// dashboard's channel ROI uses (admin-ads.js applyAttributionExclusions).
+// The exclusion fragment the campaigns route hands to lsaSummary
+// (admin-ads.js applyAttributionExclusions).
 describe('the route\'s lead exclusions', () => {
   test('soft-deleted leads and the internal test name drop out, through left joins', () => {
     jest.isolateModules(() => {

@@ -1392,12 +1392,12 @@ router.get('/capacity-heatmap', async (req, res, next) => {
 // AD ATTRIBUTION FOR REVENUE PAGE
 // =========================================================================
 
-// Optional row exclusions for fetchChannelAttribution, mirroring the dashboard
-// lead-funnel handler's parity rules (soft-deleted leads drop out; internal/test
-// names excluded via the linked lead OR customer — both joins LEFT and the name
-// expressions COALESCE to '', so unlinked rows are never silently dropped). Only
-// the dashboard's /channel-roi passes this; without it the ads routes' existing
-// behavior is unchanged (aligning them is a separate owner decision).
+// Row exclusions for the Local Service Ads lead row on the campaigns list,
+// mirroring the dashboard lead-funnel handler's parity rules (soft-deleted leads
+// drop out; internal/test names excluded via the linked lead OR customer — both
+// joins LEFT and the name expressions COALESCE to '', so unlinked rows are never
+// silently dropped). fetchChannelAttribution does not apply them (aligning it is
+// a separate owner decision).
 function applyAttributionExclusions(qb, exclude) {
   if (!exclude) return qb;
   qb.leftJoin('leads as l', 'l.id', 'asa.lead_id')
@@ -1417,29 +1417,25 @@ function applyAttributionExclusions(qb, exclude) {
   return qb;
 }
 
-// The exclusions the dashboard's channel ROI passes to fetchChannelAttribution;
-// the Local Service Ads lead row on the campaigns list uses the same ones.
+// The exclusions the Local Service Ads lead row on the campaigns list uses.
 const LSA_SUMMARY_EXCLUDE = { deletedLeads: true, internalNames: INTERNAL_TEST_CUSTOMERS };
 
 // Shared channel attribution: completed-lead revenue/GP/customers + TRUE platform
 // spend (ad_performance_daily by platform, so a paid channel-month with spend but
 // zero tracked leads still surfaces, with no cent-rounding drift). Platform values
 // equal the paid lead_source keys (google_ads / google_lsa / facebook).
-async function fetchChannelAttribution(since, months = 1, exclude = null) {
-  const completedRaw = await applyAttributionExclusions(
-    db('ad_service_attribution as asa')
-      .where('asa.lead_date', '>=', since)
-      .where('asa.funnel_stage', 'completed')
-      .select(
-        'asa.lead_source', 'asa.completed_revenue', 'asa.gross_profit', 'asa.projected_ltv_12mo',
-        'asa.is_recurring', 'asa.customer_id', 'asa.fbclid', 'asa.fbc', 'asa.is_paid',
-        // lead_date/created_at feed the builder's first-touch pick so a
-        // customer's completed-visit count lands on the same row the
-        // attribution sync wrote their realized revenue to.
-        'asa.lead_date', 'asa.created_at',
-      ),
-    exclude,
-  );
+async function fetchChannelAttribution(since, months = 1) {
+  const completedRaw = await db('ad_service_attribution as asa')
+    .where('asa.lead_date', '>=', since)
+    .where('asa.funnel_stage', 'completed')
+    .select(
+      'asa.lead_source', 'asa.completed_revenue', 'asa.gross_profit', 'asa.projected_ltv_12mo',
+      'asa.is_recurring', 'asa.customer_id', 'asa.fbclid', 'asa.fbc', 'asa.is_paid',
+      // lead_date/created_at feed the builder's first-touch pick so a
+      // customer's completed-visit count lands on the same row the
+      // attribution sync wrote their realized revenue to.
+      'asa.lead_date', 'asa.created_at',
+    );
   // Split organic Facebook off the paid Meta bucket so organic-social completions
   // don't inflate the paid ratio (organic facebook still shows as its own channel).
   const completed = splitFacebookByPaid(completedRaw);
@@ -1510,14 +1506,9 @@ async function fetchChannelAttribution(since, months = 1, exclude = null) {
       // settings) keeps the $25+$25 default.
       perConversion = ((Number(s?.referrer_reward_cents) || 0) + (Number(s?.referee_discount_cents) || 0)) / 100;
     } catch { /* settings unreadable — keep the default */ }
-    // Same exclusions as the completed rows — an excluded internal/deleted
-    // "conversion" must not add reward cost the card's rows don't show.
-    const completedReferrals = () => applyAttributionExclusions(
-      db('ad_service_attribution as asa')
-        .where({ 'asa.lead_source': 'referral', 'asa.funnel_stage': 'completed' })
-        .where('asa.lead_date', '>=', since),
-      exclude,
-    );
+    const completedReferrals = () => db('ad_service_attribution as asa')
+      .where({ 'asa.lead_source': 'referral', 'asa.funnel_stage': 'completed' })
+      .where('asa.lead_date', '>=', since);
     // The recorded amounts for a referral with a Step 2 settlement (a $25 or a capped $0 member credit, plus the
     // friend's credit), whatever the gate says now; the flat settings for every other referral.
     const ids = (await completedReferrals().distinct('asa.customer_id')).map((r) => r.customer_id).filter(Boolean);
@@ -1527,6 +1518,23 @@ async function fetchChannelAttribution(since, months = 1, exclude = null) {
 
   const { sources, ...totals } = buildChannelAttribution(completed, platformSpendBySource, fixedCostBySource, jobsByCustomer);
   return { sources: sources.map((s) => ({ source: formatSourceName(s.sourceKey), ...s })), ...totals };
+}
+
+// Leads per source since `since`: every attribution row, any stage, keyed like the
+// completed rows above (Facebook split, normalized source), so a source's close
+// rate divides its own customers by its own leads.
+async function fetchLeadsBySource(since) {
+  const PAID_SQL = '(asa.is_paid IS TRUE OR asa.fbclid IS NOT NULL OR asa.fbc IS NOT NULL)';
+  const rows = await db('ad_service_attribution as asa')
+    .where('asa.lead_date', '>=', since)
+    .groupByRaw(`asa.lead_source, ${PAID_SQL}`)
+    .select('asa.lead_source', db.raw(`${PAID_SQL} as is_paid`), db.raw('COUNT(*)::int as n'));
+  const leads = {};
+  for (const r of splitFacebookByPaid(rows)) {
+    const key = normalizeLeadSource(r.lead_source);
+    leads[key] = (leads[key] || 0) + (Number(r.n) || 0);
+  }
+  return leads;
 }
 
 function periodWindow(period) {
@@ -1590,7 +1598,7 @@ router.post('/fixed-costs', requireAdmin, async (req, res, next) => {
 });
 
 // GET /api/admin/ads/capital-allocation?period=quarter
-// Channels banded by LTV:CAC into a "where to dump cash" decision surface.
+// Lead sources ranked by first-year profit after the cost to win (dashboard plan step 3).
 // Paid/organic Facebook is split in fetchChannelAttribution (splitFacebookByPaid)
 // so organic-social completions don't inflate the paid Meta ratio. Residual: a paid
 // Meta click whose fbclid/_fbc was stripped but that carried utm_medium=cpc is the
@@ -1605,9 +1613,11 @@ router.get('/capital-allocation', async (req, res, next) => {
 // The one cost to win a customer (dashboard plan step 2, owner 2026-12-20): all paid
 // marketing in the window over the customers it won. The scorecard reads it for
 // period=quarter (90 days); the Leads page and the Intelligence Bar call this too.
+// Its channels are the Growth tab's ranked lead sources (plan step 3).
 async function capitalAllocationFor(period) {
   const { since, months } = periodWindow(period);
-  return rankCapitalAllocation(await fetchChannelAttribution(since, months));
+  const [attribution, leadsBySource] = await Promise.all([fetchChannelAttribution(since, months), fetchLeadsBySource(since)]);
+  return rankCapitalAllocation(attribution, { leadsBySource });
 }
 
 // =========================================================================
@@ -1696,7 +1706,7 @@ function formatServiceName(key) {
 
 // Canonical map now lives in services/source-names.js (shared with the
 // dashboard lead-funnel card) — same one-copy rule as classifyServiceLine.
-const { formatSourceName } = require('../services/source-names');
+const { formatSourceName, normalizeLeadSource } = require('../services/source-names');
 
 function aggregate(rows) {
   const spend = rows.reduce((s, r) => s + parseFloat(r.cost || 0), 0);
@@ -1714,11 +1724,6 @@ function aggregate(rows) {
 }
 
 module.exports = router;
-// Shared with the dashboard's Channel ROI card (routes/admin-dashboard.js
-// /channel-roi) so both surfaces read ONE attribution/spend basis — the
-// dashboard only swaps in its own window semantics (ET calendar periods +
-// attribution fresh-start floor) for this file's trailing-days windows.
-module.exports.fetchChannelAttribution = fetchChannelAttribution;
 module.exports.capitalAllocationFor = capitalAllocationFor;
 module.exports.applyAttributionExclusions = applyAttributionExclusions;
 module.exports.LSA_SUMMARY_EXCLUDE = LSA_SUMMARY_EXCLUDE;

@@ -26,6 +26,9 @@
  * customer is 5 jobs, not 1) and never double-credited when a customer has
  * several attribution rows.
  *
+ * planCustomers: the customers among them on a recurring plan when the sync last
+ * ran (is_recurring), for the dashboard's cost per new plan customer.
+ *
  * @param {Array} completedRows  ad_service_attribution rows, funnel_stage=completed
  *   (each: { lead_source, completed_revenue, gross_profit, projected_ltv_12mo, is_recurring,
  *     customer_id, lead_date, created_at })
@@ -69,14 +72,15 @@ function firstTouchKey(row) {
   return `${dateKey(row.lead_date)}|${tsKey(row.created_at)}`;
 }
 
-function buildChannelAttribution(completedRows = [], platformSpendBySource = {}, fixedCostBySource = {}, jobsByCustomer = {}) {
+function buildChannelAttribution(completedRows = [], platformSpendBySource, fixedCostBySource, jobsByCustomer = {}) {
   const bySource = {};
   const ensure = (src) => {
-    if (!bySource[src]) bySource[src] = { revenue: 0, grossProfit: 0, lifetimeValue: 0, jobs: 0, customers: new Set() };
+    if (!bySource[src]) bySource[src] = { revenue: 0, grossProfit: 0, lifetimeValue: 0, jobs: 0, customers: new Set(), planCustomers: new Set() };
     return bySource[src];
   };
   // Normalize the cost-map keys ONCE so seeding and the per-source lookups
-  // below stay on the same key space as the normalized row grouping.
+  // below stay on the same key space as the normalized row grouping. A missing
+  // map is an empty one (normalizeCostMap's default).
   const spendBySource = normalizeCostMap(platformSpendBySource);
   const fixedBySource = normalizeCostMap(fixedCostBySource);
 
@@ -96,23 +100,26 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource = {},
     // 'phone_call', …) lands in a sensible bucket instead of a stray one-off
     // channel. Read-layer only — stored rows are never rewritten. Canonical
     // keys (including splitFacebookByPaid's 'facebook_organic' remap, which
-    // runs before this) pass through unchanged.
-    const s = ensure(normalizeLeadSource(a.lead_source || 'unknown'));
+    // runs before this) pass through unchanged; a missing source is 'unknown'.
+    const s = ensure(normalizeLeadSource(a.lead_source));
     const gp = Number(a.gross_profit) || 0;
     const proj = Number(a.projected_ltv_12mo) || 0;
     s.revenue += Number(a.completed_revenue) || 0;
     s.grossProfit += gp;
-    if (a.customer_id && primaryRowByCustomer.get(a.customer_id) === a) {
+    // Rows with no customer never enter the first-touch map, so this also skips them.
+    if (primaryRowByCustomer.get(a.customer_id) === a) {
       s.jobs += Number(jobsByCustomer[a.customer_id]) || 0;
     }
     // Recurring → projected 12-mo gross profit; otherwise realized gross profit.
     s.lifetimeValue += (a.is_recurring && proj > 0) ? proj : gp;
-    if (a.customer_id) s.customers.add(a.customer_id);
+    if (a.customer_id) {
+      s.customers.add(a.customer_id);
+      if (a.is_recurring) s.planCustomers.add(a.customer_id);
+    }
   }
   // Seed channels that had spend (ad OR fixed) but no completed leads, so a
   // money-losing channel shows up instead of vanishing.
-  for (const src of Object.keys(spendBySource)) ensure(src);
-  for (const src of Object.keys(fixedBySource)) ensure(src);
+  for (const src of [...Object.keys(spendBySource), ...Object.keys(fixedBySource)]) ensure(src);
 
   const sources = Object.entries(bySource).map(([sourceKey, s]) => {
     const adSpend = round2(spendBySource[sourceKey] || 0); // platform ad spend (display)
@@ -132,6 +139,7 @@ function buildChannelAttribution(completedRows = [], platformSpendBySource = {},
       fixedCost,
       allInSpend,
       customers,
+      planCustomers: s.planCustomers.size,
       jobs, // completed costed visits credited to the channel — repeat visits count, unlike `customers`
       roas: allInSpend > 0 ? round1(revenue / allInSpend) : null,
       // Lifetime gross-profit LTV:CAC at the channel level (all-in cost).
