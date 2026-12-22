@@ -92,7 +92,7 @@ export default function QuoteLinkTextScreen({ consentText, onClose }) {
         {stopped && <p role="alert" className="text-18 m-0">{stopped}</p>}
         {sent && <Button type="button" variant="primary" className={GOLD} onClick={onClose}>Done</Button>}
         {stopped && <Button type="button" variant="primary" className={GOLD} onClick={onClose}>Show the code</Button>}
-        {refused && <Button type="button" variant="secondary" className="w-full !h-12 !min-h-[48px] !rounded-[10px] !text-16 font-semibold" onClick={() => { setStopped(''); setRefused(''); }}>Change number</Button>}
+        {refused && <Button type="button" variant="primary" className={GOLD} onClick={() => { setStopped(''); setRefused(''); }}>Change number</Button>}
       </div>
     </div>,
     document.body,
