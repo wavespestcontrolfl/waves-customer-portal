@@ -12,7 +12,7 @@ vi.mock('../../lib/adminFetch', () => ({
   adminFetch: vi.fn(async () => ({
     ok: true,
     json: async () => ({
-      customer: { firstName: 'Test', lastName: 'Customer' },
+      customer: { firstName: 'Test', lastName: 'Customer', email: 'sample@example.invalid' },
       payments: [],
       cards: [],
       // Newest-first history from the server; 9 rows so the 8-cap applies.
@@ -211,6 +211,15 @@ describe('ScheduleCustomerSidebar office-only actions by role', () => {
     expect(screen.queryByText('Take payment')).toBeNull();
     expect(screen.queryByText('Payment on file')).toBeNull();
     expect(screen.getByRole('link', { name: 'View messages' }).getAttribute('href')).toContain('customerId=c1');
+  });
+
+  it.each([
+    ['admin', 'Email bounced. Ask for a new one.'],
+    ['technician', 'Email bounced. Ask for a new one and tell the office.'],
+  ])('under a bounced email, a viewer with role %s reads who fixes it', async (role, line) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role }));
+    render(<ScheduleCustomerSidebar service={{ ...service, emailBounced: true }} onClose={() => {}} />);
+    expect(await screen.findByText(line)).toBeTruthy();
   });
 
   it('opens rescheduling directly and keeps closed visits out of the action row', async () => {

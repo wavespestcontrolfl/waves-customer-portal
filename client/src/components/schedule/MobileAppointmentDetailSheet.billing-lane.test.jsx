@@ -39,6 +39,19 @@ const BASE_SERVICE = {
   customerName: 'Pat Sample',
 };
 
+describe('MobileAppointmentDetailSheet bounced email line', () => {
+  const service = { ...BASE_SERVICE, customerId: 'cust-1', emailBounced: true };
+
+  it('asks the office for a new email, and tells anyone else to tell the office', () => {
+    const { rerender } = render(<MobileAppointmentDetailSheet service={service} adminActions onClose={() => {}} />);
+    expect(screen.getByText('Email bounced. Ask for a new one.')).toBeTruthy();
+    rerender(<MobileAppointmentDetailSheet service={service} adminActions={false} onClose={() => {}} />);
+    expect(screen.getByText('Email bounced. Ask for a new one and tell the office.')).toBeTruthy();
+    rerender(<MobileAppointmentDetailSheet service={{ ...service, emailBounced: undefined }} onClose={() => {}} />);
+    expect(screen.queryByText(/Email bounced/)).toBeNull();
+  });
+});
+
 describe('MobileAppointmentDetailSheet billing-lane card', () => {
   it('shows dues coverage plus the stamped-price conflict note for a monthly member', () => {
     render(
