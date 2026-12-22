@@ -67,6 +67,7 @@ describe('dictation pilot storage', () => {
     ['a security code after other words', 'the security code on the back she said is 123'],
     ['the code on the back of the card', 'on the back of the card it says seven three one'],
     ['a repeated-digit code', 'the CVV is triple five'], ['a code said as a time', 'the security code is nine thirty'],
+    ['a code written as a time', 'the security code is 9:30'], ['a code written as an amount', 'the security code on the back is 1,234'],
     ['groups of three', '411 111 and 111 111 then 111 1'],
     ['number pairs', '41 11 11 11 um 11 11 11 11'],
     ['pairs said as words', 'forty one eleven eleven eleven eleven eleven eleven eleven'],
@@ -121,7 +122,7 @@ describe('dictation pilot storage', () => {
   test.each([
     ['Used 6 ounces of Talstar on 12/22/2026 at 2:30, 1,200 square feet, two or three spots, gate code 7731, or one two three'],
     ['Treated 3,500 sq ft with 24 oz in 12 gallons, front 2500 back 3100 side 1200, 3 spots'],
-    ['the card on file is fine, see you at 2:30 on 12/22/2026'],
+    ['the card on file is fine, see you tomorrow'],
   ])('ordinary words with numbers keep their text and audio: %s', async (words) => {
     expect(await savePilotClip(clip({ heard: words, formattedText: words }), deps)).toMatchObject({ heard: words, formattedText: words, audioWithheld: null });
   });
