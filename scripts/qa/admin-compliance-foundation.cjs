@@ -102,6 +102,9 @@ async function main() {
           body = { count: 0, conversations: 0 };
         } else if (url.pathname === '/api/admin/usage/track') {
           body = { ok: true };
+        } else if (url.pathname === '/api/tech/dictation/availability') {
+          // Every search box asks once whether server dictation is on.
+          body = { available: false };
         } else {
           report.unmatched.push(`${request.method()} ${url.pathname}`);
           return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' });
@@ -165,7 +168,7 @@ async function main() {
       await page.screenshot({ path: path.join(output, `${name}-license-dialog.png`), fullPage: true });
       await page.setViewportSize({ width: 820, height: 360 });
       await page.getByRole('button', { name: 'Save', exact: true }).click();
-      await page.getByRole('alert').filter({ hasText: "Couldn't save the license — Synthetic license save failure." }).waitFor();
+      await page.getByRole('alert').filter({ hasText: "Couldn't save the license: Synthetic license save failure." }).waitFor();
       const licenseDialog = page.getByRole('dialog', { name: 'Edit license' });
       assert.equal(await page.getByLabel('License #').inputValue(), 'NEW-2');
       const footer = await licenseDialog.getByRole('button', { name: 'Save', exact: true }).boundingBox();
