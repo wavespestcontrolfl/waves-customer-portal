@@ -281,6 +281,12 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
       const v = await visit(w, already);
       await db('reschedule_log').insert({ scheduled_service_id: v.id, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'auto_dispatch', created_at: later() });
     });
+    // Moved by the office and put back where it was: nothing new is on the books.
+    await stayOpen('schedule_visit', async (w) => {
+      const v = await visit(w, { ...already, scheduled_date: '2026-11-20' });
+      const move = { scheduled_service_id: v.id, customer_id: w.customerId, initiated_by: 'admin' };
+      await db('reschedule_log').insert([{ ...move, original_date: '2026-11-20', new_date: '2026-12-01', created_at: later(10) }, { ...move, original_date: '2026-12-01', new_date: '2026-11-20', created_at: later(20) }]);
+    });
     await stayOpen('send_estimate', (w) => visit(w, { status: 'completed', completed_at: new Date(Date.now() - 4 * DAY), created_at: new Date(Date.now() - 20 * DAY) }));
   });
 
@@ -303,6 +309,14 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     await agree(linked);
     expect([...(await asked(linked)).values()]).toEqual([at]);
     await visit(linked, { status: 'cancelled' });
+    expect((await asked(linked)).size).toBe(1);
+    // An older visit moved to the agreed time counts; moved back, it does not.
+    const older = await visit(linked, { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: '2026-12-01', window_start: '12:00' });
+    const move = { scheduled_service_id: older.id, customer_id: linked.customerId, initiated_by: 'admin' };
+    await db('reschedule_log').insert({ ...move, original_date: '2026-12-01', new_date: '2026-12-01', original_window: '09:00-10:00', new_window: '12:00-13:00', created_at: later(70) });
+    expect((await asked(linked)).size).toBe(0);
+    await db('scheduled_services').where({ id: older.id }).update({ window_start: '09:00' });
+    await db('reschedule_log').insert({ ...move, original_date: '2026-12-01', new_date: '2026-12-01', original_window: '12:00-13:00', new_window: '09:00-10:00', created_at: later(80) });
     expect((await asked(linked)).size).toBe(1);
     await visit(linked);
     expect((await asked(linked)).size).toBe(0);

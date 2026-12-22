@@ -1539,4 +1539,4 @@ async function checkSmsFulfillment(commitment, evidence, { eventOnly = false, re
   return groundFulfillment(result.json, evidence, commitment, { eventOnly });
 }
 
-module.exports = { loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };
+module.exports = { DESCRIBES_CURRENT_SQL, loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };

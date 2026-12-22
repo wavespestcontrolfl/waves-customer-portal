@@ -10,11 +10,11 @@ const OFFER = ['s', 'Would noon tomorrow work for you and the tenant?'];
 
 test.each([
   ['Yes can you call the tenant first'], ['Hi, not sure what happened to my text but yes tomorrow at noon is fine'], ['That works'], ['Sounds good, thank you'],
-  ['Ok'], ['Noon is fine'], ['Perfect. The key is under the mat'],
+  ['Ok'], ['Sorry for the delay, yes noon works'], ['No problem, noon works'], ['No, that\'s fine'], ['Sorry, just saw this. Noon is good'], ['Noon is fine'], ['Perfect. The key is under the mat'],
 ])('a yes after the offer counts: %s', (yes) => { expect(minute(agreedAt(thread(OFFER, ['c', yes])))).toBe(1); });
 
 test.each([
-  ['That doesn’t work for me'], ['No, sorry'], ['I can\'t do noon'], ['Yes, but I found somebody else'], ['What will it cost?'], ['We no longer need it, ok?'],
+  ['That doesn’t work for me'], ['No, sorry'], ['Sorry, we have plans'], ['No thanks'], ['No, Friday works better'], ['Sorry, noon doesn\'t work'], ['I can\'t do noon'], ['Yes, but I found somebody else'], ['What will it cost?'], ['We no longer need it, ok?'],
 ])('anything else does not: %s', (reply) => { expect(agreedAt(thread(OFFER, ['c', reply]))).toBeNull(); });
 
 test('a yes needs an offered time before it, asked as a question', () => {
@@ -28,4 +28,6 @@ test('a later no takes the yes back, and a new offer and yes count again from th
   expect(agreedAt(thread(...declined))).toBeNull();
   expect(minute(agreedAt(thread(...declined, ['s', 'Would Friday morning work instead?'], ['c', 'Yes'])))).toBe(4);
   expect(minute(agreedAt(thread(OFFER, ['c', 'Yes'], ['c', 'Yes, the key is out'])))).toBe(1);
+  for (const courtesy of ['No problem', 'No worries, thank you', 'Sorry for the late reply']) expect(minute(agreedAt(thread(OFFER, ['c', 'Yes'], ['c', courtesy])))).toBe(1);
+  expect(agreedAt(thread(OFFER, ['c', 'Yes'], ['c', 'Sorry, something came up']))).toBeNull();
 });
