@@ -1202,8 +1202,7 @@ export default function TechHomePage({ section = 'today' }) {
     fetchSchedule,
   });
   const backgroundHoldsStrip = (
-    <><BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
-      <SentVisitCode visit={drivewayBridge.sentVisit} onClose={drivewayBridge.clearSentVisit} /></>
+    <><BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} /><SentVisitCode visit={drivewayBridge.sentVisit} onClose={drivewayBridge.clearSentVisit} /></>
   );
   const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {
