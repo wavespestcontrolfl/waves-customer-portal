@@ -9,6 +9,7 @@ import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { Input } from "../../../components/ui/Input";
 import { Select } from "../../../components/ui/Select";
 import { cn } from "../../../components/ui/cn";
+import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
 
@@ -139,7 +140,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="truncate">{email.subject || "(no subject)"}</span>{email.has_attachments && <Paperclip size={16} className="shrink-0" aria-label="Has attachments" />}
         </span>
         <span className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-ink-secondary">
-          <span className="min-w-0 flex-1 truncate">{email.snippet}</span>
+          <span className="min-w-0 flex-1 truncate">{decodeHtmlEntities(email.snippet)}</span>
           {extractedData?.vendor_name && <span>{extractedData.vendor_name}</span>}
         </span>
         {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}

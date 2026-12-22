@@ -166,16 +166,16 @@ describe('compliance service with pg date columns as JS Date objects', () => {
         .mockReturnValueOnce(chain({ rows: [blackoutLimit(pgDate('2026-06-01'), pgDate('2026-09-30'))] }))
         .mockReturnValueOnce(chain({ rows: [{ id: 'cust-1', first_name: 'A', last_name: 'B', city: 'Sarasota', zip: '34231', lawn_type: 'St. Augustine' }] }))
         .mockReturnValueOnce(chain({ rows: [
-          { category: 'fertilizer', product_name: 'LESCO 24-0-10 Turfgrass Granular Fertilizer' },
-          { category: 'Fertilizer', product_name: 'Acme 16-4-8 Fertilizer' },
+          { customer_id: 'cust-1', category: 'fertilizer', product_name: 'LESCO 24-0-10 Turfgrass Granular Fertilizer' },
+          { customer_id: 'cust-1', category: 'Fertilizer', product_name: 'Acme 16-4-8 Fertilizer' },
           // potassium only: filed as fertilizer, puts no nitrogen down
-          { category: 'fertilizer', product_name: 'LESCO K-Flow 0-0-25 Liquid Fertilizer' },
+          { customer_id: 'cust-1', category: 'fertilizer', product_name: 'LESCO K-Flow 0-0-25 Liquid Fertilizer' },
         ] }));
 
       const status = await ComplianceService.getNitrogenStatus();
 
       expect(status.blackoutPeriods[0]).toMatchObject({ start: '2026-06-01', end: '2026-09-30' });
-      expect(status.customers[0]).toMatchObject({ county: 'sarasota_county', blackoutActive: true, nitrogenAppsYTD: 2 });
+      expect(status.customers[0]).toMatchObject({ jurisdictions: ['sarasota_county'], blackoutActive: true, nitrogenAppsYTD: 2 });
     } finally {
       jest.useRealTimers();
     }
@@ -191,7 +191,7 @@ describe('compliance service with pg date columns as JS Date objects', () => {
 
       const status = await ComplianceService.getNitrogenStatus();
 
-      expect(status.customers[0]).toMatchObject({ county: 'sarasota_county', blackoutActive: true });
+      expect(status.customers[0]).toMatchObject({ jurisdictions: ['sarasota_county'], blackoutActive: true });
     } finally {
       jest.useRealTimers();
     }

@@ -259,6 +259,7 @@ function fixtures(state) {
     [
       "GET /api/admin/tax/expenses",
       () => ({
+        total: state.empty ? 0 : 1,
         expenses: state.empty ? [] : [expense],
         summary: state.empty
           ? []

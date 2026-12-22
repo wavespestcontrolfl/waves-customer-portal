@@ -91,7 +91,8 @@ const WDO_BRIEF_TYPE = 'wdo_inspection';
 // v6: visit.oneTime fact + 'one-time' grounding token — the bump invalidates
 // same-hash validator_capped templates so capped visits regenerate (codex
 // #4198 r1 P2).
-const PROMPT_VERSION = 'previsit_brief_v6';
+// v7: plain words for account flags, so stored briefs drop the raw codes.
+const PROMPT_VERSION = 'previsit_brief_v7';
 
 // Statuses that are no longer an upcoming visit (mirrors
 // PREP_TERMINAL_STATUSES in appointment-tagger.js / the admin-schedule
@@ -1140,13 +1141,26 @@ function sanitizeList(value, max, itemMax = 200) {
     .slice(0, max);
 }
 
+// Plain words for the context-aggregator flag types; an unknown type prints its detail only.
+const FLAG_LABELS = {
+  overdue_balance: 'Balance',
+  open_complaint: 'Open complaint',
+  pet_alert: 'Pets',
+  sensitivity: 'Chemical sensitivity',
+  reschedule_history: 'Moved often',
+  churn_risk: 'At risk of leaving',
+  cancel_save_active: 'Asked to cancel',
+  pending_estimate: 'Estimate pending',
+};
+const flagLine = (f) => (FLAG_LABELS[f.type] ? `${FLAG_LABELS[f.type]}: ${f.detail}` : f.detail);
+
 // The always-safe brief body: deterministic facts, no prose generation.
 function templateBriefBody(grounding) {
   const { llmFacts, sinceLastVisit } = grounding;
   const priorities = [];
   const highFlags = (llmFacts.flags || []).filter((f) => f.severity === 'high');
   for (const f of highFlags.slice(0, 2)) {
-    priorities.push(`Account flag: ${f.detail || f.type}`);
+    priorities.push(`Account flag: ${f.detail || FLAG_LABELS[f.type] || 'check the account'}`);
   }
   if (llmFacts.visit.newCustomer) priorities.push('First visit — walk the property and set expectations');
   if (!priorities.length && llmFacts.lastVisit) {
@@ -1157,7 +1171,7 @@ function templateBriefBody(grounding) {
   if (sinceLastVisit?.activityLine) watchItems.push(sinceLastVisit.activityLine);
   if (sinceLastVisit?.actionLine) watchItems.push(sinceLastVisit.actionLine);
   for (const f of (llmFacts.flags || [])) {
-    if (f.severity !== 'high' && f.detail) watchItems.push(`${f.type}: ${f.detail}`);
+    if (f.severity !== 'high' && f.detail) watchItems.push(flagLine(f));
   }
 
   const lastVisitSummaryParts = [];
