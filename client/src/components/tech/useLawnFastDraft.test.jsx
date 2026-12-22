@@ -27,8 +27,6 @@ describe("useLawnFastDraft", () => {
         defaults={DEFAULTS}
         form={DEFAULTS}
         gaugeHeightIn={null}
-        weedArea=""
-        weedPlaces=""
         visitArea={null}
         productEdits={null}
         saved={false}
@@ -43,8 +41,6 @@ describe("useLawnFastDraft", () => {
         defaults={DEFAULTS}
         form={{ ...DEFAULTS, note: "Sprayed dollarweed by north fence", tipId: "mow_high" }}
         gaugeHeightIn={3.5}
-        weedArea="500"
-        weedPlaces=""
         visitArea={6200}
         productEdits={{ removedIds: ["p-old"], added: [], patches: {} }}
         saved={false}
@@ -56,7 +52,6 @@ describe("useLawnFastDraft", () => {
     expect(restored).toMatchObject({
       form: { note: "Sprayed dollarweed by north fence", tipId: "mow_high" },
       gaugeHeightIn: 3.5,
-      weedArea: "500",
       visitArea: 6200,
       productEdits: { removedIds: ["p-old"], added: [], patches: {} },
     });
@@ -71,8 +66,6 @@ describe("useLawnFastDraft", () => {
         defaults={DEFAULTS}
         form={{ ...DEFAULTS, note: "Sprayed dollarweed by north fence" }}
         gaugeHeightIn={3.5}
-        weedArea=""
-        weedPlaces=""
         visitArea={null}
         productEdits={null}
         saved
@@ -127,8 +120,6 @@ describe("useLawnFastDraft", () => {
         defaults={DEFAULTS}
         form={{ ...DEFAULTS, note: "Temporary note" }}
         gaugeHeightIn={null}
-        weedArea=""
-        weedPlaces=""
         visitArea={null}
         productEdits={null}
         saved={false}
@@ -141,8 +132,6 @@ describe("useLawnFastDraft", () => {
         defaults={DEFAULTS}
         form={DEFAULTS}
         gaugeHeightIn={null}
-        weedArea=""
-        weedPlaces=""
         visitArea={null}
         productEdits={null}
         saved={false}
