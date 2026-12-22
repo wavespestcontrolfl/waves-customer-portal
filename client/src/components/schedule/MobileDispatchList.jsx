@@ -21,6 +21,7 @@ import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib
 import InlineTechPicker from './InlineTechPicker';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
+import VisitNotes from './VisitNotes';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
 import { paidReportNotSent } from './visitInvoice';
@@ -394,9 +395,7 @@ function VisitDetails({ service, compact, inlineVisit, tags }) {
       <VisitSummary service={service} compact={compact} tags={tags} />
       {/* The stop's gate and access codes (owner ruling 2026-10-26), inside the button so a tap opens the stop. */}
       <ScheduleAccessLine service={service} />
-      {inlineVisit?.notes.map(({ text, warn }) => (
-        <span key={text} className={warn ? 'phone-next-note phone-next-warning' : 'phone-next-note'}>{text}</span>
-      ))}
+      <VisitNotes rows={inlineVisit?.notes} />
     </>
   );
 }

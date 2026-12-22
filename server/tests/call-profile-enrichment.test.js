@@ -18,6 +18,19 @@ describe('extractCodes (conservative keyword+digits only)', () => {
     expect(extractCodes('community entrance code is 1234')).toMatchObject({ neighborhood_gate_code: '1234' });
   });
 
+  test('reads every code label the extraction prompt asks for, from one short note line', () => {
+    const line = 'Gate code: 4545 | Community gate code: 1234 | Garage code: 8899 | Lockbox code: 6214 | Access: tenant John';
+    const { buildExtractionPrompt } = require('../services/prompts/call-extraction-v1');
+    const prompt = buildExtractionPrompt('Agent: hi', '+19415550100', '2026-12-22', {});
+    for (const label of ['Gate code: 4545', 'Community gate code: 1234', 'Garage code: 8899', 'Lockbox code: 6214']) {
+      expect(prompt).toContain(`"${label}"`);
+    }
+    expect(extractCodes(line)).toEqual({
+      property_gate_code: '4545', neighborhood_gate_code: '1234', garage_code: '8899', lockbox_code: '6214',
+    });
+    expect(extractCodes('Community gate code: 1234').property_gate_code).toBeNull();
+  });
+
   test('never invents codes from bare numbers', () => {
     const out = extractCodes('house number 4545 on Main St, call me at 941-555-0100');
     expect(Object.values(out).every((v) => v === null)).toBe(true);
