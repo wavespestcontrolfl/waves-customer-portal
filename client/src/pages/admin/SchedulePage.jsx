@@ -97,6 +97,7 @@ import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
@@ -7063,7 +7064,8 @@ function JobCardChip({ tone = "unknown", label, D }) {
 }
 
 // `aside` sits beside the header button, not inside it (a control cannot nest in a button).
-function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = false, children, D, domId = undefined }) {
+// `summary` stays on screen under the header, open or closed.
+function JobCardCollapsible({ title, right = null, aside = null, summary = null, defaultOpen = false, children, D, domId = undefined }) {
   const [open, setOpen] = useState(defaultOpen);
   const header = (
       <button
@@ -7100,6 +7102,7 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
   return (
     <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, marginBottom: 8 }}>
       {aside ? <div style={{ display: "flex", alignItems: "center" }}>{header}{aside}</div> : header}
+      {summary}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
     </div>
   );
@@ -7372,8 +7375,30 @@ function jobCardStock(p) {
   return p.lowStock ? { tone: "caution", label: "Low stock" } : null;
 }
 
+// The protocol's rates for a product no plan has sized for this visit (tree & shrub, pest): one line per place it goes.
+function JobCardRates({ rates, pending, D }) {
+  if (pending || rates.length === 0) return null;
+  return (
+    <div style={{ display: "grid", gap: 6, padding: "0 14px 12px", fontSize: 14, color: D.text }}>
+      {rates.map((rate, i) => (
+        <div key={i}>
+          {rates.length > 1 && <div style={{ color: D.muted }}>{rate.where}</div>}
+          {rate.amounts.map((amount) => <div key={amount} style={{ fontWeight: 500 }}>{amount}</div>)}
+          {rate.warning && <div role="alert" style={{ color: D.red }}>Warning: {rate.warning}</div>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+// The full dose, spray volume, note and limit behind those lines, in the opened product.
+function JobCardRateDetails({ rates, pending }) {
+  if (pending) return null;
+  return rates.map((rate, i) => rate.detail && <div key={i}>{rates.length > 1 ? `${rate.where}: ` : ""}{rate.detail}</div>);
+}
+
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
-function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
+function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates }) {
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
   const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
@@ -7390,10 +7415,11 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
     </>
   );
   return (
-    <JobCardCollapsible title={jobCardProductTitle(p)} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+    <JobCardCollapsible title={jobCardProductTitle(p)} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 13, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
+        <JobCardRateDetails rates={rates} pending={pending} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
         {p.verdict !== "ok" && p.verdictReason && (
           <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
@@ -7806,7 +7832,6 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>Visit note: {card.notes.visitNotes}</p>
       )}
       <JobCardWeatherSection card={card} products={products} D={D} />
-      <JobCardMixSection card={card} lawn={lawn} D={D} />
       {!lawn?.pending && planBlocks.length > 0 && (
         <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
           <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
@@ -7839,11 +7864,12 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
           disabled: lawn.pending,
           onSet: (wanted) => lawn.onSet(ids, wanted),
         } : null;
-        return <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={use} pending={Boolean(lawn?.pending)} />;
+        return <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={use} pending={Boolean(lawn?.pending)} rates={visitProductRates(card.protocol, p)} />;
       })}
       {products.length === 0 && (
         <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>
       )}
+      <JobCardMixSection card={card} lawn={lawn} D={D} />
     </div>
   );
 }
@@ -8293,6 +8319,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             context="dispatch"
             buildPageData={() => ({
               appointment_id: service.id,
+              visit_protocol: visitProtocolForAsk(jobCard, cardPending),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,

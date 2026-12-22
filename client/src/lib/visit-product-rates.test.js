@@ -1,0 +1,50 @@
+import { describe, expect, it } from 'vitest';
+import reference from '../../../server/config/tree-shrub-field-guide.json';
+import { visitProductRates, visitProtocolForAsk } from './visit-product-rates';
+
+const guideRows = (key, productId) => reference.products[key].mixRates.map((row) => ({ ...row, productId }));
+const procedure = { name: 'Tree & Shrub', fieldGuide: { products: reference.products,
+  mixRates: [...guideRows('snapshot', 'p-snap'), ...guideRows('dipel', 'p-dipel'), ...guideRows('copper', 'p-copper')] } };
+const amounts = (id, extra) => visitProductRates({ procedure, addons: [] }, { id, ...extra }).map((rate) => rate.amounts);
+
+it('gives a granular product its short dose and a sprayed one an amount for each tank it may go in', () => {
+  expect(amounts('p-snap')).toEqual([['2.3–4.6 lb / 1,000 sq ft']]);
+  const [trees, shrubs] = amounts('p-dipel');
+  expect(trees.map((text) => text.replace(/^.* in /, 'in '))).toEqual(['in 1 gal', 'in 4 gal', 'in 110 gal']);
+  expect(shrubs).toEqual(['0.2 to 0.7 oz of product per 1,000 sq ft treated']);
+});
+
+it('never invents a rate: an unmatched product has none and one with no label rate says so', () => {
+  expect(amounts('someone-else')).toEqual([]);
+  expect(visitProductRates({ procedure, addons: [] }, { id: 'p-copper' })[0].warning).toBe('Label rate not on file');
+});
+
+it('adds no second number to a product the plan has sized or that has a governed label rate', () => {
+  expect(amounts('p-snap', { planned: { amount: 3, unit: 'lb' } })).toEqual([]);
+  expect(amounts('p-snap', { governed: { rate: 'Fixture label rate' } })).toEqual([]);
+});
+
+it('reads an add-on product from its own service only', () => {
+  const protocol = { procedure, addons: [{ name: 'Fire ant', procedure: { mixRates: [{ product: 'Snapshot 2.5TG', productId: 'p-snap', where: 'Lawn', dose: '9 lb' }] } }] };
+  expect(visitProductRates(protocol, { id: 'p-snap', addOnKey: 'fire_ant', source: 'Fire ant' })[0].amounts).toEqual(['9 lb']);
+  expect(visitProductRates(protocol, { id: 'p-snap' })[0].amounts).toEqual(['2.3–4.6 lb / 1,000 sq ft']);
+});
+
+it('sends Waves AI the open card with its warnings, and nothing when the card is off', () => {
+  const card = { enabled: true, visit: { month: 'Dec' }, protocol: { procedure, addons: [] },
+    products: [{ id: 'p-snap', name: 'Snapshot 2.5TG', verdict: 'hold', verdictReason: 'Fixture storm.', order: { lastPrice: 40 } }] };
+  const sent = visitProtocolForAsk(card);
+  expect(sent).toMatchObject({ month: 'Dec', products: [{ product: 'Snapshot 2.5TG', warnings: ['Fixture storm.'] }] });
+  expect(sent.products[0].rates[0].detail).toContain('2.3, 3.45 or 4.6 lb per 1,000 sq ft');
+  expect(JSON.stringify(sent)).not.toContain('40');
+  expect(visitProtocolForAsk({ enabled: false })).toBeNull();
+  expect(visitProtocolForAsk(card, true)).toBeNull();
+});
+
+describe("a short form with no number in it", () => {
+  const card = (summary, dose) => ({ procedure: { fieldGuide: { products: { m: { name: "Merit 2F", summary } }, mixRates: [{ product: "Merit 2F", productId: "m1", dose }] } } });
+  it("shows the row's own dose, so the rate is never just a pointer to one", () => {
+    expect(visitProductRates(card("Dose by plant size", "0.1 to 0.2 fl oz per inch"), { id: "m1" })[0].amounts).toEqual(["0.1 to 0.2 fl oz per inch"]);
+    expect(visitProductRates(card("2 oz / small shrub", "Small shrubs: 2 oz each."), { id: "m1" })[0].amounts).toEqual(["2 oz / small shrub"]);
+  });
+});
