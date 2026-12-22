@@ -115,6 +115,7 @@ async function main() {
       // The Communications page reads the Portal and Voicemail tab counts.
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
       else if (api === '/admin/voicemail/summary') body = { count: 0 };
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       // The live call panel polls for calls with live text (GATE_LIVE_CALL_TRANSCRIPTION, off here).
       else if (api === '/admin/call-recordings/live') body = { enabled: false, calls: [] };
       // The SMS composer's mic asks whether server dictation is on (GATE_SERVER_DICTATION, off here).
@@ -269,21 +270,18 @@ async function main() {
         await page.getByText(a.subject, { exact: false }).first().waitFor();
         if (!baseline) {
           const activity = page.locator('details').filter({ hasText: 'Email activity' });
-          assert.equal(await activity.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="Email inbox"]')) & Node.DOCUMENT_POSITION_FOLLOWING)), true);
-          if (width < 768) {
-            assert.equal(await activity.getAttribute('open'), null);
-            await activity.locator('summary').click();
-          }
+          assert.equal(await activity.evaluate((node) => Boolean(node.compareDocumentPosition(document.querySelector('[aria-label="Email inbox"]')) & Node.DOCUMENT_POSITION_PRECEDING)), true);
+          assert.equal(await activity.getAttribute('open'), null);
+          await activity.locator('summary').click();
           assert.equal(await activity.getAttribute('open'), '');
           assert.equal(await activity.getByText('Unread', { exact: true }).isVisible(), true);
           await page.locator('dl dd').first().waitFor();
           assert.equal(await page.locator('dl').evaluate((node) => [...node.children].every((card) =>
             Math.abs(card.querySelector('dt').getBoundingClientRect().left - card.querySelector('dd').getBoundingClientRect().left) < 1)),
           true, 'Summary values must align with their labels');
-          if (width < 768) {
-            await activity.locator('summary').click();
-            assert.equal(await activity.getAttribute('open'), null);
-          }
+          await activity.locator('summary').click();
+          assert.equal(await activity.getAttribute('open'), null);
+          await page.evaluate(() => window.scrollTo(0, 0));
         }
         await shot(page, `inbox-${width}`);
         await page.getByText(a.subject, { exact: false }).first().click();
@@ -568,20 +566,23 @@ async function main() {
         await shot(page, 'html-email-1440');
         await page.close();
       });
-      await scenario('Long conversations follow new mail while preserving an older reading position', async () => {
+      await scenario('Long conversations fold older mail and keep it open across a send', async () => {
         const { page, state } = await openPage(1440);
         state.history = Array.from({ length: 18 }, (_, index) => ({ ...a, id: `history-${index}`, has_attachments: false, attachments: [], body_text: `Fixture history message ${index + 1}.\n\nA longer update about the appointment and access notes.`, received_at: stamp(36 - index) }));
         await inbox(page); await row(page).click();
         const history = page.getByRole('region', { name: 'Email history', exact: true });
         await history.getByText(state.history.at(-1).body_text, { exact: true }).waitFor();
-        assert.ok(await history.evaluate((node) => node.scrollHeight - node.clientHeight - node.scrollTop < 64));
+        assert.equal(await history.getByRole('article').count(), 1);
         await shot(page, 'long-history-1440');
-        await history.evaluate((node) => { node.scrollTop = 0; node.dispatchEvent(new Event('scroll', { bubbles: true })); });
+        await history.getByRole('button', { name: '17 earlier messages', exact: true }).click();
+        assert.equal(await history.getByRole('article').count(), 18);
+        const top = await page.evaluate(() => scrollY);
         const reply = page.getByRole('textbox', { name: 'Reply', exact: true });
         await reply.fill('Fixture refresh while reading older mail');
         await page.getByRole('button', { name: 'Send reply', exact: true }).click();
         await page.getByText('Reply sent.', { exact: true }).waitFor();
-        assert.equal(await history.evaluate((node) => node.scrollTop), 0);
+        assert.ok(await history.getByRole('article').count() >= 18, 'Opened older mail stays open after a send');
+        assert.ok(await page.evaluate(() => scrollY) >= top);
         await page.close();
       });
       for (const theme of ['light', 'dark']) {

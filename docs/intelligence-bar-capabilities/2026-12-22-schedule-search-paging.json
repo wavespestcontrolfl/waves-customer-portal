@@ -1,0 +1,27 @@
+[
+  {
+    "id": "93e4c6aab0bc25e7ac3d5a32",
+    "module": "shared admin",
+    "ui": {
+      "file": "client/src/components/schedule/ScheduleClientSearch.jsx",
+      "line": 64,
+      "handler": "fetchVisits"
+    },
+    "operation": {
+      "method": "GET",
+      "endpoint": "/admin/schedule/list",
+      "resolution": "literal_or_template"
+    },
+    "status": "reviewed_unmapped",
+    "reviewedFingerprint": "2hFI-lC9v6g6StbLlDn0hlEcf03PMo0LanJeK-8cbqg",
+    "tools": [],
+    "evidence": [
+      "client/src/components/admin/DidYouMean.test.jsx",
+      "server/tests/staff-search-reach-postgres.test.js"
+    ],
+    "exception": {
+      "review": "Schedule client search, moved into fetchVisits and given a page number: exact request reviewed with the screen and database tests listed as evidence.",
+      "reason": "Existing read-only staff schedule search through GET /admin/schedule/list. Show more reads the next page of the same results. It writes nothing. No Intelligence Bar parity is claimed."
+    }
+  }
+]

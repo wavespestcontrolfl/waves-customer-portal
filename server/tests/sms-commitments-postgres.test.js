@@ -3962,7 +3962,7 @@ postgres('SMS commitments on PostgreSQL', () => {
         from_phone: message.to_phone, to_phone: message.from_phone, message_body: 'queued words' });
       const deliveredAt = at(6 * 3600000);
       await mockPg('sms_log').insert({ id: randomUUID(), customer_id: message.customer_id, direction: 'outbound', message_type: 'manual',
-        admin_user_id: STAFF, status: 'sent', from_phone: message.to_phone, to_phone: message.from_phone, message_body: 'Adam will come and will call you',
+        admin_user_id: STAFF, status: 'sent', from_phone: message.to_phone, to_phone: message.from_phone, message_body: 'Adam will come and will call you about the invoice',
         created_at: deliveredAt, metadata: JSON.stringify({ scheduled_sms_log_id: message.id }) });
       const promiseContext = { basis: 'promise', property_id: null, property_ambiguous: true, customer_id: message.customer_id, source_at: message.created_at };
       const a = await addCommitment({ kind: 'other', description: 'will come', sms_context: promiseContext });
@@ -3973,6 +3973,7 @@ postgres('SMS commitments on PostgreSQL', () => {
       const [, , , refreshed] = NotificationService.notifyAdmin.mock.calls[0];
       const when = deliveredAt.toLocaleString('en-US', { timeZone: 'America/New_York', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
       expect(refreshed.detail).toContain(`on ${when} ET`);
+      expect(refreshed.metadata.billing).toBe(true); // the delivered words, not the queued ones or the promise's own
       expect(refreshed.metadata.commitment_ids).toEqual([b.id]);
     });
 

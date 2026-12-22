@@ -54,7 +54,6 @@ const OWNER_ONLY = [
   ['PUT', `/api/admin/knowledge/article/${ID}`],
   ['POST', `/api/admin/knowledge/article/${ID}/verify`],
   ['POST', `/api/admin/knowledge/queries/${ID}/rate`],
-  ['POST', '/api/admin/knowledge/file-back'],
   ['POST', '/api/admin/knowledge/compile'],
   ['POST', '/api/admin/knowledge/compile-all'],
   ['POST', '/api/admin/knowledge/rebuild-index'],
@@ -77,6 +76,12 @@ test.each(OWNER_ONLY)('a technician gets 403 on %s %s before any work', async (m
 test.each(OWNER_ONLY)('the owner is not refused by the role guard on %s %s', async (method, path) => {
   const res = await call(method, path, 'admin');
   expect(res.status).not.toBe(403);
+});
+
+// "File into wiki" never worked from the Ask popup and was removed with its route.
+test('filing an answer into the wiki is gone: no admin knowledge route answers it', async () => {
+  const res = await call('POST', '/api/admin/knowledge/file-back', 'admin');
+  expect(res.status).toBe(404);
 });
 
 test('a technician still asks the wiki a question', async () => {

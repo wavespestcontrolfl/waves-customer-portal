@@ -105,6 +105,12 @@ describe('WikiLinter deterministic Health & Gaps check', () => {
       'Old Pricing Note',
       'Old Pricing Note',
     ]);
+    // Each issue names its article by id and collection, so the screen can open it.
+    expect(result.issues.map((i) => [i.type, i.id, i.collection])).toEqual([
+      ['flagged', 'a2', 'written'],
+      ['stale', 'a2', 'written'],
+      ['thin', 'a2', 'written'],
+    ]);
     expect(result.gaps).toHaveLength(2);
     expect(result.gaps[0]).toMatchObject({
       count: 2,
@@ -113,6 +119,14 @@ describe('WikiLinter deterministic Health & Gaps check', () => {
     expect(result.corpora).toEqual([
       { source: 'company_facts', chunks: 36, docs: 36, lastSyncedAt: '2026-11-29T22:00:00Z' },
       { source: 'product_catalog', chunks: 236, docs: 236, lastSyncedAt: '2026-11-29T22:00:00Z' },
+    ]);
+  });
+
+  test('an issue on an archived lawn note names the lawn collection, where the screen lists it', () => {
+    const { collectArticleIssues } = WikiLinter._internals;
+    const note = { id: 'l1', source: 'lawn-archive', status: 'flagged', title: 'Lawn note', word_count: 300, last_verified_at: '2026-11-29T12:00:00Z' };
+    expect(collectArticleIssues([note], new Date('2026-11-30T12:00:00Z').getTime())).toEqual([
+      { type: 'flagged', id: 'l1', collection: 'lawn-archive', article: 'l1', title: 'Lawn note', detail: 'Flagged for owner review', severity: 'high' },
     ]);
   });
 });

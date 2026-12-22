@@ -617,6 +617,16 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-landing-notices:not(:empty) { padding: 12px 0 16px; }
 .tf-landing-notices > * { margin: 0 !important; }
 
+/* Message office: one full-width button above the sections that stays in view, and the answer at the top of Today. */
+.tf-ask-bar { position: sticky; top: -16px; z-index: 3; max-width: 1200px; margin: 0 auto; padding: 8px 0; background: var(--tfx-bg); }
+.tf-ask-bar .tf-button { width: 100%; min-height: 56px; font-size: 18px; }
+.tf-landing-notices .tf-ask-bar { position: static; width: 100%; padding: 0; background: transparent; }
+.tf-ask-answer { margin-bottom: 12px; border: 2px solid var(--tf-ocean); background: var(--tf-ice); }
+.tf-ask-sent { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
+/* Send stays above the bottom 140px of an upright phone, which Safari's toolbar and the tab bar cover (12px are under the drawer). */
+@media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
+.tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 /* One layout for every technician alert (TechNoticeCards.jsx). */
 .tf-notice-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin-bottom: 12px; min-width: 0; }
 .tf-notice { min-width: 0; padding: 4px 14px 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-body); overflow-wrap: anywhere; }

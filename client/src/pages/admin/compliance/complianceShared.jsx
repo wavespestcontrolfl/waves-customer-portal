@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // Shared pieces of the Compliance page tabs.
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActionFeedback, Badge, Button } from "../../../components/ui";
+import { ActionFeedback, Badge } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
 
 export const API = "/api/admin/compliance-v2";
@@ -37,11 +37,9 @@ export function useFetch(url, token, deps = []) {
   return { data, loading, error, reload };
 }
 
-export function ErrorState({ children, onRetry, className = "" }) {
-  return <div className={`flex flex-wrap items-center gap-3 ${className}`}>
-    <ActionFeedback error>{children}</ActionFeedback>
-    <Button onClick={onRetry}>Retry</Button>
-  </div>;
+// A failed load: the shared message with its "Try again" button.
+export function ErrorState({ children, onRetry, className }) {
+  return <ActionFeedback error onRetry={onRetry} className={className}>{children}</ActionFeedback>;
 }
 
 // Same class as the severity badge: main painted exceeded / blackout_active /
@@ -53,10 +51,11 @@ function statusTone(status) {
   if (ALERT_STATUSES.includes(status)) return "alert";
   return WARN_STATUSES.includes(status) ? "warn" : "neutral";
 }
-// A rule this page does not judge (the planning and closeout checks do) says so in plain words.
-const STATUS_LABELS = { not_evaluated: "not checked here" };
+// Stored values read as words in sentence case. A rule this page does not judge (the planning and closeout checks do) says so plainly.
+const STATUS_LABELS = { not_evaluated: "Not checked here", ok: "OK" };
+export const plainWords = (value) => String(value || "").replace(/_/g, " ").replace(/^./, (first) => first.toUpperCase());
 export function StatusBadge({ status }) {
-  return <Badge tone={statusTone(status)}>{STATUS_LABELS[status] || status?.replace(/_/g, " ")}</Badge>;
+  return <Badge tone={statusTone(status)}>{STATUS_LABELS[status] || plainWords(status)}</Badge>;
 }
 
 // One save at a time for a dialog that adds and removes rows. The license list behind it reloads when the dialog closes, not on
@@ -81,7 +80,7 @@ export function useRecordSender(token, reload, onClose) {
       reload();
       return true;
     } catch (requestError) {
-      setSaveError(`${failure} — ${requestError?.message || "Request failed"}`);
+      setSaveError(`${failure}: ${requestError?.message || "Request failed"}`);
       return false;
     } finally {
       savingRef.current = false;

@@ -202,7 +202,11 @@ function Filters({ catalog, grass, chooseGrass, children }) {
 
 function serviceSearch(services, query) {
   const needle = query.trim().toLowerCase();
-  const matches = services.filter(s => (s.name + " " + (groups[s.category] || "")).toLowerCase().includes(needle));
+  const words = needle.split(/\s+/);
+  const matches = services.filter(s => {
+    const text = (s.name + " " + (groups[s.category] || "")).toLowerCase();
+    return words.every(word => text.includes(word));
+  });
   const visible = needle && (matches.length || !topicFor(needle)) ? matches : services;
   return { needle, matches, visible };
 }

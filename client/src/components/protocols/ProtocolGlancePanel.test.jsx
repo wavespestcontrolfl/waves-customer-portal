@@ -510,6 +510,41 @@ describe("ProtocolGlancePanel", () => {
     expect(await screen.findByRole("dialog")).not.toHaveTextContent("Synthetic Turf Product");
   });
 
+  it("says no match only once every protocol has loaded, and finds words in any order", async () => {
+    const base = stubProtocolFetch();
+    let finish;
+    vi.stubGlobal("fetch", vi.fn((url, opts) => (String(url).includes("program=cockroach")
+      ? new Promise((resolve) => { finish = () => resolve(base(url, opts)); })
+      : base(url, opts))));
+    render(<ProtocolGlancePanel />);
+    await screen.findByRole("heading", { name: "General pest visit" });
+    const box = screen.getByRole("searchbox", { name: "Search protocols" });
+    fireEvent.change(box, { target: { value: "cleanout german" } });
+    expect(await screen.findByText("Searching…")).toBeInTheDocument();
+    expect(screen.queryByText("No matching protocol cards.")).toBeNull();
+    await act(async () => { finish(); });
+    expect(await screen.findByRole("button", { name: /German roach cleanout/ })).toBeInTheDocument();
+    fireEvent.change(box, { target: { value: "zzzz" } });
+    expect(screen.getByText("No matching protocol cards.")).toBeInTheDocument();
+  });
+
+  it("says when a protocol did not load, and tries again", async () => {
+    const base = stubProtocolFetch();
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn((url, opts) => (down && String(url).includes("program=cockroach")
+      ? Promise.reject(new Error("offline"))
+      : base(url, opts))));
+    render(<ProtocolGlancePanel />);
+    await screen.findByRole("heading", { name: "General pest visit" });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search protocols" }), { target: { value: "cleanout" } });
+    expect(await screen.findByText(/Some protocols did not load/)).toBeInTheDocument();
+    expect(screen.queryByText("No matching protocol cards.")).toBeNull();
+    down = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("button", { name: /German roach cleanout/ })).toBeInTheDocument();
+    expect(screen.queryByText(/Some protocols did not load/)).toBeNull();
+  });
+
   it("keeps the directly selected program when an older search finishes last", async () => {
     const base = stubProtocolFetch();
     let finishSearch;

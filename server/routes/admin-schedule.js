@@ -12145,7 +12145,7 @@ router.get('/list', async (req, res, next) => {
       );
     const byDate = (qb) => qb
       .orderBy('scheduled_services.scheduled_date')
-      .orderByRaw('COALESCE(scheduled_services.route_order, 999)');
+      .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.id'); // id: ties never move between pages
     const exactServices = await byDate(listColumns(q)).limit(limit).offset(offset);
 
     // Sound-alike appointments: when the exact search found

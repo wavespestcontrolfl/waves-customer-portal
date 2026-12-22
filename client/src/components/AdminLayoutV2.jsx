@@ -494,7 +494,8 @@ export default function AdminLayoutV2() {
   // /admin/today keeps the admin top bar and tab bar on a phone, like every
   // other page (owner 2026-10-05); the navigation hold below covers them.
   const mainPadding = MAIN_PADDING[Number(isMobile)];
-  const fieldHold = { onClickCapture: holdWhileFieldBusy, "aria-busy": fieldBusy || undefined };
+  // Enter is held too: in the Ask Waves box it sends the question, like the button.
+  const fieldHold = { onClickCapture: holdWhileFieldBusy, onKeyDownCapture: (event) => { if (event.key === "Enter") holdWhileFieldBusy(event); }, "aria-busy": fieldBusy || undefined };
   // The redirect effect runs after render. Apply its existing role policy to
   // the outlet too, so a restricted child's effects cannot run for one frame.
   // An offline-pass session is ready for the field workspace only: off Today

@@ -278,4 +278,10 @@ async function countDeliveredAsksForTechnician(conn, technicianId, { from, to, t
   return Number(row?.n) || 0;
 }
 
-module.exports = { ASK_SPACING_MS, countDeliveredAsksForTechnician, looksLikeReviewAsk, deliveredAskRows, latestDeliveredAt, lastDeliveredAskAt, lastManualAskAt, lastUnresolvedAskAt };
+// The newest review text of any kind: tracked, or typed by hand in Messages.
+async function lastAskOfAnyKindAt(customerId, since = new Date(0)) {
+  const found = await Promise.all([lastDeliveredAskAt, lastManualAskAt].map((read) => read(customerId, { since, includeReservations: false })));
+  return found.filter(Boolean).sort((a, b) => b - a)[0] || null;
+}
+
+module.exports = { ASK_SPACING_MS, countDeliveredAsksForTechnician, looksLikeReviewAsk, deliveredAskRows, latestDeliveredAt, lastDeliveredAskAt, lastAskOfAnyKindAt, lastManualAskAt, lastUnresolvedAskAt };

@@ -31,6 +31,7 @@ export function PestPhoto({ card, referencePath }) {
       {card.looksLike.length > 0 && <div><strong className="font-bold">How to tell</strong><ul className="m-0 pl-5">{card.looksLike.map((line) => <li key={line}>{line}</li>)}</ul></div>}
       <LookAlikes card={card} />
       {card.handCheck && <p className="m-0"><strong className="font-bold">Hand check: </strong>{card.handCheck}</p>}
+      {card.fieldNotes && <p className="m-0"><strong className="font-bold">Field notes: </strong>{card.fieldNotes}</p>}
       {card.protocolTerm
         ? <Link className="inline-flex min-h-[44px] items-center font-bold pg-link underline" to={`${referencePath}?q=${encodeURIComponent(card.protocolTerm)}`}>What our protocol says</Link>
         : <p className="m-0">Not named in our protocols. Ask Adam before treating.</p>}
