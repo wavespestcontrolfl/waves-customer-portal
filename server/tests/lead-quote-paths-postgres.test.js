@@ -94,6 +94,25 @@ describeOrSkip('lead quote paths', () => {
     })).toEqual({ people: 3, booked: 1 });
   });
 
+  test.each(['skipped', 'no_show', 'rescheduled'])('a %s visit is neither a booking nor proof of an earlier customer', async (status) => {
+    expect(await changeIn('form', async () => {
+      const [after, before] = [contact(), contact()];
+      await addLead('form_submission', daysAgo(25), after);
+      await addLead('form_submission', daysAgo(25), before);
+      await addVisit(await addCustomer(after), daysAgo(24), { status });
+      await addVisit(await addCustomer(before), daysAgo(200), { status });
+    })).toEqual({ people: 2 });
+  });
+
+  test('a customer with the same international phone is matched; one that only shares the last ten digits is not', async () => {
+    const digits = `20794600${String(10 + seq)}`;
+    expect(await changeIn('form', async () => {
+      await addLead('form_submission', daysAgo(25), { phone: `+44${digits}`, email: null });
+      await addVisit(await addCustomer({ phone: `+44${digits}` }), daysAgo(24));
+      await addLead('form_submission', daysAgo(25), { phone: `+49${digits}`, email: null });
+    })).toEqual({ people: 2, booked: 1 });
+  });
+
   test('a person newer than 14 days is still open and out of the rates', async () => {
     const who = contact();
     expect(await changeIn('wizard', async () => {

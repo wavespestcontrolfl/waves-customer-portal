@@ -17,6 +17,8 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { phoneIdentityKey } = require('../utils/phone');
+const { canonPhoneExprSql } = require('../utils/known-caller-phone');
+const { TERMINAL_UNBOOKED_STATUSES } = require('./accepted-unscheduled-estimates');
 const { isAssessmentVisit } = require('./assessment-booking');
 const { firstDeliveryEvidenceSql, countableViewAtSql } = require('./self-serve-estimates');
 const { isInternalTestContact } = require('./internal-test-customers');
@@ -114,7 +116,7 @@ async function attachCustomers(conn, { people, personByKey }) {
     .whereNull('deleted_at')
     .where((q) => q
       .whereIn('id', values('c:'))
-      .orWhereRaw("right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 10) = ANY(?)", [values('p:')])
+      .orWhereRaw(`${canonPhoneExprSql('phone')} = ANY(?)`, [values('p:')])
       .orWhereRaw("lower(trim(coalesce(email, ''))) = ANY(?)", [values('e:')]))
     .select('id', 'phone', 'email');
   const personByCustomer = new Map();
@@ -133,7 +135,7 @@ async function attachHistory(conn, grouped) {
     conn('scheduled_services as v')
       .leftJoin('services as s', 's.id', 'v.service_id')
       .whereIn('v.customer_id', customerIds)
-      .whereRaw("COALESCE(v.status, '') <> 'cancelled'")
+      .whereRaw("COALESCE(v.status, '') <> ALL (?)", [TERMINAL_UNBOOKED_STATUSES])
       .whereNull('v.reservation_expires_at')
       .select('v.customer_id', 'v.created_at', 'v.service_type', 's.service_key as catalog_service_key', 's.name as catalog_service_name'),
     conn('invoices')
