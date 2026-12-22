@@ -13,6 +13,8 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { etCalendarDayOf, etCalendarDaysUntil, etDateString } = require('../utils/datetime-et');
+const { addDateOnlyDays } = require('../utils/date-only');
 
 const WARN_DAYS = 60;
 const DEDUPE_DAYS = 7;
@@ -34,14 +36,15 @@ async function alreadyNotified(credentialId) {
 }
 
 async function runCredentialExpiryCheck() {
-  const cutoffDate = new Date(Date.now() + WARN_DAYS * 86400000);
+  // Eastern calendar days throughout: an expiry date is a day, not an instant.
+  const cutoffDay = addDateOnlyDays(etDateString(), WARN_DAYS);
   let rows = [];
   try {
     rows = await db('business_credentials')
       .whereNull('archived_at')
       .where('status', 'active')
       .whereNotNull('expiration_date')
-      .where('expiration_date', '<=', cutoffDate.toISOString().slice(0, 10))
+      .where('expiration_date', '<=', cutoffDay)
       .orderBy('expiration_date', 'asc');
   } catch (e) {
     logger.warn(`[credential-expiry] scan failed (table missing?): ${e.message}`);
@@ -59,17 +62,15 @@ async function runCredentialExpiryCheck() {
   for (const cred of rows) {
     const skip = await alreadyNotified(cred.id);
     if (skip) continue;
-    const daysUntil = Math.max(
-      0,
-      Math.floor((new Date(cred.expiration_date).getTime() - Date.now()) / 86400000),
-    );
+    // As text: the alert builder reads a number 0 (the last valid day) as a missing count.
+    const daysUntil = String(Math.max(0, etCalendarDaysUntil(cred.expiration_date)));
     try {
       await triggerNotification('credential_expiring_soon', {
         credentialId: cred.id,
         displayName: cred.display_name,
         credentialNumber: cred.credential_number,
         issuingAuthority: cred.issuing_authority,
-        expirationDate: String(cred.expiration_date).slice(0, 10),
+        expirationDate: etCalendarDayOf(cred.expiration_date),
         daysUntil,
       });
       // Re-insert metadata so the dedupe query can find it next run. The
