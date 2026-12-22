@@ -74,7 +74,7 @@ function installTransaction(techChains, { history = {}, futureVisits = [] } = {}
     if (table === 'scheduled_services') return makeChain({ first: history.scheduled_services });
     if (table === 'service_records') return makeChain({ first: history.service_records });
     if (table === 'review_incentive_payouts') return makeChain({ first: history.review_incentive_payouts });
-    if (['payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections'].includes(table)) {
+    if (['payroll_checks', 'payroll_pay_lines', 'payroll_time_off', 'payroll_w4_elections', 'technician_solo_clearances'].includes(table)) {
       return makeChain({ first: history[table] });
     }
     if (table === 'tech_voice_pins') {

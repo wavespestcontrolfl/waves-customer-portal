@@ -3,6 +3,10 @@
 const { mapSecondaryContactToLegacy, mapSecondaryContactsToLegacy } = require('../utils/extraction-compat');
 
 const UNRESOLVED_BILLING_PARTY_FLAG = 'unresolved_billing_party';
+// Open cards that hold a call-booked visit's money: a payer nobody linked, or a caller's number nobody confirmed
+// (call-new-number-booking.js).
+const NEW_NUMBER_BOOKING_FLAG = 'new_number_booking';
+const BILLING_HOLD_FLAGS = [UNRESOLVED_BILLING_PARTY_FLAG, NEW_NUMBER_BOOKING_FLAG];
 
 const normEmail = (v) => String(v || '').trim().toLowerCase();
 const normName = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
@@ -224,8 +228,8 @@ async function loadVisitForBillingHoldCheck(conn, visitOrId) {
   return row ? { ...visit, source_call_log_id: row.source_call_log_id ?? null } : visit;
 }
 
-async function queryOpenBillingHoldForVisit(conn, visit) {
-  const q = conn('triage_items').where({ reason_code: UNRESOLVED_BILLING_PARTY_FLAG }).whereIn('status', ['open', 'in_progress']);
+async function queryOpenBillingHoldForVisit(conn, visit, flags = BILLING_HOLD_FLAGS) {
+  const q = conn('triage_items').where('reason_code', 'in', flags).whereIn('status', ['open', 'in_progress']);
   if (typeof q.whereRaw === 'function') {
     return Boolean(await q.where(function filterVisitOrCall() {
       this.whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]);
@@ -241,7 +245,7 @@ async function checkOpenUnresolvedBillingPartyHold(conn, visitOrId, logger, opts
   if (!visitId) return null;
   try {
     const visit = await loadVisitForBillingHoldCheck(conn, visitOrId);
-    return (await queryOpenBillingHoldForVisit(conn, visit)) ? 'unresolved_billing_party_hold' : null;
+    return (await queryOpenBillingHoldForVisit(conn, visit, opts.flags)) ? 'unresolved_billing_party_hold' : null;
   } catch (err) {
     if (logger) logger.error(`[appt-card-request] unresolved billing-party hold check failed for visit ${visitId} — failing closed (${safeErrTag(err)})`);
     if (opts.throwOnError) throw err;
@@ -253,7 +257,15 @@ async function assertSelfPayVisitNotBillingHeld(conn, visitOrId, selfPayAccountS
   if (selfPayAccountScope || !visitOrId) return;
   const hold = await checkOpenUnresolvedBillingPartyHold(conn, visitOrId, logger, { throwOnError: true });
   if (hold) {
-    throw Object.assign(new Error('This appointment has an unresolved third-party billing hold. Review before charging.'), { code: 'UNRESOLVED_BILLING_PARTY_HOLD' });
+    throw Object.assign(new Error('This appointment has an open billing hold: a third-party payer, or a caller number nobody has confirmed. Settle its card in Triage before charging.'), { code: 'UNRESOLVED_BILLING_PARTY_HOLD' });
+  }
+}
+
+// A no-show or late-cancel fee is an automatic charge too: none while nobody has confirmed the number that booked the
+// visit. A lookup that fails throws, so nothing is charged.
+async function assertVisitNumberConfirmed(conn, visitId, logger) {
+  if (await checkOpenUnresolvedBillingPartyHold(conn, visitId, logger, { throwOnError: true, flags: [NEW_NUMBER_BOOKING_FLAG] })) {
+    throw Object.assign(new Error('The number that booked this visit is not confirmed. Settle its card in Triage before charging a fee.'), { code: 'NEW_NUMBER_BOOKING_HOLD' });
   }
 }
 
@@ -301,6 +313,6 @@ async function runSuppressedDeliveryCardAutoSecure({ scheduledServiceId, heldFor
 module.exports = {
   UNRESOLVED_BILLING_PARTY_FLAG, rethrowIfAbort, resolveCallerEmailsForPayerCheck, findDistinctUnresolvedBillingParty,
   persistUnresolvedBillingHoldInTrx, holdCardRequestIfBillingPartyUnresolved, checkOpenUnresolvedBillingPartyHold,
-  assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, isPacketMemberLiveSelfPay, isVisitLiveSelfPayForCharge,
+  assertSelfPayVisitNotBillingHeld, assertInvoiceVisitNotBillingHeld, assertVisitNumberConfirmed, isPacketMemberLiveSelfPay, isVisitLiveSelfPayForCharge,
   stampCallSmsClearanceAndRequestCard, runSuppressedDeliveryCardAutoSecure,
 };

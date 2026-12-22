@@ -10,24 +10,9 @@ import { Input } from "../../../components/ui/Input";
 import { Select } from "../../../components/ui/Select";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
+import EmailBody from "./EmailBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
-
-function buildSandboxedEmailHtml(html) {
-  return `<!doctype html>
-<html><head><base target="_blank"><meta charset="utf-8"><style>
-:root { color-scheme: light; }
-body { margin: 0; padding: 12px; background: #FFFFFF; color: #27272A; font: 14px/1.6 Roboto, system-ui, sans-serif; overflow-wrap: anywhere; }
-img { max-width: 100%; height: auto; } table { max-width: 100%; } a { color: #18181B; }
-</style></head><body>${html || ""}</body></html>`;
-}
-
-function EmailBody({ html, text }) {
-  if (html) return <iframe title="Email body" sandbox="allow-popups allow-popups-to-escape-sandbox"
-    srcDoc={buildSandboxedEmailHtml(html)} style={{ backgroundColor: "#FFFFFF" }}
-    className="h-[360px] w-full rounded-md border-hairline border-zinc-200" />;
-  return <div className="whitespace-pre-wrap break-words text-ui-body text-ink-primary">{text || ""}</div>;
-}
 
 const CATEGORY_LABELS = {
   lead_inquiry: "Lead", customer_request: "Customer", complaint: "Complaint", vendor_invoice: "Invoice",
@@ -248,7 +233,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
         </div>}
       </article>)}
       </div>
-      <EmailReply active={active} sender={sender} mailbox={mailbox} editor={editor} />
+      <EmailReply key={`reply-${email.id}`} active={active} sender={sender} mailbox={mailbox} editor={editor} />
     </div>
   </section>;
 }

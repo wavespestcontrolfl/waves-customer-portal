@@ -12,6 +12,7 @@ import {
   DialogTitle,
   Field,
   Input,
+  SearchInput,
   Select,
   Textarea,
 } from "../../components/ui";
@@ -322,7 +323,7 @@ function BulkSendGuideCard({ bulk }) {
             <Input type="number" min="1" max="250" value={bulk.limit} onChange={(event) => bulk.onLimitChange(event.target.value)} />
           </Field>
           <Field label="Search">
-            <Input value={bulk.search} onChange={(event) => bulk.onSearchChange(event.target.value)} placeholder="Optional name, phone, email, address" />
+            <SearchInput value={bulk.search} onChange={(event) => bulk.onSearchChange(event.target.value)} />
           </Field>
           <Field label="City">
             <Input value={bulk.city} onChange={(event) => bulk.onCityChange(event.target.value)} placeholder="Optional city" />

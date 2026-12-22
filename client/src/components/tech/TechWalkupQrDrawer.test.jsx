@@ -12,6 +12,7 @@ vi.mock('qrcode', () => ({
 import TechWalkupQrDrawer, { WALKUP_PAGE_URL, buildWalkupQrUrl } from './TechWalkupQrDrawer';
 
 const VALID_UUID = '11111111-2222-3333-4444-555555555555';
+const TECH = { id: VALID_UUID, name: 'Jordan Lee', role: 'technician' };
 
 beforeEach(() => {
   mockToDataURL.mockReset();
@@ -47,96 +48,103 @@ describe('buildWalkupQrUrl', () => {
 
 describe('TechWalkupQrDrawer', () => {
   it('renders nothing when closed', () => {
-    render(<TechWalkupQrDrawer open={false} onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
-    expect(screen.queryByRole('dialog', { name: 'Quote' })).not.toBeInTheDocument();
+    render(<TechWalkupQrDrawer open={false} onClose={() => {}} staffProfile={TECH} />);
+    expect(screen.queryByRole('dialog', { name: 'Show a code' })).not.toBeInTheDocument();
   });
 
-  it('renders the QR code with the credit in its link, and no name or raw UUID in visible text', async () => {
-    render(
-      <TechWalkupQrDrawer
-        open
-        onClose={() => {}}
-        staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }}
-      />,
-    );
-
-    const dialog = screen.getByRole('dialog', { name: 'Quote' });
-    expect(dialog).toBeInTheDocument();
-    // The credit rides in the code's link; the pop-up does not say it (owner 2026-12-22).
-    expect(screen.queryByText(/Credited to/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Jordan Lee/)).not.toBeInTheDocument();
+  it('shows the Quote code with nothing about credit on it', async () => {
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
+    const dialog = screen.getByRole('dialog', { name: 'Show a code' });
+    expect(await screen.findByRole('img', { name: 'QR code: Scan for a quote' })).toHaveAttribute('src', 'data:image/png;base64,MOCKQR');
+    expect(dialog.textContent).not.toMatch(/credit|Jordan/i);
     expect(dialog.textContent).not.toContain(VALID_UUID);
-
-    await waitFor(() => {
-      const img = screen.getByRole('img', { name: 'QR code for walk-up quote form' });
-      expect(img).toHaveAttribute('src', 'data:image/png;base64,MOCKQR');
-    });
     expect(mockToDataURL).toHaveBeenCalledWith(
       buildWalkupQrUrl(VALID_UUID),
       expect.objectContaining({ errorCorrectionLevel: 'M', margin: 4, color: { dark: '#1b2c5b', light: '#ffffff' } }),
     );
   });
 
+  it.each(['admin', undefined])('puts nobody in the code of a login whose role is %s', async (role) => {
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ ...TECH, role }} />);
+    await screen.findByRole('img', { name: 'QR code: Scan for a quote' });
+    expect(new URL(mockToDataURL.mock.calls[0][0]).searchParams.has('t')).toBe(false);
+  });
+
+  it('opens the Review code for the office nearest the phone, and asks for the position only then', async () => {
+    const getCurrentPosition = vi.fn((ok) => ok({ coords: { latitude: 27.57, longitude: -82.42, accuracy: 20 } }));
+    vi.stubGlobal('navigator', { ...navigator, geolocation: { getCurrentPosition } });
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
+    await screen.findByRole('img', { name: 'QR code: Scan for a quote' });
+    expect(getCurrentPosition).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Review' }));
+    expect(await screen.findByRole('img', { name: 'QR code: Scan to leave a Google review' })).toBeInTheDocument();
+    expect(mockToDataURL).toHaveBeenLastCalledWith('https://portal.wavespestcontrol.com/rv?office=parrish', expect.anything());
+    expect(screen.queryByRole('button', { name: 'Fill in here' })).not.toBeInTheDocument();
+  });
+
   it('closes on Close button, backdrop click, and Escape key', () => {
     const onClose = vi.fn();
-    render(<TechWalkupQrDrawer open onClose={onClose} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+    render(<TechWalkupQrDrawer open onClose={onClose} staffProfile={TECH} />);
 
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('dialog', { name: 'Quote' }));
+    fireEvent.click(screen.getByRole('dialog', { name: 'Show a code' }));
     expect(onClose).toHaveBeenCalledTimes(2);
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(onClose).toHaveBeenCalledTimes(3);
   });
 
-  it('copies the tracked URL and restores button text', async () => {
+  it('shares the link through the share sheet, or copies it where there is none', async () => {
+    const share = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { share });
+    const { unmount } = render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
+    await screen.findByRole('img', { name: 'QR code: Scan for a quote' });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Share' })); });
+    expect(share).toHaveBeenCalledWith(expect.objectContaining({ url: buildWalkupQrUrl(VALID_UUID) }));
+    unmount();
+
     const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
-
-    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
-    });
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
+    await screen.findByRole('img', { name: 'QR code: Scan for a quote' });
+    fireEvent.click(screen.getByRole('button', { name: 'Share' }));
+    expect(await screen.findByText('Link copied.')).toBeInTheDocument();
     expect(writeText).toHaveBeenCalledWith(buildWalkupQrUrl(VALID_UUID));
-    expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
   });
 
-  it('says so when the code or the copy fails', async () => {
+  it('says so when the code fails, and has nothing to share', async () => {
     mockToDataURL.mockRejectedValue(new Error('no canvas'));
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined });
-    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
     expect(await screen.findByText(/The code did not load/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Copy link' }));
-    expect(await screen.findByText(/The link did not copy/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Share' })).toBeDisabled();
   });
 
-  it('hides Hand phone to customer when walk-up setup is disabled', async () => {
+  it('hides Fill in here when walk-up setup is disabled', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ enabled: false }),
     }));
 
-    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
 
     await waitFor(() => expect(fetch).toHaveBeenCalledWith(
       expect.stringContaining('/tech/walkup-estimates/setup'),
       expect.any(Object),
     ));
-    expect(screen.queryByRole('button', { name: 'Hand phone to customer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Fill in here' })).not.toBeInTheDocument();
   });
 
-  it('shows Hand phone to customer when setup is enabled and opens hand-phone form', async () => {
+  it('shows Fill in here when setup is enabled and opens hand-phone form', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({ enabled: true, consentVersion: 'walkup_device_v1' }),
     }));
 
-    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={TECH} />);
 
-    const handBtn = await screen.findByRole('button', { name: 'Hand phone to customer' });
+    const handBtn = await screen.findByRole('button', { name: 'Fill in here' });
     fireEvent.click(handBtn);
     expect(screen.getByRole('dialog', { name: 'Get your quote' })).toBeInTheDocument();
   });

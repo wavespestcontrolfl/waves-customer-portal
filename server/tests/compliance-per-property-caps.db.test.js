@@ -310,7 +310,10 @@ describeDb('compliance summaries: annual_max_apps is per lawn', () => {
     for (let i = 0; i < 3; i += 1) await customerWithTwoProperties([i % 2], capped);
     // 3 applications company-wide against a cap of 3 per lawn: the company total is not the lawn's count.
     expect((await ComplianceService.getDashboard()).warningCount).toBe(before);
-    await customerWithTwoProperties([0, 0], capped);
-    expect((await ComplianceService.getDashboard()).warningCount).toBe(before + 1);
+    const busiestCustomer = await customerWithTwoProperties([0, 0], capped);
+    const dashboard = await ComplianceService.getDashboard();
+    expect(dashboard.warningCount).toBe(before + 1);
+    // The row behind the number: the product, its busiest lawn's count, the one customer who holds it.
+    expect(dashboard.warnings.find((row) => row.productId === capped.id)).toMatchObject({ applied: 2, cap: 3, customerId: busiestCustomer, customerCount: 1 });
   });
 });

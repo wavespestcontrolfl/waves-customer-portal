@@ -12,7 +12,11 @@ export function useFetch(url, token, deps = []) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const latestRef = useRef(0);
   const reload = useCallback(() => {
+    // Two reloads can answer out of order: only the newest one counts.
+    const request = ++latestRef.current;
+    const isLatest = () => request === latestRef.current;
     setLoading(true);
     setError(null);
     fetch(url, { headers: headers(token) })
@@ -20,13 +24,14 @@ export function useFetch(url, token, deps = []) {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();
       })
-      .then(setData)
+      .then((body) => { if (isLatest()) setData(body); })
       .catch((requestError) => {
         console.error(requestError);
+        if (!isLatest()) return;
         setData(null);
         setError(requestError?.message || "Request failed");
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (isLatest()) setLoading(false); });
   }, [url, token]);
   useEffect(() => { reload(); }, [reload, ...deps]);
   return { data, loading, error, reload };
@@ -48,8 +53,10 @@ function statusTone(status) {
   if (ALERT_STATUSES.includes(status)) return "alert";
   return WARN_STATUSES.includes(status) ? "warn" : "neutral";
 }
+// A rule this page does not judge (the planning and closeout checks do) says so in plain words.
+const STATUS_LABELS = { not_evaluated: "not checked here" };
 export function StatusBadge({ status }) {
-  return <Badge tone={statusTone(status)}>{status?.replace(/_/g, " ")}</Badge>;
+  return <Badge tone={statusTone(status)}>{STATUS_LABELS[status] || status?.replace(/_/g, " ")}</Badge>;
 }
 
 // One save at a time for a dialog that adds and removes rows. The license list behind it reloads when the dialog closes, not on

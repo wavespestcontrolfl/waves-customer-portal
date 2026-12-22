@@ -139,8 +139,9 @@ function classifySendResponse(response, parsed, isRetry) {
     return {
       kind: "unlock",
       error: data.error || "Send could not be started. Review the details and try again.",
-      clearProductDocs: response.status === 403 && data?.code === "PRODUCT_DOCS_DISABLED",
-      clearServiceGuide: response.status === 403 && data?.code === "SERVICE_GUIDE_DISABLED",
+      clearProductDocs: response.status === 403 && data.code === "PRODUCT_DOCS_DISABLED",
+      reloadPreview: data.code === "PHOTO_ASSESSMENT_NOT_READY",
+      clearServiceGuide: response.status === 403 && data.code === "SERVICE_GUIDE_DISABLED",
     };
   }
   if (!response.ok && !data.channels) {
@@ -222,6 +223,9 @@ function EstimateSendOutcome({ outcome, preview }) {
     <div role="status" className="border-t border-zinc-200 pt-4 space-y-2">
       {outcome.scheduled && <p>Scheduled for {new Date(outcome.scheduledAt).toLocaleString("en-US", { timeZone: "America/New_York" })} Eastern{scheduledCc}. No provider handoff yet.</p>}
       {Object.entries(outcome.channels || {}).map(([channel, result]) => <p key={channel}>{channelOutcomeLine(channel, result, preview)}</p>)}
+      {outcome.photoAssessment && (outcome.photoAssessment === "frozen"
+        ? <p>The photo assessment is on the estimate page.</p>
+        : <p className="text-alert-fg">The estimate went out without the photo assessment. Send the assessment report from Assessments.</p>)}
       {outcome.groupPublicationFailures > 0 && <p className="text-alert-fg">{outcome.groupPublicationFailures} grouped properties were not published. Review the group before another send.</p>}
       {outcome.replayed && <p className="text-14">This is the recorded outcome of the earlier attempt. No new message was sent.</p>}
     </div>
@@ -254,6 +258,27 @@ function OnsiteTreatTodayToggle({ preview, scheduledAt, locked, checked, onChang
       <span>Offer to treat today as Visit 1 ({offer.serviceLabel} — live for {offer.ttlMinutes || 30} min while you are On Site; ends if you tap En Route to your next stop)</span>
     </label>
   );
+}
+
+// The customer's ready lawn or pest assessment at this home. Ticked until staff untick it (owner 2026-12-22).
+function PhotoAssessmentToggle({ offer, locked, checked, onChange }) {
+  if (!offer) return null;
+  return (
+    <div>
+      <label className="ui-choice-label flex items-start gap-3 text-14">
+        {/* A grey edge while ticked: the dark theme's ticked fill matches the dialog, and this box starts ticked. */}
+        <Checkbox className="mt-1 shrink-0 checked:!border-zinc-500" disabled={locked} checked={checked} onChange={(e) => onChange(e.target.checked)} />
+        <span className="min-w-0 break-words">Show the photo assessment on the estimate page<br /><span className="text-ink-secondary">{offer.label}. Added when you confirm the send, not when you copy the link.</span></span>
+      </label>
+      <a className="ml-[35px] inline-flex items-center min-h-11 text-14 text-ink-primary underline u-focus-ring" href={`/admin/lawn-assessments?open=${offer.type}:${offer.id}`} target="_blank" rel="noopener noreferrer">Review assessment</a>
+    </div>
+  );
+}
+
+// What the attempt carries: the assessment, false when staff unticked it, nothing when no box was shown.
+function photoAssessmentField({ preview, showPhotoAssessment }) {
+  const offer = preview.photoAssessmentOffer;
+  return offer ? { photoAssessment: showPhotoAssessment && { type: offer.type, id: offer.id } } : {};
 }
 
 function ServiceGuideAttachmentSection({ ccOffered, preview, locked, attachServiceGuideKey, onToggle, onSelect }) {
@@ -291,6 +316,7 @@ function buildAttemptPayload(args) {
     acknowledgeEngineReview: acknowledged,
     acknowledgeUncertainSend: acknowledged,
     ...optionalSendFields({ ...args, canSendEmail, canSendSms }),
+    ...photoAssessmentField(args),
   };
 }
 
@@ -305,7 +331,7 @@ export default function EstimateSendDialog({ request, onClose }) {
   const [selectedProductDocs, setSelectedProductDocs] = useState([]);
   const effectiveAttachPdf = attachPdf && method !== "sms";
   const [scheduledAt, setScheduledAt] = useState("");
-  const [offerTreatToday, setOfferTreatToday] = useState(false);
+  const [offerTreatToday, setOfferTreatToday] = useState(false); const [showPhotoAssessment, setShowPhotoAssessment] = useState(true);
   const [ccInput, setCcInput] = useState("");
   const [smsDraft, setSmsDraft] = useState("");
   const [smsEdited, setSmsEdited] = useState(false);
@@ -377,10 +403,9 @@ export default function EstimateSendDialog({ request, onClose }) {
       ccEmails: validated.ccEmails,
       customSmsText: validated.customSmsText,
       acknowledged,
-      attachPdf,
-      attachServiceGuideKey,
+      attachPdf, attachServiceGuideKey,
       productDocs: selectedProductDocs,
-      offerTreatToday,
+      offerTreatToday, showPhotoAssessment,
     });
     try {
       const response = await fetch(`${API_BASE}/admin/estimates/${request.id}/send`, {
@@ -400,11 +425,11 @@ export default function EstimateSendDialog({ request, onClose }) {
         attempt.current = null;
         if (verdict.clearProductDocs) setSelectedProductDocs([]);
         if (verdict.clearServiceGuide) setAttachServiceGuideKey("");
+        if (verdict.reloadPreview) setPreviewRetryKey((k) => k + 1);
         setError(verdict.error);
         return;
       }
-      setOutcome(verdict.outcome);
-      if (verdict.error) setError(verdict.error);
+      setOutcome(verdict.outcome); setError(verdict.error);
     } catch (err) {
       setError(`${err.message} The saved estimate is retained. Retrying checks the same attempt.`);
     } finally {
@@ -473,6 +498,7 @@ export default function EstimateSendDialog({ request, onClose }) {
           </div>}
           <Field label="Send later (Eastern time, optional)"><Input aria-label="Send later in Eastern time" type="datetime-local" disabled={locked} value={scheduledAt} onChange={(e) => { setScheduledAt(e.target.value); if (e.target.value) setOfferTreatToday(false); }} /></Field>
           <OnsiteTreatTodayToggle preview={preview} scheduledAt={scheduledAt} locked={locked} checked={offerTreatToday} onChange={(next) => { setOfferTreatToday(next); setError(""); }} />
+          <PhotoAssessmentToggle offer={preview.photoAssessmentOffer} locked={locked} checked={showPhotoAssessment} onChange={(next) => { setShowPhotoAssessment(next); setError(""); }} />
           {ccOffered && preview.canAttachPdf && <label className="ui-choice-label flex items-start gap-3 text-14"><Checkbox className="mt-1 shrink-0" disabled={locked} checked={attachPdf} onChange={(e) => { setAttachPdf(e.target.checked); if (e.target.checked) setAttachServiceGuideKey(""); setError(""); }} /><span>Attach estimate PDF copy (shows pricing in the email)</span></label>}
           <ServiceGuideAttachmentSection
             ccOffered={ccOffered}

@@ -10,9 +10,8 @@
 // admin token the rest of the tech portal uses.
 //
 // Three tabs:
-//   - Photos: pest/weed/disease ID guide — context-aware via
-//     /photos/relevant when serviceType is selected, otherwise the
-//     full /photos list.
+//   - Photos: the Pest ID pictures the owner approved, for one service
+//     line or all of them. An entry without a picture never shows.
 //   - Scripts: communication scripts for common scenarios.
 //   - Equipment: pre-service checklists.
 //
@@ -24,17 +23,8 @@
 import { useEffect, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
-import { etParts } from '../../lib/timezone';
 import { useTechBasePath } from '../../components/tech/techBasePath';
-
-// Catalog categories are slugs like "Damage_id" / "Pest_id" ("identification
-// guide"); show them as "Damage ID" / "Pest ID" instead of the raw key.
-function humanizeCategory(category) {
-  if (!category) return '';
-  return String(category)
-    .replace(/_id$/i, ' ID')
-    .replace(/_/g, ' ');
-}
+import { PestPhoto } from '../../components/protocols/PestPhotos';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -61,7 +51,9 @@ export default function TechProtocolsPage() {
   const visit = searchParams.get('visit');
   const [activeTab, setActiveTab] = useState('photos');
   const [serviceFilter, setServiceFilter] = useState('');
-  const [items, setItems] = useState([]);
+  // The rows belong to the tab that asked for them: another tab's list never draws them.
+  const [loaded, setLoaded] = useState({ rows: [] });
+  const items = loaded.rows;
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [retryKey, setRetryKey] = useState(0);
@@ -79,31 +71,12 @@ export default function TechProtocolsPage() {
         const token = getAdminAuthToken();
         const headers = { Authorization: `Bearer ${token}` };
 
-        let path;
-        if (activeTab === 'photos') {
-          // /photos/relevant filters by service line + month; /photos
-          // returns the full unfiltered list. Use whichever matches the
-          // tech's filter chip selection.
-          //
-          // ET month explicitly: server defaults month to
-          // `new Date().getMonth() + 1` which is UTC on Railway. In
-          // ET evenings near month boundaries that drifts forward and
-          // the ID guide returns the wrong month's seasonal set.
-          if (serviceFilter) {
-            const month = etParts().month;
-            path = `/api/admin/protocols/photos/relevant?serviceType=${encodeURIComponent(serviceFilter)}&month=${month}`;
-          } else {
-            path = `/api/admin/protocols/photos`;
-          }
-        } else if (activeTab === 'scripts') {
-          path = serviceFilter
-            ? `/api/admin/protocols/scripts?service_line=${encodeURIComponent(serviceFilter)}`
-            : `/api/admin/protocols/scripts`;
-        } else {
-          path = serviceFilter
-            ? `/api/admin/protocols/equipment?service_line=${encodeURIComponent(serviceFilter)}`
-            : `/api/admin/protocols/equipment`;
-        }
+        const line = encodeURIComponent(serviceFilter);
+        const path = {
+          photos: `/api/admin/protocols/photos?line=${line}`,
+          scripts: `/api/admin/protocols/scripts?service_line=${line}`,
+          equipment: `/api/admin/protocols/equipment?service_line=${line}`,
+        }[activeTab];
 
         const res = await fetch(`${API}${path}`, { headers, signal: ctrl.signal });
         if (!res.ok) {
@@ -112,13 +85,13 @@ export default function TechProtocolsPage() {
         }
         const data = await res.json();
         if (ctrl.signal.aborted) return;
-        setItems(data.photos || data.scripts || data.checklists || []);
+        setLoaded({ tab: activeTab, rows: data.photos || data.scripts || data.checklists || [] });
       } catch (e) {
         // Aborted requests reach this branch; suppress them — the
         // newer request's pending state is what should win.
         if (e.name === 'AbortError') return;
         setErr(e.message || 'Failed to load');
-        setItems([]);
+        setLoaded({ tab: activeTab, rows: [] });
       }
       if (!ctrl.signal.aborted) setLoading(false);
     })();
@@ -170,7 +143,7 @@ export default function TechProtocolsPage() {
       </div>
 
       {/* Body */}
-      {loading ? (
+      {loading || loaded.tab !== activeTab ? (
         <p className="tf-muted tf-proto-empty">Loading…</p>
       ) : err ? (
         <div role="alert" className="tf-alert tf-error tf-docs-error">
@@ -184,9 +157,9 @@ export default function TechProtocolsPage() {
           </button>
         </div>
       ) : items.length === 0 ? (
-        <p className="tf-muted tf-proto-empty">No {activeTab} for this filter.</p>
+        <p className="tf-muted tf-proto-empty">{activeTab === 'photos' ? 'No photos yet.' : `No ${activeTab} for this filter.`}</p>
       ) : activeTab === 'photos' ? (
-        <PhotoGrid photos={items} />
+        <PhotoGrid photos={items} referencePath={`${techBase}/reference`} />
       ) : activeTab === 'scripts' ? (
         <ScriptList scripts={items} />
       ) : (
@@ -196,23 +169,10 @@ export default function TechProtocolsPage() {
   );
 }
 
-function PhotoGrid({ photos }) {
+function PhotoGrid({ photos, referencePath }) {
   return (
-    <div className="tf-proto-grid">
-      {photos.map((p) => {
-        // /photos/relevant returns photoUrl (camelCase); /photos returns
-        // photo_url (snake_case from DB). Handle both shapes.
-        const url = p.photoUrl || p.photo_url;
-        return (
-          <a key={p.id} href={url} target="_blank" rel="noopener noreferrer" className="tf-card tf-proto-photo">
-            {url && <img src={url} alt={p.name} className="tf-proto-img" />}
-            <div className="tf-proto-caption">
-              <div className="tf-proto-name">{p.name}</div>
-              <div className="tf-muted tf-proto-cap">{humanizeCategory(p.category)}</div>
-            </div>
-          </a>
-        );
-      })}
+    <div className="protocol-glance-root tf-stack">
+      {photos.map((card) => <PestPhoto key={card.id} card={card} referencePath={referencePath} />)}
     </div>
   );
 }

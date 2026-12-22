@@ -231,7 +231,7 @@ export default function PortalUsageTab({ canAdmin }) {
 
           <Card>
             <CardBody className="p-0">
-              <Table className="min-w-[640px]" aria-label="Portal usage">
+              <Table layout="records" aria-label="Portal usage">
                 <THead>
                   <TR>
                     <TH>Page</TH>
@@ -247,12 +247,12 @@ export default function PortalUsageTab({ canAdmin }) {
                     const top = topSource(page.sources);
                     return (
                       <TR key={page.pageKey}>
-                        <TD className="font-medium whitespace-nowrap">{labelFor(page.pageKey)}</TD>
-                        <TD align="right" nums>{page.views}</TD>
-                        <TD align="right" nums className="whitespace-nowrap">{page.activeDays} of {data.windowDays}</TD>
-                        <TD className="whitespace-nowrap text-ink-secondary">{page.tabs?.length ? page.tabs[0].tab : "—"}</TD>
-                        <TD className="whitespace-nowrap text-ink-secondary">{top ? SOURCE_LABELS[top] || top : "—"}</TD>
-                        <TD className="whitespace-nowrap text-ink-secondary">{relativeTime(page.lastUsed)}</TD>
+                        <TD data-label="Page" className="font-medium whitespace-nowrap">{labelFor(page.pageKey)}</TD>
+                        <TD data-label="Views" align="right" nums>{page.views}</TD>
+                        <TD data-label="Days used" align="right" nums className="whitespace-nowrap">{page.activeDays} of {data.windowDays}</TD>
+                        <TD data-label="Top tab" className="whitespace-nowrap text-ink-secondary">{page.tabs?.length ? page.tabs[0].tab : "—"}</TD>
+                        <TD data-label="Reached via" className="whitespace-nowrap text-ink-secondary">{top ? SOURCE_LABELS[top] || top : "—"}</TD>
+                        <TD data-label="Last used" className="whitespace-nowrap text-ink-secondary">{relativeTime(page.lastUsed)}</TD>
                       </TR>
                     );
                   })}

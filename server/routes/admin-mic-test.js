@@ -14,6 +14,8 @@ const { dictationAudioUpload, dictationClipType } = require('../services/dictati
 const {
   createSessionId, saveScoreClip, listSessionClips, deleteScoreClip, deleteSessionClips,
 } = require('../services/dictation-score-storage');
+const featureGates = require('../config/feature-gates');
+const { savePilotEdit } = require('../services/dictation-pilot-storage');
 const SCORE_SCRIPT = require('../config/dictation-score-test-lines.json');
 
 const router = express.Router();
@@ -134,6 +136,30 @@ router.delete('/sessions/:sessionId', async (req, res, next) => {
     return next(err);
   }
 });
+
+const pilotEditLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  store: new MemoryStore(),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  message: { error: 'Too many pilot edits.' },
+});
+
+// 7-day dictation pilot (GATE_DICTATION_PILOT_CAPTURE): the words before and after an admin's edits to a captured clip.
+router.post('/pilot-edits', (req, res, next) => (featureGates.dictationPilotCaptureLive?.() ? next() : res.status(404).json({ error: 'Not found' })),
+  pilotEditLimiter, async (req, res, next) => {
+    try {
+      const { etDate: _ignored, ...body } = req.body || {};
+      const edit = await savePilotEdit(body);
+      logger.info(`[dictation-pilot] edit saved id=${edit.editId} surface=${edit.surface} action=${edit.action} clips=${edit.clipIds.length} pairs=${edit.editPairs.length}`);
+      return res.status(201).json({ editId: edit.editId });
+    } catch (err) {
+      if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message });
+      return next(err);
+    }
+  });
 
 router.parseSafeCaptureMeta = parseSafeCaptureMeta;
 module.exports = router;

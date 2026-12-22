@@ -67,7 +67,9 @@ describe('the v13 recipe', () => {
   });
 
   test('what the program drops stays out (no Pennant, no July potash, no March large patch spray, no SpeedZone); Headway is in on purpose (20261007180000)', () => {
-    const text = JSON.stringify(v13);
+    // The one line that may name SpeedZone is the St. Augustine ban (owner 2026-12-22).
+    const ban = 'SpeedZone: never on any St. Augustine lawn, whatever the variety (Waves rule).';
+    const text = JSON.stringify(v13).split(ban).join('');
     expect(text).not.toMatch(/pennant|k-?flow|speedzone|medallion|t-storm|eagle|sedgehammer|cleary|harrell|atrazine|image for southern/i);
     // Liquid K-Acetate retired (owner 2026-12-07).
     expect(text.split(potassiumMigration.NAME).length - 1).toBe(0);

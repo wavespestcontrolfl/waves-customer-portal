@@ -338,5 +338,5 @@ async function deleteWalkthroughPhoto({ estimateId, photoId }, { knex = db } = {
 module.exports = {
   MAX_PHOTOS_PER_ESTIMATE, MAX_UPLOAD_BYTES, walkthroughPhotosEnabled, walkthroughAiEnabled,
   detectImageType, normalizeUploadedPhoto, captureUploadOrigin, listWalkthroughPhotos, uploadWalkthroughPhoto,
-  updateWalkthroughPhoto, reorderWalkthroughPhotos, deleteWalkthroughPhoto, publishWalkthroughPhotos,
+  updateWalkthroughPhoto, reorderWalkthroughPhotos, deleteWalkthroughPhoto, publishWalkthroughPhotos, isRegulatedEstimate,
 };

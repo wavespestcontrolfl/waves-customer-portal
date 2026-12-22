@@ -225,7 +225,7 @@ function GateRow({ gate, busy, editing, editError, onVerify, onMarkExit, onMarkR
           {gate.laneNote && <span>· {gate.laneNote}</span>}
         </div>
       </div>
-      <div className="flex items-center gap-2 u-mobile-slider u-action-row md:flex-wrap">
+      <div className="flex min-w-0 items-center max-sm:w-full gap-2 u-mobile-slider u-action-row md:flex-wrap">
         {canVerify && <Button disabled={busy} onClick={() => onVerify(gate)}>Verify</Button>}
         {gate.entryOk && gate.accessKind !== "resident_only" && <Button disabled={busy} onClick={() => onMarkExit(gate)}>Exit only</Button>}
         {gate.accessKind !== "resident_only" && <Button disabled={busy} onClick={() => onMarkResident(gate)}>Resident only</Button>}
@@ -238,7 +238,7 @@ function GateRow({ gate, busy, editing, editError, onVerify, onMarkExit, onMarkR
 
 function SummaryCards({ coverage, slowest, busy, onScan, onPickCommunity }) {
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <Card>
         <CardBody>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -293,7 +293,7 @@ function CommunityCard({ community, busy, adding, editingId, formError, onStartA
         {adding && (
           <GateEditorForm title={`Add gate for ${community.name}`} busy={busy} error={formError} onCancel={onCancelAdd} onSubmit={(body) => onSubmitAdd(community, body)} />
         )}
-        <div className="mt-2 grid gap-2">
+        <div className="mt-2 grid grid-cols-1 gap-2">
           {community.gates.length === 0 && <div className="text-ui-body text-ink-secondary">No entrance or exit pins yet.</div>}
           {community.gates.map((g) => (
             <GateRow
@@ -388,7 +388,7 @@ export default function CommunityGatesPanel() {
     runMutation(() => apiJson(`/admin/community-gates/gates/${row.id}`, { method: "DELETE" }), `Deleted ${row.label}.`);
 
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {dialog}
       <SummaryCards coverage={coverage} slowest={slowest} busy={busy} onScan={scanGps} onPickCommunity={setQ} />
       <FilterBar q={q} status={status} onQ={setQ} onStatus={setStatus} />

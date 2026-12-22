@@ -26,7 +26,9 @@ jest.mock('../middleware/admin-auth', () => ({
 // No message leaves the test.
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: jest.fn(async () => ({})), notifyCustomer: jest.fn(async () => ({})) }));
+jest.mock('../services/automation-runner', () => ({ enrollCustomer: jest.fn(async () => ({})) }));
 jest.mock('../services/lead-estimate-link', () => ({
+  markLinkedLeadEstimateSent: jest.fn(async () => ({})),
   markLinkedLeadEstimateAccepted: jest.fn(async () => ({})),
   markLinkedLeadEstimateViewed: jest.fn(async () => ({})),
 }));
@@ -43,6 +45,7 @@ const { randomUUID } = require('crypto');
 const { buildDiagnosticReportContract } = require('../services/lawn-diagnostic-report');
 const { deriveOverallScore } = require('../services/lawn-diagnostic-analyze');
 const { buildPestReportContract, buildPublicPestReport, PEST_LIBRARY } = require('../services/pest-identification');
+const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { freezePhotoAssessmentForEstimate, TABLE } = require('../services/estimate-photo-assessment');
 
 const describeDb = SKIP ? describe.skip : describe;
@@ -128,6 +131,23 @@ async function addPest(customerId, over = {}) {
   }).returning('*');
   return row;
 }
+// The Send window: what it reads when it opens, and one confirmed text from it.
+async function estimateCall(path, body) {
+  const res = await fetch(`${baseUrl}/api/admin/estimates/${path}`, {
+    method: body ? 'POST' : 'GET', headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, body: await res.json() };
+}
+const offerOn = async (estimateId) => {
+  const answer = await estimateCall(`${estimateId}/send-preview`);
+  expect(answer.status).toBe(200);
+  return answer.body.photoAssessmentOffer;
+};
+const sendText = (estimateId, over = {}) => estimateCall(`${estimateId}/send`, { sendMethod: 'sms', idempotencyKey: randomUUID(), ...over });
+const pick = (type, row) => ({ photoAssessment: { type, id: row.id } });
+const addDraft = (customerId, over = {}) => addEstimate(customerId, {
+  status: 'draft', sent_at: null, deliveredAt: null, customer_phone: '+19415550142', customer_email: 'qa-send@example.test', ...over,
+});
 const linkOf = (estimateId) => mockPg(TABLE).where({ estimate_id: estimateId }).first();
 const estimateNow = (id) => mockPg('estimates').where({ id }).first();
 async function send(method, path, body) {
@@ -167,6 +187,7 @@ describeDb('photo assessment on an estimate (PostgreSQL)', () => {
     const app = express();
     app.use(express.json());
     app.use('/api/admin/photo-assessments', require('../routes/admin-photo-assessments'));
+    app.use('/api/admin/estimates', require('../routes/admin-estimates'));
     app.use('/api/estimates', require('../routes/estimate-public'));
     app.use((err, _req, res, _next) => res.status(err.status || err.statusCode || 500).json({ error: err.message }));
     server = app.listen(0, '127.0.0.1');
@@ -411,6 +432,7 @@ describeDb('photo assessment on an estimate (PostgreSQL)', () => {
         return query;
       };
       racing.fn = mockPg.fn;
+      racing.transaction = (fn) => fn(racing);
 
       expect(await freezePhotoAssessmentForEstimate(estimate, { deliveredAt: SENT_1, knex: racing })).toBe('skipped');
       expect(swapped).toBe(true);
@@ -488,6 +510,170 @@ describeDb('photo assessment on an estimate (PostgreSQL)', () => {
       const document = await pageData(estimate.token, { query: '?mode=pdf' });
       expect(document.status).toBe(200);
       expect(document.body).not.toHaveProperty('photoAssessment');
+    });
+  });
+
+  describe('the Send window\'s box', () => {
+    const HOME = { line1: '123 Synthetic Ave', city: 'Bradenton', state: 'FL', zip: '34205' };
+    const REWORDED = 'Chinch bugs are thinning the lawn by the driveway.';
+    const editsOf = async (row) => (await mockPg('lawn_diagnostics').where({ id: row.id }).first('staff_edits')).staff_edits;
+    beforeEach(() => {
+      sendCustomerMessage.mockReset();
+      sendCustomerMessage.mockResolvedValue({ sent: true, providerMessageId: 'SM-synthetic' });
+    });
+
+    test('offers the newest ready lawn or pest assessment at that home, named by type, day and finding', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      expect(await offerOn(estimate.id)).toBeUndefined();
+
+      const lawn = await addLawn(customerId, { created_at: '2026-12-18T15:00:00.000Z', address_snapshot: JSON.stringify(HOME) });
+      expect(await offerOn(estimate.id)).toEqual({ type: 'lawn', id: lawn.id, label: 'Lawn assessment, Dec 18, 2026: chinch bug activity' });
+      const pest = await addPest(customerId, { created_at: '2026-12-19T15:00:00.000Z' });
+      expect(await offerOn(estimate.id)).toEqual({ type: 'pest', id: pest.id, label: 'Pest identification, Dec 19, 2026: Ghost Ants' });
+      // One that may not go out is passed over for the next one that may.
+      await mockPg('pest_identifications').where({ id: pest.id }).update({ status: 'archived' });
+      expect((await offerOn(estimate.id)).id).toBe(lawn.id);
+
+      delete process.env.GATE_ASSESSMENT_ESTIMATE_PAGE;
+      expect(await offerOn(estimate.id)).toBeUndefined();
+    });
+
+    test('however many archived ones came after it, the ready one is still offered', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const ready = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME), created_at: new Date(Date.now() - 60000) });
+      for (let i = 0; i < 11; i += 1) await addLawn(customerId, { address_snapshot: JSON.stringify(HOME), status: 'archived' });
+      expect((await offerOn(estimate.id)).id).toBe(ready.id);
+    });
+
+    test('offers nothing from another customer or another home, or while it is unclear which of two homes it was', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      await addLawn(await addCustomer());
+      await addLawn(customerId, { address_snapshot: JSON.stringify({ line1: '99 Other Road', city: 'Sarasota', state: 'FL', zip: '34232' }) });
+      await addLawn(customerId, { source: 'public_funnel', claimed_at: null });
+      expect(await offerOn(estimate.id)).toBeUndefined();
+
+      // No address recorded: the customer's own home, until a second property is on file.
+      const unplaced = await addLawn(customerId);
+      expect((await offerOn(estimate.id)).id).toBe(unplaced.id);
+      const elsewhere = await addDraft(customerId, { address: '99 Other Road, Sarasota, FL 34232' });
+      expect((await offerOn(elsewhere.id))?.id).not.toBe(unplaced.id);
+      for (const line1 of ['123 Synthetic Ave', '99 Other Road']) {
+        await mockPg('customer_properties').insert({ customer_id: customerId, address_line1: line1, city: 'Bradenton', state: 'FL', zip: '34205' });
+      }
+      expect(await offerOn(estimate.id)).toBeUndefined();
+    });
+
+    test('ticked: one text goes out, the page shows the assessment with the latest saved edits, and its own report is released with them', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME), staff_edits: JSON.stringify({ draft: { summary: REWORDED }, released: null }) });
+
+      const sent = await sendText(estimate.id, pick('lawn', lawn));
+      expect(sent.body).toMatchObject({ sent: true, photoAssessment: 'frozen' });
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+      const shown = (await page(estimate.token)).photoAssessment;
+      expect(shown.type).toBe('lawn');
+      expect(shown.report.summary).toBe(REWORDED);
+      expect((await editsOf(lawn)).released).toEqual({ summary: REWORDED });
+      expect((await linkOf(estimate.id)).attached_by).toBe(mockTechId);
+    });
+
+    test('unticked at a resend: the assessment comes off the page', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME) });
+      await sendText(estimate.id, pick('lawn', lawn));
+      expect(await page(estimate.token)).toHaveProperty('photoAssessment');
+
+      expect((await sendText(estimate.id, { photoAssessment: false })).body.sent).toBe(true);
+      expect(await page(estimate.token)).not.toHaveProperty('photoAssessment');
+      expect(await linkOf(estimate.id)).toBeUndefined();
+    });
+
+    test('a send that names no choice keeps the assessment but never puts out edits staff have only saved', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME) });
+      await sendText(estimate.id, pick('lawn', lawn));
+      await mockPg('lawn_diagnostics').where({ id: lawn.id }).update({ staff_edits: JSON.stringify({ draft: { summary: REWORDED }, released: null }) });
+
+      expect((await sendText(estimate.id)).body.sent).toBe(true);
+      expect((await page(estimate.token)).photoAssessment.report.summary).toBe(MODEL_SUMMARY);
+      expect((await editsOf(lawn)).released).toBeNull();
+    });
+
+    test('a send that reaches nobody changes nothing: not the page, not the saved edits', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME), staff_edits: JSON.stringify({ draft: { summary: REWORDED }, released: null }) });
+      sendCustomerMessage.mockResolvedValue({ sent: false, code: 'BLOCKED', reason: 'synthetic refusal' });
+
+      expect((await sendText(estimate.id, pick('lawn', lawn))).status).toBe(422);
+      expect(await linkOf(estimate.id)).toBeUndefined();
+      expect((await editsOf(lawn)).released).toBeNull();
+    });
+
+    test('an assessment that can no longer go on the estimate is refused before any text, and a malformed one too', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const theirs = await addLawn(await addCustomer());
+      const archived = await addLawn(customerId, { status: 'archived' });
+      for (const row of [theirs, archived, { id: randomUUID() }]) {
+        expect(await sendText(estimate.id, pick('lawn', row))).toMatchObject({ status: 409, body: { code: 'PHOTO_ASSESSMENT_NOT_READY' } });
+      }
+      for (const photoAssessment of [true, null, { type: 'tree_shrub', id: archived.id }, { type: 'lawn', id: 'nope' }, { type: 'toString', id: archived.id }]) {
+        expect(await sendText(estimate.id, { photoAssessment })).toMatchObject({ status: 400, body: { code: 'INVALID_PHOTO_ASSESSMENT' } });
+      }
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+      expect((await estimateNow(estimate.id)).status).toBe('draft');
+    });
+
+    test('a retry of a finished send answers from its receipt, even after the assessment is gone, and texts nobody again', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME) });
+      const attempt = { idempotencyKey: randomUUID(), ...pick('lawn', lawn) };
+      expect((await sendText(estimate.id, attempt)).body.sent).toBe(true);
+      await mockPg('lawn_diagnostics').where({ id: lawn.id }).update({ status: 'archived' });
+
+      expect(await sendText(estimate.id, attempt)).toMatchObject({ status: 200, body: { replayed: true, photoAssessment: 'frozen' } });
+      expect((await sendText(estimate.id, { ...attempt, photoAssessment: false })).status).toBe(409);
+      expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+    });
+
+    // No idempotency key: an older caller's schedule. The choice still gets a receipt to ride on.
+    test.each([['ticked', true], ['unticked', false]])('a send set for later carries the box as staff left it: %s', async (_name, ticked) => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME) });
+      await attach('lawn', lawn.id, estimate.id);
+      const later = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+      const scheduled = await sendText(estimate.id, { idempotencyKey: undefined, scheduledAt: later, photoAssessment: ticked && { type: 'lawn', id: lawn.id } });
+      expect(scheduled.body).toMatchObject({ scheduled: true });
+
+      // The scheduler claims the row, then runs the same send.
+      await mockPg('estimates').where({ id: estimate.id }).update({ status: 'sending' });
+      const { sendEstimateNow } = require('../routes/admin-estimates');
+      expect((await sendEstimateNow(await estimateNow(estimate.id), 'sms', { callerPreClaimed: true })).sent).toBe(true);
+      expect('photoAssessment' in (await page(estimate.token))).toBe(ticked);
+    });
+
+    test('scheduled again for the same time with no box shown, the earlier untick is not carried over', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const lawn = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME) });
+      await attach('lawn', lawn.id, estimate.id);
+      const scheduledAt = new Date(Date.now() + 48 * 60 * 60 * 1000).toISOString();
+      expect((await sendText(estimate.id, { scheduledAt, photoAssessment: false })).body).toMatchObject({ scheduled: true });
+      expect((await sendText(estimate.id, { idempotencyKey: undefined, scheduledAt })).body).toMatchObject({ scheduled: true });
+
+      await mockPg('estimates').where({ id: estimate.id }).update({ status: 'sending' });
+      const { sendEstimateNow } = require('../routes/admin-estimates');
+      expect((await sendEstimateNow(await estimateNow(estimate.id), 'sms', { callerPreClaimed: true })).sent).toBe(true);
+      expect(await page(estimate.token)).toHaveProperty('photoAssessment');
     });
   });
 });

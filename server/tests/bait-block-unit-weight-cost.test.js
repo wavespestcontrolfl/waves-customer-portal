@@ -5,6 +5,7 @@ const {
   isValidRateUnit,
 } = require('../services/inventory-units');
 const { calculateInventoryCost } = require('../services/inventory-cost');
+const { costLineWithBlockWeight } = require('../services/product-costing');
 
 describe('rodent bait block unit_weight_oz conversion and costing', () => {
   // Production Contrac Blox row: 18 lb pail = 288 one-oz blocks at $107.09.
@@ -31,6 +32,15 @@ describe('rodent bait block unit_weight_oz conversion and costing', () => {
     cost_per_unit: null,
     inventory_unit: 'lb',
   };
+
+  test('the Product usage cost of blocks is their share of the pail, and unknown without a block weight', () => {
+    const usage = { product_name: 'Bait', usage_amount: '6.0000', usage_unit: 'blocks' };
+    expect(costLineWithBlockWeight({ ...TOMCAT_CHUNX, ...usage })).toMatchObject({ source: 'best_price_unit_size', usageAmount: 6, cost: expect.closeTo(3.802, 3) });
+    expect(costLineWithBlockWeight({ ...CONTRAC_BLOX, ...usage, usage_amount: '8.0000' }).cost).toBeCloseTo(2.975, 3);
+    expect(costLineWithBlockWeight({ ...TOMCAT_CHUNX, ...usage, unit_weight_oz: undefined })).toMatchObject({ cost: 0, warning: expect.any(String) });
+    // A pail is not a block: its weight is not the block's.
+    expect(costLineWithBlockWeight({ ...TOMCAT_CHUNX, ...usage, usage_unit: 'pails' }).cost).toBe(0);
+  });
 
   test('converts each <-> lb only when product carries a positive unitWeightOz (tolerating PG strings)', () => {
     expect(convertInventoryQuantity(16, 'each', 'lb', { unitWeightOz: '1.0000' })).toBe(1);

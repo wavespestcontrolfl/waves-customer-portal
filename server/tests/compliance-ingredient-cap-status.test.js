@@ -5,7 +5,7 @@ const applicationLimits = require('../services/application-limits');
 const { limitStatusFor } = require('../services/compliance');
 
 const LIMIT = { id: 'l1', product_id: 'p1', product_name: 'Dylox 6.2 G Granular Insecticide', match_type: 'active_ingredient', match_value: 'trichlorfon', limit_type: 'annual_max_rate', limit_value: '9.0700', limit_unit: 'lb/1000sf/year' };
-const CTX = { today: '2026-10-09', customerCounty: 'manatee', customerId: 'c1', yearStart: '2026-01-01', lastBefore: new Map(), propertyIds: [] };
+const CTX = { today: '2026-10-09', jurisdictions: ['manatee_county'], customerId: 'c1', yearStart: '2026-01-01', lastBefore: new Map(), propertyIds: [] };
 
 describe('compliance limit status: active ingredient yearly amount', () => {
   let spy;
