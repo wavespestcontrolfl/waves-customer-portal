@@ -119,7 +119,7 @@ const SELECTORS = [
   // goes through llm/call.js#dispatch, which floors max_tokens for always-thinking
   // models and reads past thinking blocks; its default (Fable 5.1) is itself a
   // requires:'deep' catalog model.
-  { key: 'ADS_ADVISOR', env: 'MODEL_ADS_ADVISOR', description: 'Weekly Google Ads advisor (owner 2026-10-01; weekly 2026-11-27: Fable 5.1, effort high)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
+  { key: 'ADS_ADVISOR', env: 'MODEL_ADS_ADVISOR', description: 'Google Ads advisor, runs only from its button (owner 2026-10-01; 2026-11-27: Fable 5.1, effort high)', accepts: { providers: ['anthropic'], cap: 'text', deep: true } },
   { key: 'SMS_SONNET', env: 'MODEL_SMS_SONNET', description: 'Every SMS draft route', accepts: { providers: ['anthropic'], cap: 'text', deep: true, catalogOnly: true, allowedIds: ROUTINE_ALLOWED_IDS } },
   { key: 'CALL_EXTRACTION_ANTHROPIC', env: 'MODEL_CALL_EXTRACTION_ANTHROPIC', description: 'Call extraction Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 25-call bake-off route; run a new bake-off to move it' } },
   { key: 'CALL_RESEARCH_ANTHROPIC', env: 'MODEL_CALL_RESEARCH_ANTHROPIC', description: 'Call-research miner Claude fallback leg', accepts: { providers: ['anthropic'], cap: 'text' }, lock: { kind: 'benchmark', label: 'Bake-off pinned', detail: 'fallback leg of the 7-arm bake-off route' } },
@@ -592,8 +592,8 @@ const LANES = [
   L('wiki_qa_staff', 'Wiki Q&A · staff callers (tech field lookup, admin)', 'knowledge/wiki-qa.js', 'qa', P('routineAnswer', 'primary'), P('routineAnswer', 'fallback')),
   L('wdo_history', 'WDO history lookup', 'property-lookup/wdo-history-lookup.js', 'qa', T('WORKHORSE'), null, { inbound: true }),
   L('link_investigator', 'Internal-link path investigation', 'seo/link-path-investigator.js', 'qa', T('WORKHORSE')),
-  L('seo_advisor', 'SEO weekly advisor + action drafts', 'seo/seo-advisor.js, seo/seo-action-generator.js', 'qa', P('highStakes', 'primary'), P('highStakes', 'fallback')),
-  L('ads_advisor', 'Ads campaign advisor (weekly)', 'ads/campaign-advisor.js', 'qa', P('adsAdvisor', 'primary'), P('adsAdvisor', 'fallback')),
+  L('seo_advisor', 'SEO advisor + action drafts', 'seo/seo-advisor.js, seo/seo-action-generator.js', 'qa', P('highStakes', 'primary'), P('highStakes', 'fallback')),
+  L('ads_advisor', 'Ads campaign advisor', 'ads/campaign-advisor.js', 'qa', P('adsAdvisor', 'primary'), P('adsAdvisor', 'fallback')),
   L('chart_builder_image', 'AI chart builder · image intent read', 'ai-chart-builder.js', 'qa', T('GEMINI_VISION_BEST'), T('FLAGSHIP'), { note: 'image-backed charts only; stage 1 of 2' }),
   L('chart_builder_sql', 'AI chart builder · SQL + chart spec', 'ai-chart-builder.js', 'qa', P('highStakes', 'primary'), P('highStakes', 'fallback'), { note: 'every chart; stage 2' }),
 
@@ -638,7 +638,6 @@ const LANES = [
   L('extreme_tier', 'Explicit deep audit (EXTREME tier)', 'config/models.js', 'deep', T('EXTREME'), null, { note: 'no automatic lane — deliberate opt-in only' }),
 
   // ── Managed agents (Anthropic only) ──
-  L('agent_bi', 'Weekly BI briefing agent', 'bi-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
   L('agent_lead', 'Lead response agent', 'lead-response-agent-config.js', 'agents', T('FLAGSHIP'), null, { lock: AGENT_LOCK }),
   L('agent_content', 'Content, blog writer, refresh agents', 'content/agents/writer-agent-config.js, content/agents/refresh-agent-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
   L('agent_meta', 'Meta rewriter agent', 'content/agents/meta-rewriter-config.js', 'agents', T('CONTENT'), null, { lock: AGENT_LOCK }),
@@ -862,7 +861,6 @@ const LANE_AREA = {
   ask_waves: 'portal',
   ask_waves_emergency_check: 'portal',
   portal_assistant: 'portal',
-  agent_bi: 'agents',
   agent_lead: 'agents',
   agent_content: 'agents',
   agent_meta: 'agents',
@@ -1009,7 +1007,7 @@ const LANE_DESCRIBE = {
   business_name_confirm: 'Checks whether names in a competitor post are real companies',
   photo_subject_confirm: 'Confirms a blog topic is about one pest before its photos are used',
   seo_intent: 'Classifies search intent',
-  seo_advisor: 'Weekly SEO advice and action drafts',
+  seo_advisor: 'SEO advice when you press its button, and action drafts',
   prospect_score: 'Scores backlink prospects',
   signup_classifier: 'Classifies backlink signup forms',
   outreach_drafter: 'Drafts backlink outreach',
@@ -1040,7 +1038,6 @@ const LANE_DESCRIBE = {
   ask_waves: 'Public chat on the website',
   ask_waves_emergency_check: 'Checks each website chat for a medical emergency',
   portal_assistant: 'Assistant inside the customer portal',
-  agent_bi: 'Weekly business briefing',
   agent_lead: 'Responds to new leads',
   agent_content: 'Content, blog writer and refresh',
   agent_meta: 'Rewrites page meta',

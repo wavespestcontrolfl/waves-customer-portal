@@ -12,7 +12,7 @@ const now = at(60);
 
 run('paid lead follow-up', () => {
   const prior = gates.callCommitments;
-  let db, adResults, paidCallbacks, buildAdvisorPriorities;
+  let db, adResults, paidCallbacks;
   let trx, campaignId, customerId, leadId, n;
   const callIds = new Set();
   const ownCalls = rows => rows.filter(r => callIds.has(r.callId));
@@ -20,7 +20,6 @@ run('paid lead follow-up', () => {
     db = require('../models/db');
     ({ adResults } = require('../services/ads/ad-results'));
     ({ paidCallbacks } = require('../services/ads/paid-callbacks'));
-    ({ buildAdvisorPriorities } = require('../services/advisor-priorities'));
     require('../services/call-commitments');
     require('../services/lead-reach-stats');
   }, 30000);
@@ -83,7 +82,6 @@ run('paid lead follow-up', () => {
     const expected = [{ campaign, callId, dueAt: at(10), possible: false },
       { campaign, callId: possible, dueAt: at(30), possible: true }];
     expect(ownCalls(await paidCallbacks(trx, now))).toEqual(expected);
-    expect(ownCalls((await buildAdvisorPriorities({ conn: trx, now })).paidCallbacks)).toEqual(expected);
     await trx('call_commitments').where({ call_log_id: callId }).update({ status: 'fulfilled' });
     expect(ownCalls(await paidCallbacks(trx, now))).toEqual(expected.slice(1));
     expect(ownCalls(await paidCallbacks(trx, at(100000))).map(r => r.dueAt)).toEqual([at(30), now, at(90)]);
@@ -114,16 +112,13 @@ run('paid lead follow-up', () => {
     expect(ownCalls(await paidCallbacks(trx, now))).toEqual([]);
   });
 
-  test('a failed callback read leaves the other dashboard sources intact and has no empty success state', async () => {
+  test('a failed callback read throws, never an empty success; the gate off reads as none', async () => {
     await paidLead();
     const conn = table => {
       if (table === 'call_commitments as cc') throw new Error('fixture outage');
       return trx(table);
     };
-    const loadAdResults = () => adResults({ conn: trx, since: date, until: date });
-    const result = await buildAdvisorPriorities({ conn, now, loadAdResults });
-    expect(result.paidCallbacks).toBeNull();
-    expect(result.ppcSummary).toMatchObject({ leads: 1 });
+    await expect(paidCallbacks(conn, now)).rejects.toThrow('fixture outage');
     gates.callCommitments = false;
     expect(await paidCallbacks(conn, now)).toEqual([]);
   });

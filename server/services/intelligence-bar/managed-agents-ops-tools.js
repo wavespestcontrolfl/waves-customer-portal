@@ -3,12 +3,12 @@
  * server/services/intelligence-bar/managed-agents-ops-tools.js
  *
  * Read-only visibility into the autonomous Anthropic Managed Agents fleet
- * (BI briefing, blog content engine, backlink strategy, lead response,
+ * (blog content engine, backlink strategy, lead response,
  * customer assistant): recent sessions with status and token usage. The
- * portal's crons create these sessions itself (see bi-agent.js) — this tool
+ * portal's crons create these sessions itself (see lead-response-agent.js) — this tool
  * answers "did last night's runs succeed?" without opening the Console.
  *
- * Same raw-HTTP pattern and beta header as bi-agent.js (the installed SDK
+ * Same raw-HTTP pattern and beta header as lead-response-agent.js (the installed SDK
  * predates the beta sessions surface). Read-only: sessions are LISTED,
  * never created, messaged, archived, or deleted. Session titles are
  * app-authored and can reference leads/customers — the tool is in the
@@ -26,7 +26,6 @@ const MAX_TITLE_LENGTH = 120;
 
 // Known portal agents, labeled by the env vars their session managers use.
 const KNOWN_AGENTS = [
-  { env: 'BI_AGENT_ID', label: 'Weekly BI Briefing' },
   { env: 'CONTENT_WRITER_AGENT_ID', label: 'Content Writer' },
   { env: 'CONTENT_REFRESHER_AGENT_ID', label: 'Content Refresher' },
   { env: 'CONTENT_META_REWRITER_AGENT_ID', label: 'Meta Rewriter' },
@@ -37,8 +36,8 @@ const KNOWN_AGENTS = [
 const MANAGED_AGENTS_OPS_TOOLS = [
   {
     name: 'get_managed_agent_runs',
-    description: `Recent Anthropic Managed Agent sessions (BI briefing, content writer/refresher, backlink, lead response): status (running / idle = finished or awaiting input / terminated = terminal error), timing, and token usage, labeled by agent. The "did last night's autonomous runs succeed?" check.
-Use for: "did the BI briefing run?", "any agent sessions stuck or terminated?", "what did the content writer do overnight?"`,
+    description: `Recent Anthropic Managed Agent sessions (content writer/refresher, backlink, lead response): status (running / idle = finished or awaiting input / terminated = terminal error), timing, and token usage, labeled by agent. The "did last night's autonomous runs succeed?" check.
+Use for: "any agent sessions stuck or terminated?", "what did the content writer do overnight?"`,
     input_schema: {
       type: 'object',
       properties: {

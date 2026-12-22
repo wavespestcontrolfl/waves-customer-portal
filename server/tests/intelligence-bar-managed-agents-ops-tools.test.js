@@ -7,7 +7,7 @@
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const ENV_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_API_BASE', 'BI_AGENT_ID', 'LEAD_AGENT_ID'];
+const ENV_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_API_BASE', 'BACKLINK_STRATEGY_AGENT_ID', 'LEAD_AGENT_ID'];
 const savedEnv = {};
 let executeManagedAgentsOpsTool;
 
@@ -50,14 +50,14 @@ describe('intelligence bar managed agents ops tool', () => {
 
   test('maps sessions, labels known agents, rolls up statuses, and sends the beta header', async () => {
     process.env.ANTHROPIC_API_KEY = 'sk-ant-x';
-    process.env.BI_AGENT_ID = 'agent_bi_1';
+    process.env.BACKLINK_STRATEGY_AGENT_ID = 'agent_backlink_1';
     process.env.LEAD_AGENT_ID = 'agent_lead_1';
     global.fetch.mockResolvedValueOnce(jsonResponse({
       data: [
         {
-          id: 'sesn_1', title: 'Weekly BI Briefing 2026-07-14', status: 'idle',
+          id: 'sesn_1', title: 'Backlink Strategy 2026-07-14', status: 'idle',
           created_at: '2026-07-14T10:00:00Z', updated_at: '2026-07-14T10:20:00Z',
-          agent: { type: 'agent', id: 'agent_bi_1', version: 3 },
+          agent: { type: 'agent', id: 'agent_backlink_1', version: 3 },
           usage: { input_tokens: 91000, output_tokens: 12000 },
         },
         {
@@ -75,7 +75,7 @@ describe('intelligence bar managed agents ops tool', () => {
 
     const result = await executeManagedAgentsOpsTool('get_managed_agent_runs', { limit: 10 });
     expect(result.error).toBeUndefined();
-    expect(result.sessions[0].agent).toBe('Weekly BI Briefing');
+    expect(result.sessions[0].agent).toBe('Backlink Strategy');
     expect(result.sessions[0].usage).toEqual({ input_tokens: 91000, output_tokens: 12000 });
     // Unknown agent id → labeled null, id still surfaced
     expect(result.sessions[1].agent).toBeNull();

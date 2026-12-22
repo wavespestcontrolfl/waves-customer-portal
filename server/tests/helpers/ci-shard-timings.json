@@ -149,8 +149,6 @@
       "tests/backfill-closeout-requirements-snapshots-migration.test.js": 0.1,
       "tests/backfill-lawn-assessment-property-migration.test.js": 1.4,
       "tests/best-price-delivered-basis-postgres.test.js": 0.9,
-      "tests/bi-tech-scorecard-postgres.test.js": 0.2,
-      "tests/bi-weekly-report-once-postgres.test.js": 0.1,
       "tests/bid-checklist.db.test.js": 2.4,
       "tests/bid-desk-charlotte-county.db.test.js": 0.1,
       "tests/bid-desk-sam-gov.db.test.js": 1,
