@@ -148,8 +148,9 @@ export function useMicOffWhenHidden(active, { listening, starting, toggle, cance
 /**
  * path: where the message posts. fields: extra form fields. onSent(message) runs after the server saved it.
  * A failed send keeps the words and photos and the same clientId, so tapping Send again never sends twice.
+ * onSending(true|false): whoever can close the composer keeps it open meanwhile, or a failed send would lose all that.
  */
-export function StaffChatComposer({ path, fields, onSent, active = true, autoListen, paragraphBreak }) {
+export function StaffChatComposer({ path, fields, onSent, onSending, active = true, autoListen, paragraphBreak }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -174,6 +175,7 @@ export function StaffChatComposer({ path, fields, onSent, active = true, autoLis
     if (inFlight.current) return;
     inFlight.current = true;
     setSending(true);
+    onSending(true);
     setError("");
     try {
       const message = await holdReloadWhileSending("staff-chat", post);
@@ -188,6 +190,7 @@ export function StaffChatComposer({ path, fields, onSent, active = true, autoLis
     } finally {
       inFlight.current = false;
       setSending(false);
+      onSending(false);
     }
   };
 

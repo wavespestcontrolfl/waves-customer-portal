@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Badge, Button, Card, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -130,6 +130,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   useVisiblePoll(load, THREAD_MS, active);
   const newest = data?.messages.at(-1);
   const newestAsk = data?.messages.filter((message) => message.sender === "technician").at(-1)?.id;
+  const [sending, setSending] = useState(false);
   const listRef = useRef(null);
   const endRef = useRef(null);
   // The messages scroll in their own box on a computer, and with the page on a phone.
@@ -145,7 +146,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   return (
     <Card className="p-5">
       <div className="staff-conversation-header mb-4 flex items-center gap-2 border-b border-hairline border-zinc-200 pb-3">
-        <Button size="sm" variant="ghost" className="min-w-11" onClick={onBack}>Back</Button>
+        <Button size="sm" variant="ghost" className="min-w-11" disabled={sending} onClick={onBack}>Back</Button>
         <h2 className="min-w-0 truncate text-16 font-semibold text-[color:var(--waves-ocean)]">{data?.technician.name}</h2>
         {data && <Badge tone="neutral">Tech</Badge>}
       </div>
@@ -153,7 +154,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
       <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
         {data?.messages.map((message) => <Bubble key={message.id} message={message} />)}
       </div>
-      {data && <div ref={endRef} className="mt-4 scroll-mb-36"><StaffChatComposer path={`${base}/reply`} onSent={load} active={active} paragraphBreak /></div>}
+      {data && <div ref={endRef} className="mt-4 scroll-mb-36"><StaffChatComposer path={`${base}/reply`} onSent={load} onSending={setSending} active={active} paragraphBreak /></div>}
     </Card>
   );
 }

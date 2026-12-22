@@ -19,24 +19,38 @@ export function useMessageOffice({ active }) {
   return { enabled: Boolean(active && data?.enabled), messages: data?.messages || [], open, setOpen, load };
 }
 
+// The newest question, while nothing has answered it yet.
+function SentNote({ messages }) {
+  const last = messages.at(-1);
+  if (last?.sender !== "technician" || Date.now() - new Date(last.createdAt) >= SENT_NOTE_MS) return null;
+  return <p role="status" className="tf-ask-sent">Sent to the office at {staffChatTime(last.createdAt)}: {last.body || "Photo"}</p>;
+}
+
+// The answers still waiting for Got it, each under the question it came after: a newer question is not answered by them.
+function openAnswers(messages) {
+  let question = null;
+  let shown = null;
+  return messages.flatMap((message) => {
+    if (message.sender === "technician") { question = message; return []; }
+    if (message.gotItAt) return [];
+    const asked = question === shown ? null : question;
+    shown = question;
+    return [{ answer: message, asked }];
+  });
+}
+
 export function MessageOfficeStatus({ chat }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const { messages, load, setOpen } = chat;
-  const answers = messages.filter((message) => message.sender === "owner" && !message.gotItAt);
-  const question = messages.filter((message) => message.sender === "technician").at(-1);
+  const answers = openAnswers(messages);
   if (!chat.enabled) return null;
-  if (!answers.length) {
-    const waiting = question && messages.at(-1) === question && Date.now() - new Date(question.createdAt) < SENT_NOTE_MS;
-    return waiting
-      ? <p role="status" className="tf-ask-sent">Sent to the office at {staffChatTime(question.createdAt)}: {question.body || "Photo"}</p>
-      : null;
-  }
+  if (!answers.length) return <SentNote messages={messages} />;
   const gotIt = async () => {
     setBusy(true);
     setError("");
     try {
-      await adminFetch(`/tech/office-chat/${answers.at(-1).id}/got-it`, { method: "POST" });
+      await adminFetch(`/tech/office-chat/${answers.at(-1).answer.id}/got-it`, { method: "POST" });
       await load();
     } catch {
       setError("That did not save. Tap Got it again.");
@@ -44,12 +58,13 @@ export function MessageOfficeStatus({ chat }) {
       setBusy(false);
     }
   };
-  return (
+  return <>
+    <SentNote messages={messages} />
     <section className="tf-card tf-card-main tf-ask-answer" aria-label="Office answered">
       <h2>Office answered</h2>
-      {question?.body && <p className="tf-muted">You asked: {question.body}</p>}
-      {answers.map((answer) => (
+      {answers.map(({ answer, asked }) => (
         <div key={answer.id}>
+          {asked && <p className="tf-muted">You asked: {asked.body || "Photo"}</p>}
           {answer.body && <p className="tf-ask-words">{answer.body}</p>}
           <StaffChatPhotos photos={answer.photos} />
         </div>
@@ -60,7 +75,7 @@ export function MessageOfficeStatus({ chat }) {
         <button type="button" className="tf-button tf-btn-outline" onClick={() => setOpen(true)}><Mic aria-hidden="true" />Talk back</button>
       </div>
     </section>
-  );
+  </>;
 }
 
 export function MessageOfficeButton({ chat }) {
@@ -74,6 +89,7 @@ export function MessageOfficeButton({ chat }) {
 
 // stopKey: the open stop's key ("visit:<id>" or "row:<id>"). The server attaches it only when it is this technician's.
 export function MessageOfficeSheet({ chat, stopKey }) {
+  const [sending, setSending] = useState(false);
   if (!chat.open) return null;
   const close = () => chat.setOpen(false);
   return (
@@ -81,10 +97,10 @@ export function MessageOfficeSheet({ chat, stopKey }) {
       <div className="tf-drawer">
         <div className="tf-drawer-head">
           <strong>Office</strong>
-          <button type="button" className="tf-button" onClick={close}>Cancel</button>
+          <button type="button" className="tf-button" disabled={sending} onClick={close}>Cancel</button>
         </div>
         <div className="tf-drawer-body">
-          <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen onSent={() => { close(); chat.load(); }} />
+          <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen onSending={setSending} onSent={() => { close(); chat.load(); }} />
         </div>
       </div>
     </div>

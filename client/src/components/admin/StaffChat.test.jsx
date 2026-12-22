@@ -175,3 +175,45 @@ test.each([["listening", "toggle"], ["starting", "cancel"]])("opening a technici
   fireEvent.click(row);
   await waitFor(() => expect(dictation[ends]).toHaveBeenCalledTimes(1));
 });
+
+test("an old answer stays under its own question when a newer one is waiting", async () => {
+  const later = { ...question, id: "q2", body: "Dog in the yard", createdAt: new Date(Date.now() - 1000).toISOString() };
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, later] });
+  render(<Tech />);
+  await screen.findByText("Ring the bell");
+  expect(screen.getByText("You asked: Side gate is locked")).toBeTruthy();
+  expect(screen.queryByText("You asked: Dog in the yard")).toBeNull();
+  expect(screen.getByText(/Sent to the office at .*Dog in the yard/)).toBeTruthy();
+});
+
+test("each answer shows its own question once", async () => {
+  const second = { ...question, id: "q2", body: "Dog in the yard" };
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }, second, { ...answer, id: "a3", body: "Skip the yard" }] });
+  render(<Tech />);
+  await screen.findByText("Skip the yard");
+  expect(screen.getAllByText(/^You asked:/).map((line) => line.textContent)).toEqual(["You asked: Side gate is locked", "You asked: Dog in the yard"]);
+});
+
+test("the sheet cannot be closed during a send, and a failed send still has the words", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
+  let fail;
+  adminFetch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(screen.getByText("Cancel").disabled).toBe(true));
+  fail(new TypeError("Load failed"));
+  await screen.findByText(/Not sent/);
+  expect(screen.getByText("Cancel").disabled).toBe(false);
+  expect(screen.getByLabelText("Message").value).toBe("Side gate is locked");
+});
+
+test("the owner cannot leave a thread during a send", async () => {
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the bell" } });
+  adminFetch.mockReturnValueOnce(new Promise(() => {}));
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(screen.getByText("Back").disabled).toBe(true));
+});
