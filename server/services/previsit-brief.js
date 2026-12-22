@@ -227,14 +227,23 @@ async function loadPastVisits(dbh, svc) {
   }
 }
 
-// Pets belong to a home: at a second home the brief shows the pets in effect there, as the day's alerts already do.
+// Pets belong to a home: at a second home the brief shows the pets in effect there, as the day's alerts already do, with
+// the customer's codes hidden in them. If either read fails, the pets stay the main home's.
 async function withVisitHomePets(dbh, svc, prefs) {
   if (!svc.property_id) return prefs;
   try {
     const home = await require('./property-preferences-store').readEffectivePreferences(dbh, svc.customer_id, svc.property_id);
     if (!home?.isSecondary || !home.prefs) return prefs;
-    const { pet_details, pet_count, pets_secured_plan } = home.prefs;
-    return { ...prefs, pet_details, pet_count, pets_secured_plan };
+    const redact = await require('./customer-code-redactor').customerCodeRedactor(dbh, svc.customer_id);
+    const { pet_details, pet_count, pets_secured_plan, pets_structured } = home.prefs;
+    const pets = Array.isArray(pets_structured) ? pets_structured.filter((pet) => pet && typeof pet === 'object') : [];
+    return {
+      ...prefs,
+      pet_details: redact(pet_details),
+      pet_count,
+      pets_secured_plan: redact(pets_secured_plan),
+      pets_structured: pets.map((pet) => Object.fromEntries(Object.entries(pet).map(([k, v]) => [k, typeof v === 'string' ? redact(v) : v]))),
+    };
   } catch (err) {
     logger.warn(`[previsit-brief] visit-facts home pets unreadable for customer ${svc.customer_id}: ${err.code || err.name || 'error'}`);
     return prefs;

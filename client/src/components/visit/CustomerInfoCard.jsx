@@ -3,7 +3,7 @@
 // only). Staff only; nothing here is sent to the customer. `request(path, options)` is the caller's own staff fetch: it
 // throws an Error with .status and the refusal body as .details or .body. Styled like HomeNoteSection beside it: inline,
 // with the field tokens and their light fallbacks, because it also sits on screens with their own button sizes.
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
 
 const C = {
@@ -149,7 +149,7 @@ function SprinklerEditor({ draft, setDraft, disabled, facts }) {
       <div style={{ gridColumn: '1 / -1' }}>
         <DayPicker value={draft.wateringDays} disabled={disabled} onChange={(days) => set('wateringDays', days)} />
       </div>
-      {facts.fromLastHome && (
+      {facts.fromLastHome && facts.canConfirm && (
         <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: 10, minHeight: 48, fontSize: 14, color: C.text }}>
           <input type="checkbox" checked={Boolean(draft.checkedHere)} disabled={disabled} onChange={(e) => set('checkedHere', e.target.checked)} style={{ width: 22, height: 22, flexShrink: 0 }} />
           I checked the timer here. The numbers I did not change are right.
@@ -340,7 +340,7 @@ export default function CustomerInfoCard({ request, serviceId, sections = ['spri
   useEffect(() => { if (request && serviceId) load(); }, [request, serviceId, load]);
 
   // null when saved; { changed } when the facts moved underneath (the card then shows the current ones); else { error }.
-  const save = useCallback(async (body) => {
+  const sendSave = useCallback(async (body) => {
     try {
       const out = await request(`/admin/visit-customer-info/${serviceId}`, { method: 'PUT', body: JSON.stringify(body) });
       if (!out?.info) return { error: 'Could not confirm the save. Reload the visit and check.' };
@@ -357,6 +357,13 @@ export default function CustomerInfoCard({ request, serviceId, sections = ['spri
       return { error: String(err?.message || 'Could not save.').slice(0, 200) };
     }
   }, [request, serviceId, onChanged]);
+
+  // One at a time: each answer holds every section, so an earlier save's answer must not land after a later one's.
+  const lastSave = useRef(Promise.resolve());
+  const save = useCallback((body) => {
+    lastSave.current = lastSave.current.then(() => sendSave(body));
+    return lastSave.current;
+  }, [sendSave]);
 
   if (!request || !serviceId || status === 'none') return null;
   return (
