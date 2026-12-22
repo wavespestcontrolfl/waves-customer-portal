@@ -458,6 +458,112 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.isStationaryVerified)
     }
 
+    // MARK: - One press, one photo for the active stop
+
+    private final class PressLog { var events: [[String: Any]] = [], said: [String] = [], shots = 0, running = 0, maxRunning = 0 }
+
+    private func pressBridge(_ log: PressLog, inFront: Bool = false, shotMs: UInt64 = 20) -> GlassesBridge {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("waves-press-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+        let bridge = GlassesBridge(offlineQueue: GlassesOfflineQueue(directoryURL: dir))
+        bridge.resumePassiveListenersIfConnected()
+        bridge.isAppInFront = { inFront }
+        bridge.onHardwareEvent = { log.events.append($0) }
+        bridge.sayPressResult = { log.said.append($0) }
+        bridge.capturePressPhoto = {
+            log.running += 1; log.maxRunning = max(log.maxRunning, log.running); log.shots += 1
+            try await Task.sleep(nanoseconds: shotMs * 1_000_000)
+            log.running -= 1
+            return Data([0xFF, 0xD8, UInt8(log.shots)])
+        }
+        return bridge
+    }
+
+    private func settle(_ bridge: GlassesBridge) async {
+        for _ in 0..<200 where bridge.pendingPresses > 0 { try? await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    func testEachShortPressSavesOnePhotoToTheActiveStopOneAfterTheOther() async {
+        let log = PressLog(), bridge = pressBridge(log)
+        bridge.setActiveStop(id: "svc-1", label: "412 Oak St")
+        bridge.handleCapturePress("shortPress"); bridge.handleCapturePress("shortPress")
+        bridge.handleCapturePress("doublePress"); bridge.handleCapturePress("hold")
+        await settle(bridge)
+        XCTAssertEqual(log.shots, 2)
+        XCTAssertEqual(log.maxRunning, 1, "Quick presses run one after the other.")
+        let items = bridge.offlineQueue.list()
+        XCTAssertEqual(items.map(\.kind), ["service_photo", "service_photo"])
+        XCTAssertEqual(items.map(\.stopId), ["svc-1", "svc-1"])
+        XCTAssertEqual(log.said, ["Photo saved.", "Photo saved."])
+        let presses = log.events.filter { $0["event"] as? String == "captureButton" }
+        XCTAssertEqual(presses.filter { $0["handledByApp"] as? Bool == true }.count, 2)
+    }
+
+    func testPressWithoutAnActiveStopTakesNoPhotoAndSaysSo() async {
+        let log = PressLog(), bridge = pressBridge(log)
+        bridge.setActiveStop(id: " ", label: nil)
+        bridge.handleCapturePress("shortPress")
+        await settle(bridge)
+        XCTAssertEqual(log.shots, 0)
+        XCTAssertEqual(log.said.count, 1)
+        XCTAssertTrue(log.said[0].contains("No visit is started"))
+    }
+
+    func testOpenPhotoWindowTakesThePressOnlyWhileTheAppIsInFront() async {
+        let front = PressLog(), shown = pressBridge(front, inFront: true)
+        shown.setActiveStop(id: "svc-1", label: nil); shown.photoWindowOpen = true
+        shown.handleCapturePress("shortPress")
+        await settle(shown)
+        XCTAssertEqual(front.shots, 0, "The page takes this photo.")
+        XCTAssertNil(front.events.last?["handledByApp"])
+
+        let locked = PressLog(), pocket = pressBridge(locked, inFront: false)
+        pocket.setActiveStop(id: "svc-1", label: nil); pocket.photoWindowOpen = true
+        pocket.handleCapturePress("shortPress")
+        await settle(pocket)
+        XCTAssertEqual(locked.shots, 1, "The page sleeps on a locked phone, so the app takes it.")
+    }
+
+    func testPhotoNeverGoesToAnotherVisit() async {
+        let log = PressLog(), bridge = pressBridge(log)
+        bridge.setActiveStop(id: "svc-1", label: nil)
+        bridge.handleCapturePress("shortPress"); bridge.handleCapturePress("shortPress")
+        try? await Task.sleep(nanoseconds: 5_000_000)
+        bridge.setActiveStop(id: "svc-2", label: nil)
+        await settle(bridge)
+        XCTAssertEqual(bridge.offlineQueue.list().map(\.stopId), ["svc-1"], "The waiting press belonged to the visit that ended.")
+        XCTAssertTrue(log.said.contains { $0.contains("visit changed") })
+
+        // The visit was never closed and he is at the next property.
+        bridge.applyLocation(position(-10, speed: 0))
+        bridge.applyLocation(position(0, metersNorth: 900, speed: 0))
+        bridge.handleCapturePress("shortPress")
+        await settle(bridge)
+        XCTAssertEqual(bridge.offlineQueue.list().count, 1)
+        XCTAssertTrue(log.said.last?.contains("away from the open visit") == true)
+    }
+
+    func testFailedPressSavesNothingAndSignOutEndsTheStop() async {
+        let log = PressLog(), bridge = pressBridge(log)
+        bridge.setActiveStop(id: "svc-1", label: nil)
+        bridge.capturePressPhoto = { throw NSError(domain: "WavesAdminGlasses", code: 30, userInfo: [:]) }
+        bridge.handleCapturePress("shortPress")
+        await settle(bridge)
+        XCTAssertTrue(bridge.offlineQueue.list().isEmpty)
+        XCTAssertTrue(log.said.last?.contains("Turn the glasses off and on") == true)
+        XCTAssertEqual(log.events.last?["status"] as? String, "failed")
+        bridge.signOut()
+        XCTAssertNil(bridge.activeStopId)
+        bridge.handleCapturePress("shortPress")
+        XCTAssertNil(log.events.last?["handledByApp"], "Signed out: the app takes nothing.")
+    }
+
+    func testOnlyCameraFaultsGetANewSession() {
+        func err(_ code: Int) -> NSError { NSError(domain: "WavesAdminGlasses", code: code) }
+        for code in [14, 16, 19, 24, 25] { XCTAssertTrue(GlassesGuardrails.mayRetryWithNewSession(err(code)), "\(code)") }
+        for code in [11, 12, 13, 15, 20, 28] { XCTAssertFalse(GlassesGuardrails.mayRetryWithNewSession(err(code)), "\(code)") }
+    }
+
     func testThePairInUseStaysUntilItsLinkDrops() {
         XCTAssertEqual(GlassesGuardrails.preferredDevice(connected: [true, true], current: 1), 1)
         XCTAssertEqual(GlassesGuardrails.preferredDevice(connected: [false, true], current: 0), 1)

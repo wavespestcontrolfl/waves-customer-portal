@@ -24,7 +24,7 @@ final class NativeBridge {
         "glassesStatus", "glassesPair", "glassesSpeak", "glassesStopSpeaking",
         "glassesCapturePhoto", "glassesStartClip", "glassesStopClip",
         "glassesStartVoice", "glassesStopVoice", "glassesMockPair",
-        "glassesSetInCase", "glassesSetActiveStop", "glassesClearLastSeen",
+        "glassesSetInCase", "glassesSetActiveStop", "glassesSetPhotoWindow", "glassesClearLastSeen",
         "glassesConsumeVoiceCommand",
         "glassesQueueList", "glassesQueueRead", "glassesQueueMarkStatus", "glassesQueueDelete",
     ]
@@ -70,11 +70,14 @@ final class NativeBridge {
         let requestId = body["requestId"] as? String
         switch body["type"] as? String {
         case "capabilities":
+            // A freshly loaded page has no photo window open.
+            glasses.photoWindowOpen = false
             var offered = HandoffLock.ownerCheckAvailable() ? Self.capabilities : []
             if glasses.isSDKConfigured {
                 glasses.resumePassiveListenersIfConnected()
                 offered.append("glasses")
                 offered.append("glassesOfflineQueue")
+                offered.append("glassesStopPhotos")
             }
             Self.dispatch(Self.capabilitiesEvent, ["capabilities": offered], requestId: requestId, to: page)
         case "handoffOpen":
@@ -228,6 +231,9 @@ final class NativeBridge {
             var d = glasses.statusPayload(); d["status"] = "ok"; d["action"] = type; reply(d)
         case "glassesSetActiveStop":
             glasses.setActiveStop(id: body["stopId"] as? String, label: body["stopLabel"] as? String)
+            reply(["status": "ok", "action": type])
+        case "glassesSetPhotoWindow":
+            glasses.photoWindowOpen = (body["open"] as? Bool) ?? false
             reply(["status": "ok", "action": type])
         case "glassesClearLastSeen":
             glasses.clearLastSeenPin()
