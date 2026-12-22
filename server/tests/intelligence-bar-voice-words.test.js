@@ -35,10 +35,11 @@ test.each([
   ['from nine in the morning to three in the afternoon tomorrow', [['09:00'], ['15:00']]],
   ['from nine in the morning to three', [['09:00'], ['15:00']]],
   ['tomorrow morning at seven', [['07:00']]],
-  ['the morning visit to seven', [['07:00']]],
+  ['at 3 on Friday afternoon', [['15:00']]],
 ])('time: %s', (words, readings) => { expect(times(words)).toEqual(readings); });
 
-test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4', 'from Thursday morning to Friday afternoon'])('not read, so today\'s path: %s', (words) => {
+test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4', 'from Thursday morning to Friday afternoon',
+  'from nine on Thursday to Friday afternoon', 'the morning visit to three'])('not read, so today\'s path: %s', (words) => {
   expect(notRead(words)).toBe(true);
 });
 
@@ -54,6 +55,9 @@ test.each([
   ['two point five gallons', [2.5]],
   ['two point zero five gallons', [2.05]],
   ['two point oh five gallons', [2.05]],
+  ['point five gallons', [0.5]],
+  ['point zero five gallons', [0.05]],
+  ['.5 gallons', [0.5]],
   ['two point two five gallons', [2.25]],
   ['two point twenty five gallons', [2.25]],
 ])('quantity: %s', (words, numbers) => { expect(Words.numbersIn(Words.fold(words)).map((n) => n.value)).toEqual(numbers); });

@@ -53,7 +53,7 @@ const isZero = (tokens, i, before) => tokens[i] === 'oh' && (/^\d+$/.test(before
 /** The words in lower case with every spoken number in digits: "At Three Thirty, Dec. 24th" -> "at 3 30 december 24th". */
 function fold(words) {
   const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'")
-    .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
+    .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(?<!\d)\.(?=\d)/g, '0.').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
     .replace(/([a-z])-(?=[a-z])/g, '$1 ').replace(/[^a-z0-9$.:/#*%' ]/g, ' ').replace(/\.(?!\d)/g, ' ')
     .replace(/\b(jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)(?= +(?:the +)?(?:\d|[a-z]+(?:th|st|nd|rd|ty)\b))/g, (m) => MONTHS.find((name) => name.startsWith(m.slice(0, 3))))
     .split(/\s+/).filter(Boolean);
@@ -67,7 +67,8 @@ function fold(words) {
     else out.push(isZero(tokens, i, out[out.length - 1]) ? '0' : tokens[i]);
     i += ordinal?.used || number?.used || 1;
   }
-  return out.join(' ').replace(/\b(\d+) point (\d{2,}|(?:\d|oh)(?: (?:\d|oh))*)\b/g, (m, whole, part) => `${whole}.${part.replace(/oh/g, '0').replace(/ /g, '')}`)
+  // "Two point oh five", "point five".
+  return out.join(' ').replace(/(?:\b(\d+) |(?<!\b(?:this|that) ))\bpoint (\d{2,}|(?:\d|oh)(?: (?:\d|oh))*)\b/g, (m, whole = '0', part) => `${whole}.${part.replace(/oh/g, '0').replace(/ /g, '')}`)
     .replace(/\b(\d+) and a half\b/g, '$1.5')
     .replace(/\bhalf an? (?=[a-z])/g, '0.5 ').replace(/\bthis (?=(?:morning|afternoon)\b)/g, 'today ');
 }
@@ -171,15 +172,20 @@ function clockReadings(hour, minute, half) {
 }
 
 // "Nine in the morning", "tomorrow morning at nine": the half of the day said with this one clock time.
-const SAID_AFTER = /^(?: in the)?\s+(morning|afternoon)\b/;
+const SAID_AFTER = /^(?: in the| on)?\s+(morning|afternoon)\b/;
 const SAID_BEFORE = /\b(morning|afternoon)(?: at| around| about)?\s+$/;
-const halfSaid = (rest, index, end) => (SAID_AFTER.exec(rest.slice(end)) || SAID_BEFORE.exec(rest.slice(0, index)))?.[1];
+function halfSaid(rest, index, end) {
+  const after = SAID_AFTER.exec(rest.slice(end));
+  if (after) return { word: after[1], at: end + after[0].length - after[1].length };
+  const before = SAID_BEFORE.exec(rest.slice(0, index));
+  return before ? { word: before[1], at: before.index } : null;
+}
 
 /** { times: [{ index, end, readings: ['15:00'] }], unsupported } from folded words with the days blanked out (daysIn().rest). */
 function timesIn(rest) {
   const times = [];
   const parts = [...rest.matchAll(/\b(morning|afternoon)\b/g)];
-  const mixed = new Set(parts.map((part) => part[1])).size > 1;
+  const used = new Set();
   let left = rest;
   const take = (form, read) => {
     left = left.replace(form, (...args) => {
@@ -189,21 +195,24 @@ function timesIn(rest) {
       return ' '.repeat(args[0].length);
     });
   };
-  // Said elsewhere in the command ("move the morning visit to seven"), it only settles an hour that could be either.
   const clock = (hour, minute, word, index, end) => {
     const near = halfSaid(rest, index, end);
-    const half = word === 'am' || word === 'pm' ? word : near && (near === 'morning' ? 'am' : 'pm');
-    const readings = clockReadings(Number(hour), Number(minute || 0), half);
-    return readings.length > 1 && parts.length && !mixed ? [readings[parts[0][1] === 'morning' ? 0 : 1]] : readings;
+    if (near) used.add(near.at);
+    const half = word === 'am' || word === 'pm' ? word : near && (near.word === 'morning' ? 'am' : 'pm');
+    return clockReadings(Number(hour), Number(minute || 0), half);
   };
   take(CLOCK_FORMS[0], (m, ...at) => clock(m[1], m[2] || m[3], m[4], ...at));
   take(CLOCK_FORMS[1], (m, ...at) => clock(m[1], m[2], m[3], ...at));
   for (const form of [CLOCK_FORMS[2], CLOCK_FORMS[3], CLOCK_FORMS[4], BARE_HALF_HOUR]) take(form, (m, ...at) => clock(m[1], m[2], null, ...at));
   take(/\bnoon\b/g, () => ['12:00']);
-  const noClock = !times.length;
-  if (noClock && parts.length) times.push({ index: parts[0].index, end: parts[0].index + parts[0][0].length, readings: [parts[0][1]] });
+  // "Thursday morning" with no clock time is a time itself. Any other loose one ("from nine to Friday afternoon",
+  // "the morning visit to three") is a second time this file does not place: today's path.
+  if (!times.length && parts.length === 1) {
+    times.push({ index: parts[0].index, end: parts[0].index + parts[0][0].length, readings: [parts[0][1]] });
+    used.add(parts[0].index);
+  }
   times.sort((a, b) => a.index - b.index);
-  return { times, unsupported: CLOCK_NOT_READ.test(rest) || (noClock && mixed) };
+  return { times, unsupported: CLOCK_NOT_READ.test(rest) || parts.some((part) => !used.has(part.index)) };
 }
 
 /** Every plain number in folded words with the days blanked out, in order: [{ value, index, end }]. */
