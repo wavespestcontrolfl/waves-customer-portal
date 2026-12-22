@@ -18,7 +18,8 @@ const initialsOf = (name) => String(name || "").split(/\s+/).map((word) => word[
 
 // Technicians are listed in the All pile with no search: the other piles and the search are for texts.
 export function useStaffChatInbox({ active, customer, isAdmin, hash, pile = "all", search = "" }) {
-  const enabled = Boolean(active && !customer && isAdmin);
+  const allowed = Boolean(!customer && isAdmin);
+  const enabled = Boolean(active && allowed);
   const plainList = pile === "all" && !search.trim();
   const navigate = useNavigate();
   const { data, load } = useStaffChatRead(enabled ? "/admin/staff-chat/threads" : null);
@@ -26,7 +27,9 @@ export function useStaffChatInbox({ active, customer, isAdmin, hash, pile = "all
   useVisiblePoll(load, LIST_MS, enabled && live);
   const threads = (enabled && plainList && data?.threads) || [];
   return {
-    openId: enabled && live ? staffFromHash(hash) : "",
+    active,
+    // An open thread stays mounted behind another Messages tab, so a half-written reply is still there on return.
+    openId: allowed && live ? staffFromHash(hash) : "",
     open: (id) => navigate(`${INBOX}&staff=${encodeURIComponent(id)}`),
     close: () => { navigate(INBOX); load(); },
     waiting: threads.filter((thread) => thread.needsReply),
@@ -98,7 +101,7 @@ export function EmptyTextList({ chat, loadError }) {
 export function StaffInboxPane({ chat, className, children }) {
   return (
     <div className={className}>
-      {chat.openId ? <StaffChatThread key={chat.openId} technicianId={chat.openId} onBack={chat.close} /> : children}
+      {chat.openId ? <StaffChatThread key={chat.openId} technicianId={chat.openId} active={chat.active} onBack={chat.close} /> : children}
     </div>
   );
 }
@@ -119,10 +122,10 @@ function Bubble({ message }) {
   );
 }
 
-export function StaffChatThread({ technicianId, onBack }) {
+export function StaffChatThread({ technicianId, active = true, onBack }) {
   const base = `/admin/staff-chat/threads/${encodeURIComponent(technicianId)}`;
   const { data, failed, load } = useStaffChatRead(base);
-  useVisiblePoll(load, THREAD_MS);
+  useVisiblePoll(load, THREAD_MS, active);
   const newest = data?.messages.at(-1);
   const newestAsk = data?.messages.filter((message) => message.sender === "technician").at(-1)?.id;
   const endRef = useRef(null);

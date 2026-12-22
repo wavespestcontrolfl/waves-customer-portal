@@ -99,22 +99,25 @@ function AddPhotoMenu({ disabled, onFiles }) {
 
 function useDraftPhotos(setError) {
   const [photos, setPhotos] = useState([]);
+  const [preparing, setPreparing] = useState(false);
   const latest = useRef(photos);
   latest.current = photos;
   useEffect(() => () => latest.current.forEach((photo) => URL.revokeObjectURL(photo.previewUrl)), []);
   const add = async (files) => {
     const room = MAX_PHOTOS - latest.current.length;
     setError(files.length > room ? `A message holds up to ${MAX_PHOTOS} photos.` : "");
+    setPreparing(true);
     for (const file of files.slice(0, room)) {
       const small = await shrinkServicePhotoFile(file).catch(() => file);
       setPhotos((prev) => [...prev, { file: small, previewUrl: URL.createObjectURL(small) }]);
     }
+    setPreparing(false);
   };
   const drop = (kept) => {
     latest.current.filter((photo) => !kept.includes(photo)).forEach((photo) => URL.revokeObjectURL(photo.previewUrl));
     setPhotos(kept);
   };
-  return { photos, add, remove: (index) => drop(photos.filter((_, i) => i !== index)), clear: () => drop([]) };
+  return { photos, preparing, add, remove: (index) => drop(photos.filter((_, i) => i !== index)), clear: () => drop([]) };
 }
 
 // Opens the mic once, after the server has said which transcriber this login uses.
@@ -144,7 +147,7 @@ export function StaffChatComposer({ path, fields, onSent, autoListen = false, pa
   const inputRef = useRef(null);
   const clientId = useRef(null);
   const inFlight = useRef(false);
-  const { photos, add, remove, clear } = useDraftPhotos(setError);
+  const { photos, preparing, add, remove, clear } = useDraftPhotos(setError);
   const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText, disabled: sending });
   useAutoListen(autoListen, dict.dictation);
 
@@ -203,9 +206,9 @@ export function StaffChatComposer({ path, fields, onSent, autoListen = false, pa
             <Pilcrow size={16} strokeWidth={2.2} aria-hidden />
           </Button>
         )}
-        <AddPhotoMenu disabled={sending || photos.length >= MAX_PHOTOS} onFiles={add} />
-        <Button variant="primary" className="min-h-11 flex-1" disabled={sending || dict.hearing || (!text.trim() && !photos.length)} onClick={send}>
-          {sending ? "Sending…" : "Send"}
+        <AddPhotoMenu disabled={sending || preparing || photos.length >= MAX_PHOTOS} onFiles={add} />
+        <Button variant="primary" className="min-h-11 flex-1" disabled={sending || preparing || dict.hearing || (!text.trim() && !photos.length)} onClick={send}>
+          {sending ? "Sending…" : preparing ? "Adding photos…" : "Send"}
         </Button>
       </div>
     </div>

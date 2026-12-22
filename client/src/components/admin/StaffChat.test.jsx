@@ -4,11 +4,13 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
-import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffChatThread, useStaffChatInbox } from "./StaffChatInbox";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffInboxPane, useStaffChatInbox } from "./StaffChatInbox";
+import { shrinkServicePhotoFile } from "../../utils/imageCompression";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
 import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessageOffice } from "../tech/MessageOffice";
 
 vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
+vi.mock("../../utils/imageCompression", async (original) => ({ ...(await original()), shrinkServicePhotoFile: vi.fn(async (file) => file) }));
 
 const question = { id: "q1", sender: "technician", body: "Side gate is locked", photos: [], visitLabel: "Dana Sample", createdAt: new Date(Date.now() - 120000).toISOString(), gotItAt: null };
 const answer = { id: "a1", sender: "owner", body: "Ring the bell", photos: [], visitLabel: null, createdAt: new Date(Date.now() - 60000).toISOString(), gotItAt: null };
@@ -18,10 +20,9 @@ function Tech({ active = true }) {
   const chat = useMessageOffice({ active });
   return <>{chat.enabled && <><MessageOfficeStatus chat={chat} /><MessageOfficeButton chat={chat} /></>}<MessageOfficeSheet chat={chat} stopKey="row:v1" /></>;
 }
-function Inbox() {
-  const chat = useStaffChatInbox({ active: true, isAdmin: true, hash: useLocation().hash });
-  if (chat.openId) return <StaffChatThread technicianId={chat.openId} onBack={chat.close} />;
-  return <StaffChatRows threads={chat.waiting} onOpen={chat.open} />;
+function Inbox({ active = true }) {
+  const chat = useStaffChatInbox({ active, isAdmin: true, hash: useLocation().hash });
+  return <StaffInboxPane chat={chat}><StaffChatRows threads={chat.waiting} onOpen={chat.open} /></StaffInboxPane>;
 }
 
 beforeEach(() => { adminFetch.mockReset(); });
@@ -110,4 +111,31 @@ test.each([
   </div>);
   const seen = [...container.querySelectorAll(".staff-inbox-heading, .truncate.text-16, p")].map((node) => node.textContent);
   expect(seen.join("|")).toBe(expected);
+});
+
+test("Send waits until every chosen photo is ready", async () => {
+  URL.createObjectURL = vi.fn(() => `blob:${Math.random()}`);
+  URL.revokeObjectURL = vi.fn();
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  let finish;
+  shrinkServicePhotoFile.mockImplementationOnce(async (file) => file).mockImplementationOnce((file) => new Promise((resolve) => { finish = () => resolve(file); }));
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  const files = ["a.jpg", "b.jpg"].map((name) => new File(["x"], name, { type: "image/jpeg" }));
+  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files } });
+  await screen.findByText(/1 attached/);
+  expect(screen.getByText("Adding photos…").disabled).toBe(true);
+  finish();
+  await screen.findByText(/2 attached/);
+  await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
+});
+
+test("a half-written reply is still there after a visit to another Messages tab", async () => {
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
+  const page = (active) => <MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox active={active} /></MemoryRouter>;
+  const view = render(page(true));
+  fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the" } });
+  view.rerender(page(false));
+  view.rerender(page(true));
+  expect(screen.getByLabelText("Message").value).toBe("Ring the");
 });
