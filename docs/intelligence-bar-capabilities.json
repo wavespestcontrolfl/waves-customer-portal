@@ -43631,7 +43631,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/visit/ContactRequestReview.jsx",
-        "line": 53,
+        "line": 71,
         "handler": "decide"
       },
       "operation": {
@@ -43651,7 +43651,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/visit/ContactRequestReview.jsx",
-        "line": 49,
+        "line": 67,
         "handler": "check"
       },
       "operation": {
@@ -43671,8 +43671,28 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/visit/ContactRequestReview.jsx",
-        "line": 36,
+        "line": 40,
         "handler": "ContactRequestReview"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RoUmnHHUo4hjQ8WYmFLRLYCnj78O1fP1LskQCrGPtwc",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "255a35cb91010c25341c19b9",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 53,
+        "handler": "handledElsewhere"
       },
       "operation": {
         "method": "GET",

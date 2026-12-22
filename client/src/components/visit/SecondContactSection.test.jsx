@@ -31,6 +31,10 @@ describe('second contact on a visit', () => {
     expect(await screen.findByText(/Waiting for the office: Robin Sample/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: /Approve|Reject/ })).toBeNull();
     await click('Take it back');
+    await click('Keep it');
+    expect(posts(request)).toHaveLength(1);
+    await click('Take it back');
+    await click('Yes, take it back');
     expect(await screen.findByText('Taken back. Nothing was saved.')).toBeTruthy();
     expect(posts(request)).toEqual([
       [PATH, { name: 'Robin Sample', phone: '941-555-0142', email: '', relationship: 'spouse_partner', customerId: 'c1' }],
@@ -93,16 +97,50 @@ describe('an admin decides', () => {
     expect(screen.getByRole('button', { name: 'Check and approve' })).toBeTruthy();
   });
 
-  it('a request that no longer fits can only be rejected', async () => {
+  it('a request that no longer fits can only be rejected, and rejecting asks first', async () => {
     const onDecided = vi.fn();
-    const { container } = render(<ContactRequestReview request={server({ plan: { request: ASK, problem: 'This account already has three contacts.' } })} ask={ASK} onDecided={onDecided} />);
+    const request = server({ plan: { request: ASK, problem: 'This account already has three contacts.' } });
+    const { container } = render(<ContactRequestReview request={request} ask={ASK} onDecided={onDecided} />);
     await click('Check and approve');
     expect(await screen.findByText(/three contacts/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull();
     await click('Reject');
+    expect(await screen.findByText(/phone and email entered at the visit are cleared/)).toBeTruthy();
+    await click('Keep it');
+    expect(posts(request)).toEqual([]);
+    await click('Reject');
+    await click('Reject contact');
     // The handled request leaves the visit card at once, buttons included.
     await waitFor(() => expect(container.innerHTML).toBe(''));
     expect(onDecided).toHaveBeenCalledWith('Rejected. Nothing was saved.');
+  });
+
+  it('a request someone else already handled leaves the screen instead of keeping dead buttons', async () => {
+    const closed = () => { throw Object.assign(new Error('This request was already handled.'), { status: 409, details: { code: 'request_closed' } }); };
+    let open = ASK;
+    const request = vi.fn(async (path) => (path.startsWith('/admin/contact-requests?') ? { request: open } : closed()));
+    const onDecided = vi.fn();
+    render(<ContactRequestReview request={request} customerId="c1" onDecided={onDecided} />);
+    await screen.findByRole('button', { name: 'Check and approve' });
+    open = null;
+    await click('Check and approve');
+    expect(await screen.findByText(/already handled, so nothing was changed/)).toBeTruthy();
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(onDecided).toHaveBeenCalledTimes(1);
+  });
+
+  it('on a visit, a handled request brings back the contacts and Add', async () => {
+    let contact = { ...base, canAsk: false, canDecide: true, request: { ...ASK, mine: false } };
+    const request = vi.fn(async (path) => {
+      if (path === PATH) return { contact };
+      contact = { ...base, canDecide: true };
+      throw Object.assign(new Error('This request was already handled.'), { status: 409, details: { code: 'request_closed' } });
+    });
+    render(<SecondContactSection request={request} serviceId="svc-1" />);
+    await click('Check and approve');
+    expect(await screen.findByRole('button', { name: 'Add' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Reject' })).toBeNull();
+    expect(screen.getByRole('status').textContent).toMatch(/already handled/);
   });
 
   it('shows nothing on a customer page with no request', async () => {

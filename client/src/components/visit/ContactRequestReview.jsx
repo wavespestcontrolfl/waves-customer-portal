@@ -2,10 +2,13 @@
 // tab's "Customer info" card (`ask` given) and on the customer page (`customerId` given: it reads the open request itself
 // and shows nothing when there is none). Two taps: "Check and approve" lists what approving does, then "Approve" saves
 // exactly that. The email is saved only when ticked, because it starts getting visit emails with no consent step.
-import { useCallback, useEffect, useState } from 'react';
+// Rejecting clears the phone and email the technician typed, so it asks first.
+import { useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
-import { C, FactRows, btnRow, frameStyle, headingStyle, mutedStyle, outlineBtn, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
+import { useConfirmDialog } from '../ui';
+import { C, FactRows, btnRow, frameStyle, headingStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
 
+const HANDLED = 'This request was already handled, so nothing was changed.';
 const IDLE = { busy: false, error: '', plan: null, includeEmail: false };
 
 function PlanLines({ plan }) {
@@ -24,6 +27,7 @@ export default function ContactRequestReview({ request, ask = null, customerId =
   const [found, setFound] = useState(null);
   const [done, setDone] = useState(null);
   const [state, setState] = useState(IDLE);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const open = ask || found;
 
   useEffect(() => {
@@ -37,25 +41,40 @@ export default function ContactRequestReview({ request, ask = null, customerId =
     return () => { live = false; };
   }, [request, ask, customerId]);
 
-  const run = useCallback(async (work) => {
+  // This request is over: it leaves the screen, and the screen around it reads the contacts again.
+  function finish(words, next = null) {
+    setState(IDLE);
+    setFound(next);
+    setDone(words);
+    onDecided?.(words);
+  }
+  // Taken back, or decided by someone else, while this was open. The customer page may already have a newer request.
+  async function handledElsewhere() {
+    const next = ask ? null : await request(`/admin/contact-requests?customerId=${customerId}`).catch(() => null);
+    finish(HANDLED, next?.request || null);
+  }
+  async function run(work) {
     setState((s) => ({ ...s, busy: true, error: '' }));
     try {
       await work();
     } catch (err) {
+      if ((err?.details || err?.body)?.code === 'request_closed') return handledElsewhere();
       setState({ ...IDLE, error: String(err?.message || 'Could not do that. Try again.').slice(0, 300) });
     }
-  }, []);
+    return undefined;
+  }
   const check = (includeEmail) => run(async () => {
     const plan = await request(`/admin/contact-requests/${open.id}/preview${includeEmail ? '?email=1' : ''}`);
     setState({ ...IDLE, plan, includeEmail });
   });
   const decide = (path, body, words) => run(async () => {
     await request(`/admin/contact-requests/${open.id}/${path}`, { method: 'POST', body: JSON.stringify(body) });
-    setState(IDLE);
-    setFound(null);
-    setDone(words);
-    onDecided?.(words);
+    finish(words);
   });
+  async function reject() {
+    const sure = await confirm(`${open.name} is not added, and the phone and email entered at the visit are cleared.`, { title: 'Reject this contact?', confirmLabel: 'Reject contact', cancelLabel: 'Keep it' });
+    if (sure) await decide('reject', {}, 'Rejected. Nothing was saved.');
+  }
 
   // On a visit card the section around this one says what happened.
   if (done && ask) return null;
@@ -78,9 +97,10 @@ export default function ContactRequestReview({ request, ask = null, customerId =
         {plan?.effects
           ? <button type="button" disabled={busy} onClick={approve} style={primaryBtn}>Approve</button>
           : <button type="button" disabled={busy} onClick={() => check(false)} style={primaryBtn}>Check and approve</button>}
-        <button type="button" disabled={busy} onClick={() => decide('reject', {}, 'Rejected. Nothing was saved.')} style={outlineBtn}>Reject</button>
+        <button type="button" disabled={busy} onClick={reject} style={{ ...quietBtn, color: C.red }}>Reject</button>
         {plan && <button type="button" disabled={busy} onClick={() => setState(IDLE)} style={quietBtn}>Cancel</button>}
       </div>
+      {confirmDialog}
     </section>
   );
 }

@@ -2,6 +2,7 @@
 // can ask for one more person; nothing is saved to the customer until an admin approves (ContactRequestReview.jsx).
 import { useCallback, useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
+import { useConfirmDialog } from '../ui';
 import ContactRequestReview from './ContactRequestReview';
 import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, headingStyle, inputStyle, mutedStyle, outlineBtn, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
 
@@ -56,6 +57,7 @@ export default function SecondContactSection({ request, serviceId }) {
   const [data, setData] = useState(null);
   const [asking, setAsking] = useState(false);
   const [state, setState] = useState({ busy: false, error: '', notice: '' });
+  const [confirm, confirmDialog] = useConfirmDialog();
 
   const load = useCallback(async () => {
     const out = await request(path).catch(() => null);
@@ -79,6 +81,10 @@ export default function SecondContactSection({ request, serviceId }) {
 
   if (!data) return null;
   const { contacts = [], request: ask } = data;
+  async function takeBack() {
+    const sure = await confirm('The phone and email you entered are cleared, and the office can no longer approve this.', { title: 'Take this back?', confirmLabel: 'Yes, take it back', cancelLabel: 'Keep it' });
+    if (sure) await send('/withdraw', { requestId: ask.id }, 'Taken back. Nothing was saved.');
+  }
   return (
     <section aria-label="Second contact" style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 48 }}>
@@ -91,7 +97,8 @@ export default function SecondContactSection({ request, serviceId }) {
       {state.error && !asking && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{state.error}</p>}
       {ask && (data.canDecide
         ? <ContactRequestReview key={ask.id} request={request} ask={ask} onDecided={(notice) => { setState({ busy: false, error: '', notice }); load(); }} />
-        : <PendingAsk ask={ask} busy={state.busy} onWithdraw={() => send('/withdraw', { requestId: ask.id }, 'Taken back. Nothing was saved.')} />)}
+        : <PendingAsk ask={ask} busy={state.busy} onWithdraw={takeBack} />)}
+      {confirmDialog}
       {asking && <AskForm busy={state.busy} error={state.error} onCancel={() => setAsking(false)} onSend={(draft) => send('', { ...draft, customerId: data.customerId }, 'Sent. The office will check it.')} />}
     </section>
   );

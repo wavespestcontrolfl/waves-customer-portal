@@ -5052,7 +5052,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </a>
         )}
       </div>
-      {isAdmin && <ContactRequestReview request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
+      {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
           <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
