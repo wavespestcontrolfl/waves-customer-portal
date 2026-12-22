@@ -294,7 +294,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   const { ask, dialog } = useRowDialogs(isAdminRole ? smsOnlyEvent?.sms_templates || [] : []);
 
   // One field at a time: a switch never saves unsaved text, and Save never moves the switch.
-  const updateSms = async (template, change, done, failed) => {
+  const saveSms = async (template, change, done, failed) => {
     const key = `sms:${template.id}`;
     markPending(key, true);
     setToast("");
@@ -312,8 +312,8 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
       markPending(key, false);
     }
   };
-  const saveSms = (template) => updateSms(template, { body: smsDrafts[template.id] ?? template.body ?? "" }, "saved", "save");
-  const toggleSms = (template, next) => updateSms(template, { is_active: next }, next ? "turned on" : "turned off", "switch");
+  const saveText = (template) => saveSms(template, { body: smsDrafts[template.id] ?? template.body ?? "" }, "saved", "save");
+  const toggleSms = (template, next) => saveSms(template, { is_active: next }, next ? "turned on" : "turned off", "switch");
 
   const deleteSms = async (template) => {
     if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
@@ -357,7 +357,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
             pending={pending}
             onSmsDraft={(id, next) => setSmsDrafts((prev) => ({ ...prev, [id]: next }))}
             onSmsToggle={toggleSms}
-            onSmsSave={saveSms}
+            onSmsSave={saveText}
             isAdminRole={isAdminRole}
           />
         ))}
@@ -371,7 +371,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
             pending={pending}
             onSmsDraft={(id, next) => setSmsDrafts((prev) => ({ ...prev, [id]: next }))}
             onSmsToggle={toggleSms}
-            onSmsSave={saveSms}
+            onSmsSave={saveText}
             onSmsDelete={deleteSms}
             isAdminRole={isAdminRole}
           />

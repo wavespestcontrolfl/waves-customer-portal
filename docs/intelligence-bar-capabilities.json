@@ -2179,7 +2179,7 @@
       "module": "NotificationEventsTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/NotificationEventsTabV2.jsx",
-        "line": 347,
+        "line": 302,
         "handler": "saveSms"
       },
       "operation": {
@@ -2189,10 +2189,10 @@
       },
       "baselineFingerprint": "lLf03ZXl-uA1c1tHlz41kNTlYm-H1oR_rYYAsmBG0pw",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "_H9e_UhASRXBUDpJaDWex06VeFPbRsMge2vsAL55NNg",
+      "reviewedFingerprint": "wpNlVptf_h-_UEZucnI7RtgZGTx2ZyxPlonHpM3_K6c",
       "exception": {
-        "review": "PR fix/comms-secondary-tabs-templates-coach-push (2026-11-28): hardened existing admin UI request site with AbortController / load-error / stale-response guard; endpoint, method, and auth guards unchanged. Covered by client and server tests.",
-        "reason": "Existing admin UI request hardened in place; no new endpoint or Intelligence Bar capability claimed."
+        "review": "Template edit safety PR #10295 (2026-12-22): the on/off switch and the text now save separately, one field per PUT. Endpoint, method and auth guards unchanged. Covered by NotificationEventsTabV2.technician-read-only.test.jsx.",
+        "reason": "Existing admin UI request; no new endpoint or Intelligence Bar capability claimed."
       }
     },
     {
