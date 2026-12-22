@@ -1555,14 +1555,15 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             applySpeed(loc.speed, at: loc.timestamp)
             parkedAnchor = loc
         } else if accurate, let anchor = parkedAnchor {
-            // No speed: standing still is a position 3-20 s after the anchor that moved under 1 m/s. While it
-            // stands still iOS sends one every 15 s, and a good earlier reading keeps its own time.
-            let dt = loc.timestamp.timeIntervalSince(anchor.timestamp), moved = loc.distance(from: anchor)
+            // No speed: standing still is a position 3-20 s after the anchor that moved under 1 m/s (under 3 m is GPS
+            // noise). While it stands still iOS sends one every 15 s, and a good earlier reading keeps its own time.
+            let dt = loc.timestamp.timeIntervalSince(anchor.timestamp), distance = loc.distance(from: anchor)
             let recentlyMoved = lastMovingAt.map { loc.timestamp.timeIntervalSince($0) < 10 } ?? false
-            if dt > 20 || moved > 15 {
+            let moved = distance > 15 || (distance >= 3 && distance >= dt)
+            if moved { markSpeedUnknown() }
+            if moved || dt > 20 {
                 parkedAnchor = loc
-                if moved > 15 { markSpeedUnknown() }
-            } else if dt >= 3 && moved / dt < 1.0 && !recentlyMoved {
+            } else if dt >= 3 && !recentlyMoved {
                 applySpeed(0, at: loc.timestamp)
             }
         } else if accurate {

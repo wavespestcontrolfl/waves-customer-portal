@@ -427,6 +427,18 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertFalse(bridge.isStationaryVerified)
     }
 
+    func testSlowMovementWithoutSpeedClosesTheLockUntilHeStandsStillAgain() {
+        let bridge = GlassesBridge()
+        for (seconds, meters) in [(4.0, 12.0), (2.0, 5.0)] {
+            bridge.applyLocation(position(-12, speed: 0))
+            XCTAssertTrue(bridge.isStationaryVerified)
+            bridge.applyLocation(position(-12 + seconds, metersNorth: meters))
+            XCTAssertFalse(bridge.isStationaryVerified, "\(meters) m in \(seconds) s is not standing still.")
+        }
+        bridge.applyLocation(position(-6, metersNorth: 6))
+        XCTAssertTrue(bridge.isStationaryVerified)
+    }
+
     func testDrivingSpeedClosesTheLockAndSlowGpsCannotReopenItAtOnce() {
         let bridge = GlassesBridge()
         bridge.applyLocation(position(-9, speed: 12))
