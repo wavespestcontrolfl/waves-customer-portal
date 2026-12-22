@@ -161,9 +161,10 @@ const SHOW_AGAIN_TOOLS = new Set(["adjust_stock"]);
 // An expired card that was never decided. A stock card can be proposed afresh
 // by the server (Show again). A task's card is proposed afresh by continuing
 // its task, so it points at the task's Continue action. Every other card
-// keeps the earlier rule: ask again.
-function ExpiredControls({ tool, reshowing, onShowAgain, inTask }) {
-  if (inTask || !SHOW_AGAIN_TOOLS.has(tool)) {
+// keeps the earlier rule: ask again. `waiting`: a spoken request still waiting
+// (VoiceWaiting), where every card can be shown again or dropped.
+function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting }) {
+  if (!waiting && (inTask || !SHOW_AGAIN_TOOLS.has(tool))) {
     return (
       <div className="text-[14px] font-medium text-zinc-500">
         {inTask
@@ -173,17 +174,21 @@ function ExpiredControls({ tool, reshowing, onShowAgain, inTask }) {
     );
   }
   return (
-    <div className="flex flex-col gap-2 items-start">
+    <div className="flex flex-col gap-2">
       <div className="text-[14px] font-medium text-zinc-500">
-        Expired — this proposal is no longer confirmable.
+        {waiting ? "This card ended. Show it again to get a new one." : "Expired — this proposal is no longer confirmable."}
       </div>
-      <Button variant="primary" density="comfortable"
-        type="button"
-        disabled={reshowing}
-        onClick={onShowAgain}
-      >
-        {reshowing ? "Showing again…" : "Show again"}
-      </Button>
+      <div className="flex items-center gap-2">
+        <Button variant="primary" density="comfortable"
+          type="button"
+          disabled={reshowing}
+          onClick={onShowAgain}
+        >
+          {reshowing ? "Showing again…" : "Show again"}
+        </Button>
+        {/* Far from Show again, so a thumb does not drop a request by mistake. */}
+        {waiting && <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={reshowing} onClick={onDrop}>Drop it</Button>}
+      </div>
     </div>
   );
 }
@@ -262,7 +267,7 @@ function PickerButtons({ picked, busy, status, onChoose, onCancel }) {
   );
 }
 
-export default function PendingActionsCard({ actions, onResolved, inTask = false }) {
+export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false }) {
   // status per action id: undefined | 'confirming' | 'confirmed' | 'cancelling' | 'cancelled' | 'failed'
   const [statusById, setStatusById] = useState({});
   const [errorById, setErrorById] = useState({});
@@ -562,7 +567,7 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
             )}
 
             {expired ? (
-              <ExpiredControls tool={action.tool} inTask={inTask} reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} />
+              <ExpiredControls tool={action.tool} inTask={inTask} reshowing={reshowingById[action.id] === true} waiting={waiting} onShowAgain={() => showAgain(action)} onDrop={() => decide(action, "cancel")} />
             ) : !settled && choices ? (
               <ProductPickerControls actionId={action.id} choices={choices} picked={picked} busy={busy} status={status}
                 remaining={remaining}

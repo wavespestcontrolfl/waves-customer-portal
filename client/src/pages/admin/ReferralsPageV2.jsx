@@ -1,13 +1,18 @@
 import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
+import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
 import {
   Search,
   Gift,
   Settings,
 } from "lucide-react";
+import { AnalyticsTab } from "./referrals/AnalyticsTab";
+import { PromotersTab } from "./referrals/PromotersTab";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { PageFrame } from "./referrals/parts";
 import { getAdminUser } from "../../lib/adminAuth";
+import { SettingsTab } from "./referrals/SettingsTab";
 import useIsMobile from "../../hooks/useIsMobile";
 import useModalFocus from "../../hooks/useModalFocus";
 import { formatETDate } from "../../lib/timezone";
@@ -308,26 +313,6 @@ const errorSt = {
   fontSize: 14,
   marginTop: 10,
 };
-
-// Visible caption for a settings control. A text/number/textarea caption is a
-// real <label htmlFor>; a boolean toggle is named by its own aria-label, so its
-// caption stays plain text (a label there would toggle it on click).
-function SettingCaption({ htmlFor, children }) {
-  const Tag = htmlFor ? "label" : "div";
-  return (
-    <Tag
-      {...(htmlFor ? { htmlFor } : {})}
-      style={{
-        display: "block",
-        fontSize: 14,
-        color: D.muted,
-        marginBottom: 4,
-      }}
-    >
-      {children}
-    </Tag>
-  );
-}
 
 // A customer search result: a native button so Tab reaches it and Enter or
 // Space picks it, drawn like the plain row it replaces.
@@ -1204,36 +1189,31 @@ export default function ReferralsPageV2() {
     flash("Copied");
   };
 
-  // Submit referral form state
-  const [refForm, setRefForm] = useState({
-    promoterId: "",
-    name: "",
-    phone: "",
-    email: "",
-    address: "",
-    notes: "",
-  });
+  // Submit referral dialog. The draft stays when it closes; a failure shows inside it.
+  const [refForm, setRefForm] = useState(EMPTY_REFERRAL);
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const closeSubmit = () => {
+    if (submitting) return;
+    setSubmitOpen(false);
+    setSubmitError("");
+  };
   const handleSubmitRef = async () => {
-    if (!refForm.name || !refForm.phone) return;
+    if (submitting || !refForm.name || !refForm.phone) return;
     setSubmitting(true);
+    setSubmitError("");
     try {
       await af("/admin/referrals/submit", {
         method: "POST",
         body: JSON.stringify(refForm),
       });
-      setRefForm({
-        promoterId: "",
-        name: "",
-        phone: "",
-        email: "",
-        address: "",
-        notes: "",
-      });
+      setRefForm(EMPTY_REFERRAL);
+      setSubmitOpen(false);
       flash("Referral submitted");
       load();
     } catch (e) {
-      flash("Error: " + e.message);
+      setSubmitError(e.message || "Could not submit this referral.");
     }
     setSubmitting(false);
   };
@@ -1255,8 +1235,7 @@ export default function ReferralsPageV2() {
     REFERRALS_TAB_GROUPS[0];
 
   return (
-    <div>
-      {" "}
+    <PageFrame>
       <AdminCommandHeader
         title="Referrals"
         icon={Gift}
@@ -1501,7 +1480,8 @@ export default function ReferralsPageV2() {
       )}
       {/* QUEUE */}
       {tab === "queue" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="space-y-4">
+          <SubmitAction onClick={() => setSubmitOpen(true)} />
           {loadErrors.inbound && (
             <ErrorRow what="inbound referrals needing confirmation" onRetry={load} />
           )}
@@ -1537,360 +1517,19 @@ export default function ReferralsPageV2() {
             </div>
           )}
           <ThankYouNotes flash={flash} />
-          {/* Submit form */}
-          <div
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 20,
-              border: `1px solid ${D.border}`,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 12,
-              }}
-            >
-              Submit Referral
-            </div>{" "}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-                gap: 8,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <input
-                placeholder="Friend's name *"
-                value={refForm.name}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, name: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-              <input
-                placeholder="Phone *"
-                value={refForm.phone}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, phone: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-              <input
-                placeholder="Email"
-                value={refForm.email}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, email: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-              <input
-                placeholder="Promoter ID"
-                value={refForm.promoterId}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, promoterId: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-            </div>{" "}
-            <div style={{ display: "flex", gap: 8 }}>
-              {" "}
-              <input
-                placeholder="Address"
-                value={refForm.address}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, address: e.target.value }))
-                }
-                style={{ ...inputSt, flex: 1 }}
-              />{" "}
-              <input
-                placeholder="Notes"
-                value={refForm.notes}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, notes: e.target.value }))
-                }
-                style={{ ...inputSt, flex: 1 }}
-              />{" "}
-              <button
-                onClick={handleSubmitRef}
-                disabled={submitting}
-                style={btnPrimary}
-              >
-                {submitting ? "..." : "Submit"}
-              </button>{" "}
-            </div>{" "}
-          </div>
-          {/* Queue table */}
-          <div
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 20,
-              border: `1px solid ${D.border}`,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                fontSize: 16,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 14,
-              }}
-            >
-              Referral Queue ({loadErrors.queue ? "--" : queue.length})
-            </div>
-            {loadErrors.queue ? (
-              <ErrorRow what="the referral queue" onRetry={load} />
-            ) : queue.length === 0 ? (
-              <div
-                style={{
-                  color: D.muted,
-                  padding: 20,
-                  textAlign: "center",
-                  fontSize: 14,
-                }}
-              >
-                No pending referrals
-              </div>
-            ) : (
-              <div className="ui-records-table" style={{ overflowX: "auto" }}>
-                {" "}
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  {" "}
-                  <thead>
-                    <tr>
-                      <th style={thSt}>Referral</th>
-                      <th style={thSt}>From</th>
-                      <th style={thSt}>Source</th>
-                      <th style={thSt}>Status</th>
-                      <th style={thR}>Actions</th>
-                    </tr>
-                  </thead>{" "}
-                  <tbody>
-                    {queue.map((r) => (
-                      <tr className={recordRow} style={rowStyle} key={r.id}>
-                        {" "}
-                        <td className={recordCell} style={tdSt}>
-                          {" "}
-                          <div style={{ fontWeight: 500 }}>
-                            {r.referee_name ||
-                              `${r.referral_first_name || ""} ${r.referral_last_name || ""}`.trim()}
-                          </div>{" "}
-                          <div style={{ fontSize: 14, color: D.muted }}>
-                            {r.referee_phone || r.referral_phone}{" "}
-                            {r.referee_email || r.referral_email
-                              ? `/ ${r.referee_email || r.referral_email}`
-                              : ""}
-                          </div>{" "}
-                        </td>{" "}
-                        <td className={recordCell} data-label="From" style={tdSt}>
-                          {r.promoter_first
-                            ? `${r.promoter_first} ${r.promoter_last}`
-                            : "--"}
-                        </td>{" "}
-                        <td className={recordCell} data-label="Source" style={{ ...tdSt, fontSize: 14 }}>
-                          {r.source || "portal"}
-                        </td>{" "}
-                        <td className={recordCell} data-label="Status" style={tdSt}>
-                          <Badge status={r.status} />
-                        </td>{" "}
-                        <td className={recordCell} style={tdR}>
-                          <div className="u-mobile-slider u-action-row flex gap-2 sm:gap-1 [justify-content:safe_flex-end]">
-                            {isAdmin && ["pending", "sms_failed"].includes(r.status) && (
-                              <button
-                                onClick={() =>
-                                  handleStatusChange(r.id, "contacted")
-                                }
-                                style={{ ...btnSmall(D.teal), ...touch(isMobile) }}
-                              >
-                                Contacted
-                              </button>
-                            )}
-                            {[
-                              "contacted",
-                              "estimated",
-                              "pending",
-                              "sms_failed",
-                            ].includes(r.status) && (
-                              <button
-                                onClick={() =>
-                                  setConvertModal({
-                                    id: r.id,
-                                    name:
-                                      r.referee_name || r.referral_first_name,
-                                    customerId: "",
-                                    tier: "",
-                                    monthlyValue: "",
-                                  })
-                                }
-                                style={{ ...btnSmall(D.green), ...touch(isMobile) }}
-                              >
-                                Convert
-                              </button>
-                            )}
-                            {isAdmin && !["signed_up", "credited", "rejected"].includes(
-                              r.status,
-                            ) && (
-                              <button
-                                onClick={() =>
-                                  handleStatusChange(r.id, "rejected")
-                                }
-                                style={{ ...btnQuiet, ...touch(isMobile) }}
-                              >
-                                Reject
-                              </button>
-                            )}
-                          </div>{" "}
-                        </td>{" "}
-                      </tr>
-                    ))}
-                  </tbody>{" "}
-                </table>{" "}
-              </div>
-            )}
-          </div>{" "}
+          <QueueSection queue={queue} failed={loadErrors.queue} isAdmin={isAdmin} onRetry={load} onStatus={handleStatusChange}
+            onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />
+          {submitOpen && <SubmitDialog form={refForm} onChange={(change) => setRefForm((f) => ({ ...f, ...change }))}
+            submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
         </div>
       )}
       {/* PROMOTERS */}
       {tab === "promoters" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {" "}
-          <div style={{ display: "flex", gap: 8 }}>
-            {" "}
-            <ReferralSearch
-              aria-label="Search promoters"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="max-w-[300px] flex-1"
-            />{" "}
-            <button onClick={() => setEnrollModal(true)} style={btnPrimary}>
-              Enroll Customer
-            </button>{" "}
-          </div>{" "}
-          {loadErrors.promotersTab && (
-            <ErrorRow what="promoters" onRetry={load} />
-          )}
-          {!loadErrors.promotersTab && promoterError && (
-            <ErrorRow
-              what="promoters"
-              onRetry={() => fetchPromoters(...promoterLast.current)}
-            />
-          )}
-          {!loadErrors.promotersTab && (
-          <div
-            className="ui-records-table"
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 20,
-              border: `1px solid ${D.border}`,
-              overflowX: "auto",
-            }}
-          >
-            {" "}
-            <table style={{ width: "100%", borderCollapse: "collapse" }}>
-              {" "}
-              <thead>
-                <tr>
-                  <th style={thSt}>Name</th>
-                  <th style={thSt}>Code</th>
-                  <th style={thSt}>Link</th>
-                  <th style={thR}>Clicks</th>
-                  <th style={thR}>Referrals</th>
-                  <th style={thSt}>Milestone</th>
-                  <th style={thR}>Available</th>
-                  <th style={thR}>Pending</th>
-                </tr>
-              </thead>{" "}
-              <tbody>
-                {promoterRows.map((p) => (
-                  <tr className={recordRow} style={rowStyle} key={p.id}>
-                    {" "}
-                    <td className={recordCell} style={tdSt}>
-                      <span style={{ fontWeight: 500 }}>
-                        {p.first_name} {p.last_name}
-                      </span>
-                      <br />
-                      <span style={{ fontSize: 14, color: D.muted }}>
-                        {p.customer_phone}
-                      </span>
-                    </td>{" "}
-                    <td className={recordCell} data-label="Code" style={{ ...tdSt, fontFamily: MONO, fontSize: 14 }}>
-                      {p.referral_code || "--"}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Link" style={tdSt}>
-                      {p.referral_link ? (
-                        <button
-                          onClick={() => copyLink(p.referral_link)}
-                          style={{ ...btnSmall(D.gold), ...touch(isMobile) }}
-                        >
-                          Copy Link
-                        </button>
-                      ) : (
-                        "--"
-                      )}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Clicks" style={tdR}>{p.total_clicks}</td>{" "}
-                    <td className={recordCell} data-label="Referrals" style={tdR}>
-                      {p.total_referrals_converted}/{p.total_referrals_sent}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Milestone" style={tdSt}>
-                      <MilestoneBadge level={p.milestone_level || "none"} />
-                    </td>{" "}
-                    <td className={recordCell} data-label="Available" style={{ ...tdR, color: D.green }}>
-                      {fc(p.available_balance_cents || 0)}
-                    </td>{" "}
-                    <td className={recordCell} data-label="Pending" style={{ ...tdR, color: D.amber }}>
-                      {fc(p.pending_earnings_cents || 0)}
-                    </td>{" "}
-                  </tr>
-                ))}
-              </tbody>{" "}
-            </table>{" "}
-            {promoterRows.length === 0 && !promoterBusy && !promoterError && (
-              <div
-                style={{
-                  color: D.muted,
-                  padding: 20,
-                  textAlign: "center",
-                  fontSize: 14,
-                }}
-              >
-                {search.trim() ? "No promoters match this search" : "No promoters yet"}
-              </div>
-            )}
-            {promoterBusy && (
-              <div
-                style={{
-                  color: D.muted,
-                  padding: 12,
-                  textAlign: "center",
-                  fontSize: 14,
-                }}
-              >
-                Loading promoters...
-              </div>
-            )}
-            {!promoterBusy && !promoterError && promoterHasMore && (
-              <div style={{ padding: 12, textAlign: "center" }}>
-                <button
-                  onClick={() => fetchPromoters(search.trim(), promoterPage + 1)}
-                  style={btnSmall(D.teal)}
-                >
-                  Load more
-                </button>
-              </div>
-            )}
-          </div>
-          )}{" "}
-        </div>
+        <PromotersTab rows={promoterRows} search={search} onSearch={setSearch} busy={promoterBusy} error={promoterError}
+          firstPageError={loadErrors.promotersTab} hasMore={promoterHasMore} onReload={load} onCopy={copyLink}
+          onEnroll={() => setEnrollModal(true)}
+          onRetry={() => fetchPromoters(...promoterLast.current)}
+          onMore={() => fetchPromoters(search.trim(), promoterPage + 1)} />
       )}
       {/* PAYOUTS */}
       {tab === "payouts" && (
@@ -2007,478 +1646,12 @@ export default function ReferralsPageV2() {
         </div>
       )}
       {/* SETTINGS */}
-      {tab === "settings" && !settings && (
-        settingsError ? (
-          <ErrorRow what="settings" onRetry={loadSettings} />
-        ) : (
-          <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-            Loading settings...
-          </div>
-        )
+      {tab === "settings" && (
+        <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
+          onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />
       )}
-      {tab === "settings" &&
-        settings &&
-        (() => {
-          const s = settingsEditing || settings;
-          const upd = (k, v) =>
-            setSettingsEditing({ ...(settingsEditing || settings), [k]: v });
-          const isEditing = !!settingsEditing;
-          const fields = [
-            {
-              section: "Rewards",
-              items: [
-                {
-                  key: "referrer_reward_cents",
-                  label: settingsStep2
-                    ? "Referrer Reward (cents), used only while Step 2 is off"
-                    : "Referrer Reward (cents)",
-                  type: "number",
-                },
-                {
-                  key: "referee_discount_cents",
-                  label: "Referee Discount (cents)",
-                  type: "number",
-                },
-              ],
-            },
-            ...(settingsStep2
-              ? [
-                  {
-                    section: "Step 2 member credit",
-                    items: [
-                      { key: "step2_referrer_reward_cents", label: "Member credit (cents)", type: "number" },
-                      { key: "step2_annual_credit_cap", label: "Member credits per year", type: "number" },
-                    ],
-                  },
-                ]
-              : []),
-            {
-              section: "Tier Bonuses",
-              items: [
-                {
-                  key: "bonus_silver_cents",
-                  label: "Silver Bonus (cents)",
-                  type: "number",
-                },
-                {
-                  key: "bonus_gold_cents",
-                  label: "Gold Bonus (cents)",
-                  type: "number",
-                },
-                {
-                  key: "bonus_platinum_cents",
-                  label: "Platinum Bonus (cents)",
-                  type: "number",
-                },
-              ],
-            },
-            {
-              section: "Milestones",
-              items: [
-                {
-                  key: "milestone_3_bonus_cents",
-                  label: "3 Referrals Bonus (cents)",
-                  type: "number",
-                },
-                {
-                  key: "milestone_5_bonus_cents",
-                  label: "5 Referrals Bonus (cents)",
-                  type: "number",
-                },
-                {
-                  key: "milestone_10_bonus_cents",
-                  label: "10 Referrals Bonus (cents)",
-                  type: "number",
-                },
-              ],
-            },
-            {
-              section: "Fraud Prevention",
-              items: [
-                {
-                  key: "max_referrals_per_month",
-                  label: "Max Referrals / Month",
-                  type: "number",
-                },
-                {
-                  key: "cooldown_days",
-                  label: "Cooldown Days",
-                  type: "number",
-                },
-                {
-                  key: "min_payout_cents",
-                  label: "Min Payout (cents)",
-                  type: "number",
-                },
-              ],
-            },
-            {
-              section: "Program",
-              items: [
-                {
-                  key: "program_active",
-                  label: "Program Active",
-                  type: "boolean",
-                },
-                {
-                  key: "auto_credit_enabled",
-                  label: "Auto Credit",
-                  type: "boolean",
-                },
-                {
-                  key: "require_service_completion",
-                  label: "Require 1st Service",
-                  type: "boolean",
-                },
-                { key: "base_url", label: "Base URL", type: "text" },
-              ],
-            },
-            {
-              section: "SMS Templates",
-              items: [
-                {
-                  key: "invite_sms_template",
-                  label: "Invite SMS",
-                  type: "textarea",
-                },
-                {
-                  key: "reward_sms_template",
-                  label: "Reward SMS",
-                  type: "textarea",
-                },
-                {
-                  key: "milestone_sms_template",
-                  label: "Milestone SMS",
-                  type: "textarea",
-                },
-              ],
-            },
-          ];
-          return (
-            <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-              {" "}
-              <div
-                style={{ display: "flex", justifyContent: "flex-end", gap: 8 }}
-              >
-                {!isEditing && (
-                  <button
-                    onClick={() => setSettingsEditing({ ...settings })}
-                    style={btnPrimary}
-                  >
-                    Edit Settings
-                  </button>
-                )}
-                {isEditing && (
-                  <button onClick={handleSaveSettings} style={btnPrimary}>
-                    Save
-                  </button>
-                )}
-                {isEditing && (
-                  <button
-                    onClick={() => setSettingsEditing(null)}
-                    style={btnQuiet}
-                  >
-                    Cancel
-                  </button>
-                )}
-              </div>
-              {fields.map((section) => (
-                <div
-                  key={section.section}
-                  style={{
-                    background: D.card,
-                    borderRadius: 14,
-                    padding: 20,
-                    border: `1px solid ${D.border}`,
-                  }}
-                >
-                  {" "}
-                  <div
-                    style={{
-                      fontSize: 14,
-                      fontWeight: 500,
-                      color: D.heading,
-                      marginBottom: 12,
-                    }}
-                  >
-                    {section.section}
-                  </div>{" "}
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns:
-                        section.items[0]?.type === "textarea"
-                          ? "1fr"
-                          : "repeat(auto-fill, minmax(200px, 1fr))",
-                      gap: 12,
-                    }}
-                  >
-                    {section.items.map((f) => (
-                      <div key={f.key}>
-                        {" "}
-                        <SettingCaption
-                          htmlFor={f.type === "boolean" ? undefined : `ref-setting-${f.key}`}
-                        >
-                          {f.label}
-                        </SettingCaption>
-                        {f.type === "boolean" ? (
-                          <button
-                            type="button"
-                            aria-label={`${f.label}: ${s[f.key] ? "Enabled" : "Disabled"}`}
-                            aria-pressed={Boolean(s[f.key])}
-                            onClick={() => isEditing && upd(f.key, !s[f.key])}
-                            disabled={!isEditing}
-                            style={{
-                              ...touch(isMobile),
-                              display: "inline-flex",
-                              alignItems: "center",
-                              gap: 6,
-                              padding: "6px 14px",
-                              borderRadius: 10,
-                              fontSize: 14,
-                              ...(s[f.key] ? selectedChoice : unselectedChoice),
-                              cursor: isEditing ? "pointer" : "default",
-                            }}
-                          >
-                            <span
-                              aria-hidden="true"
-                              style={{
-                                width: 5,
-                                height: 5,
-                                flex: "0 0 5px",
-                                borderRadius: "50%",
-                                boxSizing: "border-box",
-                                background: s[f.key] ? D.teal : "transparent",
-                                border: s[f.key]
-                                  ? "none"
-                                  : `1px solid ${D.muted}`,
-                              }}
-                            />
-                            {s[f.key] ? "Enabled" : "Disabled"}
-                          </button>
-                        ) : f.type === "textarea" ? (
-                          <textarea
-                            id={`ref-setting-${f.key}`}
-                            value={s[f.key] || ""}
-                            onChange={(e) => upd(f.key, e.target.value)}
-                            disabled={!isEditing}
-                            rows={2}
-                            style={{
-                              ...inputSt,
-                              resize: "vertical",
-                              opacity: isEditing ? 1 : 0.6,
-                            }}
-                          />
-                        ) : (
-                          <input
-                            id={`ref-setting-${f.key}`}
-                            type={f.type}
-                            value={s[f.key] ?? ""}
-                            onChange={(e) =>
-                              upd(
-                                f.key,
-                                f.type === "number"
-                                  ? Math.max(0, parseInt(e.target.value) || 0)
-                                  : e.target.value,
-                              )
-                            }
-                            disabled={!isEditing}
-                            {...(f.type === "number" ? { min: 0, step: 1 } : {})}
-                            style={{ ...inputSt, opacity: isEditing ? 1 : 0.6 }}
-                          />
-                        )}
-                      </div>
-                    ))}
-                  </div>{" "}
-                </div>
-              ))}
-            </div>
-          );
-        })()}
       {/* ANALYTICS */}
-      {tab === "analytics" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-          {!analytics ? (
-            analyticsError ? (
-              <ErrorRow what="analytics" onRetry={loadAnalytics} />
-            ) : (
-              <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-                Loading analytics...
-              </div>
-            )
-          ) : (
-            <>
-              {/* Funnel */}
-              <div
-                style={{
-                  background: D.card,
-                  borderRadius: 14,
-                  padding: 20,
-                  border: `1px solid ${D.border}`,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 14,
-                  }}
-                >
-                  Conversion Funnel
-                </div>{" "}
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  {" "}
-                  <Stat
-                    label="Clicks"
-                    value={analytics.funnel.clicks}
-                    sub={`${analytics.funnel.uniqueClicks} unique`}
-                  />{" "}
-                  <Stat
-                    label="Referrals"
-                    value={analytics.funnel.referrals}
-                    sub={`${analytics.funnel.clickToReferralRate}% click-to-ref`}
-                  />{" "}
-                  <Stat
-                    label="Converted"
-                    value={analytics.funnel.converted}
-                    sub={`${analytics.funnel.conversionRate}% rate`}
-                  />{" "}
-                  <Stat
-                    label="Lost"
-                    value={analytics.funnel.lost}
-                  />{" "}
-                  <Stat
-                    label="Pending"
-                    value={analytics.funnel.pending}
-                  />{" "}
-                </div>{" "}
-              </div>
-              {/* Financial */}
-              <div
-                style={{
-                  background: D.card,
-                  borderRadius: 14,
-                  padding: 20,
-                  border: `1px solid ${D.border}`,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 14,
-                  }}
-                >
-                  Financial / ROI
-                </div>{" "}
-                <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-                  {" "}
-                  <Stat
-                    label="Rewards Issued"
-                    value={fd(analytics.financial.totalRewardsDollars)}
-                  />{" "}
-                  <Stat
-                    label="Paid Out"
-                    value={fc(analytics.financial.totalPaidOutCents)}
-                  />{" "}
-                  <Stat
-                    label="Monthly Value"
-                    value={fd(analytics.financial.totalMonthlyValue)}
-                    sub="from converted refs"
-                  />{" "}
-                  <Stat
-                    label="Est. Annual Rev"
-                    value={fd(analytics.financial.estimatedAnnualRevenue)}
-                  />{" "}
-                  <Stat
-                    label="ROI"
-                    value={`${analytics.financial.roi}%`}
-                  />{" "}
-                </div>{" "}
-              </div>
-              {/* Top promoters bar chart */}
-              <div
-                style={{
-                  background: D.card,
-                  borderRadius: 14,
-                  padding: 20,
-                  border: `1px solid ${D.border}`,
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    fontSize: 16,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 14,
-                  }}
-                >
-                  Top Promoters
-                </div>
-                {analytics.topPromoters.length === 0 ? (
-                  <div style={{ color: D.muted, fontSize: 14 }}>
-                    No conversions yet
-                  </div>
-                ) : (
-                  analytics.topPromoters.map((p, i) => {
-                    const maxConv = analytics.topPromoters[0].conversions || 1;
-                    const pct = Math.round((p.conversions / maxConv) * 100);
-                    return (
-                      <div key={p.id} style={{ marginBottom: 8 }}>
-                        {" "}
-                        <div
-                          style={{
-                            display: "flex",
-                            justifyContent: "space-between",
-                            marginBottom: 2,
-                          }}
-                        >
-                          {" "}
-                          <span style={{ fontSize: 14, color: D.text }}>
-                            {i + 1}. {p.name}{" "}
-                            <MilestoneBadge level={p.milestone || "none"} />
-                          </span>{" "}
-                          <span
-                            style={{
-                              fontFamily: MONO,
-                              fontSize: 14,
-                              color: D.green,
-                            }}
-                          >
-                            {p.conversions} conv / {fc(p.earned)}
-                          </span>{" "}
-                        </div>{" "}
-                        <div
-                          style={{
-                            background: D.bg,
-                            borderRadius: 4,
-                            height: 8,
-                          }}
-                        >
-                          {" "}
-                          <div
-                            style={{
-                              width: `${pct}%`,
-                              height: "100%",
-                              borderRadius: 4,
-                              background: D.heading,
-                            }}
-                          />{" "}
-                        </div>{" "}
-                      </div>
-                    );
-                  })
-                )}
-              </div>{" "}
-            </>
-          )}
-        </div>
-      )}
+      {tab === "analytics" && <AnalyticsTab analytics={analytics} failed={analyticsError} onRetry={loadAnalytics} />}
       {/* CONVERT MODAL */}
       {convertModal && createPortal(
         <div
@@ -2775,6 +1948,6 @@ export default function ReferralsPageV2() {
         </div>,
         document.body,
       )}
-    </div>
+    </PageFrame>
   );
 }

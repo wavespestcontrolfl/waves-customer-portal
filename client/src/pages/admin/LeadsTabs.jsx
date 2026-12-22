@@ -11,7 +11,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
@@ -50,10 +50,10 @@ import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
 import { etDateString, etNowMinutes, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
+import QuotePathPanel from "./QuotePathPanel";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
-import SectionChips from "../../components/admin/SectionChips";
 import { appointmentStartTimes, bookLeadAppointment, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
 import { formatPhone } from "../../lib/formatPhone";
 import { leadServiceAddress } from "../../utils/format-address";
@@ -417,11 +417,6 @@ const stageLabel = (status) => {
 };
 // Timeline badges show plain words, not the stored code ("ai_triage" reads "AI triage").
 const activityLabel = (type) => stageLabel(String(type || "activity")).replace(/\b(ai|sms|qa)\b/gi, (word) => word.toUpperCase());
-const LEAD_STAGE_OPTIONS = [
-  { value: "open", label: "Open" },
-  { value: "all", label: "All" },
-  ...STATUSES.map((value) => ({ value, label: stageLabel(value) })),
-];
 const CLOSED_STATUSES = [
   "won",
   "lost",
@@ -431,20 +426,13 @@ const CLOSED_STATUSES = [
   "handled",
 ];
 // Mirrors the server's expansion of the virtual `open` filter (admin-leads
-// OPEN_LEAD_STATUSES) — needed to know whether a given lead would survive
-// the table's current status filter.
+// OPEN_LEAD_STATUSES).
 const OPEN_FILTER_STATUSES = [
   "new",
   "contacted",
   "estimate_sent",
   "estimate_viewed",
 ];
-const leadMatchesStatusFilter = (lead, status) =>
-  !status ||
-  (status === "open"
-    ? OPEN_FILTER_STATUSES.includes(lead.status)
-    : lead.status === status);
-const BOARD_STAGES = STATUSES;
 const LEAD_TYPES = [
   "inbound_call",
   "inbound_sms",
@@ -521,6 +509,10 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       {formatETDateTime(lead.first_contact_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}
     </time>
   );
+  // How a website lead asked for a price, by person (services/lead-quote-paths.js).
+  const quotePath = lead.quote_path_label && (
+    <div className="text-ui-body text-ink-secondary">{lead.quote_path_label}</div>
+  );
   const followUp = lead.next_follow_up_at && (
     <div className="text-ui-body text-ink-secondary">Follow up {fmtShortDate(lead.next_follow_up_at)}</div>
   );
@@ -537,6 +529,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
           <div className="min-w-0 text-ink-secondary">
             {service}
             {number}
+            {quotePath}
           </div>
           {quote}
         </div>
@@ -559,6 +552,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       <div className="flex flex-wrap items-center gap-[8px]">{name}<AgingBadge lead={lead} />{quote}</div>
       <div className="text-ink-secondary text-ui-body">{contact}</div>
       {mode === "compact" && service}
+      {quotePath}
       {children}
       {received && <div className="text-ui-body text-ink-secondary">Received {received}</div>}
       {followUp}
@@ -654,7 +648,7 @@ function roiColorClass(roi) {
 // red); new/won/estimate_sent are zinc-900/900/700, contacted/
 // estimate_viewed are zinc-600, unresponsive/duplicate are zinc-400 — a
 // weight ladder, not a hue-coded status system. Restored for the stage
-// Select and the Kanban dot so lost/disqualified read as genuine alerts
+// Select so lost/disqualified read as genuine alerts
 // and the other stages keep their relative weight. Full literal class
 // strings per key (not template-interpolated) so Tailwind's static
 // content scan can find and generate them.
@@ -670,23 +664,8 @@ const STATUS_SELECT_CLASS = {
   duplicate: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
   handled: "!bg-zinc-400/10 !border-zinc-400/25 !text-zinc-400",
 };
-const STATUS_DOT_CLASS = {
-  new: "bg-zinc-900",
-  contacted: "bg-zinc-600",
-  estimate_sent: "bg-zinc-700",
-  estimate_viewed: "bg-zinc-600",
-  won: "bg-zinc-900",
-  lost: "bg-[var(--waves-ring-alert)]",
-  unresponsive: "bg-zinc-400",
-  disqualified: "bg-[var(--waves-ring-alert)]",
-  duplicate: "bg-zinc-400",
-  handled: "bg-zinc-400",
-};
 function statusSelectClass(status) {
   return STATUS_SELECT_CLASS[status] || "";
-}
-function statusDotClass(status) {
-  return STATUS_DOT_CLASS[status] || "bg-zinc-400";
 }
 function LeadBadge({ label, tone = "neutral", className }) {
   // The old inline-styled badge had whiteSpace: "nowrap"; the shared Badge
@@ -1197,10 +1176,6 @@ const LEAD_FILTER_KEYS = {
   builder_warranty: "builder_warranty",
 };
 const LEAD_PAGE_SIZE = 50;
-const LEAD_VIEWS = [
-  { value: "table", label: "List" },
-  { value: "board", label: "Board" },
-];
 const BUILDER_WARRANTY_FILTER_LABELS = {
   expiring: "Builder warranty expiring",
 };
@@ -1226,7 +1201,6 @@ export function leadsPartFromParams(params) {
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
-  if (status === "all") return "";
   if (["open", ...STATUSES].includes(status)) return status;
   if (["lead", "leadId", "search", "leadSearch"].some((key) => params.get(key))) return "";
   return drill?.status ?? "open";
@@ -1261,9 +1235,10 @@ function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, 
     filters.source_name,
     sourcePeriodLabel || [filters.start_date, filters.end_date].filter(Boolean).join(" to "),
     BUILDER_WARRANTY_FILTER_LABELS[filters.builder_warranty],
+    // Only a link sets a stage; say so, because the list has no stage buttons.
+    (filters.status !== "open" || filters.search) && filters.status && stageLabel(filters.status),
   ].filter(Boolean);
-  const stageActive = filters.status && (filters.status !== "open" || filters.search);
-  const count = details.length + Number(Boolean(phone && stageActive));
+  const count = details.length;
   if (!count) return null;
   if (phone) details.unshift(count === 1 ? "1 filter active" : `${count} filters active`);
   return (
@@ -1425,11 +1400,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             if (next[key] && next[key] !== plain[key]) updated.set(param, String(next[key]));
             else updated.delete(param);
           }
-          // A stage is kept when somebody chose it, "All" too. Without one, a typed word looks at every stage and an empty box
-          // shows open leads again.
-          const stage = next.status === current.status
-            ? params.get("leadStatus") || params.get("status")
-            : next.status || "all";
+          // A stage from a link is kept. Without one, a typed word looks at every stage and an empty box shows open leads again.
+          const stage = next.status === current.status && (params.get("leadStatus") || params.get("status"));
           if (!clearStage && stage && (stage !== "open" || next.search || next.source_name)) updated.set("leadStatus", stage);
           return updated;
         },
@@ -1449,25 +1421,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [sourcePeriodLabel, setSourcePeriodLabel] = useState(
     () => readSourceDrillParams()?.period_label || "",
   );
-  // The board works by dragging cards, so a phone always gets the list.
-  const boardOpen = !phone && searchParams.get("leadView") === "board";
-  const setPipelineView = useCallback(
-    (view) => {
-      setSearchParams(
-        (current) => {
-          const next = new URLSearchParams(current);
-          if (view === "board") next.set("leadView", "board");
-          else next.delete("leadView");
-          return next;
-        },
-        {
-          replace: true,
-        },
-      );
-    },
-    [setSearchParams],
-  );
-  const [draggingLeadId, setDraggingLeadId] = useState(null);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [loading, setLoading] = useState(false);
   const [pipelineLoadState, setPipelineLoadState] = useState("loading");
@@ -1539,8 +1492,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     async ({ silent = false } = {}) => {
       // A word that is still being typed has already changed the stage: wait, and ask once for both.
       if (filters.search !== debouncedSearch) return;
-      // The requested scope depends on the view + filters, so a slow response
-      // from a superseded request (quick Table↔Board toggle, filter change)
+      // The requested scope depends on the filters, so a slow response
+      // from a superseded request (a quick filter change)
       // must never overwrite the current view's rows — only the newest
       // request commits.
       const requestId = ++leadsRequestRef.current;
@@ -1550,7 +1503,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           setPipelineLoadState("loading");
         }
         const params = new URLSearchParams();
-        // List and board apply the same server-side filters and pagination.
         const narrow = { ...filters, id: linkedLeadId, search: debouncedSearch.trim() };
         ["id", "status", "search", "source_name", "builder_warranty", "start_date", "end_date"].forEach((key) => {
           if (narrow[key]) params.set(key, narrow[key]);
@@ -1784,25 +1736,20 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       if (!linkedLeadId) openedLinkedLeadRef.current = null;
       return;
     }
-    // URL writes (for example switching List -> Board) can replace the
+    // URL writes (for example a sort change) can replace the
     // searchParams setter. Do not treat those writes as a fresh deep link and
-    // snap the operator back to List or refetch the same activity timeline.
+    // refetch the same activity timeline.
     if (openedLinkedLeadRef.current === linkedLeadId) return;
     openedLinkedLeadRef.current = linkedLeadId;
-    if (!legacyLinkedLeadId) {
-      setPipelineView("table");
-    }
     setActiveLead(linkedLeadId);
     loadLeadActivities(linkedLeadId);
     // The consultation probe for this deep-linked row runs from the
     // gate-aware effect below once the list response says the gate is on.
   }, [
     linkedLeadId,
-    legacyLinkedLeadId,
     tab,
     setActiveLead,
     loadLeadActivities,
-    setPipelineView,
   ]);
 
   // Probe the expanded lead once the page-level gate is known to be on —
@@ -1814,20 +1761,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loadConsultationLink(expandedLead);
   }, [consultationGate, expandedLead, consultationLinks, loadConsultationLink]);
 
-  // Drill-down from the dashboard Marketing Attribution panel:
-  // /admin/leads?source_name=<name>&from=<YYYY-MM-DD>&to=<YYYY-MM-DD>&period_label=<label>
-  // filters the pipeline table to that source for the panel's period window.
-  // Initial filters already use these params; keep the cohort in the URL.
-  const sourceDeepLinkDone = useRef(false);
-  useEffect(() => {
-    if (sourceDeepLinkDone.current) return;
-    sourceDeepLinkDone.current = true;
-    const sp = new URLSearchParams(window.location.search);
-    if (!sp.get("source_name")) return;
-    setPipelineView("table");
-    // Keep the scoped filters in the URL so Back and refresh preserve the
-    // exact reporting cohort. Ordinary filter changes normalize legacy keys.
-  }, [setSearchParams]);
   const expandLead = async (lead) => {
     if (expandedLead === lead.id) {
       setActiveLead(null);
@@ -2017,7 +1950,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // PIPELINE TAB
   // ═════════════════════════════════════════════════════════════════════════
   const renderPipeline = () => {
-    const draggingLead = leads.find((lead) => lead.id === draggingLeadId);
     const showAllLeads = () => {
       setFilters({ status: "open", search: "", sort: "first_contact_at", page: 1 });
       setSourcePeriodLabel("");
@@ -2040,35 +1972,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       (sum, column) => sum + column.width,
       0,
     );
-    const handleBoardDrop = (event, stage) => {
-      event.preventDefault();
-      const droppedId = event.dataTransfer.getData("text/plain");
-      const lead = leads.find((item) => String(item.id) === droppedId);
-      if (lead && lead.status !== stage) updateLeadStatus(lead.id, stage, lead.status, lead.updated_at);
-      setDraggingLeadId(null);
-    };
     return (
       <>
         <div className="mb-3 grid gap-3">
-          <div className="flex items-center gap-3">
-            <SearchInput
-              className="flex-1"
-              value={filters.search}
-              onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
-            />
-            <SectionChips
-              label="Lead view"
-              className="hidden md:flex"
-              value={boardOpen ? "board" : "table"}
-              options={LEAD_VIEWS}
-              onChange={setPipelineView}
-            />
-          </div>
-          <SectionChips
-            label="Stage"
-            value={filters.status || "all"}
-            options={LEAD_STAGE_OPTIONS}
-            onChange={(stage) => setFilters((current) => ({ ...current, status: stage === "all" ? "" : stage, page: 1 }))}
+          <SearchInput
+            value={filters.search}
+            onChange={(event) => setFilters((current) => ({ ...current, search: event.target.value, page: 1 }))}
           />
           <LeadFilterSummary
             filters={filters}
@@ -2081,7 +1990,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             {{
               loading: "Loading leads…",
               error: "Lead results unavailable",
-              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}${boardOpen ? " · column counts show this page" : ""}`,
+              success: `${leadsTotal.toLocaleString("en-US")} ${leadsTotal === 1 ? "lead" : "leads"}`,
             }[pipelineLoadState]}
           </div>
         </div>
@@ -2094,10 +2003,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             Loading leads…
           </Card>
         )}
-        {pipelineLoadState === "success" && ({
-          table: (
-          <>
-            {/* Leads Table */}
+        {pipelineLoadState === "success" && (
             <Card className="p-[0px]">
               <Table
                 className="lead-queue-table table-fixed"
@@ -2459,8 +2365,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       <div>
                                         Type:{" "}
                                         <span className="text-zinc-900">
-                                          {lead.lead_type?.replace(/_/g, " ") ||
-                                            "--"}
+                                          {(lead.quote_path_label || lead.lead_type || "--").replace(/_/g, " ")}
                                         </span>
                                       </div>{" "}
                                       <div>
@@ -2924,145 +2829,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 </TBody>
               </Table>{" "}
             </Card>
-          </>
-          ),
-          board: (
-          <div
-            role="region"
-            aria-label="Lead board"
-            tabIndex={0}
-            className="flex gap-[12px] overflow-x-auto pb-[8px]"
-          >
-            {BOARD_STAGES.map((stage) => {
-              const stageLeads = leads.filter((lead) => lead.status === stage);
-              // 'handled' is system-set only (the server refuses it): its column
-              // shows handled requests (dragged out to reopen) but takes no drops.
-              const acceptsDrops = stage !== "handled";
-              const isDropTarget =
-                acceptsDrops && draggingLead && draggingLead.status !== stage;
-              return (
-                <div
-                  key={stage}
-                  onDragOver={acceptsDrops ? (e) => e.preventDefault() : undefined}
-                  onDrop={acceptsDrops ? (e) => handleBoardDrop(e, stage) : undefined}
-                  className={
-                    isDropTarget
-                      ? "flex-[0_0_260px] min-w-[240px] bg-zinc-50 border-hairline border-zinc-200 rounded-md p-[10px] ring-2 ring-zinc-900"
-                      : "flex-[0_0_260px] min-w-[240px] bg-zinc-50 border-hairline border-zinc-200 rounded-md p-[10px]"
-                  }
-                >
-                  <div className="flex items-center gap-[8px] mb-[10px]">
-                    {/* lost/disqualified are a genuine alert (real red)
-                        in main's STATUS_COLORS, not a zinc weight —
-                        statusDotClass keeps that distinct from the other
-                        stages' grayscale ladder. */}
-                    <span
-                      className={`w-2.5 h-2.5 rounded-full inline-block ${statusDotClass(stage)}`}
-                    />{" "}
-                    <span className="text-zinc-900 text-ui-body font-medium flex-[1]">
-                      {stageLabel(stage)}
-                    </span>{" "}
-                    <span className="text-ink-secondary text-ui-body">
-                      {stageLeads.length}
-                    </span>{" "}
-                  </div>{" "}
-                  <div className="max-h-[70vh] overflow-y-auto flex flex-col gap-[8px]">
-                    {stageLeads.map((lead) => (
-                      <div
-                        key={lead.id}
-                        draggable
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(event) => {
-                          if (event.target !== event.currentTarget) return;
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            setPipelineView("table");
-                            expandLead(lead);
-                          }
-                        }}
-                        onDragStart={(e) => {
-                          e.dataTransfer.setData("text/plain", String(lead.id));
-                          setDraggingLeadId(lead.id);
-                        }}
-                        onDragEnd={() => setDraggingLeadId(null)}
-                        onClick={() => {
-                          // The expanded detail row only renders in the table,
-                          // and the table's status filter (default `open`)
-                          // would hide a closed lead's row entirely — widen
-                          // the filter when this card wouldn't pass it.
-                          setPipelineView("table");
-                          if (!leadMatchesStatusFilter(lead, filters.status)) {
-                            setFilters((f) => ({
-                              ...f,
-                              status: "",
-                              page: 1,
-                            }));
-                          }
-                          expandLead(lead);
-                        }}
-                        className={`bg-white border-hairline border-zinc-200 rounded-md p-[10px] cursor-grab ${draggingLeadId === lead.id ? "opacity-40" : "opacity-100"}`}
-                      >
-                        {" "}
-                        <div className="flex items-center gap-[8px] mb-[6px]">
-                          {" "}
-                          <div className="text-zinc-900 text-ui-body font-medium overflow-hidden whitespace-nowrap text-ellipsis flex-[1]">
-                            {[lead.first_name, lead.last_name]
-                              .filter(Boolean)
-                              .join(" ") || "Unknown"}
-                          </div>{" "}
-                          <AgingBadge lead={lead} />{" "}
-                        </div>{" "}
-                        <div className="text-ink-secondary text-ui-body mb-[5px] overflow-hidden whitespace-nowrap text-ellipsis">
-                          {lead.phone || lead.email || "--"}
-                        </div>{" "}
-                        <div className="text-zinc-900 text-ui-body mb-[8px] overflow-hidden whitespace-nowrap text-ellipsis" title={lead.service_interest || undefined}>
-                          {leadServiceName(lead) || "--"}
-                        </div>{" "}
-                        <div className="flex items-center gap-[6px] flex-wrap">
-                          <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} />
-                          {lead.urgency && lead.urgency !== "normal" && (
-                            <LeadBadge
-                              label={lead.urgency}
-                              tone={
-                                lead.urgency === "urgent" ? "alert" : "neutral"
-                              }
-                              className={
-                                lead.urgency === "urgent"
-                                  ? undefined
-                                  : "!bg-zinc-600/15 !text-zinc-600"
-                              }
-                            />
-                          )}
-                        </div>{" "}
-                        <Button
-                          type="button"
-                          aria-label={`Delete lead for ${[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "unknown"}`}
-                          title="Delete lead"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            deleteLead(lead);
-                          }}
-                          variant="ghost"
-                          className="inline-flex items-center gap-[5px] mt-[10px]"
-                        >
-                          <Trash2 size={13} strokeWidth={1.8} />
-                          Delete
-                        </Button>
-                      </div>
-                    ))}
-                    {stageLeads.length === 0 && (
-                      <div className="text-ink-secondary text-ui-body text-center">
-                        Drop here
-                      </div>
-                    )}
-                  </div>{" "}
-                </div>
-              );
-            })}
-          </div>
-          ),
-        }[boardOpen ? "board" : "table"])}
+        )}
         {pipelineLoadState === "success" && leadsTotal > LEAD_PAGE_SIZE && (
           <TablePagination
             label="Leads"
@@ -3880,10 +3647,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             </TBody>
           </Table>{" "}
         </Card>{" "}
-        {/* Consultations (Waves Assessment outcomes) — own fetch, own
-            loading/error/empty states, so a failure here never breaks the
-            rest of this tab. See ConsultationStatsPanel.jsx. */}
-        <ConsultationStatsPanel />
+        {/* Consultations (Waves Assessment outcomes) and quote paths: own fetch and
+            states each, so a failure here never breaks the rest of this tab. */}
+        <QuotePathPanel /><ConsultationStatsPanel />
       </>
     );
   };
