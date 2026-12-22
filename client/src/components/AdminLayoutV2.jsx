@@ -13,6 +13,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * stable selector for the shared admin theme and layout rules.
  */
 import { Suspense, useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
 import { prepareInAppReader } from "../lib/tapToPay";
@@ -251,6 +252,22 @@ function MobilePageTitle({ title }) {
 
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
+// The top bar's lead-form code. The bar is its own layer under the bottom tabs, so the drawer is
+// drawn on the shell itself.
+function QuoteButton({ user }) {
+  const [shell, setShell] = useState(null);
+  const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
+  return <>
+    <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+      onClick={(event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); }}>
+      <QrCode size={20} strokeWidth={1.75} aria-hidden />
+    </button>
+    {shell && createPortal(<Suspense fallback={null}><div className="tech-field">
+      <TechWalkupQrDrawer open onClose={() => setShell(null)} staffProfile={user} />
+    </div></Suspense>, shell)}
+  </>;
+}
+
 function AskWavesBar({ onOpen }) {
   return (
     <button type="button" onClick={onOpen} className="admin-ask-bar u-focus-ring">
@@ -260,7 +277,7 @@ function AskWavesBar({ onOpen }) {
   );
 }
 
-function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
+function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile, onAsk }) {
   const location = useLocation();
   const navigation = useNavigationType();
   const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
@@ -268,6 +285,7 @@ function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, p
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
+      {isMobile && <AskWavesBar onOpen={onAsk} />}
       <Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} />
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
@@ -481,7 +499,6 @@ export default function AdminLayoutV2() {
   // The page-data provider takes this opener as a context value, so it has to
   // be stable across renders.
   const openPalette = useCallback(() => { if (fieldBusy) return; paletteRef.current?.open(); }, [fieldBusy]);
-  const [qrOpen, setQrOpen] = useState(false);
   const openPageFinder = useCallback(() => { if (fieldBusy) return; paletteRef.current?.openNavigation(); }, [fieldBusy]);
 
   // /admin/today keeps the admin top bar and tab bar on a phone, like every
@@ -549,25 +566,7 @@ export default function AdminLayoutV2() {
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
-          <button
-            type="button"
-            className="admin-mobile-topbar-action"
-            onClick={() => { if (!fieldBusy) setQrOpen(true); }}
-            aria-label="Quote"
-            style={{
-              background: "none",
-              border: "none",
-              width: 44,
-              height: 44,
-              borderRadius: 10,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              cursor: "pointer",
-            }}
-          >
-            <QrCode size={20} strokeWidth={1.75} aria-hidden />
-          </button>
+          <QuoteButton user={user} />
           {/* Only the verified bell starts polling, once per page. */}
           {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
             <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
@@ -624,9 +623,8 @@ export default function AdminLayoutV2() {
       >
         {canRenderRoute ? (
           <>
-            {isMobile && <AskWavesBar onOpen={openPalette} />}
             <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
-            <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
+            <WorkspaceOutlet isMobile={isMobile} onAsk={openPalette} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
         ) : (
           <WorkspaceStatus status={authStatus} transition={transition} />
@@ -658,7 +656,6 @@ export default function AdminLayoutV2() {
 
       {/* Global ⌘K palette */}
       <GlobalCommandPalette ref={paletteRef} user={user} />
-      {qrOpen && <Suspense fallback={null}><div className="tech-field"><TechWalkupQrDrawer open onClose={() => setQrOpen(false)} staffProfile={user} /></div></Suspense>}
       {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
       {/* Global admin-only inbound call screen-pop (GATE_CALL_SCREEN_POP, dark by default; never technicians). */}
