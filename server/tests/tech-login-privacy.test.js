@@ -76,6 +76,21 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
   });
 
+  test('the stored row says a text was about money even when its words are cleaned', async () => {
+    await triggerNotification('sms_reply', { ...ownText, message: 'Use 123456789012 for it each month' });
+    await triggerNotification('sms_reply', { ...ownText, message: 'The gate is open' });
+    const stored = NotificationService.notifyAdmin.mock.calls.map((c) => c[3].metadata.payload);
+    expect(JSON.stringify(stored[0])).not.toContain('123456789012');
+    expect(stored.map((p) => p.billing)).toEqual([true, undefined]);
+  });
+
+  test.each(['Did my card go through?', 'I mailed a check yesterday'])('a text about money rings the office only, gate on or off: %s', async (message) => {
+    await triggerNotification('sms_reply', { ...ownText, message });
+    process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
+    await triggerNotification('sms_reply', { ...ownText, message });
+    expect(pushedIds()).toEqual([['admin-1'], ['admin-1']]);
+  });
+
   test('gate on: a text about a later visit stays in the technician\'s list and leaves that phone quiet', async () => {
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     scope.technicianHasVisitSoon.mockResolvedValueOnce(false);
@@ -99,6 +114,14 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-elsewhere', name: 'Dana Example', message: 'Away that week' });
     expect(pushedIds()).toEqual([['admin-1']]);
+  });
+
+  test('a reschedule request about money rings the technician without the customer\'s words', async () => {
+    await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-own', name: 'Dana Example', message: 'Move it, I mailed a check yesterday' });
+    const [ids, build] = PushService.sendToAdminUsers.mock.calls[0];
+    expect(ids).toContain('tech-own');
+    expect(JSON.stringify(build('tech-own'))).not.toContain('mailed a check');
+    expect(JSON.stringify(build('admin-1'))).toContain('mailed a check');
   });
 
   test('gate on: the service report alerts carry scopeCustomerId and follow the same rule', async () => {

@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import LeadSourceCell from './LeadSourceCell';
+import { SourceLabel } from './brandMarks';
 
 afterEach(cleanup);
 const said = { who: 'customer', answer: 'Yelp' };
@@ -44,5 +45,22 @@ describe("LeadSourceCell logos", () => {
       expect(logo({ kind, label: kind, detail: "google.com" })).toBeNull();
     }
     expect(logo({ kind: "organic_search", label: "Organic search", detail: "DuckDuckGo" })).toBeNull();
+  });
+});
+
+describe("SourceLabel", () => {
+  const img = (kind) => render(<SourceLabel kind={kind}>Name</SourceLabel>).container.querySelector("img")?.getAttribute("src") || null;
+  it.each([
+    ["facebook", "/integrations/facebook.ico"],
+    ["claude", "/integrations/claude.svg"],
+    ["perplexity", "/integrations/perplexity.svg"],
+    ["google_ai_overview", "/integrations/google.svg"],
+    ["linkedin", "/integrations/linkedin.png"],
+  ])("shows the logo for %s", (kind, src) => expect(img(kind)).toBe(src));
+
+  it.each([undefined, null, "van_wrap"])("shows the name alone for %s", (kind) => {
+    const { container } = render(<SourceLabel kind={kind}>Name</SourceLabel>);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toBe("Name");
   });
 });

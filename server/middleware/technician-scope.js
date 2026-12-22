@@ -107,6 +107,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/review-text\/(send|ai-options)$/ },
   // The review code of his own finished visit: a link to show, nothing sent.
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/visit-review-code\/[0-9a-f-]{36}$/i },
+  // Quote link by text (GATE_WALKUP_LINK_TEXT): the person types their own number; no customer is read or shown.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/walkup-link-text\/setup$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/walkup-link-text\/?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
   // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },

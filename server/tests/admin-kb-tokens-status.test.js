@@ -2,7 +2,7 @@
  * GET /api/admin/kb/tokens/status hardening (Settings audit #11):
  * - requires requireAdmin directly on the route (technician gets 403 even with
  *   GATE_STAFF_DEFAULT_DENY off)
- * - returns ONLY the 8 fields TokensTab.jsx renders, strips internal metadata
+ * - returns ONLY the 8 fields a token list shows, strips internal metadata
  *   keys, redacts secret patterns in last_error, and drops non-https or secret
  *   query parameters on authUrl / refreshUrl.
  */

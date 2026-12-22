@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
+import { SourceLabel } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { formatETDate } from "../../lib/timezone";
 import {
@@ -67,7 +68,6 @@ function Card({ className, ...props }) {
   );
 }
 
-const PLATFORM_ICONS = { facebook: "", instagram: "", linkedin: "", gbp: "" };
 
 // Autonomous run + credential health statuses. compliance_rejected belongs here
 // too: content-scheduler.js:746 writes it when the compliance judge parks a post.
@@ -741,7 +741,7 @@ function AutonomousDraftReview({ run, variants, chosenIdx, chosenVariant, chosen
                           className="rounded-md px-2.5 py-2 bg-white border-hairline border-zinc-200"
                         >
                           <div className="text-ui-body font-medium text-ink-secondary mb-1">
-                            {platformLabel(platform)}
+                            <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
                           </div>
                           <div className="text-ui-body text-zinc-900 whitespace-pre-wrap max-h-[110px] overflow-y-auto">
                             {String(text || "")}
@@ -1434,7 +1434,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                   >
                     <div className="flex justify-between gap-3 mb-2">
                       <div className="text-ui-body font-medium text-zinc-900">
-                        {platformLabel(platform, { gbp: "Google Business Profile" })}
+                        <SourceLabel kind={platform}>{platformLabel(platform, { gbp: "Google Business Profile" })}</SourceLabel>
                       </div>
                       <Badge
                         tone={validation?.valid === false ? "alert" : "neutral"}
@@ -2186,11 +2186,8 @@ function ComposeTab({ showToast, onPublished }) {
                 {" "}
                 <div className="flex items-center gap-2 mb-2">
                   {" "}
-                  <span className="text-[18px]">
-                    {PLATFORM_ICONS[platform]}
-                  </span>{" "}
                   <span className="text-ui-body font-medium text-zinc-900">
-                    {platformLabel(platform, { gbp: "Google Business (all 4 locations)" })}
+                    <SourceLabel kind={platform}>{platformLabel(platform, { gbp: "Google Business (all 4 locations)" })}</SourceLabel>
                   </span>{" "}
                 </div>{" "}
                 <Textarea
@@ -2532,7 +2529,7 @@ function AnalyticsTab() {
             >
               {" "}
               <div className="text-ui-body font-medium text-zinc-900">
-                {platformLabel(platform)}
+                <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
               </div>{" "}
               <div className="flex gap-2 justify-center mt-2 text-ui-body">
                 {" "}

@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 import { adminFetch, isForbiddenError } from "../../../utils/admin-fetch";
-import { formatDate } from "../knowledge-base/config";
+import { formatDate, plainLabel } from "../knowledge-base/config";
 
 // Linter severities map onto the §3.3 dot tones: high is a genuine alert,
 // medium is the filled primary dot, low the neutral one.
@@ -26,14 +27,10 @@ function LoadingState({ children }) {
 function IssueRow({ issue, onOpen }) {
   const body = (
     <>
-      <Badge dot tone={SEVERITY_TONE[issue.severity] || "neutral"} className="uppercase tracking-label">
-        {issue.severity || "issue"}
-      </Badge>
+      <Badge dot tone={SEVERITY_TONE[issue.severity] || "neutral"} className="w-20 shrink-0">{plainLabel(issue.severity || "issue")}</Badge>
       <span className="min-w-0 flex-1">
-        <span className="font-medium text-zinc-900">
-          {issue.title || issue.article}
-        </span>{" "}
-        <span className="text-ink-secondary">— {issue.detail}</span>
+        <span className="block font-medium text-zinc-900">{issue.title || issue.article}</span>
+        <span className="block text-ink-secondary">{issue.detail}</span>
       </span>
     </>
   );
@@ -48,6 +45,20 @@ function IssueRow({ issue, onOpen }) {
     >
       <span className="flex w-full min-w-0 flex-wrap items-start gap-2 text-ui-body">{body}</span>
     </Button>
+  );
+}
+
+// One question the assistants could not answer: the question on its own line, then how it stands.
+function GapRow({ gap }) {
+  return (
+    <div className="rounded-md bg-zinc-50 px-3 py-2 text-ui-body">
+      <div className="font-medium text-zinc-900">{gap.question}</div>
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-ui-caption text-ink-secondary u-nums">
+        <Badge tone={gap.coverage === "none" ? "alert" : "strong"}>{gap.coverage === "none" ? "Unanswered" : "Partial"}</Badge>
+        <span>Asked {gap.count}×</span>
+        {gap.lastAskedAt && <span>Last {formatDate(gap.lastAskedAt)}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -108,12 +119,13 @@ export function HealthCheck({ onOpenArticle }) {
         <CardHeader>
           <div className="flex flex-wrap items-center gap-4">
             <div
-              className={`flex h-16 w-16 items-center justify-center rounded-md border text-22 font-medium u-nums ${scoreBandClass(health.healthScore)}`}
-              aria-label={`Wiki health score: ${health.healthScore ?? "unavailable"}`}
+              className={`flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-md border u-nums ${scoreBandClass(health.healthScore)}`}
+              aria-label={`Knowledge health score: ${health.healthScore ?? "unavailable"}`}
             >
-              {health.healthScore ?? "—"}
+              <span className="text-22 font-medium leading-none">{health.healthScore ?? "—"}</span>
+              <span className="text-ui-caption leading-tight">of 100</span>
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <CardTitle className="text-18">Knowledge health & freshness</CardTitle>
               <p className="mt-1 text-ui-caption text-ink-secondary u-nums">
                 {health.totalArticles ?? "Unavailable"} written articles • {issuesAvailable ? issues.length : "Unavailable"} issues
@@ -141,30 +153,13 @@ export function HealthCheck({ onOpenArticle }) {
       <UiSurface as={Card}>
         <CardHeader>
           <CardTitle className="text-18">Unanswered knowledge gaps (last 30 days)</CardTitle>
-          <p className="mt-1 text-ui-caption text-ink-secondary">
-            Questions our assistants could not fully answer — free signal for what SOP to write next.
-          </p>
         </CardHeader>
         <CardBody>
           {gaps.length === 0 ? (
             <ActionFeedback>No unanswered knowledge gaps in the last 30 days.</ActionFeedback>
           ) : (
             <div className="space-y-2">
-              {gaps.map((gap, index) => (
-                <div
-                  key={`${gap.question}-${index}`}
-                  className="flex flex-wrap items-start justify-between gap-2 rounded-md bg-zinc-50 px-3 py-2 text-ui-body"
-                >
-                  <span className="min-w-0 flex-1 font-medium text-zinc-900">{gap.question}</span>
-                  <span className="flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary u-nums">
-                    <Badge tone={gap.coverage === "none" ? "alert" : "strong"}>
-                      {gap.coverage === "none" ? "Unanswered" : "Partial"}
-                    </Badge>
-                    <span>{gap.count}×</span>
-                    {gap.lastAskedAt && <span>{formatDate(gap.lastAskedAt)}</span>}
-                  </span>
-                </div>
-              ))}
+              {gaps.map((gap, index) => <GapRow key={`${gap.question}-${index}`} gap={gap} />)}
             </div>
           )}
         </CardBody>
@@ -173,10 +168,7 @@ export function HealthCheck({ onOpenArticle }) {
       {corpora.length > 0 && (
         <UiSurface as={Card}>
           <CardHeader>
-            <CardTitle className="text-18">Live search index corpora</CardTitle>
-            <p className="mt-1 text-ui-caption text-ink-secondary">
-              Direct live connectors synced nightly at $0 (no KB mirror copies).
-            </p>
+            <CardTitle className="text-18">Search index</CardTitle>
           </CardHeader>
           <CardBody>
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
@@ -185,7 +177,7 @@ export function HealthCheck({ onOpenArticle }) {
                   key={corpus.source}
                   className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-2"
                 >
-                  <div className="text-ui-body font-medium text-zinc-900">{corpus.source}</div>
+                  <div className="text-ui-body font-medium text-zinc-900">{plainLabel(corpus.source)}</div>
                   <div className="mt-0.5 text-ui-caption text-ink-secondary u-nums">
                     {corpus.docs} docs · {corpus.chunks} chunks
                   </div>

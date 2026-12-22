@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useRef, useState } from "react";
 import {
   ActionFeedback,
@@ -12,7 +13,7 @@ import {
 } from "../../../components/ui";
 import SafeMarkdown from "../../../components/SafeMarkdown";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { ADMIN_ARTICLE_THEME } from "../knowledge-base/config";
+import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME } from "../knowledge-base/config";
 
 export default function KnowledgeQuestionDialog({ open, onClose }) {
   const [question, setQuestion] = useState("");
@@ -62,32 +63,20 @@ export default function KnowledgeQuestionDialog({ open, onClose }) {
           </div>
         </DialogHeader>
         <DialogBody className="space-y-4">
-          <form className="space-y-3" onSubmit={handleAsk}>
-            <Field label="Question">
-              <Input
-                value={question}
-                onChange={(event) => setQuestion(event.target.value)}
-                placeholder="What's the max annual rate for Celsius WG?"
-                autoFocus
-              />
+          {/* The box and its button share one row, so the answer starts right under the question. */}
+          <form className="flex items-end gap-2" onSubmit={handleAsk}>
+            <Field label="Question" className="min-w-0 flex-1">
+              <Input value={question} onChange={(event) => setQuestion(event.target.value)} autoFocus />
             </Field>
-            <Button
-              type="submit"
-              loading={asking}
-              disabled={!question.trim()}
-            >
-              Ask
-            </Button>
+            <Button type="submit" loading={asking} disabled={!question.trim()}>Ask</Button>
           </form>
 
           {error && <ActionFeedback error>{error}</ActionFeedback>}
 
           {result && (
-            <section className="space-y-3" aria-label="Answer">
+            <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4" aria-label="Answer">
               {/* The answer is written in Markdown, so it reads like an article. */}
-              <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
-                <SafeMarkdown markdown={result.answer} style={ADMIN_ARTICLE_THEME} />
-              </div>
+              <SafeMarkdown markdown={result.answer} className={ADMIN_ARTICLE_TEXT} style={ADMIN_ARTICLE_THEME} />
               {sourceNames && (
                 <p className="text-ui-caption text-ink-secondary">
                   Sources: {sourceNames}

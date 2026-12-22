@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { Badge, Button, Card } from "../ui";
+import { SourceLabel } from "./brandMarks";
 import { formatETDateTime } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad health" card. Shows whether each Google
@@ -140,19 +141,19 @@ function Approvals({ data }) {
   );
 }
 
-function PortalCount({ label, counts }) {
+function PortalCount({ label, kind, counts }) {
   if (!counts) return null;
   const pending = counts.pending > 0 ? `, ${counts.pending} pending` : "";
   const failedClass = counts.failed > 0 ? "text-alert-fg" : "text-zinc-900";
   return (
-    <div className="text-ui-body text-zinc-900">
+    <SourceLabel kind={kind} className="flex text-ui-body text-zinc-900">
       {label}: {counts.sent} sent{pending},{" "}
       <span className={failedClass}>{counts.failed} failed</span>
       {counts.partial > 0 && (
         <span className="text-alert-fg">, {counts.partial} in batches Google partly refused</span>
       )}{" "}
       (30 days).
-    </div>
+    </SourceLabel>
   );
 }
 
@@ -186,8 +187,8 @@ function Uploads({ uploads, check }) {
   const actions = check?.actions || [];
   return (
     <Section title="Conversion uploads" data={uploads || {}}>
-      <PortalCount label="Google" counts={uploads?.google} />
-      <PortalCount label="Meta" counts={uploads?.meta} />
+      <PortalCount label="Google" kind="google_ads" counts={uploads?.google} />
+      <PortalCount label="Meta" kind="meta_ads" counts={uploads?.meta} />
       {check?.error && <Muted className="[margin-top:8px]">{check.error}</Muted>}
       {actions.length > 0 && (
         <ul className="list-none [margin:8px_0_0] [padding:0]">

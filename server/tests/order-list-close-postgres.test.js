@@ -113,6 +113,18 @@ jest.setTimeout(30000);
     expect(await movements()).toHaveLength(1);
   });
 
+  test('changing how many are asked for judges what came in again', async () => {
+    const line = await ask(1);
+    await invoice(1, '2026-12-01');
+    const setCount = (count, bottles) => inventory.changeRestockCount(line.id, { count, sizeKey: 'pack:78:fl_oz', expectedQuantity: bottles * 78 }, { actorId: null });
+    await setCount(2, 1);
+    expect((await shown(line.id)).cameIn).toEqual({ amountText: '1 × 78 fl oz', on: '2026-12-01', enough: false });
+    expect((await inventory.previewRestockAction(line.id, { action: 'mark_ordered' })).new_status).toBe('ordered');
+    await setCount(1, 2);
+    expect((await shown(line.id)).cameIn).toMatchObject({ enough: true });
+    expect(await status(line.id)).toBe('open');
+  });
+
   test('Bought first, then the invoice of that same day: the invoice closes the line', async () => {
     const line = await ask(1);
     expect((await tapBought(line.id)).request).toMatchObject({ status: 'ordered', closed_at: null });

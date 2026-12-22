@@ -20,7 +20,7 @@ vi.mock("../../hooks/useSpeechDictation", async (original) => { const real = awa
 vi.mock("../../utils/imageCompression", async (original) => ({ ...(await original()), shrinkServicePhotoFile: vi.fn(async (file) => file) }));
 
 const question = { id: "q1", sender: "technician", body: "Side gate is locked", photos: [], visitLabel: "Dana Sample", createdAt: new Date(Date.now() - 120000).toISOString(), gotItAt: null };
-const answer = { id: "a1", sender: "owner", body: "Ring the bell", photos: [], visitLabel: null, createdAt: new Date(Date.now() - 60000).toISOString(), gotItAt: null };
+const answer = { id: "a1", sender: "owner", replyToId: "q1", body: "Ring the bell", photos: [], visitLabel: null, createdAt: new Date(Date.now() - 60000).toISOString(), gotItAt: null };
 const posts = () => adminFetch.mock.calls.filter(([, options]) => options?.method === "POST");
 
 function Tech({ active = true }) {
@@ -217,7 +217,7 @@ test("an old answer stays under its own question when a newer one is waiting", a
 
 test("each answer shows its own question once", async () => {
   const second = { ...question, id: "q2", body: "Dog in the yard" };
-  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }, second, { ...answer, id: "a3", body: "Skip the yard" }] });
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }, second, { ...answer, id: "a3", replyToId: "q2", body: "Skip the yard" }] });
   render(<Tech />);
   await screen.findByText("Skip the yard");
   expect(screen.getAllByText(/^You asked:/).map((line) => line.textContent)).toEqual(["You asked: Side gate is locked", "You asked: Dog in the yard"]);
@@ -313,7 +313,7 @@ test.each(["another Messages tab", "another app"])("a question that arrives behi
   const thread = (...messages) => ({ technician: { id: "t1", name: "Matt Tester" }, messages });
   let answerPoll = async () => thread(question);
   adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : path.endsWith("/read") ? { ok: true } : answerPoll()));
-  const read = () => posts().map(([, options]) => JSON.parse(options.body).messageId);
+  const read = () => posts().map(([, options]) => JSON.parse(options.body).messageIds.join());
   const page = (active) => <MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox active={active} /></MemoryRouter>;
   const view = render(page(true));
   const show = (front) => {
@@ -329,9 +329,9 @@ test.each(["another Messages tab", "another app"])("a question that arrives behi
   show(false);
   finish(thread(question, later));
   await screen.findByText("Dog in the yard");
-  expect(read()).not.toContain("q2");
+  expect(read()).not.toContain("q1,q2");
   show(true);
-  await waitFor(() => expect(read()).toContain("q2"));
+  await waitFor(() => expect(read()).toContain("q1,q2"));
   visibility.mockRestore();
 });
 
@@ -424,4 +424,86 @@ test.each([["untouched", false, 1], ["used and stopped", true, 0]])("the sheet o
   await act(async () => known());
   expect(toggle).toHaveBeenCalledTimes(times);
   useSpeechDictation.mockImplementation(real);
+});
+
+test("an answer goes to the question it was begun for, unless the owner moves it to the new one", async () => {
+  const later = { ...question, id: "q2", body: "Dog in the yard", createdAt: new Date().toISOString() };
+  let messages = [question];
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  const box = await screen.findByLabelText("Message");
+  const send = async () => {
+    const before = posts().length;
+    adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
+    fireEvent.click(screen.getByText("Send"));
+    await waitFor(() => expect(posts().length).toBe(before + 1));
+    await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
+    return posts().at(-1)[1].body;
+  };
+  fireEvent.change(box, { target: { value: "Ring the bell" } });
+  expect(screen.queryByText(/^Answering:/)).toBeNull();
+  messages = [question, later];
+  fireEvent(document, new Event("visibilitychange"));
+  expect(await screen.findByText("Answering: Side gate is locked")).toBeTruthy();
+  await waitFor(() => expect(posts().at(-1)[1].body).toContain("q2"));
+  const first = await send();
+  expect(first.get("replyToId")).toBe("q1");
+  fireEvent.click(screen.getByText("Answer the new one"));
+  expect(screen.queryByText(/^Answering:/)).toBeNull();
+  const moved = await send();
+  expect(moved.get("replyToId")).toBe("q2");
+  expect(moved.get("clientId")).not.toBe(first.get("clientId"));
+});
+
+test("an answer that lands after a newer question shows under its own, and the newer one still shows as sent", async () => {
+  const later = { ...question, id: "q2", body: "Dog in the yard", createdAt: new Date(Date.now() - 90000).toISOString() };
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, later, answer] });
+  render(<Tech />);
+  expect(await screen.findByText("You asked: Side gate is locked")).toBeTruthy();
+  expect(screen.getByText(/Sent to the office at .*Dog in the yard/)).toBeTruthy();
+});
+
+test("the owner's thread names the question when a newer one sits above the answer", async () => {
+  const later = { ...question, id: "q2", body: "Dog in the yard" };
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question, answer, later, { ...answer, id: "a2", body: "Use the front" }] }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  await screen.findByText("Use the front");
+  expect(screen.getAllByText("Answer to: Side gate is locked")).toHaveLength(1);
+});
+
+test("Got it is sent for each answer on screen", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Got it"));
+  await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat/a1/got-it", "/tech/office-chat/a2/got-it"]));
+});
+
+test("a sent question shows at once, even when the refresh after it fails", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
+  adminFetch.mockImplementation(async (_path, options) => { if (options?.method === "POST") return { message: question }; throw new TypeError("Load failed"); });
+  fireEvent.click(screen.getByText("Send"));
+  expect(await screen.findByText(/Sent to the office at .*Side gate is locked/)).toBeTruthy();
+});
+
+test("a sent answer shows at once, even when the refresh after it fails", async () => {
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the bell" } });
+  adminFetch.mockImplementation(async (_path, options) => { if (options?.method === "POST") return { message: answer }; throw new TypeError("Load failed"); });
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(document.getElementById("sms-message-a1")).toBeTruthy());
+  expect(screen.getByLabelText("Message").value).toBe("");
+});
+
+test("a long thread shows earlier messages on request, and marks them read", async () => {
+  const many = Array.from({ length: 205 }, (_, i) => ({ ...question, id: `m${i}`, body: `n${i}` }));
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: path.endsWith("?limit=400") ? many : many.slice(5) }));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Show earlier"));
+  await screen.findByText("n0");
+  expect(screen.queryByText("Show earlier")).toBeNull();
+  await waitFor(() => expect(JSON.parse(posts().at(-1)[1].body).messageIds).toHaveLength(205));
 });

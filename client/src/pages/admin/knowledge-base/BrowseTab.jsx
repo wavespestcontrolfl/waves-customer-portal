@@ -1,5 +1,5 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Plus, X } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -9,31 +9,20 @@ import {
   CardFooter,
   CardHeader,
   CardTitle,
-  Dialog,
-  DialogBody,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Field,
   SearchInput,
   Select,
   Textarea,
   useConfirmDialog,
 } from "../../../components/ui";
+import ActionSlider from "../../../components/admin/ActionSlider";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import SafeMarkdown from "../../../components/SafeMarkdown";
 import { useUnsavedLeaveGuard } from "../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { ADMIN_ARTICLE_THEME, formatDate, parseArray } from "./config";
+import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, LEAVE_UNSAVED, confidenceLabel, formatDate, parseArray, plainLabel, withoutRepeatedTitle } from "./config";
 
 const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
-
-const ARTICLE_VIEWS = [
-  { key: "written", label: "Written SOPs" },
-  { key: "lawn-archive", label: "Archived Lawn Notes" },
-  { key: "ops-rules", label: "Ops Rules (Read-Only)" },
-  { key: "research", label: "Cited Research (Read-Only)" },
-];
 
 const VIEW_PARAMS = {
   "lawn-archive": ["source", "lawn-archive"],
@@ -49,10 +38,6 @@ function readOnlyNotice(view) {
   if (view === "ops-rules") return "Read-only · Tested in code (wiki/*.md)";
   if (view === "research") return "Read-only · Pest Insider Fact Register";
   return "";
-}
-
-function statusTone(status) {
-  return status === "flagged" ? "alert" : status === "active" ? "strong" : "neutral";
 }
 
 function errorForEntry(error, id) {
@@ -210,44 +195,55 @@ function useEntryWrites({ showFeedback, onWritten }) {
 // The editor belongs to one article, so an answer that comes late for another
 // article never opens or closes it. Unsaved typing is asked about on every way
 // out: `leaveThen` for moves inside the page, the leave guard for the rest.
-function useEntryEditor(selected, leaveGuardRef) {
+function useEntryEditor(selected, confirm) {
   const [editingId, setEditingId] = useState(null);
   const [editContent, setEditContent] = useState("");
-  const [confirm, confirmDialog] = useConfirmDialog();
   const editing = Boolean(selected) && editingId === selected.id;
   const dirty = editing && (editContent || "") !== (selected.content || "");
   useUnsavedLeaveGuard(dirty);
 
   // Makes the move at once when nothing is unsaved; otherwise asks first.
-  const leaveThen = useCallback((move) => {
-    if (!dirty) return move();
-    return confirm("Leave without saving your changes?", { confirmLabel: "Discard changes", cancelLabel: "Keep editing" })
-      .then((leave) => leave && move());
+  const leaveThen = useCallback(async (move) => {
+    const stay = dirty && !(await confirm(...LEAVE_UNSAVED));
+    if (!stay) move();
   }, [dirty, confirm]);
-  useEffect(() => {
-    if (!leaveGuardRef) return undefined;
-    leaveGuardRef.current = leaveThen;
-    return () => { leaveGuardRef.current = null; };
-  }, [leaveGuardRef, leaveThen]);
 
-  return { editing, setEditingId, editContent, setEditContent, leaveThen, confirmDialog };
+  return { editing, setEditingId, editContent, setEditContent, leaveThen };
 }
 
-function EntryDetailMeta({ selected, readOnlyLabel }) {
-  const showAudience = !selected.readOnly && !readOnlyLabel;
-  const sourceText = selected.readOnly ? selected.path : selected.source ? `src: ${selected.source}` : "";
+// The page asks through this before it shows another collection or section.
+function useLeaveHandle(leaveGuardRef, leave) {
+  useEffect(() => {
+    if (!leaveGuardRef) return undefined;
+    leaveGuardRef.current = leave;
+    return () => { leaveGuardRef.current = null; };
+  });
+}
+
+// What an article is, in plain words. Active is the normal state, so only the other states are named.
+function EntryTags({ entry, showAudience }) {
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2">
-      {selected.category && <Badge>{selected.category}</Badge>}
-      {selected.confidence && <Badge>{selected.confidence}</Badge>}
-      {selected.status && <Badge tone={statusTone(selected.status)}>{selected.status}</Badge>}
+    <>
+      {entry.category && <Badge>{plainLabel(entry.category)}</Badge>}
+      {entry.confidence && <Badge>{confidenceLabel(entry.confidence)}</Badge>}
+      {entry.status && entry.status !== "active" && (
+        <Badge tone={entry.status === "flagged" ? "alert" : "neutral"}>{plainLabel(entry.status)}</Badge>
+      )}
       {showAudience && (
-        <Badge tone={selected.visible_to_techs ? "strong" : "neutral"}>
-          {selected.visible_to_techs ? "Techs" : "Office only"}
+        <Badge tone={entry.visible_to_techs ? "strong" : "neutral"}>
+          {entry.visible_to_techs ? "Techs" : "Office only"}
         </Badge>
       )}
+    </>
+  );
+}
+
+function EntryDetailMeta({ selected, readOnlyLabel, showAudience }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+      <EntryTags entry={selected} showAudience={showAudience} />
       {readOnlyLabel && <Badge>{readOnlyLabel}</Badge>}
-      {sourceText && <span className="text-ui-caption text-ink-secondary">{sourceText}</span>}
+      {selected.readOnly && <span className="text-ui-caption text-ink-secondary">{selected.path}</span>}
     </div>
   );
 }
@@ -264,20 +260,17 @@ function EntryBodySection({ editing, editable, selected, editContent, setEditCon
           onChange={(event) => setEditContent(event.target.value)}
           rows={isMobile ? 14 : 20}
         />
-        <div className="ui-record-actions">
-          <Button loading={busy(`save:${selected.id}`)} disabled={writing} onClick={onSave}>Save</Button>
-          <Button variant="ghost" disabled={busy(`save:${selected.id}`)} onClick={() => setEditing(false)}>
-            Cancel
-          </Button>
-        </div>
+        <ActionSlider
+          label="Editing actions"
+          actions={[
+            { key: "save", label: "Save", loading: busy(`save:${selected.id}`), disabled: writing, onClick: onSave },
+            { key: "cancel", label: "Cancel", quiet: true, disabled: busy(`save:${selected.id}`), onClick: () => setEditing(false) },
+          ]}
+        />
       </div>
     );
   }
-  return (
-    <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
-      <SafeMarkdown markdown={selected.content} style={ADMIN_ARTICLE_THEME} />
-    </div>
-  );
+  return <SafeMarkdown markdown={withoutRepeatedTitle(selected.content, selected.title)} className={ADMIN_ARTICLE_TEXT} style={ADMIN_ARTICLE_THEME} />;
 }
 
 function KnowledgeEntryDetail({
@@ -310,27 +303,16 @@ function KnowledgeEntryDetail({
       <CardHeader className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <CardTitle className="text-18 break-words">{selected.title}</CardTitle>
-          <EntryDetailMeta selected={selected} readOnlyLabel={readOnlyLabel} />
+          <EntryDetailMeta selected={selected} readOnlyLabel={readOnlyLabel} showAudience={editable} />
         </div>
         {!isMobile && (
-          <Button
-            variant="ghost"
-            aria-label="Close entry details"
-            onClick={onClose}
-            className="shrink-0 px-3"
-          >
-            <X size={17} aria-hidden />
+          <Button variant="ghost" aria-label="Close entry details" onClick={onClose} className="shrink-0">
+            Close
           </Button>
         )}
       </CardHeader>
 
       <CardBody>
-        {tags.length > 0 && (
-          <div className="mb-4 flex flex-wrap gap-2" aria-label="Tags">
-            {tags.map((tag) => <Badge key={tag}>#{tag}</Badge>)}
-          </div>
-        )}
-
         <EntryBodySection
           editing={editing}
           editable={editable}
@@ -355,17 +337,22 @@ function KnowledgeEntryDetail({
             <dt className="inline font-medium text-zinc-700">Updated: </dt>
             <dd className="inline u-nums">{formatDate(selected.updated_at || selected.updatedAt)}</dd>
           </div>
+          {tags.length > 0 && (
+            <div>
+              <dt className="inline font-medium text-zinc-700">Tags: </dt>
+              <dd className="inline">{tags.join(", ")}</dd>
+            </div>
+          )}
         </dl>
 
         {actionError && <ActionFeedback error className="mt-4">{actionError}</ActionFeedback>}
       </CardBody>
 
-      {editable && (
+      {editable && !editing && (
         <EntryActions
           selected={selected}
           busy={busy}
           writing={writing}
-          editing={editing}
           onEdit={() => { setEditing(true); setEditContent(selected.content); }}
           onVerify={onVerify}
           onFlag={onFlag}
@@ -379,117 +366,51 @@ function KnowledgeEntryDetail({
 
 // The saved article's actions. While one write is on its way the other buttons
 // wait. A flagged article has no Flag: it is flagged already, Verify clears it.
-// Edit also waits while the editor is open: it would start the typing over.
-function EntryActions({ selected, busy, writing, editing, onEdit, onVerify, onFlag, onToggleTech, onDelete }) {
+// The row is not shown while the editor is open: Save and Cancel are the moves there.
+function EntryActions({ selected, busy, writing, onEdit, onVerify, onFlag, onToggleTech, onDelete }) {
   const key = (action) => `${action}:${selected.id}`;
   const waits = (action) => writing && !busy(key(action));
+  const action = (name, label, onClick) => ({ key: name, label, loading: busy(key(name)), disabled: waits(name), onClick });
   return (
-    <CardFooter className="ui-record-actions flex-wrap">
-      <Button disabled={writing || editing} onClick={onEdit}>Edit</Button>
-      <Button
-        aria-pressed={Boolean(selected.visible_to_techs)}
-        loading={busy(key("tech"))}
-        disabled={waits("tech")}
-        onClick={() => onToggleTech(selected)}
-      >
-        {selected.visible_to_techs ? "Hide from techs" : "Visible to techs"}
-      </Button>
-      <Button loading={busy(key("verify"))} disabled={waits("verify")} onClick={() => onVerify(selected.id)}>
-        Verify
-      </Button>
-      {selected.status !== "flagged" && (
-        <Button loading={busy(key("flag"))} disabled={waits("flag")} onClick={() => onFlag(selected.id)}>
-          Flag
-        </Button>
-      )}
-      <Button variant="ghost" disabled={waits("delete")} onClick={(event) => onDelete(event, selected)}>
-        Delete
-      </Button>
+    <CardFooter>
+      <ActionSlider
+        label="Article actions"
+        actions={[
+          { key: "edit", label: "Edit", disabled: writing, onClick: onEdit },
+          action("tech", selected.visible_to_techs ? "Hide from techs" : "Show to techs", () => onToggleTech(selected)),
+          action("verify", "Verify", () => onVerify(selected.id)),
+          selected.status !== "flagged" && action("flag", "Flag", () => onFlag(selected.id)),
+          { ...action("delete", "Delete", onDelete), quiet: true },
+        ]}
+      />
     </CardFooter>
   );
 }
 
 function ArticleRowCard({ entry, selectedId, canEdit, readOnly, onSelect }) {
-  const dateText = entry.readOnly
-    ? formatDate(entry.updatedAt)
-    : (entry.last_verified_at ? formatDate(entry.last_verified_at) : "never");
+  const verified = entry.last_verified_at ? `Verified ${formatDate(entry.last_verified_at)}` : "Not verified";
+  const dateText = entry.readOnly ? `Updated ${formatDate(entry.updatedAt)}` : verified;
 
   return (
-    <Card className={`min-w-0 max-w-full${selectedId === entry.id ? " border-zinc-900" : ""}`}>
+    <Card className={`min-w-0 max-w-full${selectedId === entry.id ? " !border-[var(--waves-ocean)]" : ""}`}>
       <Button
         variant="ghost"
         className="h-auto min-h-11 w-full max-w-full min-w-0 justify-start whitespace-normal [overflow-wrap:anywhere] rounded-md px-4 py-3 text-left"
         aria-pressed={selectedId === entry.id}
         onClick={() => onSelect(entry)}
       >
-        <span className="flex w-full min-w-0 flex-1 items-start justify-between gap-3">
-          <span className="min-w-0 flex-1">
-            <span className="block break-words [overflow-wrap:anywhere] text-ui-body font-medium text-zinc-900">
-              {entry.title}
-            </span>
-            <span className="mt-2 flex flex-wrap gap-2">
-              {entry.confidence && <Badge>{entry.confidence}</Badge>}
-              {entry.category && <Badge>{entry.category}</Badge>}
-              {entry.status && <Badge tone={statusTone(entry.status)}>{entry.status}</Badge>}
-              {canEdit && !readOnly && (
-                <Badge tone={entry.visible_to_techs ? "strong" : "neutral"}>
-                  {entry.visible_to_techs ? "Techs" : "Office only"}
-                </Badge>
-              )}
-              {readOnly && <Badge>Read-only</Badge>}
-            </span>
+        <span className="block w-full min-w-0">
+          <span className="block break-words [overflow-wrap:anywhere] text-ui-body font-medium text-zinc-900">
+            {entry.title}
           </span>
-          <span className="shrink-0 text-ui-caption text-ink-secondary u-nums">{dateText}</span>
+          <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <EntryTags entry={entry} showAudience={canEdit && !readOnly} />
+            {readOnly && <Badge>Read-only</Badge>}
+            <span className="w-full text-ui-caption text-ink-secondary u-nums md:ml-auto md:w-auto">{dateText}</span>
+          </span>
         </span>
       </Button>
     </Card>
-  );
-}
-
-function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
-  if (isMobile) {
-    return (
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <Select
-          aria-label="Article collection"
-          density="touch"
-          className="min-w-0 flex-1"
-          value={view}
-          onChange={(event) => onSwitchView(event.target.value)}
-        >
-          {ARTICLE_VIEWS.map((item) => (
-            <option key={item.key} value={item.key}>{item.label}</option>
-          ))}
-        </Select>
-        {onOpenCreate && (
-          <Button density="touch" className="shrink-0" onClick={onOpenCreate}>
-            <Plus size={16} aria-hidden className="mr-1.5" />
-            New article
-          </Button>
-        )}
-      </div>
-    );
-  }
-  return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-      <div className="flex md:flex-wrap gap-2 u-mobile-slider" role="group" aria-label="Article collection">
-        {ARTICLE_VIEWS.map((item) => (
-          <Button
-            key={item.key}
-            aria-pressed={view === item.key}
-            onClick={() => onSwitchView(item.key)}
-          >
-            {item.label}
-          </Button>
-        ))}
-      </div>
-      {onOpenCreate && (
-        <Button onClick={onOpenCreate}>
-          <Plus size={16} aria-hidden className="mr-1.5" />
-          New article
-        </Button>
-      )}
-    </div>
   );
 }
 
@@ -599,13 +520,13 @@ export default function BrowseTab({
   showFeedback,
   isMobile,
   canEdit = true,
-  initialView = "written",
-  onOpenCreate,
+  view: officeView = "written",
   refreshToken = 0,
   leaveGuardRef,
   openId,
 }) {
-  const [view, setView] = useState(canEdit ? initialView : "written");
+  // A technician has the written articles only, whatever collection the page last showed.
+  const view = canEdit ? officeView : "written";
   const [page, setPage] = useState(1);
   const [query, setQuery] = useState("");
   const searchQuery = useSettledValue(query, SEARCH_PAUSE_MS);
@@ -614,13 +535,9 @@ export default function BrowseTab({
     canEdit, view, filterStatus, searchQuery, page, setPage, refreshToken,
   });
   const [selected, setSelected, select] = useSelectedEntry(openId, showFeedback);
-  const [pendingDelete, setPendingDelete] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const { runEntryWrite, busy, writing, actionError, setActionError } = useEntryWrites({ showFeedback, onWritten: load });
-  const { editing, setEditingId, editContent, setEditContent, leaveThen, confirmDialog } = useEntryEditor(selected, leaveGuardRef);
-
-  useEffect(() => {
-    if (!canEdit && view !== "written") setView("written");
-  }, [canEdit, view]);
+  const { editing, setEditingId, editContent, setEditContent, leaveThen } = useEntryEditor(selected, confirm);
 
   useEffect(() => {
     setPage(1);
@@ -677,28 +594,25 @@ export default function BrowseTab({
     showSaved(id, { content: editContent, ...saved });
   };
 
-  const confirmDelete = async () => {
-    if (!pendingDelete) return;
-    const entry = pendingDelete;
+  const confirmDelete = async (entry) => {
+    if (!(await confirm(`Delete "${entry.title}"?`, { confirmLabel: "Delete article" }))) return;
     const deleted = await runEntryWrite(
       `delete:${entry.id}`,
       () => adminFetch(`/admin/kb/${entry.id}`, { method: "DELETE" }),
       "Entry deleted",
     );
-    if (!deleted) return;
-    setPendingDelete(null);
-    setSelected((current) => (current?.id === entry.id ? null : current));
+    if (deleted) setSelected((current) => (current?.id === entry.id ? null : current));
   };
 
-  // Every move away from the open article: another row, the list, another collection.
-  const openEntry = (entry, nextView) => leaveThen(() => {
-    if (nextView) setView(nextView);
+  // Every move away from the open article: another row, the list, and what the page asks for (`move`).
+  const openEntry = (entry, move) => leaveThen(() => {
+    move?.();
     select(entry);
     setEditingId(null);
     setActionError(null);
   });
-  const switchView = (nextView) => openEntry(null, nextView);
   const closeEntry = () => openEntry(null);
+  useLeaveHandle(leaveGuardRef, (move) => openEntry(null, move));
 
   const detailProps = selected ? {
     selected,
@@ -710,10 +624,9 @@ export default function BrowseTab({
     onVerify: handleVerify,
     onFlag: handleFlag,
     onToggleTech: handleToggleTech,
-    onDelete: (event, entry) => {
+    onDelete: (event) => {
       event.currentTarget.focus({ preventScroll: true });
-      setActionError(null);
-      setPendingDelete(entry);
+      confirmDelete(selected);
     },
     onSave: handleSaveEdit,
     isMobile,
@@ -724,27 +637,12 @@ export default function BrowseTab({
     readOnlyLabel: readOnlyNotice(view),
   } : null;
 
-  const dialogs = (
-    <>
-      {confirmDialog}
-      <DeleteEntryDialog
-        entry={pendingDelete}
-        busy={pendingDelete ? busy(`delete:${pendingDelete.id}`) : false}
-        error={errorForEntry(actionError, pendingDelete?.id)}
-        onClose={() => setPendingDelete(null)}
-        onConfirm={confirmDelete}
-      />
-    </>
-  );
-
   if (isMobile && selected) {
     return (
       <div>
-        <Button variant="ghost" className="mb-3" onClick={closeEntry}>
-          ← Back to list
-        </Button>
+        <Button variant="ghost" className="mb-3" onClick={closeEntry}>Back</Button>
         <KnowledgeEntryDetail {...detailProps} />
-        {dialogs}
+        {confirmDialog}
       </div>
     );
   }
@@ -758,10 +656,6 @@ export default function BrowseTab({
         searchQuery={query} setSearchQuery={setQuery}
         filterStatus={filterStatus} setFilterStatus={setFilterStatus}
       />
-
-      {canEdit && (
-        <BrowseToolbar view={view} isMobile={isMobile} onSwitchView={switchView} onOpenCreate={onOpenCreate} />
-      )}
 
       <div className={`grid gap-4 ${selected ? "md:grid-cols-2" : "grid-cols-1"}`}>
         <div className="min-w-0">
@@ -792,32 +686,13 @@ export default function BrowseTab({
         </div>
 
         {selected && (
-          // Beside the list and in view wherever the list is scrolled: a row low in the list opens here, not off screen.
-          <div className="min-w-0 self-start md:sticky md:top-40 md:max-h-[calc(100dvh-11rem)] md:overflow-y-auto">
+          // Beside the list and in view wherever the list is scrolled, under the page header (two rows taller for the office).
+          <div className={`min-w-0 self-start md:sticky md:overflow-y-auto ${canEdit ? "md:top-48 md:max-h-[calc(100dvh-14rem)]" : "md:top-24 md:max-h-[calc(100dvh-8rem)]"}`}>
             <KnowledgeEntryDetail {...detailProps} />
           </div>
         )}
       </div>
-      {dialogs}
+      {confirmDialog}
     </>
-  );
-}
-
-function DeleteEntryDialog({ entry, busy, error, onClose, onConfirm }) {
-  return (
-    <Dialog open={Boolean(entry)} onClose={() => !busy && onClose()} size="sm">
-      <DialogHeader>
-        <DialogTitle>Delete this knowledge base entry?</DialogTitle>
-      </DialogHeader>
-      {error && (
-        <DialogBody>
-          <ActionFeedback error>{error}</ActionFeedback>
-        </DialogBody>
-      )}
-      <DialogFooter>
-        <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button loading={busy} onClick={onConfirm}>Delete</Button>
-      </DialogFooter>
-    </Dialog>
   );
 }

@@ -1,6 +1,13 @@
 // Plain-English copy for every check code and error code the company facts routes answer.
 // Codes come from server/services/company-facts-bank.js (checkFactText, approveChecks, FactError).
 
+// The states of a fact, as the page header's second row names them.
+export const FACT_STATES = [
+  { key: "draft", label: "Drafts", empty: "No drafts waiting." },
+  { key: "approved", label: "Approved", empty: "No approved facts yet." },
+  { key: "retired", label: "Retired", empty: "Nothing retired." },
+];
+
 export const BLOCK_REASONS = {
   empty: "The fact is empty. Write one to three sentences.",
   too_long: "This is too long. Keep it to 400 characters or fewer.",

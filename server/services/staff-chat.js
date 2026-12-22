@@ -13,6 +13,7 @@ const PhotoService = require('./photos');
 const { validCalendarDate } = require('../utils/datetime-et');
 const { isFullAccessEmail } = require('./intelligence-bar/ib-access');
 const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
+const { validateStaffPhotoUpload } = require('../utils/staff-upload-validation');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const BODY_MAX = 2000;
@@ -20,8 +21,15 @@ const MAX_PHOTOS = 4;
 const PHOTO_TYPES = Object.freeze({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' });
 const PHOTO_PREFIX = 'staff-chat/';
 const THREAD_LIMIT = 200;
+const THREAD_MAX = 2000;
 const PUSH_BODY_MAX = 180;
 const PUSH_LIFE_MS = 2 * 60 * 60 * 1000;
+
+// A photo is what its bytes say it is, never what the upload claims. Null for anything else.
+function photoType({ buffer, originalname }) {
+  const type = buffer.subarray(0, 4).toString('latin1') === 'GIF8' ? 'image/gif' : validateStaffPhotoUpload({ buffer, originalname }).contentType;
+  return PHOTO_TYPES[type] ? type : null;
+}
 
 const refuse = (statusCode, message) => Object.assign(new Error(message), { statusCode });
 const customerName = (row) => [row.first_name, row.last_name].filter(Boolean).join(' ').trim() || null;
@@ -37,13 +45,13 @@ async function shape(row) {
   const photos = await Promise.all((row.photos || []).map(async (photo) => ({ url: await PhotoService.getViewUrl(photo.key, 60 * 60) })));
   return {
     id: row.id, sender: row.sender, body: row.body, photos,
-    visitLabel: customerName(row), createdAt: row.created_at, gotItAt: row.acked_at,
+    replyToId: row.reply_to_id, visitLabel: customerName(row), createdAt: row.created_at, gotItAt: row.acked_at,
   };
 }
 
-async function threadRows(technicianId) {
+async function threadRows(technicianId, limit = THREAD_LIMIT) {
   const rows = await messageRows().where('m.technician_id', technicianId)
-    .orderBy([{ column: 'm.created_at', order: 'desc' }, { column: 'm.id', order: 'desc' }]).limit(THREAD_LIMIT);
+    .orderBy([{ column: 'm.created_at', order: 'desc' }, { column: 'm.id', order: 'desc' }]).limit(limit);
   return rows.reverse();
 }
 
@@ -90,7 +98,7 @@ function checkInput({ clientId, body, files }) {
   if (!UUID_RE.test(String(clientId || ''))) throw refuse(400, 'clientId must be a UUID');
   if (text.length > BODY_MAX) throw refuse(400, `A message holds up to ${BODY_MAX} characters.`);
   if (files.length > MAX_PHOTOS) throw refuse(400, `A message holds up to ${MAX_PHOTOS} photos.`);
-  if (files.some((file) => !PHOTO_TYPES[file.mimetype])) throw refuse(415, 'Only JPG, PNG, WebP or GIF photos can be sent.');
+  if (files.some((file) => !photoType(file))) throw refuse(415, 'Only JPG, PNG, WebP or GIF photos can be sent.');
   if (!text && !files.length) throw refuse(400, 'Type a message or add a photo.');
   return text;
 }
@@ -103,8 +111,8 @@ async function discardPhotos(photos) {
 
 // All of the photos or none: when one upload fails, the others are taken back out.
 async function storePhotos(technicianId, files) {
-  const photos = files.map((file) => ({
-    key: `${PHOTO_PREFIX}${technicianId}/${crypto.randomUUID()}.${PHOTO_TYPES[file.mimetype]}`, mimeType: file.mimetype,
+  const photos = files.map(photoType).map((mimeType) => ({
+    key: `${PHOTO_PREFIX}${technicianId}/${crypto.randomUUID()}.${PHOTO_TYPES[mimeType]}`, mimeType,
   }));
   const results = await Promise.allSettled(photos.map((photo, i) => PhotoService.putPhotoBuffer(photo.key, files[i].buffer, photo.mimeType)));
   const failed = results.find((result) => result.status === 'rejected');
@@ -137,7 +145,7 @@ async function saveMessage(message, login) {
 }
 
 // Writes one message. A resend with the same clientId answers with the first copy and alerts nobody again.
-async function writeMessage({ technicianId, sender, senderId, clientId, body, files = [], visitId = null, login = null }) {
+async function writeMessage({ technicianId, sender, senderId, clientId, body, files = [], visitId = null, replyToId = null, login = null }) {
   const text = checkInput({ clientId, body, files });
   const who = { technicianId, senderId };
   const sent = await findSent(clientId, who);
@@ -145,7 +153,7 @@ async function writeMessage({ technicianId, sender, senderId, clientId, body, fi
   const photos = await storePhotos(technicianId, files);
   const inserted = await saveMessage({
     technician_id: technicianId, sender, sender_id: senderId, client_id: clientId, body: text,
-    photos: JSON.stringify(photos), scheduled_service_id: visitId,
+    photos: JSON.stringify(photos), scheduled_service_id: visitId, reply_to_id: replyToId,
   }, login).catch(async (err) => {
     if (err.statusCode) await discardPhotos(photos);
     throw err;
@@ -187,10 +195,12 @@ async function askOwner({ login, stopKey, ...message }) {
   return (await shapeForTechnician(technicianId, [row]))[0];
 }
 
-async function answerTechnician({ technicianId, ownerId, ...message }) {
-  const thread = await db('staff_chat_messages').where({ technician_id: technicianId }).first('id');
-  if (!thread) throw refuse(404, 'not_found');
-  const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'owner', senderId: ownerId });
+// replyToId is the question the owner had on screen when he began the answer: a newer one can land before he sends it.
+async function answerTechnician({ technicianId, ownerId, replyToId, ...message }) {
+  if (![technicianId, replyToId].every((id) => UUID_RE.test(String(id)))) throw refuse(400, 'This answer has no question. Go back and open the thread again.');
+  const question = await db('staff_chat_messages').where({ id: replyToId, technician_id: technicianId, sender: 'technician' }).first('id');
+  if (!question) throw refuse(404, 'That question is no longer in this thread. Go back and open it again.');
+  const { row, isNew } = await writeMessage({ ...message, technicianId, replyToId, sender: 'owner', senderId: ownerId });
   if (isNew) {
     void alertStaff([technicianId], {
       title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, url: '/admin/today',
@@ -199,46 +209,49 @@ async function answerTechnician({ technicianId, ownerId, ...message }) {
   return shape(row);
 }
 
-// Got it covers this answer and any earlier one still waiting. It alerts nobody: the owner's thread shows it.
+// Got it covers this one answer. The screen sends one for each answer it shows, so one that lands meanwhile still waits.
 async function gotIt(technicianId, messageId) {
   if (!UUID_RE.test(String(messageId))) throw refuse(404, 'not_found');
   const answer = await db('staff_chat_messages').where({ id: messageId, technician_id: technicianId, sender: 'owner' }).first('id');
   if (!answer) throw refuse(404, 'not_found');
-  await db('staff_chat_messages')
-    .where({ technician_id: technicianId, sender: 'owner' }).whereNull('acked_at')
-    .where('created_at', '<=', db('staff_chat_messages').where({ id: messageId }).select('created_at'))
-    .update({ acked_at: db.fn.now() });
+  await db('staff_chat_messages').where({ id: messageId }).whereNull('acked_at').update({ acked_at: db.fn.now() });
 }
 
+// A thread needs a reply until its newest question has an answer. An answer to an earlier question does not count.
 async function listThreads() {
   const { rows } = await db.raw(`
-    SELECT DISTINCT ON (m.technician_id) m.technician_id, m.sender, m.body, m.created_at, t.name,
+    SELECT DISTINCT ON (m.technician_id) m.technician_id, m.body, m.created_at, t.name,
       (SELECT COUNT(*)::int FROM staff_chat_messages u
-        WHERE u.technician_id = m.technician_id AND u.sender = 'technician' AND u.read_at IS NULL) AS unread
+        WHERE u.technician_id = m.technician_id AND u.sender = 'technician' AND u.read_at IS NULL) AS unread,
+      EXISTS (SELECT 1 FROM staff_chat_messages a WHERE a.reply_to_id = (
+        SELECT q.id FROM staff_chat_messages q WHERE q.technician_id = m.technician_id AND q.sender = 'technician'
+        ORDER BY q.created_at DESC, q.id DESC LIMIT 1)) AS answered
     FROM staff_chat_messages m JOIN technicians t ON t.id = m.technician_id
     ORDER BY m.technician_id, m.created_at DESC, m.id DESC`);
   return rows
     .map((row) => ({
       technicianId: row.technician_id, name: row.name, snippet: row.body || 'Photo', lastMessageAt: row.created_at,
-      unread: row.unread, needsReply: row.sender === 'technician',
+      unread: row.unread, needsReply: !row.answered,
     }))
     .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
 }
 
-async function getThread(technicianId) {
+// The newest messages, 200 unless the owner asked for earlier ones too.
+async function getThread(technicianId, asked) {
+  const limit = Math.min(Math.max(Number.parseInt(asked, 10) || 0, THREAD_LIMIT), THREAD_MAX);
   if (!UUID_RE.test(String(technicianId))) throw refuse(404, 'not_found');
   const technician = await db('technicians').where({ id: technicianId }).first('id', 'name');
-  const messages = technician ? await Promise.all((await threadRows(technicianId)).map(shape)) : [];
+  const messages = technician ? await Promise.all((await threadRows(technicianId, limit)).map(shape)) : [];
   if (!messages.length) throw refuse(404, 'not_found');
   return { technician, messages };
 }
 
-// Read only up to the newest message on screen: a question that lands meanwhile stays unread.
-async function markRead(technicianId, messageId) {
-  if (![technicianId, messageId].every((id) => UUID_RE.test(String(id)))) throw refuse(404, 'not_found');
+// Read is exactly the questions that were on screen: one that lands meanwhile stays unread.
+async function markRead(technicianId, messageIds) {
+  const ids = Array.isArray(messageIds) ? messageIds.slice(0, THREAD_MAX) : [];
+  if (![technicianId, ...ids].every((id) => UUID_RE.test(String(id)))) throw refuse(404, 'not_found');
   await db('staff_chat_messages')
-    .where({ technician_id: technicianId, sender: 'technician' }).whereNull('read_at')
-    .where('created_at', '<=', db('staff_chat_messages').where({ id: messageId, technician_id: technicianId }).select('created_at'))
+    .where({ technician_id: technicianId, sender: 'technician' }).whereNull('read_at').whereIn('id', ids)
     .update({ read_at: db.fn.now() });
 }
 

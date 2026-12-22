@@ -34,6 +34,16 @@ describe("Ask the knowledge base", () => {
     expect(adminFetch).toHaveBeenCalledWith("/admin/knowledge/query", expect.objectContaining({ method: "POST" }));
   });
 
+  it("keeps the question box blank, with Ask beside it", () => {
+    render(<KnowledgeQuestionDialog open onClose={vi.fn()} />);
+    const box = screen.getByRole("textbox", { name: "Question" });
+
+    expect(box).not.toHaveAttribute("placeholder");
+    const form = box.closest("form");
+    expect(form.className).toMatch(/\bflex\b/);
+    expect(within(form).getByRole("button", { name: "Ask" })).toBeDisabled();
+  });
+
   // "Good" and "Incomplete" were always greyed out, and "File into wiki" waited
   // for an id the server never sent: none of the three ever worked.
   it("offers no rating or filing buttons under an answer", async () => {

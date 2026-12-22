@@ -9,6 +9,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { currentReviewCodeUrl } from '../../lib/reviewCode';
 import { FindReviewCustomer, ReviewTextCompose, useReviewTextOn } from './ReviewTextPanel';
+import QuoteLinkTextScreen, { useQuoteLinkText } from './QuoteLinkTextScreen';
 import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
 import './tech-field.css';
 
@@ -16,7 +17,7 @@ export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
 const QR_NAVY = '#1b2c5b'; // --waves-navy in light mode; the code never changes with the theme
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const BTN_CLASS = 'flex-1 !h-12 !min-h-[48px] !rounded-[10px] text-14 font-semibold';
+const BTN_CLASS = 'flex-1 !px-2 whitespace-nowrap !h-12 !min-h-[48px] !rounded-[10px] text-14 font-semibold';
 const TAB_CLASS = 'flex-1 min-h-[48px] !bg-transparent !border-0 !border-b-[3px] border-solid border-transparent aria-selected:!border-[var(--waves-ocean)]';
 const GOLD_BTN_CLASS =
   `${BTN_CLASS} !bg-[var(--waves-gold)] !border-[var(--waves-gold-border)] !text-[var(--waves-gold-ink)]`;
@@ -112,7 +113,7 @@ function useWalkupSetup(open) {
 // The code, then (staff only) a customer found by name, then the text to them.
 const REVIEW_STEP_TITLES = { find: 'Find a customer', text: 'Text review link' };
 
-function CodesCard({ quoteUrl, canHandPhone, onClose, onHandPhone }) {
+function CodesCard({ quoteUrl, canHandPhone, canTextLink, onClose, onHandPhone, onTextLink }) {
   const [tab, setTab] = useState('quote');
   const [step, setStep] = useState('code');
   const [picked, setPicked] = useState(null);
@@ -153,6 +154,9 @@ function CodesCard({ quoteUrl, canHandPhone, onClose, onHandPhone }) {
                 {canHandPhone && (
                   <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onHandPhone}>Fill in here</Button>
                 )}
+                {canTextLink && (
+                  <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onTextLink}>Text the link</Button>
+                )}
               </CodePanel>
             </TabPanel>
             <TabPanel value="review">
@@ -177,27 +181,33 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
   // Only a technician's code names someone. An admin's code credits nobody (owner 2026-12-21).
   const quoteUrl = buildWalkupQrUrl(staffProfile?.role === 'technician' ? rawId : null);
   const walkupSetup = useWalkupSetup(open);
+  const linkText = useQuoteLinkText(open);
+  const [linkTextOpen, setLinkTextOpen] = useState(false);
+  const customerHasPhone = handPhoneOpen || linkTextOpen;
 
-  useLockBodyScroll(open && !handPhoneOpen);
+  useLockBodyScroll(open && !customerHasPhone);
 
   useEffect(() => {
-    if (!open || handPhoneOpen) return undefined;
+    if (!open || customerHasPhone) return undefined;
     const onKeyDown = (e) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, handPhoneOpen, onClose]);
+  }, [open, customerHasPhone, onClose]);
 
   return (
     <>
       {inRouter && <RouterNavigateBridge navRef={navRef} />}
-      {open && !handPhoneOpen && (
+      {open && !customerHasPhone && (
         <CodesCard
           quoteUrl={quoteUrl}
           canHandPhone={walkupSetup?.enabled === true}
+          canTextLink={linkText.enabled}
           onClose={onClose}
           onHandPhone={() => setHandPhoneOpen(true)}
+          onTextLink={() => setLinkTextOpen(true)}
         />
       )}
+      {open && linkTextOpen && <QuoteLinkTextScreen consentText={linkText.consentText} onClose={() => setLinkTextOpen(false)} />}
       <TechWalkupHandPhoneFlow
         open={handPhoneOpen}
         setup={walkupSetup}

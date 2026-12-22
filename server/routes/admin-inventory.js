@@ -948,7 +948,7 @@ function lawnFactReadiness(product) {
 
 function serviceLineForType(serviceType) {
   const value = String(serviceType || '').toLowerCase();
-  if (value.includes('termite') || value.includes('bora-care') || value.includes('bora care') || value.includes('termidor')) return 'termite';
+  if (/termite|bora[- ]care|termidor|foam drill/.test(value)) return 'termite';
   if (value.includes('mosquito')) return 'mosquito';
   if (value.includes('rodent') || value.includes('rat') || value.includes('mouse') || value.includes('mice')) return 'rodent';
   if (value.includes('lawn')) return 'lawn';
@@ -3237,6 +3237,19 @@ router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next)
       ...(['receive', 'close_counted'].includes(action) && typeof body.confirmFingerprint === 'string' ? { confirmFingerprint: body.confirmFingerprint } : {}),
     }, { actorId: req.technicianId, source: 'restock_request_receive' });
     res.json({ success: true, request: result.request, ...(result.movement ? { movement: result.movement } : {}) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
+    next(err);
+  }
+});
+
+// POST /restock-requests/:id/count — how many containers an open request asks for (admin-only). Nothing is ordered.
+router.post('/restock-requests/:id/count', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid restock request id' });
+    const { count, sizeKey, expectedQuantity } = req.body || {};
+    const result = await inventoryOperations.changeRestockCount(req.params.id, { count, sizeKey, expectedQuantity }, { actorId: req.technicianId });
+    res.json({ success: true, request: result.request });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
     next(err);

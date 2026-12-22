@@ -26,6 +26,7 @@ import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
+import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
@@ -3645,11 +3646,6 @@ function ApprovalsTab({ showToast, onUpdate }) {
 // ══════════════════════════════════════════════════════════════
 // PROTOCOLS TAB
 // ══════════════════════════════════════════════════════════════
-function costSourceLabel(product) {
-  if (product.costSource === "cost_per_unit") return "Unit cost";
-  if (product.costSource === "best_price_unit_size") return "Best price";
-  return product.costWarning ? "Missing" : "Fallback";
-}
 const PROTOCOL_FILTERS = [
   {
     key: "all",
@@ -3682,13 +3678,7 @@ const PROTOCOL_FILTERS = [
 ];
 function protocolLineForService(serviceType) {
   const value = String(serviceType || "").toLowerCase();
-  if (
-    value.includes("termite") ||
-    value.includes("bora-care") ||
-    value.includes("bora care") ||
-    value.includes("termidor")
-  )
-    return "termite";
+  if (/termite|bora[- ]care|termidor|foam drill/.test(value)) return "termite";
   if (value.includes("mosquito")) return "mosquito";
   if (value.includes("rodent")) return "rodent";
   if (value.includes("lawn")) return "lawn";
@@ -3708,39 +3698,10 @@ function protocolLibraryHref(serviceLine) {
   return `/admin/dispatch?tab=protocols&category=${encodeURIComponent(category)}`;
 }
 
-// What each service line still needs. All lines as a tappable list, or the chosen line with its warnings.
-function ProtocolHealth({ lines, selected, lineLabel, addOpen, onSelect, onAdd, onShowMissing }) {
-  const navigate = useNavigate();
-  const facts = (line) => `Templates ${line.templateCount} · Products ${line.cogsRows} · Missing cost ${line.missingCostRows}`;
-  if (selected === "all") {
-    return lines.length > 0 && (
-      <Card className="mb-3 px-4 py-1">
-        {lines.map((line) => (
-          <button key={line.serviceLine} type="button" className="inv-line inv-line-button u-focus-ring" onClick={() => onSelect(line.serviceLine)}>
-            <span className="font-medium">{lineLabel(line.serviceLine)}</span>
-            <Badge tone={{ healthy: "neutral", warning: "warn" }[line.status] || "alert"}>{line.status}</Badge>
-            <span className="inv-line-meta">{facts(line)}</span>
-          </button>
-        ))}
-      </Card>
-    );
-  }
-  const line = lines.find((entry) => entry.serviceLine === selected);
-  if (!line) return null;
-  return (
-    <Card className="mb-3 grid grid-cols-2 gap-2 p-4 text-ui-body text-zinc-900">
-      <div className="col-span-full">{facts(line)}</div>
-      {(line.warnings || []).map((warning) => (
-        <div key={`${warning.serviceType}-${warning.productName}`} className="col-span-full text-warn-fg">{warning.serviceType}: {warning.warning}</div>
-      ))}
-      <Button variant="primary" className="w-full" onClick={() => navigate(protocolLibraryHref(line.serviceLine))}>Service SOPs</Button>
-      {line.cogsRows === 0 ? (
-        <Button variant="primary" className="w-full" disabled={addOpen} onClick={() => onAdd(line.serviceLine)}>Add product</Button>
-      ) : (
-        <Button variant="primary" className="w-full" disabled={!line.missingCostRows} onClick={() => onShowMissing(line.serviceLine)}>Missing costs</Button>
-      )}
-    </Card>
-  );
+// Services in the order of the line tabs, so one line's services sit together on All.
+function byServiceLine(services) {
+  const order = (svc) => PROTOCOL_FILTERS.findIndex((f) => f.key === protocolLineForService(svc.serviceType));
+  return [...services].sort((a, b) => order(a) - order(b));
 }
 
 function ProtocolsTab({
@@ -3748,6 +3709,7 @@ function ProtocolsTab({
   initialServiceLine = "all",
   initialAction = "",
 }) {
+  const navigate = useNavigate();
   const [services, setServices] = useState([]);
   const [products, setProducts] = useState([]);
   const [health, setHealth] = useState(null);
@@ -3811,13 +3773,10 @@ function ProtocolsTab({
           DEFAULT_PROTOCOL_SERVICE[normalizedInitialLine] ||
           normalizedInitialLine,
       );
-      showToast(
-        `Add a COGS product for ${PROTOCOL_FILTERS.find((f) => f.key === normalizedInitialLine)?.label || normalizedInitialLine}`,
-      );
     } else if (initialAction === "costs") {
       setCostHighlightLine(normalizedInitialLine);
       showToast(
-        `Highlighted missing cost data for ${PROTOCOL_FILTERS.find((f) => f.key === normalizedInitialLine)?.label || normalizedInitialLine}`,
+        `Products without a cost are marked for ${PROTOCOL_FILTERS.find((f) => f.key === normalizedInitialLine)?.label || normalizedInitialLine}`,
       );
     }
   }, [
@@ -3832,9 +3791,9 @@ function ProtocolsTab({
   const startEdit = (row) => {
     setEditingRow(row.id);
     setEditForm({
-      usageAmount: row.usageAmount || "",
+      usageAmount: editAmount(row.usageAmount),
       usageUnit: row.usageUnit || "oz",
-      usagePer1000sf: row.usagePer1000sf || "",
+      usagePer1000sf: editAmount(row.usagePer1000sf),
       isPrimary: row.isPrimary,
       notes: row.notes || "",
     });
@@ -3846,7 +3805,7 @@ function ProtocolsTab({
         method: "PUT",
         body: JSON.stringify(editForm),
       });
-      showToast("Protocol updated");
+      showToast("Saved");
       setEditingRow(null);
       load();
     } catch (e) {
@@ -3881,7 +3840,7 @@ function ProtocolsTab({
           notes: newRow.notes,
         }),
       });
-      showToast("Product added to protocol");
+      showToast("Product added");
       setShowAdd(null);
       setNewRow({
         productId: "",
@@ -3898,8 +3857,8 @@ function ProtocolsTab({
       setSaving(false);
     }
   };
-  if (loadError) return <LoadRetry what="protocols" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
-  if (loading) return <ActionFeedback>Loading protocols...</ActionFeedback>;
+  if (loadError) return <LoadRetry what="product usage" error={loadError} onRetry={() => { setLoadError(null); setLoading(true); load(); }} />;
+  if (loading) return <ActionFeedback>Loading product usage...</ActionFeedback>;
   // Units already stored stay choosable, so a form never shows a different one. Most liquids are in fl_oz.
   const unitOpts = [...new Set([
     "fl_oz", "oz", "ml", "gal", "lb", "g", "packets", "tube", "station", "blocks", "traps", "each",
@@ -3907,7 +3866,7 @@ function ProtocolsTab({
   ])];
   const visibleServices =
     serviceFilter === "all"
-      ? services
+      ? byServiceLine(services)
       : services.filter(
           (svc) => protocolLineForService(svc.serviceType) === serviceFilter,
         );
@@ -3928,13 +3887,12 @@ function ProtocolsTab({
     setServiceFilter(lineKey);
     setCostHighlightLine(null);
     setShowAdd(serviceType);
-    showToast(`Add a COGS product for ${lineLabel(lineKey)}`);
   };
   const highlightMissingCosts = (lineKey) => {
     setServiceFilter(lineKey);
     setShowAdd(null);
     setCostHighlightLine(lineKey);
-    showToast(`Highlighted missing cost data for ${lineLabel(lineKey)}`);
+    showToast(`Products without a cost are marked for ${lineLabel(lineKey)}`);
   };
   return (
     <div>
@@ -3943,8 +3901,9 @@ function ProtocolsTab({
           <CountTab key={key} label={label} active={serviceFilter === key} onClick={() => selectLine(key)} />
         ))}
       </div>
-      <ProtocolHealth lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
-        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts} />
+      <UsageLines lines={health?.lines || []} selected={serviceFilter} lineLabel={lineLabel} addOpen={Boolean(showAdd)}
+        onSelect={selectLine} onAdd={openAddForLine} onShowMissing={highlightMissingCosts}
+        onOpenSops={(lineKey) => navigate(protocolLibraryHref(lineKey))} />
       {!showNewService && (
         <MobileCreateAction variant="primary" className="mb-3 w-full md:w-auto" onClick={() => setShowNewService(true)}>New service type</MobileCreateAction>
       )}
@@ -3976,99 +3935,28 @@ function ProtocolsTab({
       )}
       {visibleServices.length === 0 && !showAdd && (
         <Card className="mb-3 p-4 text-ui-body text-ink-secondary">
-          No protocols yet.
+          No services here yet.
         </Card>
       )}
-      {visibleServices.map((svc) => {
-        const serviceLine = protocolLineForService(svc.serviceType);
-        const highlightService =
-          costHighlightLine === serviceLine &&
-          svc.products.some((p) => p.costWarning || !p.costPerApp);
-        return (
-          <Card
-            key={svc.serviceType}
-            className={cn("mb-3 p-4", highlightService && "border-warn-fg ring-2 ring-warn-bg")}
-          >
-            <div className="mb-3 flex items-baseline justify-between gap-3">
-              <h2 className="inv-detail-title !m-0">{svc.serviceType}</h2>
-              <span className="shrink-0 text-ui-body font-medium text-zinc-900 u-nums">${svc.totalCost.toFixed(2)}/app</span>
-            </div>
-            <div className="-mx-4">
-              <Table layout="records" aria-label={`${svc.serviceType} products`}>
-                <THead>
-                  <TR>
-                    {[
-                      "Product",
-                      "Usage",
-                      "Per 1000sf",
-                      "Best Price",
-                      "Cost/App",
-                      "Cost Source",
-                      "Notes",
-                      "",
-                    ].map((h) => (
-                      <TH key={h}>{h}</TH>
-                    ))}
-                  </TR>
-                </THead>
-                <TBody>
-                  {svc.products.map((p) => {
-                    const highlightProductCost =
-                      costHighlightLine === serviceLine &&
-                      (p.costWarning || !p.costPerApp);
-                    return editingRow === p.id ? (
-                      <TR key={p.id}>
-                        <TD colSpan={8}>
-                          <h3 className="inv-detail-title">{p.productName}</h3>
-                          <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
-                            onSave={() => saveEdit(p.id)} onCancel={() => setEditingRow(null)} />
-                        </TD>
-                      </TR>
-                    ) : (
-                      <TR
-                        key={p.id}
-                        className={highlightProductCost ? "bg-warn-bg" : ""}
-                      >
-                        <TD className="font-medium">
-                          {p.productName}{" "}
-                          {p.isPrimary && <Badge tone="neutral">Primary</Badge>}
-                        </TD>
-                        <TD nums data-label="Usage">{p.usageAmount ?? "—"} {unitText(p.usageUnit)}</TD>
-                        <TD nums data-label="Per 1000sf">{p.usagePer1000sf || "—"}</TD>
-                        <TD nums data-label="Best price">{p.bestPrice ? `$${parseFloat(p.bestPrice).toFixed(2)}` : "—"}</TD>
-                        <TD nums data-label="Cost/App">{p.costPerApp ? `$${p.costPerApp.toFixed(2)}` : "—"}</TD>
-                        <TD data-label="Cost source">
-                          <div>
-                            {costSourceLabel(p)}
-                            {p.costWarning && <div className="text-warn-fg">{p.costWarning}</div>}
-                          </div>
-                        </TD>
-                        <TD data-label="Notes" className="text-ink-secondary">{p.notes || "—"}</TD>
-                        <TD>
-                          <div className="grid grid-cols-2 gap-2">
-                            <Button variant="ghost" aria-label={`Remove ${p.productName}`} onClick={() => setRemoving({ ...p, serviceType: svc.serviceType })}>Remove</Button>
-                            <Button variant="primary" onClick={() => startEdit(p)}>Edit</Button>
-                          </div>
-                        </TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </div>
-            {showAdd === svc.serviceType ? (
-              <div className="mt-3">
-                <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
-                  onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
-              </div>
-            ) : (
-              <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}>
-                Add product
-              </Button>
-            )}
-          </Card>
-        );
-      })}
+      {visibleServices.map((svc) => (
+        <UsageServiceCard
+          key={svc.serviceType}
+          service={svc}
+          highlight={costHighlightLine === protocolLineForService(svc.serviceType)}
+          editingId={editingRow}
+          editForm={(
+            <UsageForm row={editForm} setRow={setEditForm} unitOpts={unitOpts} saving={saving} action="Save"
+              onSave={() => saveEdit(editingRow)} onCancel={() => setEditingRow(null)} />
+          )}
+          addForm={showAdd === svc.serviceType && (
+            <UsageForm products={products} row={newRow} setRow={setNewRow} unitOpts={unitOpts} saving={saving} action="Add product"
+              onSave={() => addRow(svc.serviceType)} onCancel={() => setShowAdd(null)} />
+          )}
+          onEdit={startEdit}
+          onRemove={(product) => setRemoving({ ...product, serviceType: svc.serviceType })}
+          onAdd={() => { setCostHighlightLine(null); setShowAdd(svc.serviceType); }}
+        />
+      ))}
       {removing && (
         <ConfirmDeleteDialog
           title={`Remove ${removing.productName} from ${removing.serviceType}?`}
@@ -4079,41 +3967,6 @@ function ProtocolsTab({
           Its amounts and notes for this service are deleted. It cannot be undone.
         </ConfirmDeleteDialog>
       )}
-    </div>
-  );
-}
-// Adds a product to a service, or (without the product list) edits one that is there.
-function UsageForm({ products, row, setRow, unitOpts, saving, action, onSave, onCancel }) {
-  const set = (key, value) => setRow((prev) => ({ ...prev, [key]: value }));
-  return (
-    <div className="grid grid-cols-2 items-end gap-3 md:grid-cols-4">
-      {products && (
-        <Field label="Product" className="col-span-full">
-          <Select value={row.productId} onChange={(e) => set("productId", e.target.value)}>
-            <option value="">Select...</option>
-            {products.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </Select>
-        </Field>
-      )}
-      <Field label="Amount">
-        <Input type="number" inputMode="decimal" step="0.01" value={row.usageAmount} onChange={(e) => set("usageAmount", e.target.value)} />
-      </Field>
-      <Field label="Unit">
-        <Select value={row.usageUnit} onChange={(e) => set("usageUnit", e.target.value)}>
-          {unitOpts.map((u) => <option key={u} value={u}>{unitText(u)}</option>)}
-        </Select>
-      </Field>
-      <Field label="Per 1000sf">
-        <Input type="number" inputMode="decimal" step="0.001" value={row.usagePer1000sf} onChange={(e) => set("usagePer1000sf", e.target.value)} />
-      </Field>
-      <Checkbox label="Primary" checked={row.isPrimary} onChange={(e) => set("isPrimary", e.target.checked)} />
-      <Field label="Notes" className="col-span-full">
-        <Input value={row.notes} onChange={(e) => set("notes", e.target.value)} />
-      </Field>
-      <div className="col-span-full grid grid-cols-2 gap-2">
-        <Button variant="ghost" className="w-full" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" className="w-full" disabled={saving} onClick={onSave}>{action}</Button>
-      </div>
     </div>
   );
 }
