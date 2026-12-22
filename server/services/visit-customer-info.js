@@ -131,8 +131,8 @@ function shapeInfo({ req, visit, home, prefs, showInches, redact }) {
       // Numbers shown here that were saved at the customer's last address and not yet checked at this one.
       fromLastHome: Boolean(movedAt) && Confirm.IRRIGATION_SIZING_FIELDS
         .some((f) => f !== 'irrigation_system_type' && !isBlank(shown[Schema.snakeToCamel(f)]) && !confirmed.includes(f)),
-      // The timer's phone-app answer is not shown here, but it is part of the one timer record a save writes.
-      version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs)),
+      // Not shown here but changed by a save: the timer's phone-app answer, and which numbers were checked at this home.
+      version: digest('sprinklers', key, sprinklers, Timer.controllerTimerKey(prefs), Confirm.IRRIGATION_SIZING_FIELDS.filter((f) => confirmed.includes(f))),
     },
     pets: { ...pets, version: digest('pets', key, petRecord(prefs)) },
   };

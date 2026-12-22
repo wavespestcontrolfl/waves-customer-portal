@@ -244,6 +244,14 @@ jest.setTimeout(30000);
     expect(await refused(save('pets', { petsSecuredPlan: 'Use ZB19' }))).toMatchObject({ status: 400 });
   });
 
+  test('numbers checked at the timer while the card was open count as a change', async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, irrigation_run_minutes: 20, irrigation_home_changed_at: new Date() });
+    const opened = await read();
+    expect(opened.sprinklers.fromLastHome).toBe(true);
+    await trx('property_preferences').where({ customer_id: customerId }).update({ irrigation_confirmed_fields: JSON.stringify(['irrigation_run_minutes']) });
+    expect(await refused(save('sprinklers', { irrigationRunMinutes: '35' }, { info: opened }))).toMatchObject({ status: 409, body: { code: 'info_changed' } });
+  });
+
   test("a phone-app answer the customer gave while the card was open is not wiped by a timer save", async () => {
     await trx('property_preferences').insert({ customer_id: customerId, irrigation_controller_brand: 'hunter', irrigation_controller_model: 'x2' });
     const opened = await read();
@@ -268,6 +276,11 @@ jest.setTimeout(30000);
       expect(await shown(plan)).not.toMatch(code);
       expect(await shown(plan)).toContain('[redacted]');
     }
+    // A one or two character code is hidden as a word, and never inside another word or number.
+    await file({ code: '#7' });
+    await file({ code: 'B2' });
+    expect(await shown('Cat in, press 7 or b2 out front')).toBe('Cat in, press [redacted] or [redacted] out front');
+    expect(await shown('Dog weighs 70 lb, see vitB2x')).toBe('Dog weighs 70 lb, see vitB2x');
     // The words beside a code are not codes.
     expect(await shown('Dog stays behind the side gate, door closed')).toBe('Dog stays behind the side gate, door closed');
   });

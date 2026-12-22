@@ -41,14 +41,20 @@ const writtenForms = (value) => [value, ...(value.match(/[\p{L}\p{N}#*]+/gu) || 
 const joinedForms = (value) => [value, ...value.split(/\s+/).filter(hasFigure), ...(value.match(/\p{Nd}(?:[^\p{L}\p{N}\n]{0,3}\p{Nd})+/gu) || [])]
   .map(squeezed).filter((form) => form.length >= (hasFigure(form) ? 3 : 6));
 
+// A field that is only a one or two character code ("7", "#7", "B2") is hidden as a word of its own, never inside one.
+const shortForms = (value) => [value, value.replace(/^[#*]+|[#*]+$/g, '')].filter((form) => form.length < 3 && squeezed(form));
+const wordPattern = (forms) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${forms.map((form) => form.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})(?![\\p{L}\\p{N}])`, 'giu');
+
 /** A function that hides this customer's codes in a text. */
 async function customerCodeRedactor(conn, customerId) {
   const filed = await filedCodes(conn, customerId);
   const written = [...new Set(filed.flatMap(writtenForms))].sort((a, b) => b.length - a.length);
   const joined = [...new Set(filed.flatMap(joinedForms))];
+  const short = filed.flatMap(shortForms);
+  const cutShort = (text) => (short.length ? text.replace(wordPattern(short), HIDDEN) : text);
   return (text) => {
     if (!text) return text;
-    const shown = Scope.redactFreeTextAccessCodes(text, written);
+    const shown = cutShort(Scope.redactFreeTextAccessCodes(text, written));
     // Written another way than on file, it cannot be cut out word by word: the whole text is hidden.
     const plain = squeezed(shown);
     return joined.some((form) => plain.includes(form)) ? HIDDEN : shown;
