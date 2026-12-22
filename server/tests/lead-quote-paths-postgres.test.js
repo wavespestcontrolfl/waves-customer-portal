@@ -104,6 +104,17 @@ describeOrSkip('lead quote paths', () => {
     })).toEqual({ people: 2 });
   });
 
+  test('a pending visit with no time yet is neither a booking nor proof of an earlier customer', async () => {
+    const pending = (extra) => ({ status: 'pending', ...extra });
+    expect(await changeIn('form', async () => {
+      const [after, before, timed] = [contact(), contact(), contact()];
+      for (const who of [after, before, timed]) await addLead('form_submission', daysAgo(25), who);
+      await addVisit(await addCustomer(after), daysAgo(24), pending());
+      await addVisit(await addCustomer(before), daysAgo(200), pending());
+      await addVisit(await addCustomer(timed), daysAgo(24), pending({ window_start: '09:00' }));
+    })).toEqual({ people: 3, booked: 1 });
+  });
+
   test('a customer with the same international phone is matched; one that only shares the last ten digits is not', async () => {
     const digits = `20794600${String(10 + seq)}`;
     expect(await changeIn('form', async () => {
@@ -139,6 +150,22 @@ describeOrSkip('lead quote paths', () => {
     })).toEqual({ people: 2, priceSeen: 1 });
   });
 
+  test('a price stays seen after the wizard is opened again, by its estimate', async () => {
+    const reopened = async (estimateData, total = 432) => {
+      const [estimate] = await trx('estimates').insert({
+        source: 'quote_wizard', status: 'draft', annual_total: total, estimate_data: JSON.stringify(estimateData), created_at: daysAgo(20),
+      }).returning('id');
+      await addLead('form_submission', daysAgo(20), contact(), {
+        estimate_id: estimate.id, extracted_data: JSON.stringify({ stage: 'property_lookup_complete' }),
+      });
+    };
+    expect(await changeIn('both', async () => {
+      await reopened({});
+      await reopened({}, 0);
+      await reopened({ result: { specItems: [{ service: 'sample', requiresManualReview: true }] } });
+    })).toEqual({ people: 3, priceSeen: 1 });
+  });
+
   test('a link counts when the wizard text was sent, not when it was blocked', async () => {
     const text = (leadId, sentAt) => trx('messaging_audit_log').insert({
       to_hash: 'synthetic', to_last4: '0000', lead_id: leadId, audience: 'lead', purpose: 'conversational', channel: 'sms',
@@ -147,7 +174,7 @@ describeOrSkip('lead quote paths', () => {
     expect(await changeIn('wizard', async () => {
       await text((await addLead('quote_wizard', daysAgo(20), contact())).id, daysAgo(20));
       await text((await addLead('quote_wizard', daysAgo(20), contact())).id, null);
-    })).toEqual({ people: 2, linkSent: 1 });
+    })).toEqual({ people: 2, priceSeen: 1, linkSent: 1 });
   });
 
   test('paid is a paid invoice in the 30 days after the request', async () => {

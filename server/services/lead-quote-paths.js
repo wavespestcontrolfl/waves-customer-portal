@@ -33,7 +33,9 @@ const PAID_DAYS = 30;
 // Under this many people a percentage says more than the data does.
 const MIN_GROUP = 30;
 
-// The wizard's own snapshot says a price went back to the visitor's screen.
+// The wizard's own snapshot says a price went back to the visitor's screen. A later
+// run overwrites it, so personOutcome also reads what stays: its priced estimate (one held
+// for a staff price keeps its open lines in result.specItems), its link.
 const PRICE_SHOWN_SQL = `COALESCE(leads.extracted_data->>'stage' = 'quote_calculated'
   AND leads.extracted_data->>'quoteRequired' = 'false', false)`;
 
@@ -137,6 +139,8 @@ async function attachHistory(conn, grouped) {
       .whereIn('v.customer_id', customerIds)
       .whereRaw("COALESCE(v.status, '') <> ALL (?)", [TERMINAL_UNBOOKED_STATUSES])
       .whereNull('v.reservation_expires_at')
+      // No time yet = the placeholder an accepted quote leaves (same rule as accepted-unscheduled-estimates).
+      .whereRaw("(COALESCE(v.status, '') <> 'pending' OR v.window_start IS NOT NULL)")
       .select('v.customer_id', 'v.created_at', 'v.service_type', 's.service_key as catalog_service_key', 's.name as catalog_service_name'),
     conn('invoices')
       .whereIn('customer_id', customerIds)
@@ -151,6 +155,9 @@ async function attachHistory(conn, grouped) {
         conn.raw(`${firstDeliveryEvidenceSql('estimates')} as delivered_at`),
         conn.raw(`CASE WHEN COALESCE(monthly_total, 0) + COALESCE(annual_total, 0) + COALESCE(onetime_total, 0) > 0
           THEN ${countableViewAtSql('estimates')} END as price_viewed_at`),
+        conn.raw(`(source = 'quote_wizard'
+          AND COALESCE(monthly_total, 0) + COALESCE(annual_total, 0) + COALESCE(onetime_total, 0) > 0
+          AND estimate_data #> '{result,specItems,0}' IS NULL) as wizard_priced`),
       ),
   ]);
   visits.forEach((row) => personByCustomer.get(row.customer_id).visits.push(row));
@@ -193,7 +200,8 @@ function personOutcome(person, linked, now) {
     })),
     // Already a customer: a real visit or a payment from before the first request.
     existing: sales.some((visit) => ms(visit.created_at) < askedAt) || person.payments.some((row) => ms(row.at) < askedAt),
-    priceSeen: own.some((lead) => lead.price_shown) || quotes.some((estimate) => estimate.price_viewed_at),
+    priceSeen: own.some((lead) => lead.price_shown || linked.has(lead.id)) || quotes.some((estimate) => estimate.price_viewed_at)
+      || person.estimates.some((estimate) => estimate.wizard_priced && ms(estimate.created_at) >= askedAt),
     linkSent: own.some((lead) => linked.has(lead.id)) || quotes.some((estimate) => estimate.delivered_at),
     booked: booked.some((visit) => !isAssessmentVisit(visit)),
     assessment: booked.some(isAssessmentVisit),
