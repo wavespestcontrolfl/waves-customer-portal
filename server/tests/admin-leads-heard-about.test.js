@@ -10,6 +10,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const express = require('express');
 const db = require('../models/db');
+const { errorHandler } = require('../middleware/errors');
 const leadsRouter = require('../routes/admin-leads');
 
 let saved;
@@ -31,7 +32,7 @@ async function send(method, path, body) {
   const app = express();
   app.use(express.json());
   app.use('/admin/leads', leadsRouter);
-  app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+  app.use(errorHandler);
   const server = app.listen(0);
   try {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/admin/leads${path}`, {
@@ -74,7 +75,10 @@ test('a cleared answer is saved as NULL and stays on record as a staff edit', as
 
 test('an unlisted answer is refused, and other edits leave the answer alone', async () => {
   prime(lead({ heard_about: 'yelp' }));
-  expect((await send('PUT', '/lead-1', { heard_about: 'radio' })).status).toBe(400);
+  for (const bad of ['radio', false, 0, ['chatgpt'], {}]) {
+    const res = await send('PUT', '/lead-1', { heard_about: bad });
+    expect([res.status, res.body.error]).toEqual([400, 'Choose an answer from the list']);
+  }
   expect(saved.update).toBeUndefined();
   expect((await send('PUT', '/lead-1', { city: 'Example City' })).status).toBe(200);
   expect(saved.update).not.toHaveProperty('heard_about');

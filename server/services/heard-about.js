@@ -58,9 +58,17 @@ function heardAboutFromBody(body) {
   };
 }
 
+// True when staff ever set or cleared the box on this lead. The PUT route's
+// history row is the record: only it writes a heard_about key. For use inside
+// an UPDATE of `leads`, so the check and the write are one statement.
+const STAFF_EDITED_HEARD_ABOUT_SQL = `EXISTS (SELECT 1 FROM lead_activities
+  WHERE lead_activities.lead_id = leads.id AND jsonb_exists(lead_activities.metadata::jsonb, 'heard_about'))`;
+const FILLABLE_SQL = `COALESCE(heard_about, '') = '' AND NOT ${STAFF_EDITED_HEARD_ABOUT_SQL}`;
+
 // SQL fragments for the "never overwrite a recorded answer" UPDATE: the
-// answer lands only while the row's heard_about is empty/NULL, and the prompt
-// rides the same condition so a stored answer never gains a mismatched prompt.
+// answer lands only while the row's heard_about is empty/NULL and staff never
+// cleared it, and the prompt rides the same condition so a stored answer never
+// gains a mismatched prompt.
 // UPDATE right-hand sides read the row's OLD values, so both columns see the
 // same pre-write state in one statement. Returns plain field updates for a knex
 // `.update()`; pass the knex instance as `db`. Empty object when nothing to
@@ -68,9 +76,9 @@ function heardAboutFromBody(body) {
 function heardAboutFillIfEmpty(db, { heardAbout, heardAboutPrompt } = {}) {
   if (!heardAbout) return {};
   return {
-    heard_about: db.raw("CASE WHEN COALESCE(heard_about, '') = '' THEN ?::text ELSE heard_about END", [heardAbout]),
+    heard_about: db.raw(`CASE WHEN ${FILLABLE_SQL} THEN ?::text ELSE heard_about END`, [heardAbout]),
     heard_about_prompt: db.raw(
-      "CASE WHEN COALESCE(heard_about, '') = '' THEN ?::text ELSE heard_about_prompt END",
+      `CASE WHEN ${FILLABLE_SQL} THEN ?::text ELSE heard_about_prompt END`,
       [heardAboutPrompt || null],
     ),
   };
@@ -116,9 +124,9 @@ function heardAboutFromCallReferral(text) {
 function heardAboutFromStaff(body) {
   const raw = body?.heard_about;
   if (raw === undefined) return undefined;
-  const answer = sanitizeHeardAbout(raw);
-  if (raw && !answer) throw Object.assign(new Error('Choose an answer from the list'), { status: 400 });
-  return answer;
+  if (raw === null || raw === '') return null;
+  if (typeof raw === 'string' && HEARD_ABOUT_OPTIONS.has(raw)) return raw;
+  throw Object.assign(new Error('Choose an answer from the list'), { statusCode: 400, isOperational: true });
 }
 
 // The columns a staff answer changes. The follow-up ("What did you ask it?")
@@ -145,6 +153,7 @@ async function heardAboutFromReader(conn, lead, answer) {
 }
 
 module.exports = {
+  STAFF_EDITED_HEARD_ABOUT_SQL,
   staffHeardAboutUpdate,
   heardAboutHistory,
   heardAboutFromReader,

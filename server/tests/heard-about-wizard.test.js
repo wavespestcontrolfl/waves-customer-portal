@@ -78,9 +78,9 @@ describe('shared heard-about module', () => {
     const fakeDb = { raw: jest.fn((sql, bindings) => ({ sql, bindings })) };
     const out = heardAboutFillIfEmpty(fakeDb, { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' });
     expect(Object.keys(out).sort()).toEqual(['heard_about', 'heard_about_prompt']);
-    expect(out.heard_about.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' THEN \?::text ELSE heard_about END/);
+    expect(out.heard_about.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' AND NOT EXISTS [\s\S]+ THEN \?::text ELSE heard_about END/);
     expect(out.heard_about.bindings).toEqual(['chatgpt']);
-    expect(out.heard_about_prompt.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' THEN \?::text ELSE heard_about_prompt END/);
+    expect(out.heard_about_prompt.sql).toMatch(/WHEN COALESCE\(heard_about, ''\) = '' AND NOT EXISTS [\s\S]+ THEN \?::text ELSE heard_about_prompt END/);
     expect(out.heard_about_prompt.bindings).toEqual(['ants']);
     expect(heardAboutFillIfEmpty(fakeDb, { heardAbout: 'yelp', heardAboutPrompt: null }).heard_about_prompt.bindings).toEqual([null]);
   });
@@ -115,6 +115,7 @@ const { randomUUID } = require('crypto');
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 2 } });
     await database.raw('CREATE SCHEMA ??', [schema]);
     await database.raw('CREATE TABLE ??.leads (id serial PRIMARY KEY, first_name text, heard_about varchar(40), heard_about_prompt varchar(500))', [schema]);
+    await database.raw('CREATE TABLE ??.lead_activities (lead_id integer, metadata jsonb)', [schema]);
   });
   afterAll(async () => {
     if (!database) return;
@@ -145,6 +146,26 @@ const { randomUUID } = require('crypto');
     const kept = await seed({ heard_about: 'other_ai', heard_about_prompt: 'first prompt' });
     const [out2] = await apply(kept.id, { heardAbout: 'chatgpt', heardAboutPrompt: 'second prompt' });
     expect(out2).toMatchObject({ heard_about: 'other_ai', heard_about_prompt: 'first prompt' });
+  });
+
+  test('an answer staff cleared never comes back, and another lead is not affected', async () => {
+    const [cleared, other] = [await seed(), await seed()];
+    await database('lead_activities').insert([
+      { lead_id: cleared.id, metadata: JSON.stringify({ heard_about: null }) },
+      { lead_id: other.id, metadata: JSON.stringify({ city: 'Example City' }) },
+    ]);
+    const heard = { heardAbout: 'chatgpt', heardAboutPrompt: 'ants' };
+    expect((await apply(cleared.id, heard))[0]).toMatchObject({ first_name: 'Pat Two', heard_about: null, heard_about_prompt: null });
+    expect((await apply(other.id, heard))[0]).toMatchObject({ heard_about: 'chatgpt', heard_about_prompt: 'ants' });
+  });
+
+  test('undoing a call puts the old answer back, unless staff picked the same answer themselves', async () => {
+    const { stampedLeadRestoreSql } = require('../services/call-recording-processor')._test;
+    const [byCall, byStaff] = [await seed({ heard_about: 'yelp' }), await seed({ heard_about: 'yelp' })];
+    await database('lead_activities').insert({ lead_id: byStaff.id, metadata: JSON.stringify({ heard_about: 'yelp' }) });
+    await database.raw(`UPDATE leads SET ${stampedLeadRestoreSql('heard_about')}`, ['yelp', null]);
+    const answers = Object.fromEntries((await database('leads').select('id', 'heard_about')).map((r) => [r.id, r.heard_about]));
+    expect(answers).toEqual({ [byCall.id]: null, [byStaff.id]: 'yelp' });
   });
 
   test('no answer leaves both columns alone', async () => {

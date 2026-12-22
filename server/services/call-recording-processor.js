@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { heardAboutFromCallReferral, heardAboutFromReader } = require('./heard-about');
+const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFromCallReferral, heardAboutFromReader } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -6762,6 +6762,14 @@ const STAMPED_LEAD_RESTORE_FIELDS = [
   'is_qualified', 'status', 'next_follow_up_at', 'customer_id',
 ];
 
+// Puts a field back only while it still holds this call's value. An answer staff
+// ever picked is theirs, even when it is the same answer this call wrote.
+function stampedLeadRestoreSql(f) {
+  const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
+  const guard = f === 'heard_about' ? ` AND NOT ${STAFF_EDITED_HEARD_ABOUT_SQL}` : '';
+  return `${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast}${guard} THEN ?${cast} ELSE ${f} END`;
+}
+
 // Key-sorted deep copy so two JSON values that are structurally equal
 // serialize to the SAME string. The prior side of a ledger snapshot comes
 // back through PostgreSQL's JSONB (which re-keys objects), while the
@@ -7341,8 +7349,7 @@ async function clearStampAndRestoreLead(call, procToken, callSid, existingTrx = 
       for (const f of STAMPED_LEAD_RESTORE_FIELDS) {
         if (!Object.prototype.hasOwnProperty.call(writtenState, f)) continue;
         if (ownedByLater.has(f)) continue;
-        const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
-        frags.push(`${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast} THEN ?${cast} ELSE ${f} END`);
+        frags.push(stampedLeadRestoreSql(f));
         binds.push(writtenState[f] ?? null, (Object.prototype.hasOwnProperty.call(priorState, f) ? priorState[f] : null) ?? null);
       }
       if (frags.length) {
@@ -28000,6 +28007,7 @@ CallRecordingProcessor._test = {
   phoneReuseStillValidOnLockedRow,
   shouldStampCallLeadLinkage,
   snapshotStampedLeadStates,
+  stampedLeadRestoreSql,
   resolveCallAdditionalProperties,
   resolveCallQuoteSignals,
   shouldTriggerEstimatorForCall,

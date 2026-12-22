@@ -484,7 +484,9 @@ const REACHED_US_KINDS = new Set(['unknown', 'direct', 'website', 'email']);
 function sourceStrengthForLead(lead = {}) {
   const answer = sanitizeHeardAbout(lead.heard_about);
   const said = answer && { who: whoSaid(lead), answer: HEARD_ABOUT_LABELS[answer] };
-  if (!REACHED_US_KINDS.has(sourceEvidenceForLead(lead).kind)) return { strength: 'proven', said };
+  // An email's saved evidence is the tag on the address it went to: a hint anyone can type.
+  const hint = normalized(lead.first_contact_channel) === 'email' && hasPersistedSourceEvidence(lead.extracted_data);
+  if (!hint && !REACHED_US_KINDS.has(sourceEvidenceForLead(lead).kind)) return { strength: 'proven', said };
   return { strength: said ? 'said' : 'unknown', said };
 }
 
