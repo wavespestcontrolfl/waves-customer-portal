@@ -70,6 +70,8 @@ const LEAD_TRUST = { 3: 1.0, 4: 0.7, 5: 0.4, 6: 0.25 };
 const WET_SCORE = 0.35;
 // A drier date must beat the current day by this much (expected wetness, below).
 const DRIER_MARGIN = 0.25;
+// A landing day must read this much wetter than the day the visit leaves before a move onto it is refused.
+const LANDING_MARGIN = 0.1;
 // A date far out is read as this much wet in the part the forecast cannot vouch for.
 const PRIOR_WETNESS = 0.3;
 // Chance of rain: 30% or less is dry, 80% or more is fully wet.
@@ -279,6 +281,7 @@ function searchCtx(ctx, band, meta, service) {
     ...ctx,
     arrivalSearch: true,
     roadTravel: null,
+    rainLanding: null, // this step compares the days' rain itself (drierOptions)
     tierWindow: band,
     tierMeta: { ...meta, window: band },
     scoreCap: SEARCH_SCORE_CAP,
@@ -1020,33 +1023,39 @@ function kept(evaluation) {
 function resolveTodayEt(todayOrNow) {
   if (typeof todayOrNow === 'string') return toDateStr(todayOrNow);
   if (todayOrNow instanceof Date) return etDateString(todayOrNow);
-  return null;
+  return todayOrNow ? resolveTodayEt(todayOrNow.today || todayOrNow.nowDate) : null;
 }
 
-function forecastWetScore(state, service, destDate, todayOrNow) {
-  if (!state || state.mode !== MODE_LIVE || !(state.forecast instanceof Map) || !state.forecast.size) return null;
-  const todayStr = resolveTodayEt(todayOrNow);
+/**
+ * Would this move make the visit's rain risk worse? True when the landing day is in the loaded 3-6 day forecast, reads
+ * wet (raw wetness >= WET_SCORE) and is LANDING_MARGIN or more wetter than the day the visit leaves. A day past the
+ * forecast counts as the average of the area's other read days, so in a summer week when every day storms the moves go
+ * on. Raw, not weighted by lead trust: with the weight a wet day 5 days out passed until 88% and one 6 days out always.
+ */
+function landsWetter(state, service, destDate, todayOrNow) {
+  if (!state || state.mode !== MODE_LIVE || !(state.forecast instanceof Map)) return false;
   const destStr = toDateStr(destDate);
-  if (!todayStr || !destStr) return null;
-  const lead = daysBetween(todayStr, destStr);
-  if (lead == null || lead < FIRST_LEAD_DAYS || lead > LAST_LEAD_DAYS) return null;
-  const area = areaOf(service);
-  const zoneMap = area ? state.forecast.get(area) : null;
-  const wet = zoneMap ? zoneMap.get(destStr) : null;
-  return wet == null ? null : wet * trustFor(lead);
+  const lead = daysBetween(resolveTodayEt(todayOrNow), destStr);
+  if (!Number.isFinite(lead) || lead < FIRST_LEAD_DAYS || lead > LAST_LEAD_DAYS) return false;
+  const readings = state.forecast.get(areaOf(service));
+  const wet = readings && readings.get(destStr);
+  if (!Number.isFinite(wet) || wet < WET_SCORE) return false;
+  const from = toDateStr(service.scheduled_date);
+  const leaving = from === destStr ? null : readings.get(from);
+  const others = [...readings].filter(([d, w]) => d !== destStr && Number.isFinite(w)).map(([, w]) => w);
+  const usual = others.length ? others.reduce((sum, w) => sum + w, 0) / others.length : 0;
+  return wet - (Number.isFinite(leaving) ? leaving : usual) >= LANDING_MARGIN - 1e-9;
 }
 
 /**
  * Zero-API-call destination guard for secondary passes (e.g. full-day repack):
- * returns true when `destDate` falls in the loaded 3-6 day NWS forecast window,
- * is forecast-wet for the visit's zone (wetness * lead trust >= WET_SCORE),
- * and the visit is outdoor/rain-sensitive. Fails closed (true) if the outdoor
+ * returns true when a move to `destDate` would make the visit's rain risk worse
+ * (landsWetter) and the visit is outdoor/rain-sensitive. Fails closed (true) if the outdoor
  * lookup throws on a confirmed wet day so repack cannot undo a rain move.
  */
 async function isForecastWetDestination(state, service, destDate, todayOrNow = null, conn = null) {
   if (!service) return false;
-  const score = forecastWetScore(state, service, destDate, todayOrNow);
-  if (score == null || score < WET_SCORE) return false;
+  if (!landsWetter(state, service, destDate, todayOrNow)) return false;
   const reader = conn || db;
   try {
     let target = service;
@@ -1058,6 +1067,24 @@ async function isForecastWetDestination(state, service, destDate, todayOrNow = n
   } catch (err) {
     logger.warn(`[auto-dispatch] rain destination outdoor check failed for ${service.id}: ${err.message}`);
     return true;
+  }
+}
+
+/**
+ * The dates of the loaded forecast an outdoor visit may not move onto (owner 2026-12-21: every automatic move of
+ * lawn work respects rain). Same test as isForecastWetDestination, read once per visit. No forecast, shadow mode or
+ * an indoor visit: an empty set. An outdoor lookup that throws on a wet date keeps the date blocked.
+ */
+async function wetLandingDates(state, service, todayOrNow = null) {
+  const none = new Set();
+  if (!state || state.mode !== MODE_LIVE || !service || !Array.isArray(state.dates)) return none;
+  const wet = state.dates.filter((d) => landsWetter(state, service, d, todayOrNow));
+  if (!wet.length) return none;
+  try {
+    return (await isOutdoor(service)) ? new Set(wet) : none;
+  } catch (err) {
+    logger.warn(`[auto-dispatch] rain landing check failed for ${service.id}: ${err.message}`);
+    return new Set(wet);
   }
 }
 
@@ -1092,6 +1119,6 @@ async function finish(state, run) {
 }
 
 module.exports = {
-  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf, isForecastWetDestination,
-  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, LIVE_REFRESH_RESERVE, REASONS,
+  start, note, hasLiveCandidate, applyLiveMoves, carry, kept, finish, dayWetness, expectedWetness, modeOf, isForecastWetDestination, wetLandingDates,
+  _test: { drierOptions, dayReading, hasSameHouseDatePartner }, MODE_SHADOW, MODE_LIVE, LEAD_TRUST, WET_SCORE, DRIER_MARGIN, LANDING_MARGIN, PRIOR_WETNESS, FLOOR_HOURS_PENDING, MAX_SEARCHES_PER_RUN, LIVE_REFRESH_RESERVE, REASONS,
 };

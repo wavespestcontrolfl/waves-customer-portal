@@ -785,9 +785,10 @@ function planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, d
 
 function planWithFallbacks(env, { rows, entries, blocks, origin, techId, dayContext }) {
   const base = planEntries(env, { rows, entries, blocks, origin, techId, dayContext });
-  if (base.result.best || base.result.reason === 'search_budget_exceeded') {
+  if (base.result.best) {
     return { planned: base, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
   }
+  let cutShort = base.result.reason === 'search_budget_exceeded';
   const hasSoftDry = entries.some((e) => e.prefSource === 'dry_time');
   const relaxedEntries = hasSoftDry ? relaxDryTimeEntries(entries, dayContext) : null;
   if (relaxedEntries) {
@@ -795,6 +796,7 @@ function planWithFallbacks(env, { rows, entries, blocks, origin, techId, dayCont
     if (retry.result.best) {
       return { planned: retry, effectiveEntries: relaxedEntries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
     }
+    cutShort = cutShort || retry.result.reason === 'search_budget_exceeded';
   }
   if (blocks.some(hasBlockCoords)) {
     const first = planWithLocatedFallback(env, { rows, entries, blocks, origin, techId, dayContext });
@@ -802,7 +804,9 @@ function planWithFallbacks(env, { rows, entries, blocks, origin, techId, dayCont
     const second = relaxedEntries && planWithLocatedFallback(env, { rows, entries: relaxedEntries, blocks, origin, techId, dayContext });
     if (second) return { ...second, effectiveEntries: relaxedEntries };
   }
-  return { planned: base, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
+  // No plan at all. When any try was stopped by the step limit, say that: the day was not proved impossible.
+  const planned = cutShort ? { ...base, result: { ...base.result, reason: 'search_budget_exceeded' } } : base;
+  return { planned, effectiveEntries: entries, effectiveBlocks: blocks, locatedBlockDowngraded: false };
 }
 
 async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext }) {
@@ -1338,7 +1342,11 @@ async function planTechDay(conn, env, { dateStr, techId, rows, dayContext }, sum
     baseline: plannerResult.current.baseline,
     baseline_drive_min: plannerResult.current.baselineDrives,
     stored_order_stale: staleReasons,
-    planner: { accepted: plannerResult.accepted, reason: plannerResult.reason, saved_min: plannerResult.savedMin },
+    planner: {
+      accepted: plannerResult.accepted, reason: plannerResult.reason, saved_min: plannerResult.savedMin,
+      // The exact search hit its step limit; the plan is the quick search's or the best one found by then.
+      ...(plannerResult.cutShort ? { cut_short: true, search_steps: plannerResult.searchIterations } : {}),
+    },
     app_sim: check,
     ...(plan.packed ? { packed: true } : {}),
   });
@@ -1536,7 +1544,7 @@ function applyDeps() {
   };
 }
 
-module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, firstUnlockedHour, LOCK_HOURS, MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT,
+module.exports = { runDayReplanIfEnabled, _internals: { techDayEnv, outsideShift, boundsOf, applyDeps, lockDayRows, plannerStop, buildPlannerStops, versionHash, loadDayContext, loadReminder24hOffIds, computeTechDay, planWithFallbacks, rowHours, baselinesFor, loadBlocks, blocksWholeDay, dryWindowPref, blockedHoursFor, fixedReason, loadSetTime, skipReason, horizonDates, firstUnlockedHour, LOCK_HOURS, MAX_OVERLAP_CLEARED_APPLIED_PER_NIGHT,
   limitToldShift, toldStartsOnDate, toldFactsOf, TOLD_SHIFT_MIN,
   // The booking-time make-room check (scheduling/booking-make-room.js) reads a day, a preference and a leg the same way.
   loadDayStops, loadPref, loadPrefWithSource, relaxDryTimeEntries, repairStaleDayOrder, legMin,
