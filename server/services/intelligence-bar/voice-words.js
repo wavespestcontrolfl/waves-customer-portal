@@ -57,7 +57,7 @@ const isZero = (tokens, i, before) => tokens[i] === 'oh' && (/^\d+$/.test(before
 /** The words in lower case with every spoken number in digits: "At Three Thirty, Dec. 24th" -> "at 3 30 december 24th". */
 function fold(words) {
   const tokens = String(words || '').toLowerCase().replace(/[’‘]/g, "'")
-    .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(?<!\d)\.(?=\d)/g, '0.').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
+    .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/(?<!\d)\.(?=\d)/g, '0.').replace(/(^|[\s$])-(?=\$?\d)/g, '$1 minus ').replace(/\b([ap])\s?\.?\s?m\b\.?/g, ' $1m').replace(/\bo'? ?clock\b/g, "o'clock")
     .replace(/([a-z])-(?=[a-z])/g, '$1 ').replace(/[^a-z0-9$.:/#*%' ]/g, ' ').replace(/\.(?!\d)/g, ' ')
     .replace(/\b(jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)(?= +(?:the +)?(?:\d|[a-z]+(?:th|st|nd|rd|ty)\b))/g, (m) => MONTHS.find((name) => name.startsWith(m.slice(0, 3))))
     .split(/\s+/).filter(Boolean);
@@ -120,7 +120,7 @@ const checked = (date, weekday) => (date && (!weekday || weekdayOf(date) === wee
 const DAY_FORMS = [
   [new RegExp(`\\b(?:(?:this|next|coming) )?(?:${WEEKDAY} )?(?:the )?${MONTH} (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: ${YEAR})?\\b(?![:/.])`, 'g'),
     (m, now) => checked(monthDay(now, MONTHS.indexOf(m[2]) + 1, Number(m[3]), m[4]), m[1])],
-  [new RegExp(`\\b(?:(?:this|next) )?(?:${WEEKDAY} )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)? of ${MONTH}(?: ${YEAR})?\\b`, 'g'),
+  [new RegExp(`\\b(?:(?:this|next) )?(?:${WEEKDAY} )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: of)? ${MONTH}(?: ${YEAR})?\\b`, 'g'),
     (m, now) => checked(monthDay(now, MONTHS.indexOf(m[3]) + 1, Number(m[2]), m[4]), m[1])],
   [new RegExp(`\\b(?:${WEEKDAY} )?(\\d{1,2})/(\\d{1,2})(?:/(20\\d\\d))?\\b`, 'g'), (m, now) => checked(monthDay(now, Number(m[2]), Number(m[3]), m[4]), m[1])],
   [new RegExp(`\\b(?:(?:this|next) )?${WEEKDAY} the (\\d{1,2})(?:st|nd|rd|th)\\b`, 'g'), (m, now) => checked(dayOfMonth(now, Number(m[2])), m[1])],
@@ -132,8 +132,13 @@ const DAY_FORMS = [
 ];
 const DAY_NOT_READ = new RegExp('\\b(?:yesterday|tonight|last (?:week|month|' + WEEKDAYS.join('|') + ')|weekend|(?:next|this|following|every) (?:week|month|year)|'
   + 'weeks? (?:from|after)|(?:in|within|for|by) (?:a|an|a couple(?: of)?|a few|\\d+) (?:days?|weeks?|months?|hours?|minutes?)|(?:end|beginning|start|middle) of (?:the|next|this) (?:week|month)|'
-  + 'later|sooner|earlier|after ' + WEEKDAY + '|before ' + WEEKDAY + '|by ' + WEEKDAY + ')\\b|'
-  + `\\b(?:january|february|april|june|july|august|september|october|november|december)\\b(?! (?:the )?\\d)(?<!of (?:january|february|april|june|july|august|september|october|november|december))`);
+  + 'later|sooner|earlier)\\b|'
+  // "5 january 11 30": the 5th at 11:30, or 5 o'clock on the 11th.
+  + '\\b\\d{1,2} ' + MONTH + ' \\d{1,2}\\b(?![:/.])|'
+  + `\\b(?:january|february|april|june|july|august|september|october|november|december)\\b(?! (?:the )?\\d)(?<!\\d(?:st|nd|rd|th)?(?: of)? (?:january|february|april|june|july|august|september|october|november|december))`);
+// "The day before tomorrow", "Wednesday after next", "by Friday": a word right beside a day that makes it another one.
+const BEFORE_A_DAY = /\b(?:before|after|by|since|between|past|not|except|following)(?: the)? +$/;
+const AFTER_A_DAY = /^ +(?:before|after|or (?:later|after|so)|onwards?|week)\b/;
 
 /** { days: [{ index, end, readings: [date] }], unsupported, rest } from folded words. `rest` has every day blanked out. */
 function daysIn(folded, now = new Date()) {
@@ -148,7 +153,8 @@ function daysIn(folded, now = new Date()) {
     });
   }
   days.sort((a, b) => a.index - b.index);
-  return { days, unsupported: DAY_NOT_READ.test(folded), rest };
+  const changed = days.some((d) => BEFORE_A_DAY.test(folded.slice(0, d.index)) || AFTER_A_DAY.test(folded.slice(d.end)));
+  return { days, unsupported: changed || DAY_NOT_READ.test(folded), rest };
 }
 
 const NOT_A_CLOCK = '(?! ?(?:\\d|[./:%]\\d|st\\b|nd\\b|rd\\b|th\\b|%|dollars?|bucks?|cents?|gallons?|gal\\b|ounces?|oz\\b|pounds?|lbs?|quarts?|bags?|bottles?|visits?|stops?|dogs?|cats?|days?|weeks?|months?|hours?|minutes?|times?|of\\b))';

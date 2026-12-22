@@ -14,6 +14,8 @@ test.each([
   ['January fourth', [['2027-01-04']]],
   ['the 5th of January', [['2027-01-05']]],
   ['the 5th of January 2028', [['2028-01-05']]],
+  ['7 January', [['2027-01-07']]],
+  ['at 3 January 4th', [['2027-01-04']]],
   ['January 5th twenty twenty eight', [['2028-01-05']]],
   ['Tuesday the 29th', [['2026-12-29']]],
   ['this afternoon', [['2026-12-21']]],
@@ -41,7 +43,8 @@ test.each([
 
 test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4', 'from Thursday morning to Friday afternoon',
   'from nine on Thursday to Friday afternoon', 'the morning visit to three',
-  'tonight at nine', 'at nine at night'])('not read, so today\'s path: %s', (words) => {
+  'tonight at nine', 'at nine at night',
+  'Wednesday after next', 'the day before tomorrow', 'Thursday or later', '5 January, eleven thirty'])('not read, so today\'s path: %s', (words) => {
   expect(notRead(words)).toBe(true);
 });
 
@@ -56,10 +59,10 @@ test.each([
   ['15, no, 50 dollars', [15, 50]],
 ])('amount: %s', (words, amounts) => { expect(Words.amountsIn(words, NOW).amounts).toEqual(amounts); });
 
-test.each(['two thousand milliliters', 'three thousand five hundred', 'two dozen traps', 'three quarters of a gallon', 'a couple gallons', 'half gallon'])('a number not read, so today\'s path: %s', (words) => {
+test.each(['two thousand milliliters', 'three thousand five hundred', 'two dozen traps', 'three quarters of a gallon', 'a couple gallons', 'half gallon', '-5 gallons', 'minus five gallons'])('a number not read, so today\'s path: %s', (words) => {
   expect(Words.numberNotRead(Words.fold(words))).toBe(true);
 });
-test.each(['up by ten dollars', 'ten bucks off', 'raise it ten percent', 'fifty cents more'])('not a new price, so today\'s path: %s', (words) => {
+test.each(['up by ten dollars', 'ten bucks off', 'raise it ten percent', 'fifty cents more', '-45 dollars', '-$45'])('not a new price, so today\'s path: %s', (words) => {
   expect(Words.amountsIn(words, NOW).unsupported).toBe(true);
 });
 test.each(['half a gallon', 'two and a half gallons', 'a hundred and five ounces', 'two point five gallons'])('a number read whole: %s', (words) => {
