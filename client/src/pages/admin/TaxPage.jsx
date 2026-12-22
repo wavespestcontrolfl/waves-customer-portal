@@ -888,7 +888,7 @@ export function EquipmentTab() {
             </Field>
           </div>{" "}
           <div>
-            <Field label="Purchase date" className="min-w-0">
+            <Field label="Purchase date *" className="min-w-0">
               <Input
                 type="date"
                 value={form.purchaseDate}

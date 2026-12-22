@@ -115,7 +115,7 @@ it('Add equipment with no purchase date says what is missing beside Save and sen
   expect(messageBefore(save)).toHaveTextContent('Enter a name, a purchase date and a purchase cost.');
   expect(posts()).toHaveLength(0);
 
-  fireEvent.change(screen.getByLabelText('Purchase date'), { target: { value: '2026-11-02' } });
+  fireEvent.change(screen.getByLabelText('Purchase date *'), { target: { value: '2026-11-02' } });
   fireEvent.click(save);
   await waitFor(() => expect(posts()).toEqual([{ path: '/admin/tax/equipment', method: 'POST' }]));
   expect(screen.queryByText('Enter a name, a purchase date and a purchase cost.')).not.toBeInTheDocument();
