@@ -3,7 +3,7 @@ import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { formatETDate, formatETDateTime } from "../../lib/timezone";
+import { etDateString, formatETDate, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import {
   Link,
   Search,
@@ -436,6 +436,25 @@ function SyncHealthCard() {
     </div>
   );
 }
+function SeoAdvisorRunBar({ lastRun, generating, onRun }) {
+  const lastRunText = lastRun
+    ? `Last run ${formatETDateOnly(String(lastRun).slice(0, 10), { month: "long", day: "numeric", year: "numeric" })}`
+    : "No SEO reports yet";
+  return (
+    <UiCard className="flex flex-wrap items-center justify-between gap-3 p-4">
+      <div className="text-ui-body text-ink-secondary">
+        <div className="text-ink-primary">{lastRunText}.</div>
+        <div>Runs only when you press the button.</div>
+      </div>
+      {onRun && (
+        <Button onClick={onRun} disabled={generating}>
+          {generating ? "Syncing & generating..." : "Sync GSC & Generate Report"}
+        </Button>
+      )}
+    </UiCard>
+  );
+}
+
 function AdvisorTab() {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -482,7 +501,7 @@ function AdvisorTab() {
       : `GSC sync failed: ${sync?.error || "Search Console is not configured"}.`;
     try {
       const r = await adminPost("/admin/seo/advisor/generate", {});
-      if (r.report) setReport(r.report);
+      if (r.report) setReport({ date: r.report.date || etDateString(), report_data: r.report });
       if (syncFailure)
         setGenerateError(
           r.report
@@ -499,25 +518,20 @@ function AdvisorTab() {
   const generateFeedback = generateError && (
     <ActionFeedback error>{generateError}</ActionFeedback>
   );
+  const runBar = (
+    <SeoAdvisorRunBar
+      lastRun={report?.date}
+      generating={generating}
+      onRun={canRunSeoActions ? generate : null}
+    />
+  );
   if (!report)
     return (
       <div className="flex flex-col [gap:20px]">
         {" "}
         <SyncHealthCard />{" "}
         {generateFeedback}
-        <UiCard className="[padding:40px] text-center">
-          {" "}
-          <div className="text-ink-secondary [margin-bottom:16px]">
-            No SEO reports yet.
-          </div>{" "}
-          {canRunSeoActions && (
-            <Button onClick={generate} disabled={generating}>
-              {generating
-                ? "Syncing & generating..."
-                : "Sync GSC & Generate Report"}
-            </Button>
-          )}{" "}
-        </UiCard>{" "}
+        {runBar}
       </div>
     );
   const data = report.report_data || {};
@@ -536,6 +550,7 @@ function AdvisorTab() {
       {" "}
       <SyncHealthCard />{" "}
       {generateFeedback}
+      {runBar}
       <UiCard className="p-6">
         {" "}
         <div className="flex items-center [gap:20px]">

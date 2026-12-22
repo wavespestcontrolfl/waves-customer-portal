@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -155,6 +158,25 @@ describe("AgentModelsTab", () => {
     // Two of the moving lanes have nothing to degrade to — the dialog says so instead of promising a backup.
     expect(screen.getByText(/No backup for SMS draft, Deep audit/)).toBeInTheDocument();
     expect(screen.queryByText(/Every moving lane keeps its backup/)).toBeNull();
+  });
+
+  it("drops the pending bar into the shell's bottom padding so list rows never show under it", async () => {
+    // .admin-main pads its bottom (MAIN_PADDING in AdminLayoutV2.jsx): on
+    // desktop the whole padding, on a phone the part past the 56px tab bar.
+    // A bottom-0 bar pinned above that padding and list rows showed through.
+    const shell = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../components/AdminLayoutV2.jsx"), "utf8");
+    const padding = shell.match(/const MAIN_PADDING = \[\s*\{ top: \d+, bottom: (\d+), x: \d+ \},\s*\{ top: "[^"]*", bottom: "calc\(56px \+ env\(safe-area-inset-bottom\) \+ (\d+)px\)"/);
+    expect(padding, "MAIN_PADDING in AdminLayoutV2.jsx").not.toBeNull();
+    const [, desktop, phone] = padding;
+    renderTab();
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
+    fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getAllByRole("button", { name: "Use" })[0]);
+    const bar = (await screen.findByText(/lanes move after restart/)).closest(".sticky");
+    expect(bar).toHaveClass(`bottom-[-${phone}px]`, `md:bottom-[-${desktop}px]`);
+    expect(bar).not.toHaveClass("bottom-0");
+    // On a phone the tab bar below it already clears the home indicator.
+    expect(bar.getAttribute("style") || "").not.toMatch(/safe-area/);
   });
 
   it("a lane on an overridden selector can delete the override, back to the registry default", async () => {
@@ -459,7 +481,7 @@ describe("AgentModelsTab", () => {
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
     fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
     expect(await screen.findByText("PIN_SHARED_G=g2")).toBeInTheDocument();
-    expect(screen.queryByText(/Moves inbound customer content onto Gemini/)).toBeNull();
+    expect(screen.queryByText(/Moves customer text onto Gemini/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     const legacyCard = screen.getByText("Legacy API inbound lane").closest("[data-lane-model]");
@@ -467,7 +489,7 @@ describe("AgentModelsTab", () => {
     dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
     fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    let warning = await screen.findByText(/Moves inbound customer content onto Gemini without a systemInstruction boundary/);
+    let warning = await screen.findByText(/Moves customer text onto Gemini for/);
     expect(warning).toHaveTextContent(/Legacy API inbound lane/);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
@@ -476,7 +498,7 @@ describe("AgentModelsTab", () => {
     dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
     fireEvent.click(await screen.findByRole("button", { name: "Review changes" }));
-    warning = await screen.findByText(/Moves inbound customer content onto Gemini without a systemInstruction boundary/);
+    warning = await screen.findByText(/Moves customer text onto Gemini for/);
     expect(warning).toHaveAttribute("role", "alert");
     expect(warning).toHaveTextContent(/Contact dictation decoder/);
     expect(warning).toHaveTextContent(/Legacy API inbound lane/);

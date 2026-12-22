@@ -324,10 +324,14 @@ export default function AgentModelsTab() {
         )}
       </section>
 
-      {/* Pending changes bar — sticky inside the content column (the admin
-          sidebar and mobile tab bar own the viewport edges). */}
+      {/* Pending changes bar, sticky inside the content column. bottom-0 pins
+          it above .admin-main's bottom padding (MAIN_PADDING in
+          AdminLayoutV2.jsx) and list rows showed through that strip, so the
+          offsets drop it into the padding: to the window edge on desktop, onto
+          the tab bar on a phone (the tab bar holds the safe area there).
+          AgentModelsTab.test.jsx keeps them in step with MAIN_PADDING. */}
       {changes.length > 0 && (
-        <div className="sticky bottom-0 z-30 -mx-1 border-t border-hairline border-zinc-200 bg-white px-4 py-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="sticky bottom-[-16px] z-30 -mx-1 border-t border-hairline border-zinc-200 bg-white px-4 py-3 md:bottom-[-24px] md:pb-[max(12px,env(safe-area-inset-bottom,0px))]">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-14 text-zinc-900">
               <span className="font-medium u-nums">{affectedLanes}</span> lane{affectedLanes === 1 ? "" : "s"} move
@@ -392,8 +396,8 @@ export default function AgentModelsTab() {
           </ul>
           {geminiInboundLanes.length > 0 && (
             <div className="text-14 text-alert-fg" role="alert">
-              Moves inbound customer content onto Gemini without a systemInstruction boundary: {geminiInboundLanes.join(", ")}. These
-              callers still fold instructions into the user turn, which widens the prompt-injection surface.
+              Moves customer text onto Gemini for {geminiInboundLanes.join(", ")}. These lanes send our instructions and that text as
+              one message. A crafted message could then override our instructions.
             </div>
           )}
           <pre className="m-0 overflow-x-auto rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 u-nums">{envBlock}</pre>

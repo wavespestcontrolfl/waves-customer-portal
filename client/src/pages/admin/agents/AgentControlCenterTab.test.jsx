@@ -130,7 +130,8 @@ describe("AgentControlCenterTab", () => {
     expect(within(card).getByText("33%")).toBeInTheDocument();
     expect(within(card).getByText("claude-sonnet-5")).toBeInTheDocument();
     expect(screen.queryByText(/arrives with/)).toBeNull();
-    // the sheet carries the detail and the two ways on
+    // the sheet carries the detail and the way to change the model (no Runs
+    // button: the Runs tab cannot show one lane's runs)
     fireEvent.click(within(card).getByRole("button"));
     const sheet = await screen.findByRole("dialog", { name: "SMS reply draft details" });
     expect(within(sheet).getByText("+5 vs prior")).toBeInTheDocument();
@@ -139,6 +140,7 @@ describe("AgentControlCenterTab", () => {
     expect(within(sheet).getByText("gpt-5.6-terra")).toBeInTheDocument();
     expect(within(sheet).getByText("Judged")).toBeInTheDocument();
     expect(within(sheet).queryByRole("list", { name: "Attention reasons" })).toBeNull();
+    expect(within(sheet).queryByRole("button", { name: "Runs" })).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Change model" }));
     expect(screen.getByTestId("search")).toHaveTextContent("?tab=models&lane=sms_draft");
     // scoped to one area: the calls-area lane is not grouped in

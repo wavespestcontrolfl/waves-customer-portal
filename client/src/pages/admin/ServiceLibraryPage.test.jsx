@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -112,6 +112,48 @@ describe("ServiceLibraryPage hub", () => {
     expect(payload).not.toHaveProperty("max_duration_minutes");
     if (editDuration) expect(payload.default_duration_minutes).toBe(40);
     else expect(payload).not.toHaveProperty("default_duration_minutes");
+  });
+
+  it("shows the close-out rules a visit is held to and where they come from; a box change sends only that box", async () => {
+    // A guessed service's stored boxes can lag the guess its visits are held to (owner 2026-12-21).
+    const stale = { requires_service_report: true, requires_application_log: false, required_photo_count: 0,
+      requires_customer_signature: false, requires_customer_notice: false };
+    const guessed = { id: "fixture-foam", name: "Fixture Foam Service", category: "termite", is_active: true,
+      closeout_requirements_source: "inferred_v1", ...stale,
+      closeout_in_force: { ...stale, requires_application_log: true, required_photo_count: 2,
+        requires_customer_notice: true, guessed: true } };
+    const updated = { id: "fixture-sweep", name: "Fixture Sweep Service", category: "pest_control", is_active: true,
+      closeout_requirements_source: "audit_closeout_truth_v1", ...stale, closeout_in_force: { ...stale, guessed: false } };
+    fetch.mockImplementation(async (url, options) => ({
+      ok: true,
+      json: async () => (options?.method === "PUT" ? guessed : { services: [guessed, updated] }),
+    }));
+    renderServices();
+    fireEvent.click(await screen.findByText(updated.name));
+    expect(await screen.findByRole("textbox", { name: "Where these rules come from" }))
+      .toHaveValue("Set by a system update");
+    expect(screen.queryByText("audit_closeout_truth_v1")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    fireEvent.click(await screen.findByText(guessed.name));
+    await screen.findByRole("heading", { name: guessed.name });
+    const summary = screen.getAllByRole("heading", { name: "Closeout Requirements" })[0].closest("section");
+    for (const rule of ["Service report", "Application/material log", "2 photos", "Customer notice",
+      "Guessed from the service type"]) expect(within(summary).getByText(rule)).toBeInTheDocument();
+    expect(screen.queryByText("inferred_v1")).not.toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Application/material log" })).toBeChecked();
+    expect(screen.getByRole("spinbutton", { name: "Required Photos" })).toHaveValue(2);
+    const from = screen.getByRole("textbox", { name: "Where these rules come from" });
+    expect(from).toHaveValue("Guessed from the service type");
+    expect(from).toHaveAccessibleDescription("Changing any box sets all of them by hand.");
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "Customer signature" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true));
+    const [, options] = fetch.mock.calls.find(([, options]) => options?.method === "PUT");
+    const sent = JSON.parse(options.body);
+    delete sent.expected_updated_at;
+    expect(sent).toEqual({ requires_customer_signature: true });
   });
 
   it.each([

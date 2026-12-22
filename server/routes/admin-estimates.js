@@ -1833,6 +1833,16 @@ function notifyPricingFallbackAfterCommit(estimate, reason) {
 }
 
 // POST /api/admin/estimates — create estimate
+// A refused save answers with its code and details too: the builder reads the
+// open commercial scope question from metadata and asks it again.
+function saveRefusalBody(err) {
+  return {
+    error: err.message,
+    ...(err.code ? { code: err.code } : {}),
+    ...(err.metadata ? { metadata: err.metadata } : {}),
+  };
+}
+
 router.post('/', async (req, res, next) => {
   try {
     const { estimate, reused, memberLinkageWarning, pricingFallbackReason } = await createOrReuseAdminEstimate({
@@ -1868,7 +1878,7 @@ router.post('/', async (req, res, next) => {
       memberLinkageWarning: req.techRole === 'admin' ? (memberLinkageWarning || null) : null,
     });
   } catch (err) {
-    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    if (err.statusCode) return res.status(err.statusCode).json(saveRefusalBody(err));
     next(err);
   }
 });
@@ -1966,7 +1976,7 @@ router.put('/:id', async (req, res, next) => {
       addressUnverified: parseEstimateData(estimate.estimate_data)?.addressUnverified === true,
     });
   } catch (err) {
-    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
+    if (err.statusCode) return res.status(err.statusCode).json(saveRefusalBody(err));
     next(err);
   }
 });

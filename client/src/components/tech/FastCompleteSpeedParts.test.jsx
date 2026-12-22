@@ -98,6 +98,7 @@ describe('quickAmountsForUnit & AmountEntry chips', () => {
   test('returns expected presets per unit and updates totalAmount on tap when quickAmounts is enabled', () => {
     expect(quickAmountsForUnit('gal')).toEqual([0.5, 1, 2, 3]);
     expect(quickAmountsForUnit('fl_oz')).toEqual([1, 2, 4, 8]);
+    expect(quickAmountsForUnit('g')).toEqual([1, 2, 5, 10]); // 1 g = 30 seconds of B&G spray inside (owner 2026-12-21)
     expect(quickAmountsForUnit('lb')).toEqual([1, 2, 5, 10]);
     expect(quickAmountsForUnit('block')).toEqual([1, 2, 4, 8]);
 

@@ -7,9 +7,7 @@ import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard from "../OpsScoreboardCard";
-import WeeklyBiCard from "../WeeklyBiCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
-import AdvisorPrioritiesCard from "../AdvisorPrioritiesCard";
 import OwnerScorecard from "../OwnerScorecard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import { RowLink } from "../RowLink";
@@ -110,7 +108,7 @@ function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, 
   );
 }
 
-function TodayExtraReports({ buyerView, opsScoreboard, weeklyBi, arDays, pending, onRetry }) {
+function TodayExtraReports({ buyerView, opsScoreboard, arDays, pending, onRetry }) {
   const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
   const opsSub = opsScoreboard?.window && `${day(opsScoreboard.window.from)} to ${day(opsScoreboard.window.to)}`;
   return (
@@ -120,11 +118,6 @@ function TodayExtraReports({ buyerView, opsScoreboard, weeklyBi, arDays, pending
         <ChartCard title="Weekly ops scoreboard" sub={opsSub}>
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
             <OpsScoreboardCard data={opsScoreboard} />
-          </DashboardFeed>
-        </ChartCard>
-        <ChartCard title="Weekly Monday BI briefing">
-          <DashboardFeed value={weeklyBi} pending={pending.weeklyBi} label="weekly BI briefing" onRetry={onRetry}>
-            <WeeklyBiCard data={weeklyBi} />
           </DashboardFeed>
         </ChartCard>
       </div>
@@ -154,16 +147,16 @@ export default function TodaySection({
   staleVisits,
   buyerView,
   opsScoreboard,
-  weeklyBi,
+  paidCallbacks,
   recurringPlansBridge, capAlloc, opsMetrics,
   kpis, kpisLoading, kpisError, kpiTargets, kpiHistory,
 }) {
   return (
     <DashboardSection id="today" title="Today">
       <PaidCallbacksCard
-        items={weeklyBi?.advisorPriorities?.paidCallbacks}
-        error={errors.weeklyBi || (weeklyBi != null && !weeklyBi.advisorPriorities)}
-        pending={pending.weeklyBi} onRetry={onRetry} />
+        items={paidCallbacks?.items}
+        error={errors.paidCallbacks}
+        pending={pending.paidCallbacks} onRetry={onRetry} />
       <AlertsHandoffCard
         alerts={alerts}
         alertFailures={alertFailures}
@@ -175,13 +168,6 @@ export default function TodaySection({
       />
       <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
-      <AdvisorPrioritiesCard
-        data={weeklyBi?.advisorPriorities ?? null}
-        feedLoaded={weeklyBi != null}
-        error={errors.weeklyBi}
-        pending={pending.weeklyBi}
-        onRetry={onRetry}
-      />
       <FillOpenHoursPanel />
       <div className="mb-4">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
@@ -212,7 +198,6 @@ export default function TodaySection({
       <TodayExtraReports
         buyerView={buyerView}
         opsScoreboard={opsScoreboard}
-        weeklyBi={weeklyBi}
         arDays={kpis?.ar?.days}
         pending={pending}
         onRetry={onRetry}

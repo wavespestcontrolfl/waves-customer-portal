@@ -1,10 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
-const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { sendManualCustomerSms } = require('../services/messaging/send-manual-customer-sms');
+const { paidCallbacks } = require('../services/ads/paid-callbacks');
 const { websiteLineRefusal } = require('../services/website-line-contact');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -229,49 +229,11 @@ router.get('/field-leads', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// =========================================================================
-// WEEKLY BI BRIEFING AGENT
-// =========================================================================
-
-// Admin-only (ADMIN-BUG-R42): company-wide revenue/MRR briefings and the
-// paid BI-agent trigger are owner-only everywhere else (admin-kpi-targets,
-// admin-dashboard), and the router-level requireTechOrAdmin above stays for
-// the genuinely technician-facing routes in this file (/inbox,
-// /recent-photos, /field-leads) — so these two are gated per-route rather
-// than at the router.
-// POST /api/admin/dashboard-ops/bi/run — trigger the Monday briefing manually
-router.post('/bi/run', requireAdmin, async (req, res, next) => {
+// GET /api/admin/dashboard-ops/paid-callbacks — overdue call-back promises to paid ad leads. Admin only: it names
+// ad campaigns, and the router-level guard above also lets technicians in.
+router.get('/paid-callbacks', requireAdmin, async (req, res, next) => {
   try {
-    const BIAgent = require('../services/bi-agent');
-    const { skipSMS } = req.body;
-
-    const promise = BIAgent.run({ skipSMS: skipSMS || false });
-
-    if (req.query.wait === 'true') {
-      const result = await promise;
-      return res.json(result);
-    }
-
-    promise.catch(err => logger.error(`BI agent failed: ${err.message}`));
-    res.json({ status: 'started', message: 'BI briefing agent running. Check /bi/reports for results.' });
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/dashboard-ops/bi/reports — view weekly reports
-router.get('/bi/reports', requireAdmin, async (req, res, next) => {
-  try {
-    const { limit = 10 } = req.query;
-    const reports = await db('weekly_bi_reports')
-      .orderBy('created_at', 'desc')
-      .limit(parseInt(limit));
-    let advisorPriorities = null;
-    try {
-      const { buildAdvisorPriorities } = require('../services/advisor-priorities');
-      advisorPriorities = await buildAdvisorPriorities();
-    } catch (err) {
-      logger.warn(`Advisor priorities unavailable on /bi/reports: ${err.message}`);
-    }
-    res.json({ reports, ...(advisorPriorities ? { advisorPriorities } : {}) });
+    res.json({ items: await paidCallbacks(db, new Date()) });
   } catch (err) { next(err); }
 });
 

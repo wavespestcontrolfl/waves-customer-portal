@@ -1,7 +1,7 @@
 /**
- * SEO Advisor — weekly AI analysis of GSC + GBP + organic performance.
+ * SEO Advisor — AI analysis of GSC + GBP + organic performance.
  *
- * Runs every Monday at 7 AM. Analyzes:
+ * Runs only from the button on the Google search page (owner 2026-12-21). Analyzes:
  *  - GSC query/page performance (branded vs non-branded)
  *  - City page rankings
  *  - Service page performance
@@ -238,7 +238,7 @@ class SEOAdvisor {
   }
 
   async generateWeeklyReport() {
-    logger.info('Running weekly SEO Advisor...');
+    logger.info('Running SEO Advisor...');
 
     // Pull complete dated 28d vs 28d window ending on the last complete synced day
     const gsc = await SearchConsole.getPerformanceSummary(28, null, { completeWindow: true });
@@ -485,10 +485,10 @@ Analyze and provide specific, prioritized recommendations.`,
       const opps = (report.page2_opportunities || []).length;
       const { recordOwnerAlert, whyFromFreeText } = require('../owner-alerts');
       await recordOwnerAlert('seo-weekly-report', {
-        action: `read the weekly SEO report, grade ${String(report.grade || 'none').slice(0, 3)}`,
+        action: `read the SEO report, grade ${String(report.grade || 'none').slice(0, 3)}`,
         why: whyFromFreeText(report.overall_assessment),
         subject: { type: 'check', id: 'seo-weekly-report' },
-        text: `Weekly SEO Report — Grade: ${report.grade || '?'}\n${report.overall_assessment || ''}\n\n${opps} page-2 opportunities\n\nTop actions:\n${topRecs}\n\nFull report: ${publicPortalUrl()}/admin/seo?workspace=command&view=advisor`,
+        text: `SEO Report — Grade: ${report.grade || '?'}\n${report.overall_assessment || ''}\n\n${opps} page-2 opportunities\n\nTop actions:\n${topRecs}\n\nFull report: ${publicPortalUrl()}/admin/seo?workspace=command&view=advisor`,
         link: '/admin/seo?workspace=command&view=advisor',
         dedupeKey: `owner-alert:seo-weekly-report:${report.date || etDateString()}`,
       });

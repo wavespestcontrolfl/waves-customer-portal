@@ -98,7 +98,6 @@ describe('every failed-payment consumer applies the shared predicate', () => {
     ['services/lead-scorer.js', 'excludeNeverAttemptedHoldDeferrals'],
     ['services/customer-intelligence/signal-detector.js', 'excludeNeverAttemptedHoldDeferrals'],
     ['services/cancellation-resolution/facts.js', 'excludeNeverAttemptedHoldDeferrals'],
-    ['services/bi-agent-tools.js', 'excludeNeverAttemptedHoldDeferrals'],
     // the aggregator's failed-payment ledger and the /balance route share services/failed-payments.js (PR #5331)
     ['services/failed-payments.js', 'isNeverAttemptedHoldDeferral'],
     ['services/customer-health.js', 'isNeverAttemptedHoldDeferral'],

@@ -119,7 +119,6 @@ jest.mock('../models/db', () => {
 });
 
 const { executeReviewTool } = require('../services/intelligence-bar/review-tools');
-const { executeBITool } = require('../services/bi-agent-tools');
 const { reviewFingerprint } = require('../services/review-reply/fingerprint');
 const { accountFingerprint } = require('../services/review-reply/grounding');
 // The token draft_review_reply hands back: review + (review-only) account facts.
@@ -141,20 +140,6 @@ function liveReview(overrides = {}) {
     missing_since: null,
     created_at: daysAgoIso(1),
     ...overrides,
-  };
-}
-
-function statsRow(locationId, { totalReviews, rating, syncedDaysAgo }) {
-  return {
-    id: `stats-${locationId}`,
-    reviewer_name: '_stats',
-    location_id: locationId,
-    star_rating: 5,
-    review_text: JSON.stringify({ rating, totalReviews }),
-    review_reply: null,
-    missing_since: null,
-    synced_at: daysAgoIso(syncedDaysAgo),
-    created_at: daysAgoIso(syncedDaysAgo),
   };
 }
 
@@ -323,112 +308,5 @@ describe('Intelligence Bar submit_review_reply — missing_since lockout', () =>
     });
     expect(result.code).toBe('verifier_reject');
     expect(row.review_reply).toBeNull();
-  });
-});
-
-describe('BI get_review_snapshot — stamped rows excluded', () => {
-  test('fallback aggregate, newThisWeek, and unresponded sample count live rows only', async () => {
-    state.rows.google_reviews = [
-      liveReview({ id: 'a', star_rating: 5, created_at: daysAgoIso(1) }),
-      liveReview({ id: 'b', star_rating: 5, created_at: '2026-01-01T12:00:00Z' }),
-      liveReview({ id: 'c', star_rating: 4, created_at: '2026-01-02T12:00:00Z' }),
-      // Removed this week: would previously inflate every number below.
-      liveReview({
-        id: 'd', star_rating: 1, created_at: daysAgoIso(1),
-        missing_since: daysAgoIso(0.5),
-      }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(3);
-    expect(snapshot.rating).toBe('4.7');
-    expect(snapshot.newThisWeek).toBe(1);
-    expect(snapshot.unrespondedCount).toBe(3);
-    expect(snapshot.unresponded.map((r) => r.name)).not.toContain('_stats');
-  });
-
-  test('stale _stats rows are ignored — live fallback wins', async () => {
-    state.rows.google_reviews = [
-      // Stale snapshot (3 days old) with inflated totals for both locations.
-      statsRow('bradenton', { totalReviews: 500, rating: 4.9, syncedDaysAgo: 3 }),
-      statsRow('sarasota', { totalReviews: 300, rating: 4.8, syncedDaysAgo: 3 }),
-      liveReview({ id: 'a', star_rating: 5 }),
-      liveReview({ id: 'b', star_rating: 4 }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(2);
-    expect(snapshot.rating).toBe('4.5');
-  });
-
-  test('partial fresh _stats (one location stale) also falls back', async () => {
-    state.rows.google_reviews = [
-      statsRow('bradenton', { totalReviews: 500, rating: 4.9, syncedDaysAgo: 0.1 }),
-      statsRow('sarasota', { totalReviews: 300, rating: 4.8, syncedDaysAgo: 3 }),
-      liveReview({ id: 'a', star_rating: 5 }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(1);
-    expect(snapshot.rating).toBe('5.0');
-  });
-
-  test('fresh but malformed _stats payload falls back to live rows', async () => {
-    state.rows.google_reviews = [
-      statsRow('bradenton', { totalReviews: 500, rating: 4.9, syncedDaysAgo: 0.1 }),
-      { ...statsRow('sarasota', { totalReviews: 300, rating: 4.8, syncedDaysAgo: 0.1 }), review_text: '{not json' },
-      liveReview({ id: 'a', star_rating: 4 }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(1);
-    expect(snapshot.rating).toBe('4.0');
-  });
-
-  test('fresh _stats with valid-JSON-wrong-shape payload also falls back', async () => {
-    // '{}' parses fine but carries no numbers — syntax alone must not count
-    // the location as complete.
-    state.rows.google_reviews = [
-      statsRow('bradenton', { totalReviews: 500, rating: 4.9, syncedDaysAgo: 0.1 }),
-      { ...statsRow('sarasota', { totalReviews: 300, rating: 4.8, syncedDaysAgo: 0.1 }), review_text: '{}' },
-      liveReview({ id: 'a', star_rating: 4 }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(1);
-    expect(snapshot.rating).toBe('4.0');
-  });
-
-  test('fresh _stats with rating but NO totalReviews falls back (would under-report the total)', async () => {
-    // A rating-only payload used to pass the ||-shape check, count its
-    // location complete, and contribute zero reviews to the summed total.
-    state.rows.google_reviews = [
-      statsRow('bradenton', { totalReviews: 500, rating: 4.9, syncedDaysAgo: 0.1 }),
-      { ...statsRow('sarasota', { totalReviews: 300, rating: 4.8, syncedDaysAgo: 0.1 }), review_text: JSON.stringify({ rating: 4.8 }) },
-      liveReview({ id: 'a', star_rating: 4 }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(1);
-    expect(snapshot.rating).toBe('4.0');
-  });
-
-  test('fresh and complete _stats snapshot is used', async () => {
-    state.rows.google_reviews = [
-      statsRow('bradenton', { totalReviews: 500, rating: 4.9, syncedDaysAgo: 0.1 }),
-      statsRow('sarasota', { totalReviews: 300, rating: 4.7, syncedDaysAgo: 0.2 }),
-      liveReview({ id: 'a', star_rating: 3 }),
-    ];
-
-    const snapshot = await executeBITool('get_review_snapshot', {});
-
-    expect(snapshot.totalReviews).toBe(800);
-    expect(snapshot.rating).toBe('4.8');
   });
 });

@@ -715,12 +715,12 @@ describe('llm call ledger', () => {
     it('writes one session row from the session usage block and never throws', async () => {
       global.fetch = fetchJson({ id: 'sess_1', status: 'idle', model: 'served-agent-model', usage: { input_tokens: 5000, output_tokens: 700, cache_read_input_tokens: 4000 } });
       const { metrics } = load();
-      const id = await metrics.recordSessionUsage({ laneId: 'agent_bi', sessionId: 'sess_1', agentId: 'agent_x', model: 'req-model', startedAt: Date.now() - 1500 });
+      const id = await metrics.recordSessionUsage({ laneId: 'agent_lead', sessionId: 'sess_1', agentId: 'agent_x', model: 'req-model', startedAt: Date.now() - 1500 });
       expect(typeof id).toBe('number');
       expect(global.fetch.mock.calls[0][0]).toMatch(/\/v1\/sessions\/sess_1$/);
       const [row] = ledgerRows();
       expect(row).toMatchObject({
-        row_kind: 'session', ok: true, provider: 'anthropic', lane_id: 'agent_bi', policy: 'agent_bi', provider_ref: 'sess_1',
+        row_kind: 'session', ok: true, provider: 'anthropic', lane_id: 'agent_lead', policy: 'agent_lead', provider_ref: 'sess_1',
         requested_model: 'req-model', served_model: 'served-agent-model', input_tokens: 5000, output_tokens: 700, cached_input_tokens: 4000,
       });
       expect(row.latency_ms).toBeGreaterThanOrEqual(1500);
@@ -759,7 +759,7 @@ describe('llm call ledger', () => {
     it("combines the runner's own outcome with the remote status — an idle session behind a failed run is a failed row", async () => {
       global.fetch = fetchJson({ id: 's', status: 'idle', usage: { input_tokens: 10, output_tokens: 2 } });
       const { metrics } = load();
-      await metrics.recordSessionUsage({ laneId: 'agent_bi', sessionId: 's', failure: new Error('socket hang up') });
+      await metrics.recordSessionUsage({ laneId: 'agent_lead', sessionId: 's', failure: new Error('socket hang up') });
       await metrics.recordSessionUsage({ laneId: 'agent_content', sessionId: 's', failure: 'missing_draft' });
       await metrics.recordSessionUsage({ laneId: 'agent_backlink', sessionId: 's', failure: 'session_error_event' });
       // a provider response the runner's helper threw keeps its status (the helpers attach `code`)
@@ -864,7 +864,7 @@ describe('llm call ledger', () => {
       delete process.env.GATE_LLM_CALL_LEDGER;
       global.fetch = jest.fn();
       const { metrics } = load();
-      await expect(metrics.recordSessionUsage({ laneId: 'agent_bi', sessionId: 's' })).resolves.toBeNull();
+      await expect(metrics.recordSessionUsage({ laneId: 'agent_lead', sessionId: 's' })).resolves.toBeNull();
       expect(global.fetch).not.toHaveBeenCalled();
       expect(mockDb).not.toHaveBeenCalled();
     });

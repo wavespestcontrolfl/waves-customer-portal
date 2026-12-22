@@ -1600,6 +1600,10 @@ const leadConvertHandler = async (req, res, next) => {
     if (!customerId) {
       return res.status(400).json({ error: 'customer_id is required to convert a lead' });
     }
+    // A malformed id is a 400 before any UUID-column query, never a Postgres
+    // uuid-syntax 500 (the page and the bar's card share this handler).
+    if (Joi.string().uuid().validate(req.params.id).error) return res.status(400).json({ error: 'Invalid lead id' });
+    if (Joi.string().uuid().validate(customerId).error) return res.status(400).json({ error: 'Invalid customer id' });
 
     const lead = await db('leads').where('id', req.params.id).whereNull('deleted_at').first();
     if (!lead) return res.status(404).json({ error: 'Lead not found' });

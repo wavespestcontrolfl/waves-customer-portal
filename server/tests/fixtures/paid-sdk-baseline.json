@@ -22,9 +22,6 @@
     "server/services/alert-clear-agent.js": {
       "paid-sdk-import": 1
     },
-    "server/services/bi-agent.js": {
-      "raw-provider-url": 3
-    },
     "server/services/call-recording-processor.js": {
       "paid-sdk-import": 1,
       "raw-provider-url": 4

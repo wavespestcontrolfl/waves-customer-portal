@@ -530,3 +530,34 @@ describe('pricing-authority-gate — LOCKED passes only on the durable at-lock m
     expect(gate.GATED_SEND_AUTHORITY_SQL).toContain("UPPER(pricing_authority) = 'LOCKED' AND (price_locked_at IS NOT NULL OR status = 'accepted' OR estimate_data->>'pricingAuthorityAtLock' = 'SERVER')");
   });
 });
+
+describe('a refused save keeps its code and question, so the builder can ask it again', () => {
+  const req = (body = {}, params = {}) => ({ body, params, technicianId: 'tech-1', technician: { id: 'tech-1' }, techRole: 'admin' });
+  const QUESTION = 'Is this one suite or the whole building?';
+  const scopeRefusal = () => Object.assign(new Error(`${QUESTION} Answer it in Property Lookup before pricing this address.`), {
+    statusCode: 409, code: 'COMMERCIAL_SCOPE_UNRESOLVED', metadata: { question: QUESTION }, failClosed: true,
+  });
+  beforeEach(() => { jest.clearAllMocks(); });
+
+  it('create, the revise preflight and the revise answer 409 with the code and the open question', async () => {
+    createOrReuseAdminEstimate.mockRejectedValue(scopeRefusal());
+    reviseAdminEstimate.mockRejectedValue(scopeRefusal());
+    const calls = [['/', 'post', req({})], ['/:id', 'put', req({ dryRun: true }, { id: 'est-1' })], ['/:id', 'put', req({}, { id: 'est-1' })]];
+    for (const [path, method, request] of calls) {
+      const res = makeRes();
+      await routeHandler(adminEstimatesRouter, path, method)(request, res, jest.fn());
+      expect(res.status).toHaveBeenCalledWith(409);
+      expect(res.json).toHaveBeenCalledWith({
+        error: expect.stringContaining(QUESTION), code: 'COMMERCIAL_SCOPE_UNRESOLVED', metadata: { question: QUESTION },
+      });
+    }
+  });
+
+  it('a refusal with no code or details still answers its message alone', async () => {
+    createOrReuseAdminEstimate.mockRejectedValue(Object.assign(new Error('Pick at least one service'), { statusCode: 400 }));
+    const res = makeRes();
+    await routeHandler(adminEstimatesRouter, '/', 'post')(req({}), res, jest.fn());
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ error: 'Pick at least one service' });
+  });
+});
