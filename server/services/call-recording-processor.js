@@ -61,7 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { strongLinkMayBook, newNumberBooking, heldResult } = require('./call-new-number-booking');
+const { strongLinkMayBook, newNumberBooking, heldResult, removedNumberCard } = require('./call-new-number-booking');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -17562,7 +17562,7 @@ const CallRecordingProcessor = {
         // admin-editable secondary slot is on file — flagging it would ask the
         // office to save a number the account already has (codex round-2 P2).
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
-        const linked = await db('customers').where({ id: customerId })
+        const linked = await db('customers').where({ id: customerId }).whereNotExists(removedNumberCard(db, call.id))
           .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
         const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask

@@ -834,7 +834,7 @@ async function redeemSpecificOffer({ offerId, customerId, amount, bookingId, boo
       const bookingRow = await trx('scheduled_services')
         .where({ id: bookingId })
         .forUpdate()
-        .first('id', 'source_call_log_id', 'status', 'customer_id', 'is_callback', 'service_type', 'service_id');
+        .first('status', 'customer_id', 'is_callback', 'service_type', 'service_id');
       if (!bookingRow
         || NON_LIVE_APPOINTMENT_STATUSES.includes(String(bookingRow.status || '').toLowerCase())
         || (bookingRow.customer_id != null && String(bookingRow.customer_id) !== String(customerId))) {
@@ -862,11 +862,6 @@ async function redeemSpecificOffer({ offerId, customerId, amount, bookingId, boo
         e.inspectionCreditSkip = 'booking_not_live';
         throw e;
       }
-      // Booked from a number nobody has confirmed: no money moves for it yet. The offer stays open, and the sweep
-      // redeems it once the office settles the card, judged by the same booking moment.
-      if (await require('./call-billing-payer-guard').visitAwaitsNumberConfirmation(trx, bookingRow)) {
-        throw Object.assign(new Error('booking awaits a number confirmation'), { inspectionCreditSkip: 'number_unconfirmed' });
-      }
       const { entry } = await postCreditMovement({
         customerId,
         delta: round2(amount),
@@ -885,7 +880,7 @@ async function redeemSpecificOffer({ offerId, customerId, amount, bookingId, boo
     // CONCLUSIVE skips ('skipped') vs genuine FAILURES ('failed') — money
     // callers defer-and-retry only on failures (Codex #3492 r19): a lost
     // claim race or a non-live booking is a settled outcome, not an error.
-    if (['claim_lost', 'number_unconfirmed'].includes(err?.inspectionCreditSkip)) return 'skipped';
+    if (err?.inspectionCreditSkip === 'claim_lost') return 'skipped';
     if (err?.inspectionCreditSkip === 'booking_not_live') {
       // Not an error: the cancel won the race and the claim rolled back
       // untouched — the offer stays open for a real booking.

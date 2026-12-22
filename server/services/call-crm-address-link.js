@@ -12,7 +12,7 @@ const { isMembershipCustomerRow } = require('./waveguard-existing-services');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { recordAuditEvent } = require('./audit-log');
 const { normalizeNamePart, sameFirstName } = require('../utils/name-match');
-const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
+const { KNOWN_CALLER_PHONE_COLS, voiceKnownCallerPhoneClause } = require('../utils/known-caller-phone');
 const { phoneIdentityKey, phoneMatchDigits, isImpossibleNanpPhone, toE164 } = require('../utils/phone');
 const { premiseUnitKey, unitLineValueKey, normalizeUnitLine, unitAnywhereOnLine } = require('../utils/address-normalizer');
 const { combinedUnitsOnFile } = require('../utils/combined-units');
@@ -243,8 +243,13 @@ async function inspectExistingPhoneOwnership(conn, callerAni) {
   if (owners.length === 1 && hasPendingCrmAddressContactOnly(owners[0], canonKey)) return { phoneOwnedElsewhere: false, alreadyHeldCustomerId: String(owners[0].id) };
   return { phoneOwnedElsewhere: true, alreadyHeldCustomerId: null };
 }
-// Does this customer hold this number only as an unconfirmed call link?
-const numberPendingOn = async (conn, customerId, phone) => Boolean(customerId) && hasPendingCrmAddressContactOnly(await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('service_preferences', ...KNOWN_CALLER_PHONE_COLS), phoneIdentityKey(phone));
+// What this customer's record says of a number: 'confirmed', 'waiting' (linked, nobody confirmed it) or 'none'.
+async function numberStateOn(conn, customerId, phone) {
+  const row = customerId && await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('service_preferences', ...KNOWN_CALLER_PHONE_COLS);
+  if (!row || !rowOwnsCanonKey(row, phoneIdentityKey(phone))) return 'none';
+  const { sql, bindings } = voiceKnownCallerPhoneClause(phone);
+  return (await conn('customers').where({ id: customerId }).whereRaw(sql, bindings).first('id')) ? 'confirmed' : 'waiting';
+}
 const isCallLinkedByCrmAddressMeta = (call, customerId) => Boolean(call && customerId && parseJsonObject(call.metadata).crm_address_link?.linked === true && !parseJsonObject(call.metadata).customer_link_override);
 const isCallLinkedByCrmAddress = (call, customerId, linkedThisPass = false) => Boolean(linkedThisPass || isCallLinkedByCrmAddressMeta(call, customerId));
 const verifiedCustomerIdForCall = (call, customerId, linkedThisPass = false) => (isCallLinkedByCrmAddress(call, customerId, linkedThisPass) ? null : customerId);
@@ -356,6 +361,6 @@ async function executeCallCrmAddressLink(ctx) {
 }
 
 module.exports = {
-  AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, numberPendingOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
+  AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, currentCrmLinkDecision, lockCallStillLinked, numberStateOn, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, inspectExistingPhoneOwnership, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
   _test: { EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
 };
