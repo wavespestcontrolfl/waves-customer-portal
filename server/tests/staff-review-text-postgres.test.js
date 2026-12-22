@@ -193,6 +193,15 @@ postgres('review text from the app', () => {
     }
   });
 
+  test.each(['customer_declined', 'incomplete'])('a visit closed as %s is not one to text about, and hides no earlier one', async (visitOutcome) => {
+    const id = await customer();
+    const done = await visit(id, matt, { scheduled_date: day(-9) });
+    const closed = await visit(id, other, { scheduled_date: day(-1) });
+    await add('service_records', { customer_id: id, scheduled_service_id: closed, technician_id: other, service_date: day(-1), service_type: 'Pest Control', structured_notes: JSON.stringify({ visitOutcome }) });
+    expect((await refusal(staffText.prepare(asTech(other), { visitId: closed }))).status).toBe(404);
+    expect((await staffText.prepare(asTech(matt), { visitId: done })).cannotSend).toBeNull();
+  });
+
   test('a text typed by hand after the screen opened stops the send', async () => {
     const id = await customer();
     const ids = { visitId: await visit(id, matt) };

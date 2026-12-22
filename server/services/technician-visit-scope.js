@@ -419,11 +419,12 @@ function technicianCurrentVisitFilter(req, q) {
   return q;
 }
 
-// Visits already made (done, or on site now), for texting a review link. A technician: his own, inside `days`. The office:
-// anyone's, any date. TECH_ACCESS_WINDOW_DAYS stays the limit for records, message history and access codes.
+// Visits made (done, or on site now; not declined or left incomplete), for a review link. A technician: his own, inside `days`.
 function staffPastVisitFilter(req, q, { days = null } = {}) {
   q.whereIn('scheduled_services.status', ['completed', 'on_site', 'in_progress'])
-    .where('scheduled_services.scheduled_date', '<=', etDateString(new Date()));
+    .where('scheduled_services.scheduled_date', '<=', etDateString(new Date()))
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = scheduled_services.id
+      AND sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined'))`);
   require('./visit-hold').excludeHeld(q);
   if (isTechnicianRequest(req)) {
     q.where('scheduled_services.technician_id', req.technicianId)

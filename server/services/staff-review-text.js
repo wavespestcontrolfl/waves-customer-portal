@@ -6,7 +6,6 @@
  *   visit, because the review bonus goes to the technician on the text. One text per visit, on top of the usual
  *   30-day and 3-in-6-months limits.
  * - The office: anyone, any time (owner 2026-10-01). The visit's technician keeps the credit, never the sender.
- * - The automatic review text stands down by itself: it re-reads the delivered asks right before it sends.
  */
 const crypto = require('node:crypto');
 const db = require('../models/db');
