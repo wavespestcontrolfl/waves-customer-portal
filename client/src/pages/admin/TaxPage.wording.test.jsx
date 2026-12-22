@@ -1,14 +1,35 @@
 // @vitest-environment jsdom
 // Taxes page wording (admin audit 2026-12-19): a stored code is shown in plain
-// words, and a service's tax state reads from its own row.
+// words, a service's tax state reads from its own row, and money and dates
+// read the way the rest of the office screens write them.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, within } from '@testing-library/react';
-import TaxPage, { EquipmentTab, FilingCalendarTab } from './TaxPage.jsx';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import TaxPage, { BankImportTab, EquipmentTab, FilingCalendarTab, MileageTab } from './TaxPage.jsx';
 
+const PNL = {
+  startDate: '2026-12-01', endDate: '2026-12-22',
+  revenue: { serviceRevenue: 1000, otherRevenue: 0, total: 1000, salesTaxCollected: 0 },
+  cogs: { labor: 600, materials: 900, total: 1500 },
+  grossProfit: -500, grossMargin: -0.5,
+  operatingExpenses: { categories: [], total: 0 },
+  deductions: { mileage: 0, depreciation: 0, total: 0 },
+  netIncome: -500, netMargin: -0.5,
+};
+const BANK_LINES = { counts: { unmatched: 1 }, months: [], transactions: [
+  { id: 'b1', txn_date: '2026-12-03', account_label: 'Example Card 5678', description: 'SAMPLE HARDWARE STORE', direction: 'debit', amount: 42.5, status: 'unmatched', suggestion: null },
+] };
 const ANSWERS = {
-  '/admin/tax/bank-import/status': { enabled: false },
+  '/admin/tax/bank-import/status': { enabled: false, counts: { unmatched: 1 }, bankChanges: 1 },
+  '/admin/tax/mileage/stats': { totalMiles: 12.5, totalDeduction: 8.75, totalTrips: 1, irsRate: 0.7 },
+  '/admin/tax/mileage': { entries: [
+    { id: 't1', tripDate: '2026-12-01', startAddress: '1 Sample Way', endAddress: '2 Example Court', distanceMiles: 12.5, purpose: 'business', deductionAmount: 8.75, source: 'bouncie' },
+  ] },
+  '/admin/tax/accounts-receivable': {
+    summary: { total: 120, count: 1, current: 0, days_30: 0, days_60: 0, days_90: 0, over_90: 120 },
+    invoices: [{ id: 'i1', customerName: 'Example Customer A', invoiceNumber: 'INV-0001', amount: 120, dueDate: '2026-08-01', daysOverdue: 143, bucket: 'over_90' }],
+  },
   '/admin/tax/filings': { filings: [
     { id: 'f1', title: 'Example return Q1', dueDate: '2099-04-20', status: 'upcoming' },
     { id: 'f3', title: 'Example return Q2', dueDate: '2026-07-20', status: 'late' },
@@ -27,7 +48,11 @@ const ANSWERS = {
 
 beforeEach(() => {
   localStorage.setItem('waves_admin_token', 'test-token');
-  vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => ANSWERS[String(url).replace(/^\/api/, '')] || {} })));
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    const path = new URL(String(url), 'http://localhost').pathname.replace(/^\/api/, '');
+    const fallback = path.startsWith('/admin/tax/pnl') ? PNL : path.startsWith('/admin/tax/bank-import') ? BANK_LINES : {};
+    return { ok: true, status: 200, json: async () => ANSWERS[path] || fallback };
+  }));
 });
 afterEach(() => {
   cleanup();
@@ -89,4 +114,41 @@ it('a taxable service row is a pressed button, an exempt one is not, and the int
   expect(within(exempt).getByText('Exempt')).toBeInTheDocument();
   expect(screen.queryByText('pest_recurring')).not.toBeInTheDocument();
   expect(screen.queryByText('insp_std')).not.toBeInTheDocument();
+});
+
+it('a loss reads with the minus before the dollar sign, the P&L dates read as dates, and a section heading prints no amount', async () => {
+  open('/admin/tax?tab=pnl');
+  const net = (await screen.findByText('Net income')).parentElement;
+  expect(within(net).getByText('-$500.00')).toBeInTheDocument();
+  expect(screen.queryByText('$-500.00')).not.toBeInTheDocument();
+  expect(screen.getByText('12/1/2026 to 12/22/2026')).toBeInTheDocument();
+  // a heading row used to print a dash where its amount would be
+  expect(screen.getByText('Cost of goods sold').parentElement).toHaveTextContent(/^Cost of goods sold$/);
+});
+
+it('a trip shows its purpose and its source in words', async () => {
+  render(<MileageTab />);
+  const row = (await screen.findByText('12.5')).closest('tr');
+  expect(within(row).getByText('Business')).toBeInTheDocument();
+  expect(within(row).getByText('Bouncie')).toBeInTheDocument();
+});
+
+it('a bank line shows its status in words, and the Changed by bank box reads as a picked choice once tapped', async () => {
+  render(<BankImportTab />);
+  const row = (await screen.findByText('SAMPLE HARDWARE STORE')).closest('tr');
+  expect(within(row).getByText('Needs review')).toBeInTheDocument();
+  const box = screen.getByRole('button', { name: /Changed by bank/ });
+  expect(box).toHaveAttribute('aria-pressed', 'false');
+  fireEvent.click(box);
+  expect(box).toHaveAttribute('aria-pressed', 'true');
+});
+
+it('a late bill is a record card: the customer leads and every other value carries its column name', async () => {
+  open('/admin/tax?tab=ar');
+  const row = (await screen.findByText('Example Customer A')).closest('tr');
+  expect(row.closest('.ui-records-table')).not.toBeNull();
+  expect([...row.querySelectorAll('td[data-label]')].map((cell) => cell.getAttribute('data-label'))).toEqual(['Invoice', 'Amount', 'Due date', 'Days overdue', 'Bucket']);
+  expect(within(row).getByText('Over 90 days')).toBeInTheDocument();
+  expect(screen.getByText('1 invoice')).toBeInTheDocument();
+  expect(screen.queryByText('Accounts Receivable Aging')).not.toBeInTheDocument();
 });

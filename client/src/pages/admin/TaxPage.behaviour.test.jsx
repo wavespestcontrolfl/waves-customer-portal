@@ -97,7 +97,7 @@ it('Custom P&L opens on this year so far and never asks the server while a date 
   await new Promise((resolve) => setTimeout(resolve, 30));
   expect(pnlAsks()).toHaveLength(1);
   expect(screen.queryByText(/Could not load P&L/)).not.toBeInTheDocument();
-  expect(screen.getByText('2026-01-01 to 2026-12-22')).toBeInTheDocument();
+  expect(screen.getByText('1/1/2026 to 12/22/2026')).toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-03-31' } });
   await waitFor(() => expect(pnlAsks()).toHaveLength(2));
@@ -146,7 +146,7 @@ it('+ Add on a trip with no miles, or with miles below zero, says what is missin
 
 it('Revenue shows the two figures the server fills, and no Tax Owed or Difference box', async () => {
   open('/admin/tax?tab=revenue');
-  expect(await screen.findByText('Tax Collected')).toBeInTheDocument();
+  expect(await screen.findByText('Tax collected')).toBeInTheDocument();
   expect(screen.getByText('$1,200.00')).toBeInTheDocument();
   expect(screen.getByText('$30.00')).toBeInTheDocument();
   expect(screen.queryByText('Tax Owed')).not.toBeInTheDocument();
