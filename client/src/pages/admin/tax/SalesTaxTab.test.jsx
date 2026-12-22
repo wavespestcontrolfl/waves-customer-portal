@@ -53,19 +53,22 @@ it('shows the DR-15 lines with their values, the due date, the Late badge and th
   render(<SalesTaxTab />);
   await screen.findByText('Sep 2026');
   const row = (label) => screen.getByText(label).closest('tr');
-  expect(row('Line A, column 1 — Gross sales')).toHaveTextContent('$12,000.00');
-  expect(row('Line A, column 2 — Exempt sales (residential work)')).toHaveTextContent('$9,000.00');
-  expect(row('Line A, column 3 — Taxable amount (commercial work)')).toHaveTextContent('$3,000.00');
-  expect(row('Line A, column 4 — Tax collected')).toHaveTextContent('$210.00');
-  expect(row('Line 6 — Less lawful deductions (tax refunded)')).toHaveTextContent('$0.00');
-  expect(row('Line 7 — Total tax due')).toHaveTextContent('$210.00');
-  expect(row('Line 15(d) — Surtax collected (part of column 4)')).toHaveTextContent('$30.00');
-  expect(row('Line 11 — Less collection allowance')).toHaveTextContent('$0.33');
-  expect(row('Line 11 — Less collection allowance')).not.toHaveTextContent('-$');
-  expect(row('Line 11 — Less collection allowance')).toHaveTextContent('The allowance is 2.5% of the first $1,200 of tax.');
-  expect(row('Line 12 — Penalty')).toHaveTextContent('$15.50');
-  expect(row('Line 12 — Penalty')).toHaveTextContent('Late returns pay 10% of the tax due.');
-  expect(row('Line 13 — Interest')).toHaveTextContent('DOR works it out when the return is late');
+  expect(row('Line A, column 1: Gross sales')).toHaveTextContent('$12,000.00');
+  expect(row('Line A, column 2: Exempt sales (residential work)')).toHaveTextContent('$9,000.00');
+  expect(row('Line A, column 3: Taxable amount (commercial work)')).toHaveTextContent('$3,000.00');
+  expect(row('Line A, column 4: Tax collected')).toHaveTextContent('$210.00');
+  expect(row('Line 6: Less lawful deductions (tax refunded)')).toHaveTextContent('$0.00');
+  expect(row('Line 7: Total tax due')).toHaveTextContent('$210.00');
+  expect(row('Line 15(d): Surtax collected (part of column 4)')).toHaveTextContent('$30.00');
+  expect(row('Line 11: Less collection allowance')).toHaveTextContent('$0.33');
+  expect(row('Line 11: Less collection allowance')).not.toHaveTextContent('-$');
+  expect(row('Line 11: Less collection allowance')).toHaveTextContent('The allowance is 2.5% of the first $1,200 of tax.');
+  expect(row('Line 12: Penalty')).toHaveTextContent('$15.50');
+  expect(row('Line 12: Penalty')).toHaveTextContent('Late returns pay 10% of the tax due.');
+  expect(row('Line 13: Interest')).toHaveTextContent('DOR works it out when the return is late');
+  // the sentence sits under the line name: the amount cell never wraps, and a sentence in it pushed
+  // the whole Amount column off a phone screen
+  expect(row('Line 13: Interest').lastElementChild).toBeEmptyDOMElement();
   expect(screen.getByTestId('amount-due')).toHaveTextContent('$225.17');
   expect(screen.getByText('Due Nov 20, 2026')).toBeInTheDocument();
   expect(screen.getByText('Late')).toBeInTheDocument();
@@ -78,9 +81,9 @@ it('shows refunded tax on line 6 as a positive amount', async () => {
   sheet.lines = { ...sheet.lines, lawful_deductions: 13.37, tax_due: 196.63 };
   render(<SalesTaxTab />);
   await screen.findByText('Sep 2026');
-  expect(screen.getByText('Line 6 — Less lawful deductions (tax refunded)').closest('tr')).toHaveTextContent('$13.37');
-  expect(screen.getByText('Line 6 — Less lawful deductions (tax refunded)').closest('tr')).not.toHaveTextContent('-$');
-  expect(screen.getByText('Line 7 — Total tax due').closest('tr')).toHaveTextContent('$196.63');
+  expect(screen.getByText('Line 6: Less lawful deductions (tax refunded)').closest('tr')).toHaveTextContent('$13.37');
+  expect(screen.getByText('Line 6: Less lawful deductions (tax refunded)').closest('tr')).not.toHaveTextContent('-$');
+  expect(screen.getByText('Line 7: Total tax due').closest('tr')).toHaveTextContent('$196.63');
 });
 
 it('reads the previous month by default and re-reads with kind=quarter when the kind changes', async () => {
@@ -138,7 +141,7 @@ it('Mark filed reads "$1,000.00" as 1000 and refuses text that is not an amount'
 it('a filed row shows the filed facts and no Mark filed button', async () => {
   sheet = { ...sheet, filing: { ...openFiling, status: 'paid', filed_date: '2026-11-18', paid_date: '2026-11-18', amount_paid: 225.17, confirmation_number: 'XYZ789' } };
   render(<SalesTaxTab />);
-  await screen.findByText('Filed 2026-11-18');
+  await screen.findByText('Filed Nov 18, 2026');
   expect(screen.getByTestId('filing-done')).toHaveTextContent('$225.17');
   expect(screen.getByTestId('filing-done')).toHaveTextContent('XYZ789');
   expect(screen.queryByRole('button', { name: 'Mark filed' })).toBeNull();
@@ -170,11 +173,17 @@ it('a failed Mark filed shows the server message', async () => {
   await screen.findByText('filing is locked');
 });
 
+it('shows the dates inside the server notes in the readable form', async () => {
+  sheet = { ...sheet, allowance_note: 'If you e-file and pay by 2026-11-20: 2.5% of the first $1,200 of tax, $30 at most.' };
+  render(<SalesTaxTab />);
+  expect(await screen.findByText('If you e-file and pay by Nov 20, 2026: 2.5% of the first $1,200 of tax, $30 at most.')).toBeInTheDocument();
+});
+
 it('a failed sheet read shows the server error text', async () => {
   sheetError = 'sales tax periods start in 2024';
   render(<SalesTaxTab />);
   await screen.findByText('sales tax periods start in 2024');
-  expect(screen.queryByText('Line A, column 1 — Gross sales')).toBeNull();
+  expect(screen.queryByText('Line A, column 1: Gross sales')).toBeNull();
 });
 
 it('shows the In progress badge for a period that is not over', async () => {
