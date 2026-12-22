@@ -550,13 +550,26 @@ describe("Unified Knowledge interactions", () => {
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Content" })).toBeNull());
     expect(screen.getByRole("button", { name: /Second article/ })).toHaveAttribute("aria-pressed", "true");
 
-    // Nothing typed: no question. Edit waits while the editor is open; the other actions do not.
+    // Nothing typed: no question.
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByRole("button", { name: "Edit" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Verify" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: /Rodent exclusion protocol/ }));
     await waitFor(() => expect(screen.getByRole("button", { name: /Rodent exclusion protocol/ })).toHaveAttribute("aria-pressed", "true"));
     expect(screen.queryByText("Leave without saving your changes?")).toBeNull();
+  });
+
+  it("shows only Save and Cancel while an article is being edited, and its actions again after Cancel", async () => {
+    adminFetch.mockResolvedValue({ entries: [ENTRY], total: 1 });
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+    const names = (group) => within(screen.getByRole("group", { name: group })).getAllByRole("button").map((button) => button.textContent);
+    expect(names("Article actions")).toEqual(["Edit", "Show to techs", "Verify", "Flag", "Delete"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.queryByRole("group", { name: "Article actions" })).not.toBeInTheDocument();
+    expect(names("Editing actions")).toEqual(["Save", "Cancel"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(names("Article actions")).toEqual(["Edit", "Show to techs", "Verify", "Flag", "Delete"]);
   });
 
   it("keeps another article's editor open when an earlier save answers late", async () => {
