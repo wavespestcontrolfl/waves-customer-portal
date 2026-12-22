@@ -39,7 +39,8 @@ postgres('review text from the app', () => {
   const cadence = (customerId, scheduledServiceId) => add('review_sequences', {
     customer_id: customerId, scheduled_service_id: scheduledServiceId, status: 'active', current_step: 0, touches_sent: 0,
     plan: JSON.stringify([{ channel: 'sms', templateKey: 'day0_ask', dayOffset: 0 }]),
-    started_by: 'post_service', started_at: new Date(Date.now() - 60000), next_run_at: new Date(Date.now() - 1000),
+    // The first text after today's report: the only automatic one the 5 PM stop lets through, so this holds at any hour.
+    started_by: 'post_service', decision: JSON.stringify({ reason: 'after_report' }), started_at: new Date(), next_run_at: new Date(Date.now() - 1000),
   });
   const sendIt = async (req, ids, patch = {}) => {
     const shown = await staffText.prepare(req, ids);

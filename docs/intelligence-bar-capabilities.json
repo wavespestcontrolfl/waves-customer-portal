@@ -43608,23 +43608,123 @@
       }
     },
     {
-      "id": "895fc4dfef59aa5e5afddd77",
+      "id": "019d69beefc4aac9c3291435",
       "module": "shared admin",
       "ui": {
-        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
-        "line": 66,
-        "handler": "handleSave"
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 71,
+        "handler": "decide"
       },
       "operation": {
         "method": "POST",
-        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "endpoint": "/admin/contact-requests/:param/:param",
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "O_AVmh3CEVZS_ISUaZ9TvBHFCC2p_ah760bt40uk8bA",
+      "reviewedFingerprint": "4ivZVXbDgsxo2h28VlxGCUwlcKrwIqCld4k-V-TVHnE",
       "exception": {
-        "review": "PR #9786 (2026-12-19) updates the visit form from #9350. TechIrrigationCaptureCard.test.jsx and tech-irrigation-capture.test.js cover the inputs and save.",
-        "reason": "Technicians record weekly inches and minutes per zone during a verified primary-home visit. This form makes no claim of Intelligence Bar support."
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "02f56c7b44e0f97211bff954",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 67,
+        "handler": "check"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests/:param/preview:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3THTORWwxRwVvF_mHFZOup6oRlH35JmeQduuSNBfDDw",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "c0800fb7d197308b888f9a25",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 40,
+        "handler": "ContactRequestReview"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RoUmnHHUo4hjQ8WYmFLRLYCnj78O1fP1LskQCrGPtwc",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "255a35cb91010c25341c19b9",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 53,
+        "handler": "handledElsewhere"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RoUmnHHUo4hjQ8WYmFLRLYCnj78O1fP1LskQCrGPtwc",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "3b37a4412fbd1ff3c86605af",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/CustomerInfoCard.jsx",
+        "line": 305,
+        "handler": "CustomerInfoCard"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/visit-customer-info/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "85Z5y9VUXsS1M4NadgoMnH2xitrtsorLNN6tctEd_-E",
+      "exception": {
+        "review": "Customer info card (owner 2026-12-21). CustomerInfoCard.test.jsx and visit-customer-info.db.test.js cover the inputs, the refusals and the save.",
+        "reason": "Saves sprinkler settings or pets from a visit, pinned to the technician's own live visit and to that visit's home, with a stale-save check. This card makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "8553631af87adebffe4da269",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/CustomerInfoCard.jsx",
+        "line": 293,
+        "handler": "CustomerInfoCard"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/visit-customer-info/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "9RD3TQWJNxbbIgkVwQp_YJ1hIhZscUsVN8tium2K0EM",
+      "exception": {
+        "review": "Customer info card (owner 2026-12-21). CustomerInfoCard.test.jsx and visit-customer-info.db.test.js cover the inputs, the refusals and the save.",
+        "reason": "Reads the sprinkler and pet facts for the home one visit is at. This card makes no claim of Intelligence Bar support."
       }
     },
     {

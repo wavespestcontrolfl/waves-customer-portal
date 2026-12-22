@@ -6,6 +6,8 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import VisitBriefPanel from './VisitBriefPanel';
+// Reads its own facts (CustomerInfoCard.test.jsx); here it would only add to the request counts.
+vi.mock('../../components/visit/CustomerInfoCard', () => ({ default: () => null }));
 
 // The call-notes box makes its own read; these tests count and order the panel's other requests (BeforeYouGoBox.test.jsx covers it).
 vi.mock('../../components/schedule/BeforeYouGoBox', () => ({ default: () => null }));

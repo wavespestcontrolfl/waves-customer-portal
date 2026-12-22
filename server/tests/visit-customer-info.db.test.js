@@ -126,6 +126,41 @@ jest.setTimeout(30000);
     expect(override.overrides).toEqual({ irrigation_zones: 2, watering_days: ['Mon'], irrigation_system: true });
   });
 
+  test("the Visit Brief shows the pets of the visit's own home, not the main home's", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 2, pet_details: 'Two dogs', pets_secured_plan: 'Dogs in the garage', property_gate_code: '4821' });
+    const secondHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const secondVisit = await addVisit({ property_id: secondHome, service_address_line1: '99 Other Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    const brief = async (id) => {
+      const svc = await trx('scheduled_services').where({ id }).first();
+      return (await require('../services/previsit-brief').deterministicVisitFacts(svc, trx)).access;
+    };
+    await save('pets', { pets: [{ from: null, name: 'Mochi', type: 'Cat' }] }, { id: secondVisit });
+    expect(await brief(secondVisit)).toMatchObject({ pets: '1 pet(s)', petsSecuredPlan: null });
+    expect(await brief(visitId)).toMatchObject({ pets: 'Two dogs', petsSecuredPlan: 'Dogs in the garage' });
+    // A lawn visit there is warned about a fish pond saved for that home, and not about the main home's.
+    const warnings = async (id) => (await require('../services/previsit-brief').deterministicVisitFacts({ ...await trx('scheduled_services').where({ id }).first(), service_type: 'Lawn Fertilization' }, trx)).labelAnimalWarnings || [];
+    await trx('property_preferences').where({ customer_id: customerId }).update({ pets_structured: JSON.stringify([{ name: 'Koi', type: 'Fish pond' }]) });
+    expect(await warnings(secondVisit)).toEqual([]);
+    await save('pets', { pets: [{ from: 0 }, { from: null, name: 'Goldie', type: 'Fish pond' }] }, { id: secondVisit });
+    expect(JSON.stringify(await warnings(secondVisit))).toMatch(/Goldie/);
+    // A code in that home's pet text is hidden, whichever home it opens.
+    const { overrides } = await trx('property_preference_overrides').where({ property_id: secondHome }).first();
+    await trx('property_preference_overrides').where({ property_id: secondHome }).update({ overrides: JSON.stringify({ ...overrides, lockbox_code: 'ZB19', pet_details: 'Cat, box ZB19', pets_secured_plan: 'Gate 4821, cat inside' }) });
+    const hidden = await brief(secondVisit);
+    expect(`${hidden.pets} ${hidden.petsSecuredPlan}`).not.toMatch(/ZB19|4821/);
+    await save('pets', {}, { id: secondVisit, clear: ['pets'], req: admin() });
+    expect(await brief(secondVisit)).toMatchObject({ pets: null, petsSecuredPlan: null });
+  });
+
+  test("a plan saved for a second home does not sit beside the main home's pets", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_count: 2, pet_details: 'Two dogs' });
+    const secondHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const secondVisit = await addVisit({ property_id: secondHome, service_address_line1: '99 Other Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    await save('pets', { petsSecuredPlan: 'Cat stays inside' }, { id: secondVisit });
+    const svc = await trx('scheduled_services').where({ id: secondVisit }).first();
+    expect((await require('../services/previsit-brief').deterministicVisitFacts(svc, trx)).access).toMatchObject({ pets: null, petsSecuredPlan: 'Cat stays inside' });
+  });
+
   test('a visit that matches no home shows no facts and takes no save, for a technician or an admin', async () => {
     await save('sprinklers', { irrigationZones: '6' });
     const info = await read();

@@ -60,6 +60,7 @@ import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection, { GOLD_FILL } from './HomeNoteSection';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
+import CustomerInfoCard from '../../components/visit/CustomerInfoCard';
 
 // Inside the field workspace (.tech-field, tech-field.css) these resolve to the
 // Waves Admin look; the fallbacks are the same light values, for a render
@@ -1463,6 +1464,29 @@ function customerFlaggedGroupsOf(memberBits, isDrivewayGroup) {
   return out;
 }
 
+// The home note, then one "Customer info" card per home on the stop (a same-driveway stop holds neighbours), opened on
+// that home's live visit.
+function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
+  // A plain object: `Map` is an icon in this file.
+  const homes = {};
+  for (const member of stop.services.filter((m) => m.id)) {
+    const key = [member.customer_id || member.customerId, member.property_id || member.propertyId].filter(Boolean).join(':') || member.id;
+    if (!homes[key] || (TERMINAL_STATUSES.has(homes[key].status) && !TERMINAL_STATUSES.has(member.status))) homes[key] = member;
+  }
+  const members = Object.values(homes);
+  return (
+    <>
+      <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onSaved} />
+      {members.map((member) => (
+        <div key={member.id}>
+          {members.length > 1 && <SectionLabel>{member.customerName || member.customer_name}</SectionLabel>}
+          <CustomerInfoCard request={request} serviceId={member.id} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onProject, onZone, onLead, onSpotFlag, onOutcome = null, onEstimate = null, onTakePayment = null, techLine = null, request = null, onBusyChange = null, onGateChanged = null, leadAlertsShown }) {
   const isAdmin = useIsStaffAdmin();
   const service = stop.primary;
@@ -1605,7 +1629,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
         />
       )}
       {line && <SetTextReplySection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} />}
-      <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onRetry} />
+      <HomeSections stop={stop} byService={byService} request={request} onSaved={onRetry} onInfoChanged={() => { onRetry?.(); onGateChanged?.(); }} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />
       <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged, confirm } : null} leadAlertsShown={leadAlertsShown} />

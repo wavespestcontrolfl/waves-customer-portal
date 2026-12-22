@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../components/admin/BrandLogo";
 import {
   Button,
   Field,
@@ -1269,8 +1270,7 @@ function CashTodayCard({ balance, balanceError, refreshKey }) {
         <div key={`${a.account_label}-${a.mask}`} className="money-row">
           <div className="money-row-main">
             <div className="money-row-label">
-              {a.name || a.account_label}
-              {a.mask ? ` ••${a.mask}` : ""}
+              <PayeeName of={a.name || a.account_label}>{a.name || a.account_label}{a.mask ? ` ••${a.mask}` : ""}</PayeeName>
             </div>
             <div className="money-subline">{fmtAsOf(a.balance_as_of)}</div>
           </div>
@@ -1281,7 +1281,7 @@ function CashTodayCard({ balance, balanceError, refreshKey }) {
       ))}
       {stripeOk && (
         <div className="money-row">
-          <span className="money-row-main">Stripe: available and pending</span>
+          <span className="money-row-main"><PayeeName of="Stripe">Stripe: available and pending</PayeeName></span>
           <strong className="money-row-value">{fmtM(stripePart)}</strong>
         </div>
       )}

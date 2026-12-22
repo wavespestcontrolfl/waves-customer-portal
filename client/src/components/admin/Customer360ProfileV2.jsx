@@ -31,10 +31,11 @@ import {
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
+import ContactRequestReview from "../visit/ContactRequestReview";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
-import { GmailMark } from "./brandMarks";
+import { CardLabel, GmailMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -4986,7 +4987,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onContactDecided }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5050,6 +5051,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </a>
         )}
       </div>
+      {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
           <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
@@ -5452,10 +5454,9 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
                 </Badge>
               </div>
               <div className="text-ink-secondary [overflow-wrap:anywhere]">
-                {[
-                  paymentSourceLabel(p),
-                  fmtDateOnly(p.payment_date),
-                ].filter(Boolean).join(" · ")}
+                <CardLabel brand={p.last_four && p.card_brand}>
+                  {[paymentSourceLabel(p), fmtDateOnly(p.payment_date)].filter(Boolean).join(" · ")}
+                </CardLabel>
               </div>
             </div>
             {p.processor === "stripe" &&
@@ -5608,7 +5609,7 @@ function CustomerProfileBilling({
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
-                  {paymentMethodLabel(cd)}
+                  <CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel>
                   {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
                 </div>
                 {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
@@ -10249,12 +10250,12 @@ export default function Customer360ProfileV2({
       customerId={customerId}
       header={
         <CustomerWorkspaceHeader
-          c={c}
-          isAdmin={isAdmin}
+          c={c} isAdmin={isAdmin}
           unreadConversations={unreadConversations}
           onEdit={openEditModal}
           onMessage={openMessages}
           onSendLink={sendLink}
+          onContactDecided={() => refreshAfterSave()}
         />
       }
       activeTab={activeTab}

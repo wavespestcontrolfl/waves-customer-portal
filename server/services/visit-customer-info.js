@@ -335,11 +335,12 @@ async function writePrimary(trx, req, customerId, stored, columns) {
   }
 }
 
-// A second home takes what it has no answer of its own for from the main home. Once its pets are saved, the main home's
-// pet note and plan are not about them.
-function ownPetFacts(stored, columns) {
-  if (!('pets_structured' in columns)) return columns;
-  return { pet_details: stored?.pet_details ?? null, pets_secured_plan: stored?.pets_secured_plan ?? null, ...columns };
+// A second home takes what it has no answer of its own for from the main home. Once anything about its pets is saved,
+// none of the main home's pet facts are about them: the pets, the count, the note and the plan are its own.
+function ownPetFacts(stored, section, columns) {
+  if (section !== 'pets') return columns;
+  const own = Object.fromEntries(['pets_structured', 'pet_count', 'pet_details', 'pets_secured_plan'].map((field) => [field, stored?.[field] ?? null]));
+  return { ...own, ...columns };
 }
 
 async function auditSave(trx, req, { visit, home, section, columns }) {
@@ -387,7 +388,7 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
     if (!Object.keys(columns).length) return current;
     if (home.isSecondary) {
       const primaryRow = await trx('property_preferences').where({ customer_id: visit.customer_id }).first();
-      await Store.writeSecondaryPreferences(trx, visit.customer_id, home.propertyId, ownPetFacts(stored, columns), { primaryRow: primaryRow || null });
+      await Store.writeSecondaryPreferences(trx, visit.customer_id, home.propertyId, ownPetFacts(stored, input.section, columns), { primaryRow: primaryRow || null });
     } else {
       await writePrimary(trx, req, visit.customer_id, stored, columns);
     }
@@ -397,4 +398,4 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
   });
 }
 
-module.exports = { readVisitCustomerInfo, saveVisitCustomerInfo };
+module.exports = { readVisitCustomerInfo, saveVisitCustomerInfo, refuse, scopedVisit, visitRefusal };

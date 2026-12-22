@@ -60,6 +60,8 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/visit-closeouts(\/.*)?$/ },
   // The visit's Customer info card (sprinklers, pets): the service pins it to the caller's own visit.
   { bucket: 'own-visits', methods: ['GET', 'HEAD', 'PUT'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+$/ },
+  // Asking for a second contact and taking the ask back. Deciding is admin-only (/api/admin/contact-requests).
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+\/contact(\/withdraw)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/services(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/line(\/.*)?$/ },
   // Instant answers (next stop, access notes, last treatment): read-only, and the

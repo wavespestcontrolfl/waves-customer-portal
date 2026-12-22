@@ -852,7 +852,7 @@ describe('POST /admin/leads/:id/schedule-appointment — sequential retry + rebo
       const json = await res.json();
       // The overlap no longer refuses the booking — it commits and the
       // response carries the advisory warning naming the date.
-      expect(json.warnings).toEqual([expect.stringContaining('2094-01-15')]);
+      expect(json.warnings).toEqual([expect.stringContaining('Jan 15, 2094')]);
       expect(calls.filter((c) => c.table === 'scheduled_services' && c.op === 'insert')).toHaveLength(1);
       // Probe still runs, tech-blind with the shared admin exclusion set
       // (freed terminal rows never draw a false overlap note).

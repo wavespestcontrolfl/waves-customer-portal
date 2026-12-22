@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { JobCardTab } from './SchedulePage';
+import { JobCardTab, ProtocolPanel } from './SchedulePage';
+
+vi.mock('../../hooks/useFeatureFlag', () => ({ useFeatureFlagReady: () => ({ enabled: false, ready: true }) }));
 
 const D = {
   bg: '#F4F4F5', card: '#FFFFFF', border: '#E4E4E7', input: '#FFFFFF',
@@ -61,5 +64,34 @@ describe('JobCardTab About this home integration', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Saved.')).toBeInTheDocument();
     expect(screen.getByText('Merged note')).toBeInTheDocument();
+  });
+});
+
+describe('Job tab Customer info integration', () => {
+  it('a saved pet plan is read again into the card\'s own Pets line', async () => {
+    let plan = 'Dogs inside';
+    const info = () => ({
+      customerId: 'cust-42', editable: true, reason: null, secondHome: false,
+      pets: { pets: [], petsSecuredPlan: plan, petDetails: '', version: plan },
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, opts = {}) => {
+      const path = new URL(String(url), 'http://localhost').pathname;
+      const answer = (body) => ({ ok: true, status: 200, json: async () => body });
+      if (path.endsWith('/admin/visit-customer-info/svc-42')) {
+        if (opts.method === 'PUT') plan = JSON.parse(opts.body).changes.petsSecuredPlan;
+        return answer({ info: info() });
+      }
+      if (path.endsWith('/admin/protocols/job-card/svc-42')) return answer({ ...CARD, addons: [], planBlocks: [], notes: { petsSecured: plan } });
+      return { ok: false, status: 404, json: async () => ({ error: 'Not found' }) };
+    });
+    render(<MemoryRouter><ProtocolPanel service={{ id: 'svc-42', customerId: 'cust-42', serviceType: 'Quarterly Pest Control', customerName: 'Fixture account' }} onClose={() => {}} /></MemoryRouter>);
+    expect(await screen.findByText('Pets: Dogs inside')).toBeInTheDocument();
+    const card = within(await screen.findByTestId('customer-info-card'));
+    fireEvent.click(await card.findByRole('button', { name: 'Edit pets' }));
+    fireEvent.change(card.getByLabelText('Where are the pets on visit day?'), { target: { value: 'Dogs in the garage' } });
+    fireEvent.click(card.getByRole('button', { name: 'Save pets' }));
+    expect(await screen.findByText('Pets: Dogs in the garage')).toBeInTheDocument();
+    // The card stayed in place while the tab read itself again.
+    expect(card.getByText('Saved.')).toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ActionFeedback,
@@ -370,7 +371,7 @@ function VendorList({ vendors, reportable, taxYear, onOpen }) {
       <h3 className={HEADING}>{heading}</h3>
       <Card className="overflow-hidden">
         {list.map((v) => (
-          <RecordRow key={v.id} popup title={v.display_name} meta={vendorMeta(v, due(v))} amount={formatCents(reportable.get(v.id)?.total_paid_cents || 0)} onOpen={() => onOpen(v)} />
+          <RecordRow key={v.id} popup title={<PayeeName of={v.display_name} />} meta={vendorMeta(v, due(v))} amount={formatCents(reportable.get(v.id)?.total_paid_cents || 0)} onOpen={() => onOpen(v)} />
         ))}
       </Card>
     </div>
