@@ -152,7 +152,7 @@ export default function AgentControlCenterTab({ areas = [] }) {
   );
   if (!data) {
     return (
-      <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 md:px-0 pb-6">
+      <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
         {controls}
         {loading ? (
           <div className="py-6 text-14 text-ink-secondary" role="status">
@@ -174,7 +174,7 @@ export default function AgentControlCenterTab({ areas = [] }) {
   };
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 md:px-0 pb-6">
+    <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
       <ReadError error={error} loading={loading} onRetry={load} />
       {controls}
       <BasisNotes basis={data.basis} />

@@ -65,6 +65,7 @@ jest.mock('../services/sms-auto-send', () => ({
   hasActiveAutoSendClaim: jest.fn(async () => false),
 }));
 jest.mock('../config/feature-gates', () => ({
+  techQuickLinkTextsLive: () => false,
   isEnabled: () => true,
   gates: {},
   logGateStatus: jest.fn(),
@@ -704,14 +705,14 @@ describe('POST /admin/communications/reschedule-link', () => {
     });
   });
 
-  test('401 without a token, 403 for a technician (admin-only mint)', async () => {
+  test('401 without a token, 403 for a technician text link while the switch is off', async () => {
     wireDb({ customers: soloCustomer(), services: makeServicesBuilder() });
     await withServer(async (baseUrl) => {
       const anon = await post(baseUrl, { phone: '9415551234' }, null);
       expect(anon.status).toBe(401);
       const tech = await post(baseUrl, { phone: '9415551234' }, 'tech');
       expect(tech.status).toBe(403);
-      expect((await tech.json()).error).toMatch(/Admin access required/);
+      expect((await tech.json()).error).toMatch(/not turned on for technicians/);
       expect(db).not.toHaveBeenCalled();
     });
   });

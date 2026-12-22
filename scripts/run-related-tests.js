@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 'use strict';
 /**
- * Pre-push related-tests runner (Codex lessons Nov 30 Draft #8).
+ * Related-tests runner (Codex lessons Nov 30 Draft #8). GitHub runs it for every push
+ * (.github/workflows/push-tests.yml, with --strict: a check that could not run fails);
+ * the pre-push hook runs it on this machine only with RUN_RELATED_TESTS_LOCALLY=1.
  *
  * Splits changed files into:
  *   - server/ & scripts/ -> Jest `--listTests --findRelatedTests` + basename
@@ -16,6 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
+const { reportOutcome } = require('./lib/check-outcome');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SOURCE_EXT = /\.(?:js|jsx|cjs|mjs)$/;
@@ -25,6 +28,8 @@ const GENERIC_NAMES = new Set(['index.js', 'index.jsx', 'index.cjs', 'index.mjs'
 const DEFAULT_MAX_SERVER_SUITES = 40;
 const DEFAULT_MAX_CLIENT_SUITES = 40;
 const DEFAULT_VITEST_MAX_WORKERS = 1;
+// A GitHub runner is not shared: three workers, and the 15 s limit tests.yml uses for cold loads.
+const CI_JEST_ARGS = ['--ci', '--maxWorkers=3', '--testTimeout=15000'];
 const CLIENT_TEST_SETUP = 'client/src/test-setup.js'; // Vitest loads it before every test file
 const RELATIVE_IMPORT = /(?:from\s*|import\s*\(\s*|import\s+|vi\.(?:mock|importActual)\(\s*|require\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g;
 const RESOLVE_ENDINGS = ['', '.jsx', '.js', '.mjs', '/index.js', '/index.jsx'];
@@ -42,10 +47,11 @@ function parsePositiveInt(raw, fallback) {
 }
 
 function parseArgs(argv) {
-  const opts = { base: 'origin/main', head: 'HEAD' };
+  const opts = { base: 'origin/main', head: 'HEAD', strict: false };
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i];
-    if (a === '--base') opts.base = argv[++i];
+    if (a === '--strict') opts.strict = true;
+    else if (a === '--base') opts.base = argv[++i];
     else if (a.startsWith('--base=')) opts.base = a.slice(7);
     else if (a === '--head') opts.head = argv[++i];
     else if (a.startsWith('--head=')) opts.head = a.slice(7);
@@ -134,16 +140,17 @@ function findBin(candidates) {
   return null;
 }
 
+// null = Jest could not list them.
 function listJestRelated(localJest, serverDir, changedFromRepo) {
   if (!localJest || changedFromRepo.length === 0) return [];
   const absFiles = changedFromRepo.map((f) => path.join(REPO_ROOT, f));
   const res = spawnSync(localJest, ['--listTests', '--findRelatedTests', ...absFiles], {
     cwd: serverDir,
     encoding: 'utf8',
-    timeout: 30000,
+    timeout: 120000,
     maxBuffer: 16 * 1024 * 1024,
   });
-  if (res.status !== 0) return [];
+  if (res.status !== 0) return null;
   return String(res.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
@@ -218,7 +225,20 @@ function selectLocalServerSuites({
   return capSuites({ all: allSuites, edited: changedTests, byName: normalizeServerTests(byGrep, repoRoot, hasDatabaseUrl), maxSuites });
 }
 
-function runServerRelated(serverSide, allBasenames) {
+// What one side of the check did. Only ran and skipped let the push go on. A test
+// runner that ends with anything but 0 (passed) or 1 (a test failed) broke.
+const PASSED = { result: 'ran', why: 'passed' };
+function runnerOutcome({ status, signal }, side) {
+  if (status === 0) return PASSED;
+  if (status === 1) return { result: 'blocked', why: `${side} tests failed` };
+  return { result: 'crashed', why: `${side} test run ended with ${signal || `exit code ${status}`} (push stopped)` };
+}
+
+function jestRunArgs(suites, isCI = Boolean(process.env.CI)) {
+  return [...(isCI ? CI_JEST_ARGS : ['--runInBand']), ...suites];
+}
+
+function runServerRelated(serverSide, allBasenames, strict) {
   const serverDir = path.join(REPO_ROOT, 'server');
   const localJest = findBin([
     path.join(REPO_ROOT, 'node_modules', '.bin', 'jest'),
@@ -228,22 +248,25 @@ function runServerRelated(serverSide, allBasenames) {
   const runner = jestSlot || localJest;
   if (!localJest || !runner) {
     console.error('[related-tests] jest or node_modules missing — skipping server related tests.');
-    return 0;
+    return { result: 'skipped', why: 'jest or node_modules is missing' };
   }
-  const byJest = listJestRelated(localJest, serverDir, serverSide);
+  const listed = listJestRelated(localJest, serverDir, serverSide);
+  const unlisted = { result: 'skipped', why: 'jest could not list the related tests' };
+  if (!listed && strict) return unlisted;
+  const byJest = listed || [];
   const byGrep = findBasenameMatches(allBasenames, walkFiles(path.join(serverDir, 'tests'), TEST_FILE));
   const maxSuites = parseNonNegativeInt(process.env.RELATED_TESTS_MAX_SERVER_SUITES, DEFAULT_MAX_SERVER_SUITES);
   const { suites, truncated, totalMatched } = selectLocalServerSuites({ serverSide, byJest, byGrep, maxSuites });
-  if (suites.length === 0) return 0;
+  if (suites.length === 0) return listed ? PASSED : unlisted;
 
   if (truncated) {
     console.error(
       `[related-tests] ${totalMatched} server suites matched (local cap: ${maxSuites}); running ${suites.length} direct/changed suite(s) locally (full suite runs in CI; override with RELATED_TESTS_MAX_SERVER_SUITES=0).`,
     );
   }
-  console.error(`[related-tests] running ${suites.length} server suite(s) via ${path.basename(runner)} --runInBand...`);
-  const res = spawnSync(runner, ['--runInBand', ...suites], { cwd: serverDir, stdio: 'inherit' });
-  return res.status === 0 ? 0 : 1;
+  console.error(`[related-tests] running ${suites.length} server suite(s) via ${path.basename(runner)}...`);
+  const res = spawnSync(runner, jestRunArgs(suites), { cwd: serverDir, stdio: 'inherit' });
+  return runnerOutcome(res, 'server');
 }
 
 function buildVitestRelatedArgs(clientChangedRel, maxWorkers = DEFAULT_VITEST_MAX_WORKERS) {
@@ -300,15 +323,15 @@ function resolveVitestRunner(clientDir, opts = {}) {
 }
 
 function runClientRelated(clientSide) {
-  if (clientSide.length === 0) return 0;
+  if (clientSide.length === 0) return PASSED;
   const clientDir = path.join(REPO_ROOT, 'client');
   const runner = resolveVitestRunner(clientDir);
   if (!runner) {
     console.error('[related-tests] vitest missing — skipping client related tests.');
-    return 0;
+    return { result: 'skipped', why: 'vitest is missing' };
   }
   const runVitest = (args) => (
-    spawnSync(runner.bin, [...runner.prefixArgs, ...args], { cwd: clientDir, stdio: 'inherit' }).status === 0 ? 0 : 1
+    runnerOutcome(spawnSync(runner.bin, [...runner.prefixArgs, ...args], { cwd: clientDir, stdio: 'inherit' }), 'client')
   );
   const clientChangedRel = clientSide.map((f) => f.slice('client/'.length));
   const byGrep = findBasenameMatches(extractSearchBasenames(clientSide), walkFiles(path.join(clientDir, 'src'), TEST_FILE));
@@ -327,8 +350,9 @@ function runClientRelated(clientSide) {
     return runVitest(buildVitestRunArgs(suites, maxWorkers));
   }
   console.error(`[related-tests] running client Vitest related check via ${runner.label} for ${clientChangedRel.length} file(s) (maxWorkers=${maxWorkers})...`);
-  if (runVitest(buildVitestRelatedArgs(clientChangedRel, maxWorkers)) !== 0) return 1;
-  return byGrep.length > 0 ? runVitest(buildVitestRunArgs(normalizeClientTests(byGrep), maxWorkers)) : 0;
+  const related = runVitest(buildVitestRelatedArgs(clientChangedRel, maxWorkers));
+  if (related.result !== 'ran' || byGrep.length === 0) return related;
+  return runVitest(buildVitestRunArgs(normalizeClientTests(byGrep), maxWorkers));
 }
 
 function gitStdout(args) {
@@ -341,7 +365,8 @@ function main() {
     opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(`[related-tests] ${e.message}`);
-    return 0;
+    reportOutcome('crashed', e.message);
+    return process.argv.includes('--strict') ? 1 : 0;
   }
 
   let changed;
@@ -349,12 +374,14 @@ function main() {
     changed = getChangedFiles(opts.base, opts.head);
   } catch (e) {
     console.error(`[related-tests] could not diff ${opts.base}...${opts.head} (${e.message}) — skipping.`);
-    return 0;
+    reportOutcome('skipped', 'git could not compare the commit with the base');
+    return opts.strict ? 1 : 0;
   }
 
   const { serverSide, clientSide } = splitChangedFiles(changed);
   if (serverSide.length === 0 && clientSide.length === 0) {
     console.error('[related-tests] OK: no changed server/, scripts/, or client/src/ JS files.');
+    reportOutcome('none');
     return 0;
   }
 
@@ -369,16 +396,29 @@ function main() {
     const wtCheck = checkWorktreeMatchesHead(headSha, currentHeadSha, porcelain);
     if (!wtCheck.ok) {
       console.error(`[related-tests] BLOCKED: ${wtCheck.reason} (override with SKIP_RELATED_TESTS=1).`);
+      reportOutcome('skipped', `${wtCheck.reason} (push stopped)`);
       return 1;
     }
   } catch (e) {
     console.error(`[related-tests] BLOCKED: could not verify clean worktree against ${opts.head} (${e.message}).`);
+    reportOutcome('skipped', 'git could not read the worktree (push stopped)');
     return 1;
   }
 
   const allBasenames = extractSearchBasenames([...serverSide, ...clientSide]);
-  if (runServerRelated(serverSide, allBasenames) !== 0 || runClientRelated(clientSide) !== 0) {
-    console.error('[related-tests] FAILED — fix failing related suite(s) before pushing (skip with SKIP_RELATED_TESTS=1).');
+  const stopped = ({ result }) => result === 'blocked' || result === 'crashed';
+  let outcome = runServerRelated(serverSide, allBasenames, opts.strict);
+  if (!stopped(outcome)) {
+    const client = runClientRelated(clientSide);
+    if (client.result !== 'ran') outcome = client;
+  }
+  reportOutcome(outcome.result, outcome.why);
+  if (stopped(outcome)) {
+    console.error('[related-tests] FAILED — fix the failing related suite(s).');
+    return 1;
+  }
+  if (opts.strict && outcome.result !== 'ran') {
+    console.error(`[related-tests] FAILED — could not check this push: ${outcome.why}.`);
     return 1;
   }
   console.error('[related-tests] OK: related tests passed.');
@@ -393,6 +433,7 @@ module.exports = {
   DEFAULT_MAX_SERVER_SUITES,
   DEFAULT_VITEST_MAX_WORKERS,
   parseArgs,
+  jestRunArgs,
   parseNonNegativeInt,
   parsePositiveInt,
   splitChangedFiles,

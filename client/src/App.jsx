@@ -880,7 +880,7 @@ export default function App() {
             <Route path="referrals" element={<Suspense fallback={<RouteFallback label="Loading referrals..." />}><AdminReferralsPage /></Suspense>} />
             <Route path="social-media" element={<Suspense fallback={<RouteFallback label="Loading social media..." />}><AdminSocialMediaPage /></Suspense>} />
             <Route path="tax" element={<Suspense fallback={<RouteFallback label="Loading tax..." />}><AdminTaxPage /></Suspense>} />
-            <Route path="accounting" element={<Suspense fallback={<RouteFallback label="Loading general ledger..." />}><AdminAccountingPage /></Suspense>} />
+            <Route path="accounting" element={<Suspense fallback={<RouteFallback label="Loading ledger..." />}><AdminAccountingPage /></Suspense>} />
             <Route path="pricing" element={<Navigate to="/admin/pricing-logic" replace />} />
             {/* /admin/lawn-assessments is the consolidated Assessments hub
                 (Lead Magnets tab + Field Assessment tab). The old standalone

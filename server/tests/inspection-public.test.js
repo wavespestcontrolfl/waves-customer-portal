@@ -871,6 +871,14 @@ describe('Codex #4737 r23: bare gone responses; converted preserved on an ALREAD
 });
 
 describe('Codex #4737 r20 P2: an elapsed same-day visit is not a future visit', () => {
+  // Noon Eastern: on the real clock, 23:59 has already ended in the last minute
+  // of the day, and 00:01 has not ended in the first.
+  beforeEach(() => jest.useFakeTimers({
+    now: new Date('2026-12-15T17:00:00Z'),
+    doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask'],
+  }));
+  afterEach(() => jest.useRealTimers());
+
   const visitToday = (end) => [{ id: 'ss-today', scheduled_date: etDateString(), window_start: '00:00', window_end: end, service_type: 'Quarterly Pest Control', reschedule_token: 'today-tok' }];
   test('a visit from earlier today whose window ended does not make the lead converted', async () => {
     firstResults.leads = { ...LINKED_LEAD, customer_id: 'cust-1' };

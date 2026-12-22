@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { tabTimingSummary } from "../../hooks/useMobileTabTiming";
 /*
  * PortalUsageTab — Settings → Advanced → Portal Usage.
@@ -29,7 +30,7 @@ const WINDOWS = [
 const SOURCE_LABELS = {
   sidebar: "Sidebar",
   tabbar: "Tab bar",
-  more: "Settings tab",
+  more: "Menu",
   palette: "Palette",
   load: "App open",
   "in-app": "In-app link",
@@ -38,7 +39,7 @@ const SOURCE_LABELS = {
 const EXTRA_LABELS = {
   dispatch: "Dispatch",
   schedule: "Schedule",
-  more: "Settings tab",
+  more: "Menu",
   leads: "Leads",
   estimates: "Estimates",
 };
@@ -85,8 +86,8 @@ function PhoneTabTimings() {
   const rows = tabTimingSummary();
   if (!rows.length) return null;
   return (
-    <section className="rounded-lg border border-hairline border-zinc-200 bg-white p-4">
-      <h3 className="text-16 font-medium text-ink-primary">Phone tab speed</h3>
+    <Card><CardBody>
+      <h3 className="text-14 font-medium text-ink-primary">Phone tab speed</h3>
       <p className="mt-1 text-14 text-ink-secondary">
         Median time from tap to loaded list. Only the last 50 successful opens per screen in this tab count.
         Reloading clears these times.
@@ -99,7 +100,7 @@ function PhoneTabTimings() {
           </div>
         ))}
       </dl>
-    </section>
+    </CardBody></Card>
   );
 }
 
@@ -135,7 +136,6 @@ export default function PortalUsageTab({ canAdmin }) {
 
   const pages = data?.pages || [];
   const insights = useMemo(() => {
-    if (!pages.length) return null;
     const regular = pages.slice(0, 3).map((page) => labelFor(page.pageKey));
     const opens = [...pages]
       .filter((page) => (page.sources?.load || 0) > 0)
@@ -155,7 +155,7 @@ export default function PortalUsageTab({ canAdmin }) {
   return (
     <UiSurface className="space-y-5">
       <div>
-        <h2 className="text-18 leading-[1.35] font-medium text-zinc-900">Portal usage</h2>
+        <h2 className="text-18 leading-[1.35] font-medium text-ink-primary">Portal usage</h2>
         <p className="mt-1 max-w-2xl text-ui-body text-ink-secondary">
           See how often staff open each page and how they get there.
           The report tracks page names and navigation, without customer details.
@@ -214,22 +214,20 @@ export default function PortalUsageTab({ canAdmin }) {
               : null}
           </p>
 
-          {insights && (
-            <Card>
-              <CardBody className="space-y-2">
-                <p><span className="font-medium">Most regular:</span> {insights.regular.join(", ")}</p>
-                {insights.opens.length > 0 && (
-                  <p><span className="font-medium">App opens land on:</span> {insights.opens.join(", ")}</p>
-                )}
-                {insights.buried.length > 0 && (
-                  <p>
-                    <span className="font-medium">Used often but not in the nav you tap:</span>{" "}
-                    {insights.buried.join(", ")} — candidates for a promotion to the dashboard or tab bar.
-                  </p>
-                )}
-              </CardBody>
-            </Card>
-          )}
+          <Card>
+            <CardBody className="space-y-2">
+              <p><span className="font-medium">Most regular:</span> {insights.regular.join(", ")}</p>
+              {insights.opens.length > 0 && (
+                <p><span className="font-medium">App opens land on:</span> {insights.opens.join(", ")}</p>
+              )}
+              {insights.buried.length > 0 && (
+                <p>
+                  <span className="font-medium">Used often but not in the nav you tap:</span>{" "}
+                  {insights.buried.join(", ")} — candidates for a promotion to the dashboard or tab bar.
+                </p>
+              )}
+            </CardBody>
+          </Card>
 
           <Card>
             <CardBody className="p-0">

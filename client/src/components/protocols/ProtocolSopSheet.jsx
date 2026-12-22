@@ -12,15 +12,16 @@ function splitCustomerNote(notesText) {
   return match ? { general: match[1].trim(), tellCustomer: match[2].trim() } : { general: raw, tellCustomer: "" };
 }
 
-function LabelRow({ product }) {
+export function LabelRow({ product }) {
   const epa = String(product.epa || product.epaRegNumber || "").trim();
   const labelLink = productLabelLink({ labelUrl: product.labelUrl, epaRegNumber: epa });
   return (
     <div className="pg-tile p-3.5 space-y-1">
       <div className="text-[16px] font-bold pg-heading">{product.name}{product.generic && <span className="font-normal pg-muted">{formatGenericTag(product.generic)}</span>}</div>
       {EPA_REG_PATTERN.test(epa) && <div className="text-[14px] pg-muted tabular-nums">EPA Reg. No. {epa}</div>}
+      {product.documentNote && <div className="text-[14px]">{product.documentNote}</div>}
       <div className="flex flex-wrap gap-4">
-        {labelLink ? <a href={labelLink.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold pg-link underline">{labelLink.text}</a> : <span className="inline-flex min-h-[48px] items-center text-[14px] pg-muted">Label not on file</span>}
+        {labelLink ? <a href={labelLink.href} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold pg-link underline">{product.archived ? "Archived label" : labelLink.text}</a> : <span className="inline-flex min-h-[48px] items-center text-[14px] pg-muted">Label not on file</span>}
         {product.sdsUrl ? <a href={product.sdsUrl} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[48px] items-center text-[14px] font-bold pg-link underline">SDS</a> : <span className="inline-flex min-h-[48px] items-center text-[14px] pg-muted">SDS not on file</span>}
       </div>
     </div>
@@ -41,7 +42,17 @@ function SopNotesSection({ mainGoal, visitNotes, programNotes }) {
   );
 }
 
-function SopStepList({ title, ariaLabel, items, ordered = false }) {
+export function SopSafety({ title = "Safety", rules }) {
+  if (!rules.length) return null;
+  return (
+    <section aria-label="Safety rules" className="pg-danger p-3.5 space-y-1.5">
+      <h3 className="m-0 text-[16px] font-bold pg-danger-text">{title}</h3>
+      <ul className="m-0 list-disc pl-5 space-y-1">{rules.map((rule, i) => <li key={i}>{rule}</li>)}</ul>
+    </section>
+  );
+}
+
+export function SopStepList({ title, ariaLabel, items, ordered = false }) {
   if (!items.length) return null;
   const ListTag = ordered ? "ol" : "ul";
   return (
@@ -70,12 +81,7 @@ export default function ProtocolSopSheet({
         <Button type="button" variant="ghost" density={closeDensity} onClick={onClose} className="shrink-0">Close</Button>
       </SheetHeader>
       <SheetBody className="space-y-5 text-[14px] leading-relaxed">
-        {safetyRules.length > 0 && (
-          <section aria-label="Safety rules" className="pg-danger p-3.5 space-y-1.5">
-            <h3 className="m-0 text-[16px] font-bold pg-danger-text">Safety</h3>
-            <ul className="m-0 list-disc pl-5 space-y-1">{safetyRules.map((rule, i) => <li key={i}>{rule}</li>)}</ul>
-          </section>
-        )}
+        <SopSafety rules={safetyRules} />
         <SopStepList title="Steps" ariaLabel="Primary steps" items={primaryLines} ordered />
         <SopStepList title="Secondary and conditional steps" ariaLabel="Secondary steps" items={secondaryLines} />
         <SopNotesSection mainGoal={mainGoal} visitNotes={visitNotes} programNotes={programNotes} />
