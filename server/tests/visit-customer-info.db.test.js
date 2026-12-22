@@ -244,6 +244,32 @@ jest.setTimeout(30000);
     expect(await refused(save('pets', { petsSecuredPlan: 'Use ZB19' }))).toMatchObject({ status: 400 });
   });
 
+  test('a short code on either home\'s own record is hidden', async () => {
+    const otherHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    await trx('property_preference_overrides').insert({ customer_id: customerId, property_id: otherHome, overrides: JSON.stringify({ garage_code: 'K4' }) });
+    await trx('property_preferences').insert({ customer_id: customerId, lockbox_code: '9', pets_secured_plan: 'Cat in, press 9 then K4' });
+    expect((await read()).pets.petsSecuredPlan).toBe('Cat in, press [redacted] then [redacted]');
+  });
+
+  test('a visit on hold is closed to the technician, also when the hold lands during a save; the office still sees it', async () => {
+    const was = process.env.GATE_VISIT_HOLD;
+    process.env.GATE_VISIT_HOLD = 'true';
+    const hold = () => trx('scheduled_services').where({ id: visitId }).update({ held_at: new Date() });
+    const Scope = require('../services/technician-visit-scope');
+    const lockVisit = Scope.lockOwnedLiveVisit;
+    const lock = jest.spyOn(Scope, 'lockOwnedLiveVisit').mockImplementation(async (...args) => { const row = await lockVisit(...args); await hold(); return row; });
+    try {
+      expect(await refused(save('sprinklers', { irrigationZones: '4' }))).toMatchObject({ status: 403 });
+      expect(await prefs()).toBeUndefined();
+      await hold();
+      expect(await refused(read())).toMatchObject({ status: 403 });
+      expect(await read(admin())).toMatchObject({ editable: true });
+    } finally {
+      lock.mockRestore();
+      if (was === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = was;
+    }
+  });
+
   test('numbers checked at the timer while the card was open count as a change', async () => {
     await trx('property_preferences').insert({ customer_id: customerId, irrigation_run_minutes: 20, irrigation_home_changed_at: new Date() });
     const opened = await read();

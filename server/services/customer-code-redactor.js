@@ -15,6 +15,7 @@ const Scope = require('./technician-visit-scope');
 const Store = require('./property-preferences-store');
 
 const HIDDEN = '[redacted]';
+const HOME_CODE_FIELDS = ['neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code'];
 const squeezed = (value) => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
 
 async function filedCodes(conn, customerId) {
@@ -27,7 +28,7 @@ async function filedCodes(conn, customerId) {
     .where('home.customer_id', customerId).select('gate.code', 'gate.instructions');
   return [
     customer?.gate_code,
-    ...homes.flatMap((home) => Scope.collectStoredAccessCodes(home)),
+    ...homes.flatMap((home) => HOME_CODE_FIELDS.map((field) => home?.[field])),
     ...[...section, ...gates].flatMap((row) => [row.code, row.instructions]),
   ].map((value) => String(value || '').trim()).filter(Boolean);
 }

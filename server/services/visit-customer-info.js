@@ -24,6 +24,7 @@ const Confirm = require('./irrigation-schedule-confirmation');
 const { customerCodeRedactor } = require('./customer-code-redactor');
 const { parsePets } = require('./pet-name-line');
 const { recordAuditEvent } = require('./audit-log');
+const { excludeHeld } = require('./visit-hold');
 
 // What says which home a visit is at.
 const HOME_COLUMNS = ['property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'];
@@ -142,9 +143,11 @@ const liveCustomer = (conn, id) => conn('customers').where({ id }).whereNull('de
 const visitRefusal = (req) => (Scope.isTechnicianRequest(req)
   ? refuse(403, 'Not assigned to this service', { code: 'service_not_assigned' })
   : refuse(404, 'Scheduled service not found'));
+// A visit on hold is off the technician's route, so it is not theirs to read or change here either.
 const scopedVisit = (conn, req, visitId) => conn('scheduled_services')
   .where({ 'scheduled_services.id': visitId })
   .modify((q) => Scope.technicianCurrentVisitFilter(req, q))
+  .modify((q) => excludeHeld(q, 'scheduled_services', Scope.isTechnicianRequest(req)))
   .first(VISIT_COLUMNS.map((c) => `scheduled_services.${c}`));
 
 async function readVisitCustomerInfo(conn, req, visitId) {
@@ -288,6 +291,8 @@ async function lockForSave(trx, req, visitId, input) {
   await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(peek.customer_id)]);
   const customer = await trx('customers').where({ id: peek.customer_id }).whereNull('deleted_at').forShare().first(CUSTOMER_COLUMNS);
   const visit = await Scope.lockOwnedLiveVisit(trx, req, visitId, VISIT_COLUMNS);
+  // Put on hold while this waited for the row.
+  if (!await scopedVisit(trx, req, visitId)) throw visitRefusal(req);
   const sameCustomer = customer && [visit.customer_id, input.customerId].every((id) => String(id) === String(peek.customer_id));
   if (!sameCustomer) throw refuse(409, 'This visit now belongs to another customer. Reload it.', { code: 'customer_changed' });
   const home = await resolveVisitHome(trx, visit, customer);
