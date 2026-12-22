@@ -99,6 +99,9 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'estimates', methods: ['POST'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/(property-lookup|turf-preview|calculate-estimate|estimates|send)$/i },
   { bucket: 'estimates', methods: ['PUT'], pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i },
   { bucket: 'estimates', methods: READ, pattern: /^\/api\/tech\/walkup-estimates\/intakes\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/estimates\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/edit-source$/i },
+  // Review link by text (GATE_STAFF_REVIEW_TEXT): only a customer of his own visits in the last 60 days, by visit id.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/tech\/review-text\/(setup|customers|prepare)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/review-text\/(send|ai-options)$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/lawn-diagnostic(\/.*)?$/ },
   // Field Tech Hub Bug Snap-to-ID (GATE_TECH_FIELD_PHOTO_ID, dark by default; read-only vision).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/tech\/pest-id$/ },

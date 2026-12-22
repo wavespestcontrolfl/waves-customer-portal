@@ -6564,7 +6564,7 @@ const ReviewService = {
     skipLegacyFollowup = false,
     canonicalTemplate = false,
     strictChannel = false,
-    staffComposer, allowActiveSequence,
+    staffComposer, allowActiveSequence, technicianId, scheduledServiceId,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
@@ -6641,7 +6641,7 @@ const ReviewService = {
         techName: tName,
         serviceType: svcType,
         serviceDate: svcDate,
-        serviceRecordId,
+        serviceRecordId, technicianId, scheduledServiceId,
         triggeredBy,
         manageRetryVia,
         skipLegacyFollowup,
