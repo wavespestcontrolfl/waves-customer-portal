@@ -354,8 +354,8 @@ async function saveVisitCustomerInfo(db, req, visitId, body) {
     const { visit, customer, home } = await lockForSave(trx, req, visitId, input);
     if (!home.isSecondary) {
       // The row exists and is locked before the versions are compared: some writers lock only the row, and a missing row
-      // cannot be locked.
-      await trx('property_preferences').insert({ customer_id: visit.customer_id }).onConflict('customer_id').ignore();
+      // cannot be locked. A save with nothing in it creates no row.
+      if (input.clear.length || !Object.values(input.changes).every(isBlank)) await trx('property_preferences').insert({ customer_id: visit.customer_id }).onConflict('customer_id').ignore();
       await trx('property_preferences').where({ customer_id: visit.customer_id }).forUpdate().first('id');
     }
     const stored = await loadHomePrefs(trx, visit.customer_id, home);

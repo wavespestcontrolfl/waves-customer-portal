@@ -357,6 +357,12 @@ jest.setTimeout(30000);
     expect(await refused(save('sprinklers', { wateringDays: ['Tue'] }, { info: opened }))).toMatchObject({ status: 409 });
   });
 
+  test('a first save with nothing in it leaves no record behind', async () => {
+    await save('sprinklers', { irrigationZones: ' ' });
+    await save('pets', {});
+    expect(await prefs()).toBeUndefined();
+  });
+
   test('spaces are a blank, not a removal', async () => {
     await save('sprinklers', { irrigationControllerBrand: 'hunter', irrigationControllerModel: 'x2', irrigationRunMinutes: '20' });
     await save('sprinklers', { irrigationControllerBrand: '  ', irrigationControllerModel: ' ', irrigationRunMinutes: ' ', irrigationZones: '5' });
