@@ -1239,7 +1239,8 @@ describe('pageEligibility — the ONE verdict the GET page, find-slots and the t
     // Both reach it through pageEligibilityWithLimit, which adds the move
     // limit (GATE_RESCHEDULE_MOVE_LIMITS) to that one verdict.
     expect(src.match(/await pageEligibility\(svc\)/g)).toHaveLength(1);
-    expect(src.match(/await pageEligibilityWithLimit\(svc\)/g)).toHaveLength(2);
+    // GET, find-slots and the "None of these work" request route.
+    expect(src.match(/await pageEligibilityWithLimit\(svc\)/g)).toHaveLength(3);
     expect(src.match(/withSelfServeNotice\(accountInactive/g)).toHaveLength(1); // only pageEligibility itself
   });
 });

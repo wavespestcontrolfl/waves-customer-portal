@@ -1,5 +1,5 @@
 /**
- * Per-technician-day drive-vs-stops scorecard helper (used by bi-tech-scorecard.js).
+ * Per-technician-day drive-vs-stops scorecard helper.
  *
  * Pure composition over the two existing read-only reporters — no writes, no
  * geocoding, no traffic calls, and never a call into

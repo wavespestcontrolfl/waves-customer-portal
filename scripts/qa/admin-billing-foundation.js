@@ -20,7 +20,7 @@ const payer = {
 };
 const summary = {
   statement_count: 1, outstanding_total: 1000, past_due_total: 1000, oldest_days_past_due: 18,
-  buckets: { current: { total: 0, count: 0 }, b1_15: { total: 0, count: 0 }, b16_30: { total: 1000, count: 1 }, b31_45: { total: 0, count: 0 }, b45_plus: { total: 0, count: 0 } },
+  buckets: { current: { total: 0, count: 0 }, days_30: { total: 1000, count: 1 }, days_60: { total: 0, count: 0 }, days_90: { total: 0, count: 0 }, over_90: { total: 0, count: 0 } },
 };
 const statement = { id: 71, status: 'sent', total: 1000, period_start: '2026-08-01', period_end: '2026-08-31', due_date: '2026-09-01', invoice_count: 2, overdue: true, days_past_due: 18 };
 const visit = { scheduled_service_id: 'visit-example', customer: 'Avery Example', completed_at: '2026-09-08T14:00:00Z', scheduled_date: '2026-09-08', service_type: 'Quarterly pest control', price: 120, billable: true };
@@ -35,7 +35,7 @@ function fixtures(state) {
     ['GET /api/admin/billing-recovery/leaks', () => ({ summary: { leak_dollars: state.emptyRecovery ? 0 : 240, review_dollars: 120, leak_visits: state.emptyRecovery ? 0 : 2, leak_customers: state.emptyRecovery ? 0 : 2, review_visits: 1 }, leaks: state.emptyRecovery ? [] : [visit, { ...visit, scheduled_service_id: 'status-only-example', customer: 'Jordan Example', leak_kind: 'completed_no_service_record', billable: false }], needs_review: [{ ...visit, scheduled_service_id: 'review-example', customer: 'Casey Example', monthly_rate: 40, billing_mode: 'per_application', review_reasons: ['per_application'] }] })],
     ['GET /api/tech/dictation/availability', () => ({ available: false })],
     ['GET /api/admin/billing-recovery/unsent-drafts', () => ({ drafts: [], summary: { count: 0, total: 0 } })],
-    ['GET /api/admin/billing-recovery/aging', () => ({ total_outstanding: 240, total_overdue: 240, invoice_count: 1, aging: { current: 0, days_30: 240, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: 'invoice-example', invoice_number: 'WPC-2026-0440', customer: 'Avery Example', status: 'overdue', due_date: '2026-09-01', amount: 240 }] })],
+    ['GET /api/admin/billing-recovery/aging', () => ({ total_outstanding: 240, total_overdue: 240, invoice_count: 1, aging: { current: 0, days_30: 240, days_60: 0, days_90: 0, over_90: 0 }, top_balances: [{ invoice_id: 'invoice-example', invoice_number: 'WPC-2026-0440', customer: 'Avery Example', status: 'overdue', due_date: '2026-09-01', amount: 240 }] })],
     ['GET /api/admin/billing-recovery/at-risk-mrr', () => ({ atRisk: 40, count: 1, accounts: [{ id: 'customer-example', firstName: 'Casey', lastName: 'Example', monthlyRate: 40, causes: ['service_paused', 'overdue'] }] })],
     ['POST /api/admin/billing-recovery/visit-example/dismiss', () => ({ ok: true })],
     ['POST /api/admin/billing-recovery/visit-example/bill', () => ({ invoice: { id: 'invoice-example' } })],

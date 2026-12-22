@@ -17,6 +17,8 @@
  * What no one can know before the real ad runs: how many calls Google sends at our price limit. That is `perDay`.
  */
 
+const { addStaffWorkDays: addDays } = require('../../utils/staff-time-work-date'); // ET date + whole days
+
 const OPEN_HOUR = 7;
 const CLOSE_HOUR = 19;
 const MONTH_DAYS = 30.4;
@@ -27,7 +29,6 @@ const LEVEL_DAYS = 28;
 const GOLDEN = 0.6180339887;
 
 const round2 = (n) => Math.round(n * 100) / 100;
-const addDays = (ymd, n) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 /**
  * Callers Google would charge for. Answered: only those who wanted service, not vendors, wrong numbers or spam. Missed
@@ -50,7 +51,8 @@ function prepare(callers) {
   const callersBefore = (date) => {
     if (!levels.has(date)) {
       let n = 0;
-      for (let i = 1; i <= LEVEL_DAYS; i += 1) n += (byDay.get(addDays(date, -i)) || []).length;
+      let day = date;
+      for (let i = 1; i <= LEVEL_DAYS; i += 1) { day = addDays(day, -1); n += (byDay.get(day) || []).length; }
       levels.set(date, n);
     }
     return levels.get(date);

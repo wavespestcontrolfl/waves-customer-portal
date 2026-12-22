@@ -727,10 +727,10 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const start = (range && range.from) || periodStartDate(period);
 
     // Optional window END override (range.to, an ET YYYY-MM-DD string) — lets
-    // a caller close a window BEFORE today, e.g. the Weekly BI Briefing ending
-    // its Monday-morning windows yesterday so Monday's not-yet-done jobs never
-    // count as an incomplete in completion_rate's denominator (Codex P1,
-    // bi-agent-tools.js:121). Every existing caller omits range.to, so
+    // a caller close a window BEFORE today, e.g. a morning read ending its
+    // window yesterday so today's not-yet-done jobs never
+    // count as an incomplete in completion_rate's denominator (Codex P1).
+    // Every existing caller omits range.to, so
     // endDate === todayStr and every query below is byte-identical to before
     // this change. A `to` later than today is clamped to today (never look
     // into the future); a `to` before `start` collapses the window to a
@@ -764,7 +764,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
           COUNT(DISTINCT jc.scheduled_service_id)::int AS callbacks_costed,
           ROUND(COALESCE(SUM(COALESCE(jc.labor_cost, 0) + COALESCE(jc.products_cost, 0)), 0), 2)::float8 AS callback_cost`))
         .first(),
-      // CSAT / NPS — read from review_requests submitted via the customer Rate page.
+      // Customer ratings — read from review_requests submitted via the customer Rate page.
       // Rate page writes `score` (1–10) and pre-categorizes as promoter (8–10) /
       // passive (4–7) / detractor (1–3) on submit. Only count submitted rows.
       async () => {
@@ -775,8 +775,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
             .select(
               db.raw("AVG(score) as avg_score"),
               db.raw("COUNT(*) as responses"),
-              db.raw("COUNT(*) FILTER (WHERE score >= 8) as promoters"),
-              db.raw("COUNT(*) FILTER (WHERE score <= 3) as detractors")
+              db.raw("COUNT(*) FILTER (WHERE score >= 8) as rated_high")
             ).first();
         } catch (err) {
           logger.error(`[admin-dashboard] CSAT query failed: ${err.message}`);
@@ -844,9 +843,8 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     const csatAvg = csatRow?.avg_score ? parseFloat(csatRow.avg_score).toFixed(1) : null;
     const csatResponses = parseInt(csatRow?.responses || 0);
-    const nps = csatResponses > 0
-      ? Math.round(((parseInt(csatRow.promoters) - parseInt(csatRow.detractors)) / csatResponses) * 100)
-      : null;
+    // The share rated 8 to 10. Not an NPS: the Rate page runs 1 to 10.
+    const ratedHighPct = csatResponses > 0 ? Math.round((parseInt(csatRow.rated_high) / csatResponses) * 100) : null;
 
     const revPerJob = srFin?.avg_rev ? parseFloat(srFin.avg_rev) : null;
     const rpmh = srFin?.avg_rpmh ? parseFloat(srFin.avg_rpmh) : null;
@@ -959,7 +957,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       quality: {
         csatAvg,
         csatResponses,
-        nps,
+        ratedHighPct,
       },
       financial: {
         revPerJob,

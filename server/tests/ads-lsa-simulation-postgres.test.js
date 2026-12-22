@@ -7,6 +7,7 @@ jest.mock('../models/db', () => jest.fn());
 
 const knexLib = require('knex');
 const { randomUUID } = require('crypto');
+const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../services/voice-agent/relay-protocol');
 const { CALLERS_SQL, REAL_SQL, MATT_SQL, toCaller } = require('../services/ads/lsa-simulation');
 
 const describeOrSkip = process.env.REPAIR_TEST_DATABASE_URL ? describe : describe.skip;
@@ -14,7 +15,7 @@ const schema = `lsa_simulation_${randomUUID().replace(/-/g, '')}`;
 let db;
 
 const TABLES = {
-  call_log: 'direction varchar, from_phone varchar, created_at timestamptz, answered_by varchar, duration_seconds int',
+  call_log: 'direction varchar, from_phone varchar, created_at timestamptz, answered_by varchar, duration_seconds int, source varchar',
   customers: 'phone varchar, created_at timestamptz',
   leads: 'phone varchar, created_at timestamptz, deleted_at timestamptz, status varchar, service_interest varchar, customer_id uuid',
   scheduled_services: 'customer_id uuid, visit_id uuid, status text, scheduled_date date, window_start time, estimated_price numeric',
@@ -59,6 +60,15 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
     const rows = await callers();
     expect(rows.map((r) => [r.date, r.hour, r.minute, r.answered, r.seconds])).toEqual([['2026-12-01', 10, 5, true, 90], ['2026-12-01', 10, 7, false, 31]]);
     expect(rows.every((r) => r.pick >= 0 && r.pick < 1 && r.pick2 >= 0 && r.pick2 < 1)).toBe(true);
+  });
+
+  test('a test call to the voice assistant and a call of a technician to it are no new callers, and hide no later real call', async () => {
+    for (const source of [VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE]) {
+      await call('+19415550120', { source });
+      await call('+19415550121', { source, created_at: '2026-12-01T14:00:00Z' });
+    }
+    await call('+19415550121', { source: 'website', created_at: '2026-12-01T16:00:00Z' });
+    expect((await callers()).map((r) => [r.hour, r.minute])).toEqual([[11, 0]]);
   });
 
   test('a call that came from the real ad is no stand-in, and a duplicate or deleted lead is no lead', async () => {

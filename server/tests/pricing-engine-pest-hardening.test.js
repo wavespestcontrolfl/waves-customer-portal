@@ -55,12 +55,12 @@ describe('pest-control pricing hardening', () => {
       marginFloorOk: true,
       requiresManualReview: false,
     }));
-    expect(line.costs.materialPerVisit).toBeCloseTo(6.75, 2); // Crosscheck 0.60 + Taurus 1.95 + Surfactant 0.07 + Antapex 2.81 + sign kit 1.32
+    expect(line.costs.materialPerVisit).toBeCloseTo(4.22, 2); // Crosscheck 0.60 + Taurus 1.95 + Surfactant 0.07 + Antapex 0.28 (1 g) + sign kit 1.32
     expect(line.costs.onSiteLaborCost).toBeCloseTo(14.58, 2);
     expect(line.costs.driveLaborCost).toBeCloseTo(7, 2); // 12-min reporting drive
-    expect(line.costs.callbackReservePerVisit).toBeCloseTo(2.21, 2); // 7.8% callback reserve
-    expect(line.costs.annualCost).toBe(173);
-    expect(line.margin).toBeCloseTo(0.613, 3);
+    expect(line.costs.callbackReservePerVisit).toBeCloseTo(2.01, 2); // 7.8% callback reserve
+    expect(line.costs.annualCost).toBe(162);
+    expect(line.margin).toBeCloseTo(0.638, 3);
   });
 
   test('protocol recurring pest example B auto-attaches German roach knockdown', () => {

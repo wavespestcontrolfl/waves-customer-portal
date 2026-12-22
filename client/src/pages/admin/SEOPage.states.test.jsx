@@ -260,7 +260,7 @@ describe("SEO read views", () => {
       ["/admin/seo/advisor", () => respond({ report: null })],
       ["/admin/seo/sync", sync],
       ["/admin/seo/advisor/generate", () => respond({
-        report: { report_data: { grade: "B", overall_assessment: "Synthetic assessment" } },
+        report: { date: "2026-12-22", grade: "B", overall_assessment: "Synthetic assessment" },
       })],
     ]);
     renderPage("?workspace=command&view=advisor");
@@ -271,6 +271,18 @@ describe("SEO read views", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Synthetic assessment")).toBeInTheDocument();
+    expect(screen.getByText("Last run December 22, 2026.")).toBeInTheDocument();
+  });
+
+  it("Advisor keeps its button beside a saved report, with the last run date", async () => {
+    route([["/admin/seo/advisor", () => respond({
+      report: { date: "2026-12-21T00:00:00.000Z", report_data: { grade: "C", overall_assessment: "Saved assessment" } },
+    })]]);
+    renderPage("?workspace=command&view=advisor");
+    expect(await screen.findByText("Last run December 21, 2026.")).toBeInTheDocument();
+    expect(screen.getByText("Runs only when you press the button.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sync GSC & Generate Report" })).toBeEnabled();
+    expect(screen.getByText("Saved assessment")).toBeInTheDocument();
   });
 });
 

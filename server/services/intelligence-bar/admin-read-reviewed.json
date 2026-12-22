@@ -1847,11 +1847,13 @@
     },
     {
       "endpoint": "/admin/payers/ar-aging",
-      "reviewed": "Handler + computePayerArAging / summarize / ageStatement (payer-ar.js): payer_statements joined to payers, explicit columns, aggregated in memory; read end to end.",
+      "reviewed": "Handler + computePayerArAging / summarize / ageStatement (payer-ar.js): payer_statements joined to payers, explicit columns, aggregated in memory; read end to end. Re-reviewed 2026-12-21: the day buckets come from utils/aging-buckets.js (AGING_KEYS.reduce loops over that constant list); fields unchanged.",
       "scope": "broad",
       "signals": [],
-      "unresolved": [],
-      "hash": "422c2e4533f1f7f9ddac60e09fe88768"
+      "unresolved": [
+        "services/payer-ar.js#AGING_KEYS.reduce"
+      ],
+      "hash": "b9cfd4fb4350be7dc4355ae0ecb3a822"
     },
     {
       "endpoint": "/admin/pricing-config/discount-rules",

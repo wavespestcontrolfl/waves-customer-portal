@@ -21,7 +21,7 @@
 // Once per ET day: scheduler.js runs this under runExclusive, which only stops two instances running AT THE SAME TIME.
 // A second instance that starts after the first finished (a deploy overlap, a restart inside the minute) would send a
 // second banner, so the send first takes an atomic sms_send_claims row keyed to the ET date, the same cross-process
-// claim bi-briefing-sms.js uses. Only the claim holder sends. The claim is released when the send definitely did not
+// claim each morning banner takes. Only the claim holder sends. The claim is released when the send definitely did not
 // happen (a thrown error, an error result, preferences unreadable); after any other outcome it stays, because a missed
 // banner beats a doubled one. A day missed because the server was down at 8:00 is not made up.
 //

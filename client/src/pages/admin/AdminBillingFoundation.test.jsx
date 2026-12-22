@@ -310,10 +310,10 @@ describe("Admin billing failure and draft boundaries", () => {
           oldest_days_past_due: 20,
           buckets: {
             current: { amount: 140, count: 1 },
-            b1_15: { amount: 0, count: 0 },
-            b16_30: { amount: 100, count: 1 },
-            b31_45: { amount: 0, count: 0 },
-            b45_plus: { amount: 0, count: 0 },
+            days_30: { total: 100, count: 1 },
+            days_60: { total: 0, count: 0 },
+            days_90: { total: 0, count: 0 },
+            over_90: { total: 0, count: 0 },
           },
           by_terms: {},
           payers: [],
@@ -333,7 +333,7 @@ describe("Admin billing failure and draft boundaries", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Unpaid statements" }));
     const arDialog = within(await screen.findByRole("dialog", { name: "Unpaid statements" }));
-    expect(await arDialog.findByText("46+ days")).toBeInTheDocument();
+    expect(await arDialog.findByText("Over 90 days")).toBeInTheDocument();
     fireEvent.click(arDialog.getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Unpaid statements" })).not.toBeInTheDocument());
 

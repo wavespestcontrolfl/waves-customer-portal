@@ -353,7 +353,7 @@ async function* readOpenedStream({ sessionId, deadline, res, timer }) {
 // Reads one lead run to its end: collects the agent's report text and runs
 // each tool use once. A repeated request for a call already answered gets
 // its cached result event again (the session is waiting on it; the tool is
-// never re-run, as in bi-agent.js), and the run ends at MAX_TOOL_CALLS. Returns the run's failure, if
+// never re-run), and the run ends at MAX_TOOL_CALLS. Returns the run's failure, if
 // any: an error event, or a stream that closed before the session ended.
 async function readLeadRun(run, openedStream) {
   for await (const { event, data } of readOpenedStream(openedStream)) {

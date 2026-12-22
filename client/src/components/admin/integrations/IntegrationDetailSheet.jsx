@@ -113,6 +113,12 @@ function UsedByAndFeatures({ item }) {
 
   return (
     <>
+      {item.activityText && (
+        <section>
+          <h3 className="mb-1 text-14 font-medium text-ink-primary">Activity</h3>
+          <p className="text-ui-body text-ink-secondary u-nums">{item.activityText}</p>
+        </section>
+      )}
       {item.usedBy.length > 0 && (
         <section>
           <h3 className="mb-1 text-14 font-medium text-ink-primary">Used by</h3>

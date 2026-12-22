@@ -10,7 +10,7 @@ import { FREE_REASONS } from "./billing-recovery/VisitDialogs";
 const visit = { scheduled_service_id: "visit-1", customer: "Queue Customer", service_type: "Pest control", completed_at: "2026-10-20T14:00:00Z", price: 129, billable: true };
 const payloads = {
   leaks: { summary: { leak_dollars: 129, leak_visits: 1, leak_customers: 1, review_dollars: 95, review_visits: 1 }, leaks: [visit], needs_review: [{ ...visit, scheduled_service_id: "visit-2", customer: "Review Customer", monthly_rate: 95 }] },
-  aging: { total_outstanding: 80, total_overdue: 80, invoice_count: 1, aging: { current: 0, days_30: 80, days_60: 0, days_90_plus: 0 }, top_balances: [{ invoice_id: "invoice-1", invoice_number: "WPC-2026-0201", customer: "AR Customer", status: "overdue", days_past_due: 3, due_date: "2026-10-01", amount: 80 }] },
+  aging: { total_outstanding: 80, total_overdue: 80, invoice_count: 1, aging: { current: 0, days_30: 80, days_60: 0, days_90: 0, over_90: 0 }, top_balances: [{ invoice_id: "invoice-1", invoice_number: "WPC-2026-0201", customer: "AR Customer", status: "overdue", days_past_due: 3, due_date: "2026-10-01", amount: 80 }] },
   drafts: { window_days: 90, summary: { count: 2, total: 184.3 }, drafts: [
     { invoice_id: "invoice-d1", invoice_number: "WPC-2026-0101", total: 129, customer_id: "customer-d1", first_name: "Draft", last_name: "Customer", scheduled_date: "2026-10-20", completed_at: "2026-10-20T14:00:00Z", service_type: "Lawn care", visit_marked_free: true },
     { invoice_id: "invoice-d2", invoice_number: "WPC-2026-0102", total: 55.3, customer_id: "customer-d2", first_name: "Second", last_name: "Draft", scheduled_date: "2026-10-22", completed_at: "2026-10-22T14:00:00Z", service_type: "Pest control", visit_marked_free: false },

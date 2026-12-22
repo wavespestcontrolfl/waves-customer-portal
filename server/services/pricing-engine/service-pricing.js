@@ -1577,8 +1577,9 @@ function normalizeMosquitoAddOnCount(value, key) {
 function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visitsPerYear = 4, annual = 0, indoor = false } = {}) {
   const { SERVICE_TIME_STANDARDS } = require('../scheduling/service-time-standards');
   // Real house chemical costs: Taurus SC ($1.95 @ 1.6 fl oz) is assigned only on quarterly visits (SPU recipe + 4x/yr label cap);
-  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($4.80).
-  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 2.81, signKit: 1.32 };
+  // bi-monthly & monthly visits use Crosscheck + Surfactant + Antapex + sign kit ($2.27). Antapex is 1 g a visit ($140.64 per
+  // 500 g), the 30 seconds of B&G spray an average home takes inside (owner 2026-12-21).
+  const chemCost = { bifenthrin: 0.60, taurus: 1.95, surfactant: 0.07, antapex: 0.28, signKit: 1.32 };
   const taurusPerVisit = frequency === 'quarterly' ? chemCost.taurus : 0;
   const baseMaterial = roachType === 'german'
     ? 15

@@ -184,6 +184,11 @@ function explicitTripEndTime(payload = {}) {
   return timeFromSource(payload.end);
 }
 
+// The time a trip-start happened: its start block's own time, else the event's own time.
+function tripStartTime(payload = {}) {
+  return firstPresent(timeFromSource(payload.start), payload.timestamp, payload.ts) ?? null;
+}
+
 // The time a trip-end happened: its own block's time, else the event's own time. Never the
 // time of an envelope GPS sample (gps / location / position), which can be older than the stop.
 function tripEndTime(payload = {}) {
@@ -341,6 +346,7 @@ function webhookDedupeKey(payload = {}, canonicalEventType = eventTypeFromPayloa
 module.exports = {
   explicitTripEndTime,
   tripEndTime,
+  tripStartTime,
   eventTypeFromPayload,
   extractImei,
   firstPresent,

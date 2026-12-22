@@ -19,7 +19,7 @@ vi.mock('../../components/tech/FieldLeadModal', () => ({ default: () => null }))
 vi.mock('../../components/ServiceRecapModal', () => ({ default: () => null }));
 vi.mock('./VisitBriefPanel', () => ({ default: () => null }));
 vi.mock('../../components/tech/useTruckKit', () => ({ default: () => ({ loading: false, data: null, error: '', reload: () => {} }), lastCheckedLabel: () => '' }));
-import { TimecardSignoffCard } from './TechHomePage';
+import TimecardSignoffCard from '../../components/tech/TimecardSignoffCard';
 
 const week = (extra) => ({
   weekly: {

@@ -72,7 +72,7 @@ const CORE_KPIS = {
   },
   retention: { pct: 99.9, lost: 1 },
   ar: { days: 12, open: 2660, overdueCount: 5 },
-  quality: { nps: null, csatAvg: null, csatResponses: 0 },
+  quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 },
   leaderboard: [],
   membershipsSold: 0,
 };
@@ -102,9 +102,7 @@ const FIXTURES = {
     aiRouteDays: { share: 0.8, daysFollowed: 4, denominator: 5 },
     customerPickerConversion: { numerator: 3, denominator: 6, share: 0.5 },
   },
-  "/admin/dashboard-ops/bi/reports": {
-    reports: [{ id: "bi-1", week_of: "2026-06-29", summary: "Strong week for pest renewals.", action_items: "- Call overdue accounts" }],
-  },
+  "/admin/dashboard-ops/paid-callbacks": { items: [] },
   "/admin/dashboard/report-engagement": {
     total: { sent: 80, opened: 52, open_rate_pct: 65 },
     reserviceWithin14Days: { pest: { visits: 60, reserviced: 1, rate_pct: 1.7 }, lawn: { visits: 20, reserviced: 0, rate_pct: 0 } },
@@ -391,9 +389,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
     );
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Weekly Monday BI briefing"),
-    );
+    expect(screen.queryByText("Weekly Monday BI briefing")).not.toBeInTheDocument();
     // GROWTH
     await screen.findByText("Google Reviews");
     expect(document.getElementById("growth")).toContainElement(
@@ -443,17 +439,15 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("Adjusted EBITDA"),
     );
-    // Buyer view: six tiles under the alerts, the books margin beside the per-job one, AR days from the core-KPI feed.
+    // Buyer view: the three numbers the scorecard above it does not show.
     expect(document.getElementById("today")).toBeInTheDocument();
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
     expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    // The scorecard above the fold repeats the recurring share, so the fold's figure is read inside the buyer view.
-    expect(within(screen.getByLabelText("Buyer view")).getByText("61.2%")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Buyer view")).getByText("$31.0k")).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Buyer view")).queryByText("61.2%")).not.toBeInTheDocument();
     expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(7);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
-    expect(screen.getByText(/per job at standard minutes 55.1%/)).toBeInTheDocument();
-    expect(screen.getByText("$11.50")).toBeInTheDocument();
     // Office cost per stop: the stored-snapshot card, with the owner-time note while it is not counted.
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText("per stop, last 2 months"),
@@ -461,23 +455,23 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("profit")).toContainElement(
       screen.getByText(/Your own office time is not counted yet/),
     );
-    // RETENTION — defaults to All recurring plans and toggles cleanly to Monthly dues (MRR)
+    // RETENTION — defaults to All recurring plans and toggles cleanly to Monthly dues
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Recurring plans trend"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Recurring plans movement"),
     );
-    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues" }));
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("MRR trend"),
+      screen.getByText("Monthly dues trend"),
     );
-    // Net-MRR bridge: month strip + waterfall rows + in-progress flag
+    // Monthly dues movement: month strip + waterfall rows + in-progress flag
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("MRR bridge"),
+      screen.getByText("Monthly dues movement"),
     );
     // Churn Pareto card + always-visible unclassified share
     expect(document.getElementById("retention")).toContainElement(

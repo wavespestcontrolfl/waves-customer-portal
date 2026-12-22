@@ -104,7 +104,7 @@ function hasStopLine(body) {
 // text, rejected at write time the same way a dropped required
 // {placeholder} is (pre-push Codex P1). lead_consultation_link is the
 // consultation-link lane's own first-contact-lead text.
-const REQUIRED_STOP_LINE_KEYS = new Set(['lead_consultation_link']);
+const REQUIRED_STOP_LINE_KEYS = new Set(['lead_consultation_link', 'assessment_report_link']);
 
 // Placeholders a specific template's FLOW depends on — the render path
 // refuses a body without them (getTemplate opts.requiredVars), so accepting
@@ -186,6 +186,9 @@ const REQUIRED_TEMPLATE_PLACEHOLDERS = Object.freeze({
   // passes this same list at render time and falls back to the base copy.
   service_cancellation_confirmation_balance: Object.freeze(['balance', 'pay_url']),
   service_cancellation_end_of_term_confirmation_balance: Object.freeze(['balance', 'pay_url']),
+  // Assessment report text: the link IS the text. assessment-report-text.js
+  // passes this same list to getTemplate at send time.
+  assessment_report_link: Object.freeze(['report_url']),
 });
 
 function validateTemplateBody(body, variables, templateKey = null) {

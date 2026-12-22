@@ -83,7 +83,6 @@ function collectIntelligenceBar() {
 
 function collectManagedAgents() {
   const configs = [
-    { file: 'bi-agent-config.js',           surface: 'bi-agent' },
     { file: 'lead-response-agent-config.js', surface: 'lead-response-agent' },
   ];
   const out = [];

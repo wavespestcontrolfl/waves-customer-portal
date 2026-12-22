@@ -1032,7 +1032,7 @@ describe('admin billing-recovery routes', () => {
   });
 
   test('GET /aging proxies the dashboard outstanding-balances tool', async () => {
-    executeDashboardTool.mockResolvedValue({ total_outstanding: 500, aging: { current: 100, days_30: 400, days_60: 0, days_90_plus: 0 } });
+    executeDashboardTool.mockResolvedValue({ total_outstanding: 500, aging: { current: 100, days_30: 400, days_60: 0, days_90: 0, over_90: 0 } });
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/admin/billing-recovery/aging`, { headers: { Authorization: 'Bearer admin' } });
       const body = await res.json();

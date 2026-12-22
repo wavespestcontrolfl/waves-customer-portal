@@ -404,7 +404,7 @@ describe("Social media stale copy, failed reads and dismissal", () => {
     expect(channel("facebook")).toHaveTextContent(/^facebook$/);
     expect(channel("instagram")).toHaveTextContent(/^instagram$/);
     // Only the real gbp failure keeps the failure rendering.
-    expect(screen.queryByText(/(facebook|instagram): No/)).not.toBeInTheDocument();
-    expect(screen.getAllByText(/gbp: No/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/(facebook|instagram): failed/)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/gbp: failed/).length).toBeGreaterThan(0);
   });
 });

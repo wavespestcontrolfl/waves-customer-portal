@@ -13,6 +13,7 @@ const db = require('../../models/db');
 const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
+const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../voice-agent/relay-protocol');
 const P = require('./lsa-practice');
 
 // The approved LSA run (owner 2026-12-18). The simulation follows this fixed plan, never a live setting: a finished
@@ -47,14 +48,16 @@ const firstSaleSql = (day, since) => `coalesce(
       (select sum(s.estimated_price) ${visits(day)} and s.estimated_price > 0 group by s.scheduled_date order by s.scheduled_date limit 1),
       (select i.total ${paid(since)} order by i.created_at limit 1), 0)`;
 
-/** New callers since `:since`, in time order: the first call ever of a number that was no customer yet. No LSA calls. */
+/** New callers since `:since`, in time order: the first call ever of a number that was no customer yet. No LSA calls, and
+ * no test calls to the voice assistant and no calls of our technicians to it (as whereNotSandboxCall). */
 const CALLERS_SQL = `
   with fresh as (
     select cl.id, cl.from_phone, cl.created_at, cl.answered_by, cl.duration_seconds, ${et('cl.created_at')} as et
     from call_log cl
-    where cl.direction = 'inbound' and cl.created_at >= :since and cl.from_phone is not null
+    where coalesce(cl.source, '') not in ('${VOICE_RELAY_SANDBOX_SOURCE}', '${TECH_VOICE_SOURCE}') and cl.direction = 'inbound' and cl.created_at >= :since and cl.from_phone is not null
       and cl.answered_by in ('human', 'voicemail', 'missed')
-      and not exists (select 1 from call_log o where ${last10('o.from_phone')} = ${last10('cl.from_phone')} and o.direction = 'inbound' and o.created_at < cl.created_at)
+      and not exists (select 1 from call_log o where ${last10('o.from_phone')} = ${last10('cl.from_phone')} and o.direction = 'inbound' and o.created_at < cl.created_at
+        and coalesce(o.source, '') not in ('${VOICE_RELAY_SANDBOX_SOURCE}', '${TECH_VOICE_SOURCE}'))
       and not exists (select 1 from customers cu where ${last10('cu.phone')} = ${last10('cl.from_phone')} and cu.created_at < cl.created_at - interval '5 minutes')
       and not exists (select 1 from lsa_leads x where x.call_log_id = cl.id)
   ), linked as (

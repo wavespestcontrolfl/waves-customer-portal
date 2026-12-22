@@ -1116,6 +1116,17 @@ async function runOutboundCommsCatcherCron() {
   }
 }
 
+// Reschedule page follow-up (owner 2026-12-21, "ok build"): a plan customer who opened the reschedule page and did not
+// move the visit within 2 hours gets one in-app office alert. Sends no text and no email. Shares the 15-minute reminder
+// tick and runs last, so it can never delay or stop a customer reminder.
+async function runRescheduleLeftTick() {
+  try {
+    await runExclusive('reschedule-left-sweep', () => require('./reschedule-follow-up').runRescheduleLeftSweep());
+  } catch (err) {
+    logger.error(`Reschedule page follow-up failed: ${err.message}`);
+  }
+}
+
 async function runAppointmentRemindersAndCatcherTick() {
   try {
     await runExclusive('appointment-reminders', async () => {
@@ -1128,6 +1139,7 @@ async function runAppointmentRemindersAndCatcherTick() {
     logger.error(`Reminder check failed: ${err.message}`);
   }
   await runOutboundCommsCatcherCron();
+  await runRescheduleLeftTick();
 }
 
 async function runThreeMinuteInboxAndRescueTick() {
