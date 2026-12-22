@@ -263,4 +263,4 @@ async function runSeriesMove({ input, actionContext = {}, appt, dateStr, window,
   };
 }
 
-module.exports = { planSeriesMove, seriesPlanFingerprint, seriesCardLines, runSeriesMove, PREVIEW_OPTIONS, _test: { refusalFromThrown, refusalFromReply, moveWarning } };
+module.exports = { planSeriesMove, linkedVisitRefusal, linkedVisitGuard, seriesPlanFingerprint, seriesCardLines, runSeriesMove, PREVIEW_OPTIONS, _test: { refusalFromThrown, refusalFromReply, moveWarning } };

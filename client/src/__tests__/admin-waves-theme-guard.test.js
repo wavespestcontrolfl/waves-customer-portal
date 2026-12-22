@@ -28,6 +28,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/EquipmentMaintenancePage.jsx',
   'pages/admin/EquipmentPage.jsx',
   'components/admin/AccessCodePanels.jsx',
+  'components/protocols/PestIdList.jsx',
   'components/admin/ActionSlider.jsx',
   'components/admin/AdminBellActions.jsx',
   'components/admin/AdminBellPanel.jsx',
@@ -39,6 +40,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AdminWorkspaceNavigation.jsx',
   'components/admin/AdsFunnelAttributionCard.jsx',
   'components/admin/AdsHealthCard.jsx',
+  'components/admin/AdsLsaSimulationPanel.jsx',
   'components/admin/AdsNegativeKeywordsCard.jsx',
   'components/admin/AdsResultsCard.jsx',
   'components/admin/AdsRouteFillTab.jsx',
@@ -76,8 +78,10 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/AgentModelsTab.jsx',
   'pages/admin/AgentShadowDraftsPage.jsx',
   'pages/admin/AgentsHubPage.jsx',
+  'pages/admin/AutoDispatchPage.jsx',
   'pages/admin/PendingDraftsTab.jsx',
   'pages/admin/agents/AgentControlCenterTab.jsx',
+  'pages/admin/accounting/JournalEntriesTab.jsx',
   'pages/admin/agents/AreaBoard.jsx',
   'pages/admin/agents/LaneCard.jsx',
   'pages/admin/agents/LaneDetailSheet.jsx',
@@ -89,6 +93,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/agents/StatusStrip.jsx',
   'pages/admin/agents/WindowPresets.jsx',
   'pages/admin/AssessmentsHubPage.jsx',
+  'components/admin/CashForecastTab.jsx',
   'pages/admin/LawnAssessmentPanel.jsx',
   'components/lawn/LawnVisitReview.jsx',
   'pages/admin/DiscountsTabs.jsx',
@@ -105,6 +110,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/service-library/CatalogTab.jsx',
   'pages/admin/service-library/DiscountList.jsx',
   'pages/admin/service-library/SaveActions.jsx',
+  'pages/admin/compliance/CertificateRecords.jsx',
+  'pages/admin/compliance/complianceShared.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

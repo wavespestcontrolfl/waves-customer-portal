@@ -28,6 +28,7 @@ import {
   Package,
   Receipt,
 } from "lucide-react";
+import { AGING_LABELS } from "../../lib/aging-buckets";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import {
   MoneyHeader,
@@ -311,6 +312,16 @@ const TAX_TAB_GROUPS = [
   },
 ];
 const TAX_LEAF_BY_KEY = Object.fromEntries(TAX_SECTIONS.map((s) => [s.key, s]));
+// The open tab lives in the address (?tab=filings): a reload, a bell or a saved
+// link opens the same tab. A bank's OAuth redirect lands here
+// (PLAID_REDIRECT_URI) and opens Import, so its feeds panel can finish the
+// Plaid Link session.
+function tabFromAddress() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("oauth_state_id")) return "bankimport";
+  const tab = params.get("tab");
+  return TAX_SECTIONS.some((section) => section.key === tab) ? tab : "overview";
+}
 
 // ═══════════════════════════════════════════════════════════════
 // TAX RATES TAB
@@ -765,7 +776,7 @@ export function EquipmentTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.name || !form.purchaseCost) return;
+      if (!form.name || !form.purchaseDate || !form.purchaseCost) { setActionError("Enter a name, a purchase date and a purchase cost."); return; }
       try {
         await adminFetch("/admin/tax/equipment", {
           method: "POST",
@@ -816,11 +827,7 @@ export function EquipmentTab() {
       {vehicle && (
         <VehicleUseDialog vehicle={vehicle} onCancel={() => setVehicle(null)} onSave={confirmVehicleUse} />
       )}
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
-        </ActionFeedback>
-      )}{" "}
+      {actionError && !showAdd && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
       <div
         style={{
           display: "flex",
@@ -1094,6 +1101,8 @@ export function EquipmentTab() {
               §280F-exempt (heavy, &gt;6,000 lb)
             </label>
           )}{" "}
+          {/* beside Save: the top of the tab is off the phone screen from here */}
+          {actionError && <ActionFeedback error className="w-full whitespace-pre-wrap">{actionError}</ActionFeedback>}
           <Button
             onClick={handleAdd}
             type="button"
@@ -1381,7 +1390,7 @@ export function ExpensesTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.description || !form.amount || !form.expenseDate) return;
+      if (!form.description || !form.amount || !form.expenseDate) { setActionError("Enter a description, an amount and a date."); return; }
       // Money-recording write — single-flight so a double click records one row.
       if (saving) return;
       setSaving(true);
@@ -1422,11 +1431,7 @@ export function ExpensesTab() {
   return (
     <div>
       {dialog}
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
-        </ActionFeedback>
-      )}{" "}
+      {actionError && !showAdd && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
       <div
         style={{
           display: "flex",
@@ -1623,6 +1628,8 @@ export function ExpensesTab() {
               />
             </Field>
           </div>{" "}
+          {/* beside Save: the top of the tab is off the phone screen from here */}
+          {actionError && <ActionFeedback error className="w-full whitespace-pre-wrap">{actionError}</ActionFeedback>}
           <Button
             onClick={handleAdd}
             disabled={!!pendingAction || saving}
@@ -3045,7 +3052,7 @@ export function MileageTab() {
     setPendingAction("handleAdd");
     setActionError("");
     try {
-      if (!form.distanceMiles) return;
+      if (!form.tripDate || !(Number(form.distanceMiles) > 0)) { setActionError("Enter the trip date and the miles, more than 0."); return; }
       try {
         await adminFetch("/admin/tax/mileage", {
           method: "POST",
@@ -3085,11 +3092,6 @@ export function MileageTab() {
       {listError && (
         <ActionFeedback error onRetry={() => load()}>
           Could not load mileage entries: {listError}
-        </ActionFeedback>
-      )}
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
         </ActionFeedback>
       )}
       {/* Stats */}
@@ -3195,7 +3197,8 @@ export function MileageTab() {
         )}
       </div>
 
-      {/* Sync + Add */}
+      {/* Sync + Add: the message sits here, beside the buttons that raise it */}
+      {actionError && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
       <div
         style={{
           display: "flex",
@@ -3579,36 +3582,6 @@ function RevenueTab() {
             value={fmtM(reconcile.taxCollected)}
             color={"var(--text-secondary)"}
           />{" "}
-          <StatCard
-            label="Tax Owed"
-            value={fmtM(reconcile.taxOwed)}
-            color={"var(--text-primary)"}
-          />{" "}
-          {/* Only render a verdict when BOTH figures exist — with either null
-              (tax collection isn't recorded in the portal) the old math
-              treated null as $0 and confidently declared "Over-collected". */}
-          <StatCard
-            label="Difference"
-            value={
-              reconcile.taxCollected != null && reconcile.taxOwed != null
-                ? fmtM(reconcile.taxCollected - reconcile.taxOwed)
-                : "—"
-            }
-            color={
-              reconcile.taxCollected != null && reconcile.taxOwed != null
-                ? reconcile.taxCollected >= reconcile.taxOwed
-                  ? "var(--text-primary)"
-                  : "var(--waves-ring-alert)"
-                : "var(--text-secondary)"
-            }
-            sub={
-              reconcile.taxCollected != null && reconcile.taxOwed != null
-                ? reconcile.taxCollected >= reconcile.taxOwed
-                  ? "Over-collected"
-                  : "Under-collected"
-                : "Not recorded"
-            }
-          />{" "}
         </div>
       )}
       {reconcile?.note && (
@@ -3748,17 +3721,19 @@ function PnlTab() {
   const [pnl, setPnl] = useState(null);
   const [loading, setLoading] = useState(true);
   const [period, setPeriod] = useState("mtd");
-  const [customStart, setCustomStart] = useState("");
-  const [customEnd, setCustomEnd] = useState("");
+  // Custom opens on this year so far, like the Exports tab's date range.
+  const [customStart, setCustomStart] = useState(() => `${etDateString().slice(0, 4)}-01-01`);
+  const [customEnd, setCustomEnd] = useState(() => etDateString());
   const [savingMethod, setSavingMethod] = useState(false);
   const load = useCallback(async () => {
+    // Custom needs both dates. While one is being retyped the last statement stays.
+    if (period === "custom" && !(customStart && customEnd)) return;
     const seq = ++readSeq.current;
     setReadError("");
     setLoading(true);
     try {
       let url = `/admin/tax/pnl?period=${period}`;
-      if (period === "custom" && customStart && customEnd)
-        url += `&start_date=${customStart}&end_date=${customEnd}`;
+      if (period === "custom") url += `&start_date=${customStart}&end_date=${customEnd}`;
       const data = await adminFetch(url);
       if (seq !== readSeq.current) return;
       setPnl(data);
@@ -3770,9 +3745,7 @@ function PnlTab() {
     }
     if (seq === readSeq.current) setLoading(false);
   }, [period, customStart, customEnd]);
-  useEffect(() => {
-    load();
-  }, [load]);
+  useEffect(() => { load(); }, [load]);
 
   // Elect (or un-elect) the vehicle deduction method. Persisted on
   // company_financials via the canonical revenue-settings writer; a confirm
@@ -3822,9 +3795,9 @@ function PnlTab() {
     setActionError("");
     try {
       try {
+        if (period === "custom" && !(customStart && customEnd)) throw new Error("pick a start date and an end date first");
         let url = `${API_BASE}/admin/tax/export/pnl?period=${period}`;
-        if (period === "custom" && customStart && customEnd)
-          url += `&start_date=${customStart}&end_date=${customEnd}`;
+        if (period === "custom") url += `&start_date=${customStart}&end_date=${customEnd}`;
         const resp = await fetch(url, {
           headers: {
             Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
@@ -4648,12 +4621,7 @@ function AccountsReceivableTab() {
     return <TaxReadFeedback read={read} label="accounts receivable" />;
   const s = data?.summary || {};
   const invoices = data?.invoices || [];
-  const bucketColor = (bucket) => {
-    if (bucket === "90+") return "var(--waves-ring-alert)";
-    if (bucket === "60") return "var(--text-primary)";
-    if (bucket === "30") return "var(--text-secondary)";
-    return "var(--text-primary)";
-  };
+  const bucketLabels = Object.fromEntries(AGING_LABELS);
   return (
     <div>
       <h2
@@ -4691,14 +4659,14 @@ function AccountsReceivableTab() {
           color={s.total > 500 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
           sub={`${s.count} invoices`}
         />{" "}
-        <StatCard label="Current" value={fmtM(s.current)} color={"var(--text-primary)"} />{" "}
-        <StatCard label="30 Days" value={fmtM(s.over30)} color={"var(--text-secondary)"} />{" "}
-        <StatCard label="60 Days" value={fmtM(s.over60)} color={"var(--text-primary)"} />{" "}
-        <StatCard
-          label="90+ Days"
-          value={fmtM(s.over90)}
-          color={s.over90 > 0 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
-        />{" "}
+        {AGING_LABELS.map(([key, label]) => (
+          <StatCard
+            key={key}
+            label={label}
+            value={fmtM(s[key])}
+            color={key === "over_90" && s[key] > 0 ? "var(--waves-ring-alert)" : "var(--text-primary)"}
+          />
+        ))}{" "}
       </div>
       {/* Invoices table */}
       {invoices.length === 0 ? (
@@ -4751,19 +4719,13 @@ function AccountsReceivableTab() {
             </THead>
             <TBody>
               {invoices.map((inv, i) => {
-                const rowBg =
-                  inv.daysOverdue >= 90
-                    ? "var(--waves-tint-alert-bg)"
-                    : inv.daysOverdue >= 60
-                      ? "var(--surface-hover)"
-                      : inv.daysOverdue >= 30
-                        ? "var(--surface-hover)"
-                        : "transparent";
+                const over90 = inv.bucket === "over_90";
+                const lateBg = inv.bucket === "current" ? "transparent" : "var(--surface-hover)";
                 return (
                   <TR
                     key={inv.id || i}
                     style={{
-                      background: rowBg,
+                      background: over90 ? "var(--waves-tint-alert-bg)" : lateBg,
                       borderBottom: "1px solid var(--border-subtle)",
                     }}
                   >
@@ -4797,27 +4759,13 @@ function AccountsReceivableTab() {
                     </TD>
                     <TD
                       style={{
-                        color: bucketColor(inv.bucket),
+                        color: over90 ? "var(--waves-ring-alert)" : "var(--text-primary)",
                       }}
                     >
                       {inv.daysOverdue}d
                     </TD>
                     <TD>
-                      <Badge
-                        tone={
-                          bucketColor(inv.bucket) === "var(--waves-ring-alert)"
-                            ? "alert"
-                            : "neutral"
-                        }
-                      >
-                        {inv.bucket === "90+"
-                          ? "90+ days"
-                          : inv.bucket === "60"
-                            ? "60 days"
-                            : inv.bucket === "30"
-                              ? "30 days"
-                              : "Current"}
-                      </Badge>
+                      <Badge tone={over90 ? "alert" : "neutral"}>{bucketLabels[inv.bucket]}</Badge>
                     </TD>
                   </TR>
                 );
@@ -6849,19 +6797,14 @@ function OverviewLatestReportCard({ report, onOpen }) {
 }
 
 export default function TaxPage() {
-  // a bank's OAuth redirect lands here (PLAID_REDIRECT_URI) — open Bank
-  // Import so its feeds panel can finish the Plaid Link session
-  const [activeTab, setActiveTab] = useState(() =>
-    new URLSearchParams(window.location.search).has("oauth_state_id")
-      ? "bankimport"
-      : // a tax deadline bell opens the Filing calendar (?tab=filings); the
-        // emailed-invoices-not-on-Spark bell opens Expenses (?tab=expenses);
-        // business card spend alerts open Bank Import (?tab=bankimport);
-        // weekly tax reports open Advisor (?tab=advisor)
-        ["filings", "expenses", "bankimport", "advisor"].includes(new URLSearchParams(window.location.search).get("tab"))
-        ? new URLSearchParams(window.location.search).get("tab")
-        : "overview",
-  );
+  const [activeTab, setTab] = useState(tabFromAddress);
+  const setActiveTab = (key) => {
+    setTab(key);
+    const url = new URL(window.location.href);
+    if (key === "overview") url.searchParams.delete("tab");
+    else url.searchParams.set("tab", key);
+    window.history.replaceState(window.history.state, "", url);
+  };
   // GATE_BANK_IMPORT: the Bank Import, Inbox, Return, Sales tax and 1099s
   // leaves only exist when the server says the gate is on (status is the one
   // bank-import endpoint that answers while dark).
@@ -7064,9 +7007,9 @@ export default function TaxPage() {
                       : "Not loaded",
                 accentSub: Boolean(arSummary),
                 extra:
-                  arSummary?.over90 > 0 ? (
+                  arSummary?.over_90 > 0 ? (
                     <div className="money-stat-sub text-alert-fg mt-1">
-                      {fmtM(arSummary.over90)} over 90 days
+                      {fmtM(arSummary.over_90)} over 90 days
                     </div>
                   ) : null,
                 onClick: () => setActiveTab("ar"),

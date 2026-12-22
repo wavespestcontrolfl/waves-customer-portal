@@ -484,10 +484,13 @@ else
 fi
 
 # ── Related tests for changed files (deterministic, no LLM) ──────────────
-# Runs Jest --findRelatedTests plus basename source-text guard suites for
-# changed server/ and client/src/ files via jest-slot --runInBand.
-#   SKIP_RELATED_TESTS=1 git push   — skip this check
-if [ "${SKIP_RELATED_TESTS:-0}" = "1" ]; then
+# Jest --findRelatedTests plus basename source-text guard suites for changed
+# server/ and client/src/ files. GitHub runs them for every push
+# (.github/workflows/push-tests.yml), so the Mac does not (2026-12-21).
+#   RUN_RELATED_TESTS_LOCALLY=1 git push   — also run them here, and block on a failure
+if [ "${RUN_RELATED_TESTS_LOCALLY:-0}" != "1" ]; then
+  echo "[related-tests] GitHub runs the related tests for this push (check: push-tests)." >&2
+elif [ "${SKIP_RELATED_TESTS:-0}" = "1" ]; then
   echo "[related-tests] SKIP_RELATED_TESTS=1 set — skipping related tests." >&2
   record_all related-tests bypassed SKIP_RELATED_TESTS
 elif command -v node >/dev/null 2>&1 && [ -f scripts/run-related-tests.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then

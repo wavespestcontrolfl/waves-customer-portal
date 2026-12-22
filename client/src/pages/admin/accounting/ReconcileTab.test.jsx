@@ -58,16 +58,16 @@ describe("ReconcileTab", () => {
   it("asks before discarding a session, and keeps it on no", async () => {
     const sent = serveReconcile({ sessions: [SESSION], onWrite: () => answer({ canceled: true }) });
     render(<ReconcileTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Cancel Session" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard session" }));
     const question = await screen.findByRole("dialog");
     expect(question).toHaveTextContent("Every line ticked in this session goes back to unticked.");
     fireEvent.click(within(question).getByRole("button", { name: "Keep session" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(sent).toEqual([]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Cancel Session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard session" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Discard session" }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: "DELETE", path: "/reconciliations/rec-1" });
@@ -76,20 +76,20 @@ describe("ReconcileTab", () => {
   it("does not offer to discard a statement that was finished and reopened", async () => {
     serveReconcile({ sessions: [SESSION], workspace: workspaceOf({ reopened_at: "2026-12-02T15:00:00.000Z" }) });
     render(<ReconcileTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
 
-    expect(await screen.findByRole("button", { name: "Edit Statement" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Cancel Session" })).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Edit statement" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Discard session" })).not.toBeInTheDocument();
   });
 
   it("holds Finish while the statement details are being edited", async () => {
     serveReconcile({ sessions: [SESSION], workspace: workspaceOf({ difference_cents: 0 }) });
     render(<ReconcileTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
-    const finish = await screen.findByRole("button", { name: "Finish Reconciliation" });
+    fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
+    const finish = await screen.findByRole("button", { name: "Finish" });
     expect(finish).toBeEnabled();
 
-    fireEvent.click(screen.getByRole("button", { name: "Edit Statement" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit statement" }));
 
     expect(finish).toBeDisabled();
   });
@@ -98,12 +98,12 @@ describe("ReconcileTab", () => {
     const sent = serveReconcile({ onWrite: () => answer({ error: "Statement end date must be after the latest finalized statement." }, 409) });
     render(<ReconcileTab />);
     const popup = await openStartPopup();
-    fireEvent.change(within(popup).getByLabelText("Statement Ending Balance ($)"), { target: { value: "5000.00" } });
+    fireEvent.change(within(popup).getByLabelText("Statement ending balance ($)"), { target: { value: "5000.00" } });
 
-    fireEvent.click(within(popup).getByRole("button", { name: "Start Reconciling" }));
+    fireEvent.click(within(popup).getByRole("button", { name: "Start" }));
 
     expect(await within(popup).findByRole("alert")).toHaveTextContent("Statement end date must be after the latest finalized statement.");
-    expect(within(popup).getByLabelText("Statement Ending Balance ($)")).toHaveValue("5000.00");
+    expect(within(popup).getByLabelText("Statement ending balance ($)")).toHaveValue("5000.00");
     expect(sent[0].body).toEqual({ accountId: "acct-checking", statementEndDate: expect.any(String), endingBalanceCents: 500000 });
   });
 
@@ -111,11 +111,11 @@ describe("ReconcileTab", () => {
     serveReconcile();
     render(<ReconcileTab />);
     const popup = await openStartPopup();
-    fireEvent.change(within(popup).getByLabelText("Statement Ending Balance ($)"), { target: { value: "5000.00" } });
+    fireEvent.change(within(popup).getByLabelText("Statement ending balance ($)"), { target: { value: "5000.00" } });
 
     fireEvent.change(within(popup).getByLabelText("Account"), { target: { value: "acct-card" } });
 
-    expect(within(popup).getByLabelText("Statement Ending Balance ($)")).toHaveValue("");
+    expect(within(popup).getByLabelText("Statement ending balance ($)")).toHaveValue("");
   });
 
   it("fills the statement date with the Eastern day of the bank feed's balance time", async () => {
@@ -128,11 +128,11 @@ describe("ReconcileTab", () => {
     render(<ReconcileTab />);
     const popup = await openStartPopup();
 
-    fireEvent.click(within(popup).getByRole("button", { name: "Use Plaid Balance" }));
+    fireEvent.click(within(popup).getByRole("button", { name: "Use Plaid balance" }));
 
     // 02:30 UTC on Nov 6 is still Nov 5 in Florida.
-    expect(within(popup).getByLabelText("Statement Ending Date")).toHaveValue("2026-11-05");
-    expect(within(popup).getByLabelText("Statement Ending Balance ($)")).toHaveValue("1200.00");
+    expect(within(popup).getByLabelText("Statement ending date")).toHaveValue("2026-11-05");
+    expect(within(popup).getByLabelText("Statement ending balance ($)")).toHaveValue("1200.00");
   });
 
   it("holds Start while a session is opening", async () => {
@@ -146,11 +146,11 @@ describe("ReconcileTab", () => {
     const start = await screen.findByRole("button", { name: "Start reconciliation" });
     await waitFor(() => expect(start).toBeEnabled());
 
-    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+    fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
 
     expect(start).toBeDisabled();
     finishOpening({ ok: true, status: 200, json: () => Promise.resolve(workspaceOf()) });
-    expect(await screen.findByRole("button", { name: "Edit Statement" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Edit statement" })).toBeInTheDocument();
   });
 
   it("shows a partial bank feed but does not offer its balance", async () => {
@@ -161,6 +161,49 @@ describe("ReconcileTab", () => {
     const popup = await openStartPopup();
 
     expect(within(popup).getByText("Partial feed (includes non-Plaid cards)")).toBeInTheDocument();
-    expect(within(popup).queryByRole("button", { name: "Use Plaid Balance" })).not.toBeInTheDocument();
+    expect(within(popup).queryByRole("button", { name: "Use Plaid balance" })).not.toBeInTheDocument();
+  });
+
+  it("lists statements in progress ahead of reconciled ones", async () => {
+    const done = { ...SESSION, id: "rec-0", status: "reconciled", statement_end_date: "2026-10-31", difference_cents: 0 };
+    serveReconcile({ sessions: [done, SESSION] });
+    render(<ReconcileTab />);
+
+    const rows = await screen.findAllByRole("button", { name: /Operating Checking/ });
+
+    expect(rows.map((row) => row.textContent)).toEqual([
+      expect.stringContaining("statement ending 11/30/2026, difference $5,000.00"),
+      expect.stringContaining("statement ending 10/31/2026"),
+    ]);
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["In progress", "Reconciled"]);
+  });
+
+  it("ticks one line from its row and sends only that line", async () => {
+    const line = { id: "line-7", entry_number: 7, entry_date: "2026-11-12", memo: "Sample deposit", debit_cents: 12500, credit_cents: 0, cleared: false };
+    const sent = serveReconcile({ sessions: [SESSION], workspace: { ...workspaceOf(), lines: [line] } });
+    render(<ReconcileTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
+
+    fireEvent.click(await screen.findByText("Sample deposit"));
+
+    await waitFor(() => expect(sent).toHaveLength(1));
+    expect(sent[0]).toMatchObject({ method: "PATCH", path: "/reconciliations/rec-1/lines", body: { lineIds: ["line-7"], cleared: true } });
+  });
+
+  it("shows a finished statement's lines without actions or live boxes", async () => {
+    const line = { id: "line-7", entry_number: 7, entry_date: "2026-11-12", memo: "Sample deposit", debit_cents: 12500, credit_cents: 0, cleared: true };
+    serveReconcile({
+      sessions: [{ ...SESSION, status: "reconciled", difference_cents: 0 }],
+      workspace: { ...workspaceOf({ status: "reconciled", difference_cents: 0 }), lines: [line] },
+    });
+    render(<ReconcileTab />);
+    fireEvent.click(await screen.findByRole("button", { name: /Operating Checking/ }));
+
+    const box = await screen.findByRole("checkbox", { name: "Mark entry #7 cleared" });
+
+    expect(box).toBeChecked();
+    expect(box).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Finish" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Back to list" })).toBeEnabled();
   });
 });

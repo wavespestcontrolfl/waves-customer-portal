@@ -332,12 +332,33 @@ const ACTION_LABELS = {
   accept_estimate: 'Mark an estimate accepted (starts the plan)',
   reprice_future_visits: 'Change the price of upcoming visits',
   book_plan_visits: 'Book a plan\'s visits',
+  quick_move: 'Quick Move a visit',
 };
 
 // reprice_future_visits' card lines come from its own preview (one line per
 // visit, old -> new), never the generic one-line-per-preview-key dump.
 CURATED_PREVIEW_TOOL_NAMES.add('reprice_future_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('book_plan_visits');
+CURATED_PREVIEW_TOOL_NAMES.add('quick_move');
+
+// Tools whose card lines are their own module's cardLines(preview), once the preview is a full card.
+const OWN_CARD_LINES = {
+  // Customer, address, service, technician, every date, the price, what happens to the customer's billing, and the
+  // confirmation the first visit sends.
+  book_plan_visits: (p) => (p?.preview === true && Array.isArray(p.visits) ? require('./book-plan-visits-tools').cardLines(p) : []),
+  // The old and new slot, the technician, each overlap, the later plan visits, and the text with its words or
+  // "No text to the customer".
+  quick_move: (p) => (p?.quick_move === true ? require('./quick-move-tools').cardLines(p) : []),
+};
+
+// Tools that contact the customer only when their preview says so (notifies_customer), and how the card says it.
+const PREVIEW_CONTACT_LABELS = {
+  accept_estimate: 'Customer will be emailed (see the Message lines)',
+  // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).
+  book_plan_visits: 'Customer will get the first visit\'s booking confirmation (see the Message lines)',
+  // Only when the operator asked (the card quotes the text).
+  quick_move: 'Customer will be texted that the visit moved',
+};
 
 // A preview whose combined-payment disclosure cancels a PaymentIntent in
 // Stripe: the DB merge may still be undoable, but that cancellation is
@@ -935,9 +956,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   }
   // book_plan_visits: the customer and address, the service and cadence, every planned visit date, the technician, the
   // price per visit, and whether the first visit's confirmation text goes (book-plan-visits-tools.js cardLines).
-  if (toolName === 'book_plan_visits' && preview?.preview === true && Array.isArray(preview?.visits)) {
-    for (const line of require('./book-plan-visits-tools').cardLines(preview)) push(line.kind, line.text);
-  }
+  for (const line of OWN_CARD_LINES[toolName]?.(preview) || []) push(line.kind, line.text);
   // repair_closeout: one effect per planned step (server-owned labels), plus
   // the open items the confirm will NOT touch — never a flattened dump of
   // the plan object.
@@ -1290,9 +1309,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
       || (toolName === 'remove_saved_payment_method' && preview?.notifies_customer === true)
       // The membership-started email (and an autosent termite agreement), only
       // when the preview found they will go out; each rides its own comms line.
-      || (toolName === 'accept_estimate' && preview?.notifies_customer === true)
-      // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).
-      || (toolName === 'book_plan_visits' && preview?.notifies_customer === true)
+      || (!!PREVIEW_CONTACT_LABELS[toolName] && preview?.notifies_customer === true)
       || tierUpgradeEmail
       || cancelCustomerNotice !== 'none' || cancelTextGoesOut);
   // "Will" only for tools whose whole point is the send; the conditional
@@ -1303,8 +1320,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
       ? 'Customer will be contacted'
       : 'Customer may be contacted (conditional double-opt-in re-send only)';
     if (toolName === 'remove_saved_payment_method') contactLabel = String(preview?.customer_emails?.summary || contactLabel);
-    if (toolName === 'accept_estimate') contactLabel = 'Customer will be emailed (see the Message lines)';
-    if (toolName === 'book_plan_visits') contactLabel = 'Customer will get the first visit\'s booking confirmation (see the Message lines)';
+    contactLabel = PREVIEW_CONTACT_LABELS[toolName] || contactLabel;
     if (toolName === 'cancel_appointment' && cancelCustomerNotice !== 'none') {
       // Evidence-independent wording (Codex round-3 P1, fixing a round-3
       // push finding: the FIRST draft of this line asserted precise,

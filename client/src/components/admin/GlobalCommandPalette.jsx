@@ -1613,7 +1613,7 @@ function GlobalCommandPalette({ user, onNavigate }, ref) {
           {" "}
           <span style={{ fontSize: 14, color: D.muted }}>
             {/* UI audit F0086: was 10px in the border colour — invisible */}
-            Intelligence Bar — context: {contextLabel}
+            Ask Waves — context: {contextLabel}
           </span>{" "}
           {(threadsAvailable || tasksAvailable) && (
             <button
@@ -1787,7 +1787,7 @@ function MobileSheet({
                 color: "#18181B",
               }}
             >
-              Intelligence Bar
+              Ask Waves
             </div>{" "}
             <div
               style={{
