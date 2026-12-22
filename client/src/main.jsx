@@ -9,6 +9,7 @@ import { initNativeLinks } from './native/nativeLinks';
 import { initNativeBackButton } from './native/nativeBackButton';
 import { initNativeChrome } from './native/nativeChrome';
 import { clearStaffDeviceData, getAdminAuthToken, handleExpiredStaffToken } from './lib/adminAuth';
+import { installFieldViewHeader } from './lib/fieldViewRole';
 import { installStaffSessionGuard } from './lib/staffSessionGuard';
 import { installPortalVersionWatch } from './lib/portalVersion';
 import { handleVitePreloadError, stripNetworkOnlyParam, watchPageUse } from './lib/staleChunkReload';
@@ -24,6 +25,9 @@ stripNetworkOnlyParam();
 // fetch wrappers (the staff session guards) wrap it and can still remove
 // themselves.
 installPortalVersionWatch();
+
+// Field view: staff requests ask for a technician's answer. Inside the guards below, so their retries ask for it too.
+installFieldViewHeader({ getToken: getAdminAuthToken });
 
 // A staff session the server refuses anywhere in the app (admin pages too)
 // deletes the offline route copy and offline pass, so a later no-signal

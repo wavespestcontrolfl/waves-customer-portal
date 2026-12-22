@@ -70,15 +70,13 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // Not adminOnly. `fieldViewTab` puts it in the mobile tab bar for admins
-  // with Field view on. Technicians open on Schedule (owner 2026-12-21).
+  // Not adminOnly. It is in the Menu, not the tab bar: technicians open on Schedule (owner 2026-12-21).
   today: {
     id: "today",
     path: "/admin/today",
     label: "Today",
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
-    fieldViewTab: true,
   },
   customers: {
     id: "customers",
@@ -390,10 +388,9 @@ const NAV_SECTION_DEFINITIONS = [
 ];
 
 // Order on the mobile bottom bar:
-// - Admin (default): Schedule, Messages, Quotes, Customers, Menu
-// - Admin (Field view ON) & Technician: Today, Schedule, Messages, Customers, Menu
+// - Admin: Schedule, Messages, Quotes, Customers, Menu
+// - Technician, and an admin in Field view: Schedule, Messages, Customers, Inventory, Menu
 const MOBILE_TAB_IDS = [
-  "today",
   "schedule",
   "communications",
   "pipeline",
@@ -423,7 +420,6 @@ function materializeItem(itemId, surface) {
         : item.icon,
     adminOnly: Boolean(item.adminOnly),
     technicianTab: Boolean(item.technicianTab),
-    fieldViewTab: Boolean(item.fieldViewTab),
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
@@ -449,15 +445,11 @@ export const ADMIN_MOBILE_TABS = MOBILE_TAB_IDS.map((itemId) =>
 );
 
 // The 5 bottom tabs one login sees:
-// - Admin (default): Schedule, Messages, Quotes, Customers, Menu
-// - Admin (Field view on): Today replaces Quotes -> Today, Schedule, Messages, Customers, Menu
-// - Technician: Schedule, Messages, Customers, Inventory, Menu (Quotes is adminOnly)
-export function getAdminMobileTabs(role, { fieldView = false } = {}) {
-  const fieldAdmin = fieldView === true && role === "admin";
+// - Admin: Schedule, Messages, Quotes, Customers, Menu
+// - Technician, and an admin in Field view: Schedule, Messages, Customers, Inventory, Menu (Quotes is adminOnly)
+export function getAdminMobileTabs(role) {
   return ADMIN_MOBILE_TABS.filter((item) => (!item.adminOnly || role === "admin")
-    && (!item.technicianTab || role === "technician")
-    && (!item.fieldViewTab || fieldAdmin)
-    && !(fieldAdmin && item.id === "pipeline"));
+    && (!item.technicianTab || role === "technician"));
 }
 
 // Canonical destinations shown in navigation menus (excludes mobile `more` tab
@@ -551,9 +543,9 @@ export function getAdminWorkspaceGroups(role, flags = {}) {
   }).filter(({ items }) => items.length);
 }
 
-export function getAdminMobileMenu(role, { fieldView = false, flags = {} } = {}) {
+export function getAdminMobileMenu(role, { flags = {} } = {}) {
   if (!role) return { businessGroups: [], systemLinks: [] };
-  const tabIds = new Set(getAdminMobileTabs(role, { fieldView }).map(({ id }) => id));
+  const tabIds = new Set(getAdminMobileTabs(role).map(({ id }) => id));
   const pick = (ids) => ids
     .filter((id) => !tabIds.has(id))
     .map((id) => materializeItem(id, "more"))
@@ -657,7 +649,7 @@ export function isPathAdminOnly(pathname) {
   return !allowed;
 }
 
-export function isAdminNavItemActive(item, pathname, search = "", { fieldView = false, role = "admin" } = {}) {
+export function isAdminNavItemActive(item, pathname, search = "", { role = "admin" } = {}) {
   const itemPathname = pathnameFor(item?.path);
   if (!itemPathname) return false;
   if (pathname === itemPathname) return true;
@@ -669,8 +661,8 @@ export function isAdminNavItemActive(item, pathname, search = "", { fieldView = 
   if (item.id === "more") {
     // Menu owns every /admin/* destination that is NOT one of the other active
     // primary bottom tabs for this login and mode.
-    const primaryTabs = getAdminMobileTabs(role, { fieldView }).filter(({ id }) => id !== "more");
-    if (primaryTabs.some((tab) => isAdminNavItemActive(tab, pathname, search, { fieldView, role }))) {
+    const primaryTabs = getAdminMobileTabs(role).filter(({ id }) => id !== "more");
+    if (primaryTabs.some((tab) => isAdminNavItemActive(tab, pathname, search, { role }))) {
       return false;
     }
     return pathname === "/admin/more" || ADMIN_ROOT_PREFIX_RE.test(pathname);

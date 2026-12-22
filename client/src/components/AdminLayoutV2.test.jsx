@@ -9,6 +9,8 @@ import { adminFetch } from "../utils/admin-fetch";
 import { loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
 import { registerLeaveGuard } from "../lib/navigation-guard";
 import TechNavigationLock, { useTechNavigationLock } from "./tech/TechNavigationLock";
+import { forgetFieldView, reloadAdmin } from "../lib/fieldViewRole";
+import { readLastAdminRoute } from "../lib/lastAdminRoute";
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock("../hooks/useIsMobile", () => ({ default: () => viewport.mobile }));
@@ -18,6 +20,7 @@ vi.mock("../hooks/useFeatureFlag", () => ({
   useFeatureFlagReady: () => ({ enabled: true, ready: true }),
 }));
 vi.mock("../utils/admin-fetch", async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
+vi.mock("../lib/fieldViewRole", async (importOriginal) => ({ ...(await importOriginal()), reloadAdmin: vi.fn() }));
 vi.mock("./NotificationBell", () => ({ default: () => null }));
 const askEnter = vi.hoisted(() => vi.fn());
 vi.mock("./admin/GlobalCommandPalette", async () => {
@@ -61,6 +64,7 @@ describe("AdminLayoutV2", () => {
   });
 
   afterEach(() => {
+    forgetFieldView();
     viewport.mobile = false;
     cleanup();
     vi.clearAllMocks();
@@ -190,7 +194,7 @@ describe("AdminLayoutV2", () => {
     expect(tabs).toEqual(["Schedule", "Messages", "Quotes", "Customers", "Menu"]);
   });
 
-  it("puts Today in Quotes' slot for an admin whose Field view is on", async () => {
+  it("gives an admin whose Field view is on a technician's tabs, and a strip back to admin", async () => {
     viewport.mobile = true;
     localStorage.setItem("waves_admin_navigation:1", JSON.stringify({ version: 2, fieldView: true }));
     render(<MemoryRouter initialEntries={["/admin/schedule"]}><Routes><Route element={<AdminLayoutV2 />}>
@@ -198,7 +202,13 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Schedule content");
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Today", "Schedule", "Messages", "Customers", "Menu"]);
+    expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
+    expect(JSON.parse(localStorage.getItem("waves_admin_user")).role).toBe("admin");
+    const strip = screen.getByRole("region", { name: "Field view" });
+    fireEvent.click(within(strip).getByRole("button", { name: "Back to admin" }));
+    expect(reloadAdmin).toHaveBeenCalledTimes(1);
+    expect(readLastAdminRoute("1", "admin")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("waves_admin_navigation:1")).fieldView).toBe(false);
   });
 
   // A top-level menu row is a link (workspace with a default page) or a

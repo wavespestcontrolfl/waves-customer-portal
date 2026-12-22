@@ -17,37 +17,31 @@ const saved = (id) => JSON.parse(localStorage.getItem(`waves_admin_navigation:${
 afterEach(() => { cleanup(); localStorage.clear(); navigation = null; warmFieldViewLanding.mockClear(); });
 
 describe('Field view preference', () => {
-  // Pre-push P1 (round 7): after a deploy the app can open on another page (a
-  // push tap), so a verified session with the switch on readies Today too.
-  // The module keeps one try per page; the provider asks on each mount.
-  it('a verified admin session readies Today while the switch is on, from the moment it turns on', () => {
-    mount({ id: 'acct-1', role: 'admin' });
-    expect(warmFieldViewLanding).not.toHaveBeenCalled();
-    act(() => navigation.setFieldView(true));
-    expect(warmFieldViewLanding).toHaveBeenCalledTimes(1);
-    expect(warmFieldViewLanding).toHaveBeenCalledWith();
-    cleanup();
-    mount({ id: 'acct-1', role: 'admin' });
-    expect(warmFieldViewLanding).toHaveBeenCalledTimes(2);
-  });
-  // Pre-push P1 (rounds 8 and 9): a try that failed (no worker in control
-  // yet, the signal lost) needs a later call; mounts reuse a failed try.
-  it('tries anew when the signal returns or a worker takes control, until the switch turns off', () => {
+  // applyFieldView hands the shell a technician profile while the switch is on.
+  const FIELD = { id: 'acct-1', role: 'technician', fieldView: true };
+  it('an admin in Field view readies Today, and tries anew when the signal returns or a worker takes control', () => {
     const worker = new EventTarget();
     Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: worker });
     try {
       mount({ id: 'acct-1', role: 'admin' });
-      act(() => navigation.setFieldView(true));
+      window.dispatchEvent(new Event('online'));
+      expect(warmFieldViewLanding).not.toHaveBeenCalled();
+      cleanup();
+      mount(FIELD);
       window.dispatchEvent(new Event('online'));
       worker.dispatchEvent(new Event('controllerchange'));
       expect(warmFieldViewLanding.mock.calls).toEqual([[], [{ again: true }], [{ again: true }]]);
-      act(() => navigation.setFieldView(false));
-      window.dispatchEvent(new Event('online'));
-      worker.dispatchEvent(new Event('controllerchange'));
-      expect(warmFieldViewLanding).toHaveBeenCalledTimes(3);
     } finally {
       delete navigator.serviceWorker;
     }
+  });
+  it('is on only for the profile the shell opened in Field view, not for the saved switch alone', () => {
+    localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: true }));
+    mount({ id: 'acct-1', role: 'admin' });
+    expect(navigation.fieldView).toBe(false);
+    cleanup();
+    mount(FIELD);
+    expect(navigation.fieldView).toBe(true);
   });
   it('an unverified login or non-staff role never readies Today, while a verified technician does', () => {
     for (const id of ['acct-1', 'acct-4']) localStorage.setItem(`waves_admin_navigation:${id}`, JSON.stringify({ version: 2, fieldView: true }));
@@ -67,44 +61,20 @@ describe('Field view preference', () => {
   it('round-trips through this phone\'s storage and keeps the other saved settings', () => {
     mount({ id: 'acct-1', role: 'admin' });
     act(() => navigation.togglePin('today'));
-    act(() => navigation.setFieldView(true));
-    expect(navigation.fieldView).toBe(true);
+    act(() => { expect(navigation.setFieldView(true)).toBe(true); });
     expect(saved('acct-1')).toMatchObject({ fieldView: true, version: 2 });
     expect(saved('acct-1').pins).toEqual(['today']);
     cleanup();
-    mount({ id: 'acct-1', role: 'admin' });
-    expect(navigation.fieldView).toBe(true);
+    mount(FIELD);
     act(() => navigation.setFieldView(false));
     expect(saved('acct-1').fieldView).toBe(false);
   });
   it('survives the version change that drops saved groups', () => {
     localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 1, groups: { sales: true }, fieldView: true }));
     mount({ id: 'acct-1', role: 'admin' });
-    expect(navigation.fieldView).toBe(true);
+    act(() => navigation.togglePin('today'));
+    expect(saved('acct-1').fieldView).toBe(true);
     expect(navigation.expanded.sales).toBeUndefined();
-  });
-  it('is saved per account id', () => {
-    localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: true }));
-    mount({ id: 'acct-2', role: 'admin' });
-    expect(navigation.fieldView).toBe(false);
-  });
-  it('reads a missing or non-boolean value as off', () => {
-    localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: 'yes' }));
-    mount({ id: 'acct-1', role: 'admin' });
-    expect(navigation.fieldView).toBe(false);
-  });
-  // Pre-push P1: another tab on this phone can change the switch.
-  it("takes another tab's change at once, and ignores other keys", () => {
-    mount({ id: 'acct-1', role: 'admin' });
-    expect(navigation.fieldView).toBe(false);
-    localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: true }));
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'waves_admin_navigation:acct-2' })); });
-    expect(navigation.fieldView).toBe(false);
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: 'waves_admin_navigation:acct-1' })); });
-    expect(navigation.fieldView).toBe(true);
-    localStorage.clear();
-    act(() => { window.dispatchEvent(new StorageEvent('storage', { key: null })); });
-    expect(navigation.fieldView).toBe(false);
   });
   it("a menu change in a tab that missed another tab's switch keeps the newest saved value", () => {
     mount({ id: 'acct-1', role: 'admin' });
@@ -112,7 +82,6 @@ describe('Field view preference', () => {
     localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, groups: {}, pins: [], fieldView: true }));
     act(() => navigation.togglePin('today'));
     expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'] });
-    expect(navigation.fieldView).toBe(true);
   });
   // Pre-push P1 (round 2): the switch, a pin or a group in a tab that missed
   // another tab's pin keeps that pin; another tab's pins show at once.
@@ -167,11 +136,11 @@ describe('Field view preference', () => {
   });
   it('with full storage the switch cannot turn off either', () => {
     localStorage.setItem('waves_admin_navigation:acct-1', JSON.stringify({ version: 2, fieldView: true }));
-    mount({ id: 'acct-1', role: 'admin' });
+    mount(FIELD);
     let result;
     withFullStorage(() => { act(() => { result = navigation.setFieldView(false); }); });
     expect(result).toBe(false);
-    expect(navigation.fieldView).toBe(true);
+    expect(saved('acct-1').fieldView).toBe(true);
   });
   it("when saving works again, the switch saves with this tab's unsaved pins", () => {
     mount({ id: 'acct-1', role: 'admin' });
@@ -179,7 +148,6 @@ describe('Field view preference', () => {
     let result;
     act(() => { result = navigation.setFieldView(true); });
     expect(result).toBe(true);
-    expect(navigation.fieldView).toBe(true);
     expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'] });
   });
   // Pre-push P1 (round 11): only what this tab changed stays unsaved, so the
@@ -193,7 +161,6 @@ describe('Field view preference', () => {
     otherTabSaved({ fieldView: true, groups: { [first]: false } });
     act(() => navigation.toggleGroup(second));
     expect(saved('acct-1')).toMatchObject({ fieldView: true, pins: ['today'], groups: { [first]: false, [second]: true } });
-    expect(navigation.fieldView).toBe(true);
   });
   it("an unsaved group saves with the next change and never writes back another tab's pins", () => {
     mount({ id: 'acct-1', role: 'admin' });
