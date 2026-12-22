@@ -23,11 +23,13 @@ import {
   forwardRef,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowUp, Camera, Image, Plus, X } from "lucide-react";
+import { X } from "lucide-react";
 import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
+import AskBarTools from "./AskBarTools";
+import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
@@ -992,6 +994,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   // composer, so a failed request keeps it for a retry like typed text.
   const chooseAnswer = (label) => { setPrompt(label); submit(label); };
   const choicesDisabled = loading || attachmentsLoading || dictationPending;
+  const sendSpoken = useSendWhenSpoken(() => submit(), choicesDisabled);
   const hasAnswer = Boolean(response || pendingActions.length > 0);
   // Never beside a confirmation card or a receipt, whichever request made it:
   // a legacy card retained across requests (pendingActions) or the open
@@ -1148,9 +1151,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
               key={micKey}
-              onAppend={appendTranscript}
-              title="Tap to talk"
-              size={38}
+              onAppend={appendTranscript} onDone={sendSpoken}
+              title="Tap to talk" size={38}
               dictationContext={dictationContext}
               resendWanted={PROMPT_TAKES_WORDS}
             />
@@ -1193,45 +1195,6 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       <AdminPageFinder onClose={() => setNavigationOpen(false)} onNavigate={onNavigate} onAsk={focusBar} />
     )}
     {askSlot ? createPortal(bar, askSlot) : bar}
-  </>;
-}
-
-// The yellow buttons inside the box: a plus for photos, and Talk until there is
-// something to send. The mic is hidden, not removed: words can land while it
-// still records. On a phone or tablet the plus offers the camera or the photo
-// library, in a row inside the box; a computer goes straight to its files.
-function AskBarTools({ open, shown, hasText, busy, attaching, addAttachments, onSend, children }) {
-  const fileInputRef = useRef(null);
-  const cameraInputRef = useRef(null);
-  const [choosing, setChoosing] = useState(false);
-  useEffect(() => { if (!open) setChoosing(false); }, [open]);
-  const pick = (inputRef) => { setChoosing(false); inputRef.current?.click(); };
-  const onPlus = () => (window.matchMedia?.("(pointer: fine)").matches ? pick(fileInputRef) : setChoosing(!choosing));
-  const onFiles = (e) => { addAttachments(e.target.files); e.target.value = ""; };
-  // Keeps the phone keyboard up while a button is pressed.
-  const keepFocus = (e) => e.preventDefault();
-  return <>
-    <div className="ask-bar__tools" hidden={!shown} onMouseDown={keepFocus}>
-      <button type="button" className="ui-mic u-focus-ring" style={{ "--mic-size": "38px" }} disabled={attaching}
-        title="Add a photo" aria-label="Add a photo" aria-expanded={choosing} onClick={onPlus}>
-        <Plus size={22} aria-hidden />
-      </button>
-      <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={onFiles} />
-      <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={onFiles} />
-      <span className="ask-bar__mic" hidden={hasText}>{children}</span>
-      {hasText && (
-        <button type="button" className="ui-mic u-focus-ring" style={{ "--mic-size": "38px" }} disabled={busy}
-          title="Ask" aria-label="Ask" onClick={onSend}>
-          <ArrowUp size={20} aria-hidden />
-        </button>
-      )}
-    </div>
-    {choosing && (
-      <div className="ask-bar__pick" role="group" aria-label="Add a photo" onMouseDown={keepFocus}>
-        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={() => pick(cameraInputRef)}><Camera size={20} aria-hidden />Take photo</button>
-        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={() => pick(fileInputRef)}><Image size={20} aria-hidden />Photo library</button>
-      </div>
-    )}
   </>;
 }
 

@@ -355,10 +355,10 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 .ask-bar__input::placeholder { color: var(--text-secondary, #52637a); opacity: 1; }
 .ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
 .ask-bar__mic { display: flex; }
-.ask-bar [hidden] { display: none; }
-.ask-bar button.ui-mic { position: relative; border-radius: 50% !important; }
+.ask-bar [hidden], .ask-bar__tools [hidden] { display: none; }
+.ask-bar__tools button.ui-mic { position: relative; border-radius: 50% !important; }
 /* 38px circles with a 44px press area. */
-.ask-bar button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
+.ask-bar__tools button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
 .ask-bar__note { padding: 0 16px 10px; font-size: 14px; }
 .ask-bar__waiting { padding: 0 16px; }
 .ask-bar__panel { padding: 10px 16px 14px; border-top: 1px solid var(--border-default, #d7e4ef); overflow-wrap: anywhere; }

@@ -19,7 +19,9 @@ import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import { adminFetch } from "../../utils/admin-fetch";
 import { cn, Button, Card, CardHeader, Input, SearchInput, Textarea, UiSurface, Dialog, DialogHeader, DialogTitle, DialogBody } from "../../components/ui";
 import PendingActionsCard from "../../components/admin/PendingActionsCard";
-import { AttachIcon } from "../../components/admin/IntelligenceBarShell";
+import AskBarTools from "../../components/admin/AskBarTools";
+import DictationButton from "../../components/tech/DictationButton";
+import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import { EstimateSendProvider, useEstimateSend } from "../../components/admin/EstimateSendDialog";
 
 const BUILD_PROMPT = "Build the estimate from all available evidence. If this is a recognized customer, preserve current services and price only requested additions using the selected lead account context. Verify property facts, protocols, inventory, presentation sections, and per-line margin, then propose the draft for my confirmation.";
@@ -638,7 +640,6 @@ export default function AgentEstimatePage() {
   // quotes from pasted text land the draft in the yellow lane by design.
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState("");
-  const fileInputRef = useRef(null);
   const primedLeadRef = useRef(null);
   const activeLeadRef = useRef(selectedLeadId);
   const contextRequestRef = useRef(0);
@@ -784,6 +785,7 @@ export default function AgentEstimatePage() {
   // actions, or a typed Ask AI prompt — since every Agent Estimate prompt is
   // instructed to propose create_agent_estimate_draft.
   const askDisabled = buildDisabled || !openLead || buildBlocked;
+  const sendSpoken = useSendWhenSpoken(() => { if (!askDisabled) intelligence.submit(); }, intelligence.attachmentsLoading);
 
   const chooseLead = (leadId) => {
     setSearchParams(leadId ? { leadId } : {});
@@ -974,6 +976,7 @@ export default function AgentEstimatePage() {
 
                   <Textarea
                     aria-label="Ask AI"
+                    data-own-mic="true"
                     value={intelligence.prompt}
                     onChange={(event) => intelligence.setPrompt(event.target.value)}
                     onKeyDown={(event) => {
@@ -996,26 +999,12 @@ export default function AgentEstimatePage() {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-[auto_1fr] gap-2 sm:flex">
-                    <Button
-                      type="button"
-                      onClick={() => fileInputRef.current?.click()}
-                      disabled={askDisabled || intelligence.attachmentsLoading}
-                      className="flex items-center justify-center gap-2"
-                    >
-                      <AttachIcon /> Add photo
-                    </Button>
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      className="hidden"
-                      onChange={(event) => {
-                        intelligence.addAttachments(event.target.files);
-                        event.target.value = "";
-                      }}
-                    />
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AskBarTools open shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
+                      addAttachments={intelligence.addAttachments}>
+                      <DictationButton onAppend={intelligence.appendTranscript} onDone={sendSpoken} disabled={askDisabled}
+                        title="Tap to talk" size={38} />
+                    </AskBarTools>
                     <Button variant="primary"
                       type="button"
                       disabled={!intelligence.prompt.trim() || askDisabled || intelligence.attachmentsLoading}
