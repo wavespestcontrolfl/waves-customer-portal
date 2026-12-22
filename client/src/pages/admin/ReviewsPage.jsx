@@ -25,7 +25,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Input, SearchInput,
+  SearchInput,
   Select as UiSelect,
   Textarea,
   UiSurface,
@@ -1907,12 +1907,8 @@ function ReviewIncentivesPanel() {
                               <SearchInput
                                 aria-label="Search customers to match"
                                 value={candidateSearch}
-                                onChange={(e) =>
-                                  setCandidateSearch(e.target.value)
-                                }
-                                onKeyDown={(e) => {
-                                  if (e.key === "Enter" && !candidateLoading) searchCandidates(review);
-                                }}
+                                onChange={(e) => setCandidateSearch(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter" && !candidateLoading) searchCandidates(review); }}
                                 className="flex-[1_1_280px] min-w-[0px]"
                               />
                               <Button
