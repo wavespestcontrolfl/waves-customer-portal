@@ -64,7 +64,7 @@ enum GlassesGuardrails {
     // Our own refusals (GPS, driving, heat, hand-off, permission, busy) never improve with a new session.
     static func mayRetryWithNewSession(_ error: Error) -> Bool {
         let e = error as NSError
-        return e.domain != "WavesAdminGlasses" || ![10, 11, 12, 13, 15, 20, 26, 27, 28].contains(e.code)
+        return e.domain != "WavesAdminGlasses" || ![10, 11, 12, 13, 15, 20, 26, 27, 28, 31, 32].contains(e.code)
     }
 
     // What the glasses say when a press gives no photo. SDK text is never spoken.
@@ -79,6 +79,8 @@ enum GlassesGuardrails {
         case 20: return "Allow the camera for Waves in the Meta A.I. app."
         case 28: return "The glasses are too hot. Let them cool, then press again."
         case 30: return "The glasses camera is stuck. Turn the glasses off and on, then press again."
+        case 31: return "The visit changed. Press again."
+        case 32: return "You are away from the open visit. Start this visit, then press again."
         default: return "No photo was saved. Press again."
         }
     }
@@ -383,7 +385,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private(set) var pendingPresses = 0
     static let maxPendingPresses = 5
     var isAppInFront: () -> Bool = { UIApplication.shared.applicationState == .active }
-    lazy var capturePressPhoto: () async throws -> Data = { [unowned self] in try await self.capturePhoto() }
+    // The check runs again right before the shutter: a press can wait for earlier photos and for GPS.
+    lazy var capturePressPhoto: (@escaping () throws -> Void) async throws -> Data = { [unowned self] check in try await self.capturePhoto(check: check) }
     var sayPressResult: ((String) -> Void)?
     private var inputsStateToken: (any AnyListenerToken)?
     private var inputsRestoreTask: Task<Void, Never>?
@@ -415,7 +418,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var lastSpeechPrivateOnly = true
     private var pendingClipCompletion: ((Result<(data: Data, durationMs: Int), Error>) -> Void)?
     private var lastSafetyFlushedItem: GlassesQueuedCapture?
-    private var generation = 0
+    private(set) var generation = 0
 
     init(healthMonitor: GlassesHealthMonitor? = nil, offlineQueue: GlassesOfflineQueue? = nil) {
         self.healthMonitor = healthMonitor ?? GlassesHealthMonitor()
@@ -473,8 +476,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard let stopId = activeStopId else {
             return reportPress(stopId: nil, failure: "No visit is started. Start the visit, then press again.")
         }
-        if let start = activeStopLocation, let now = lastLocation, now.distance(from: start) > GlassesGuardrails.activeStopRadiusMeters {
-            return reportPress(stopId: stopId, failure: "You are away from the open visit. Start this visit, then press again.")
+        do { try checkStillAtStop(stopId) } catch {
+            return reportPress(stopId: stopId, failure: GlassesGuardrails.spokenPhotoError(error))
         }
         guard pendingPresses < Self.maxPendingPresses else {
             return reportPress(stopId: stopId, failure: "Too many presses. Wait for photo saved.")
@@ -489,6 +492,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
+    private func checkStillAtStop(_ stopId: String) throws {
+        guard stopId == activeStopId else { throw NSError(domain: "WavesAdminGlasses", code: 31) }
+        if let start = activeStopLocation, let now = lastLocation, now.distance(from: start) > GlassesGuardrails.activeStopRadiusMeters {
+            throw NSError(domain: "WavesAdminGlasses", code: 32)
+        }
+    }
+
     private func saveStopPhoto(stopId: String, gen: Int) async {
         // A photo that the page asked for may still be running.
         for _ in 0..<40 where capturePhase == .preparingPhoto || capturePhase == .capturingPhoto {
@@ -496,11 +506,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
         // A hand-off, a sign-out or another visit since the press: no photo.
         guard gen == generation else { return }
-        guard stopId == activeStopId else {
-            return reportPress(stopId: stopId, failure: "The visit changed. Press again.")
-        }
         do {
-            let jpg = try await capturePressPhoto()
+            try checkStillAtStop(stopId)
+            let jpg = try await capturePressPhoto { [weak self] in try self?.checkStillAtStop(stopId) }
             guard gen == generation else { return }
             _ = try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId)
             notifyQueueChanged()
@@ -871,24 +879,30 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     // The camera can refuse with "Critical error" (Meta issue 375). A new glasses session gets one more try.
-    func capturePhoto() async throws -> Data {
-        do { return try await capturePhotoOnce() } catch {
+    func capturePhoto(check: @escaping () throws -> Void = {}) async throws -> Data {
+        let gen = generation
+        do { return try await capturePhotoOnce(gen: gen, check: check) } catch {
             guard isConnected, GlassesGuardrails.mayRetryWithNewSession(error) else { throw error }
-            let gen = generation
-            tearDownPassiveListeners(); resetDeviceSession()
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            guard gen == generation, !HandoffLock.shared.isActive else { throw error }
-            if let id = selectedDeviceId { attachPassiveTriggers(deviceId: id) }
-            try? await Task.sleep(nanoseconds: 1_000_000_000)
-            do { return try await capturePhotoOnce() } catch let second {
-                guard GlassesGuardrails.mayRetryWithNewSession(second) else { throw second }
-                throw NSError(domain: "WavesAdminGlasses", code: 30, userInfo: [NSLocalizedDescriptionKey: "The glasses camera is stuck. Restart the glasses, then try again."])
-            }
+            return try await retryInNewSession(after: error, gen: gen) { try await self.capturePhotoOnce(gen: gen, check: check) }
         }
     }
 
-    private func capturePhotoOnce() async throws -> Data {
-        let gen = generation
+    // `gen` is from before the first try: a sign-out or a hand-off during either wait ends the capture.
+    func retryInNewSession(after error: Error, gen: Int, attempt: () async throws -> Data) async throws -> Data {
+        guard gen == generation else { throw error }
+        tearDownPassiveListeners(); resetDeviceSession()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard gen == generation, !HandoffLock.shared.isActive else { throw error }
+        if let id = selectedDeviceId { attachPassiveTriggers(deviceId: id) }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard gen == generation, !HandoffLock.shared.isActive else { throw error }
+        do { return try await attempt() } catch let second {
+            guard GlassesGuardrails.mayRetryWithNewSession(second) else { throw second }
+            throw NSError(domain: "WavesAdminGlasses", code: 30, userInfo: [NSLocalizedDescriptionKey: "The glasses camera is stuck. Restart the glasses, then try again."])
+        }
+    }
+
+    private func capturePhotoOnce(gen: Int, check: () throws -> Void) async throws -> Data {
         await refreshParkedReading()
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
         guard capturePhase == .idle else {
@@ -909,6 +923,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         // The glasses stop sending frames of a .raw stream while the app is in the background.
         let stream = try await attachCameraSession(codec: .hvc1)
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
+        try check()
         capturePhase = .capturingPhoto
         let data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             pendingPhotoContinuation = cont

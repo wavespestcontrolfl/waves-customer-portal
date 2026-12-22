@@ -470,7 +470,8 @@ final class WavesPayGlassesTests: XCTestCase {
         bridge.isAppInFront = { inFront }
         bridge.onHardwareEvent = { log.events.append($0) }
         bridge.sayPressResult = { log.said.append($0) }
-        bridge.capturePressPhoto = {
+        bridge.capturePressPhoto = { check in
+            try check()
             log.running += 1; log.maxRunning = max(log.maxRunning, log.running); log.shots += 1
             try await Task.sleep(nanoseconds: shotMs * 1_000_000)
             log.running -= 1
@@ -543,10 +544,42 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertTrue(log.said.last?.contains("away from the open visit") == true)
     }
 
+    func testWaitingPressIsCheckedAgainRightBeforeTheShutter() async {
+        let log = PressLog(), bridge = pressBridge(log)
+        bridge.setActiveStop(id: "svc-1", label: nil)
+        bridge.applyLocation(position(-10, speed: 0))
+        bridge.capturePressPhoto = { check in
+            // He drives to the next property while the press waits for GPS.
+            bridge.applyLocation(self.position(0, metersNorth: 900, speed: 0))
+            try check()
+            log.shots += 1
+            return Data([0xFF, 0xD8])
+        }
+        bridge.handleCapturePress("shortPress")
+        await settle(bridge)
+        XCTAssertEqual(log.shots, 0)
+        XCTAssertTrue(bridge.offlineQueue.list().isEmpty)
+        XCTAssertTrue(log.said.last?.contains("away from the open visit") == true)
+    }
+
+    func testSignOutDuringTheRetryWaitTakesNoPhoto() async {
+        for seconds in [0.5, 2.5] {
+            let bridge = GlassesBridge()
+            var tries = 0
+            let retry = Task { @MainActor in
+                try await bridge.retryInNewSession(after: NSError(domain: "WavesAdminGlasses", code: 24), gen: bridge.generation) { tries += 1; return Data() }
+            }
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            bridge.signOut()
+            _ = await retry.result
+            XCTAssertEqual(tries, 0, "Signed out after \(seconds) s.")
+        }
+    }
+
     func testFailedPressSavesNothingAndSignOutEndsTheStop() async {
         let log = PressLog(), bridge = pressBridge(log)
         bridge.setActiveStop(id: "svc-1", label: nil)
-        bridge.capturePressPhoto = { throw NSError(domain: "WavesAdminGlasses", code: 30, userInfo: [:]) }
+        bridge.capturePressPhoto = { _ in throw NSError(domain: "WavesAdminGlasses", code: 30, userInfo: [:]) }
         bridge.handleCapturePress("shortPress")
         await settle(bridge)
         XCTAssertTrue(bridge.offlineQueue.list().isEmpty)
