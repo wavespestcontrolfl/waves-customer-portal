@@ -27,7 +27,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useServicePhotoRecovery, { createServicePhotoDeviceIdentity } from '../../hooks/useServicePhotoRecovery';
 import useGlassesServicePhoto from '../../hooks/useGlassesServicePhoto';
 import { useStopPhotosOnPhone } from '../../hooks/useGlassesStopPhotos';
-import { MAX_VISIT_PHOTOS, onStopPhotosChanged, removeStopPhoto } from '../../lib/glasses-stop-photos';
+import { MAX_VISIT_PHOTOS, isDraftOfStopPhoto, onStopPhotosChanged, removeStopPhoto } from '../../lib/glasses-stop-photos';
 import { getServicePhotoDraft } from '../../lib/completion-resume-store';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { ensureCurrentDeviceIdentity, getServicePhotos } from '../../lib/service-photo-recovery';
@@ -163,8 +163,8 @@ function PhotosOnPhone({ serviceId, staffId, completed, disabled, onAdd }) {
   const add = async ({ item, file }) => {
     const pending = onAdd(file);
     if (!pending) return;
-    // After a failed upload this window's own saved draft holds the photo.
-    if ((await pending) || (await getServicePhotoDraft(String(serviceId), staffId))) await removeStopPhoto(item);
+    // After a failed upload this window's own saved draft may hold the photo. Any other draft is another photo.
+    if ((await pending) || isDraftOfStopPhoto(await getServicePhotoDraft(String(serviceId), staffId), item)) await removeStopPhoto(item);
     reload();
   };
   const remove = ({ item }) => confirmAndRun('Delete this glasses photo from the phone?', { title: 'Delete photo?', confirmLabel: 'Delete', cancelLabel: 'Keep' }, async () => {

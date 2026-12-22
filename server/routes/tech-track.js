@@ -1454,7 +1454,8 @@ router.get('/:id/photos', async (req, res, next) => {
 
 // PATCH / DELETE /api/tech/services/:id/photos/:photoId — the tech sheet's
 // notes box changes a staged photo's description or removes the photo before
-// the visit is completed (GATE_NOTE_BOX_PHOTOS, dark: off answers 404). Same
+// the visit is completed. The description needs GATE_NOTE_BOX_PHOTOS (off
+// answers 404); the photo lists of every finish form delete, so that has no gate. Same
 // ownership rule as the photo routes above; a completed visit's photos are
 // on its record and are never changed here (409 visit_completed).
 const STAGED_PHOTO_REFUSALS = {
@@ -1487,7 +1488,6 @@ router.patch('/:id/photos/:photoId', async (req, res, next) => {
 
 router.delete('/:id/photos/:photoId', async (req, res, next) => {
   try {
-    if (!require('../config/feature-gates').noteBoxPhotosLive()) return res.status(404).json({ enabled: false });
     const result = await deleteStagedServicePhoto({
       scheduledServiceId: req.params.id,
       photoId: req.params.photoId,

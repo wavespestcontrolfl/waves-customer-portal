@@ -40,11 +40,16 @@ export async function removeStopPhoto(item) {
   await deleteGlassesQueueItem(item.id);
 }
 
+const fileStem = (item) => `glasses-${item.id}.`;
+
+/** True when this saved photo draft holds exactly this glasses photo. */
+export const isDraftOfStopPhoto = (draft, item) => Boolean(draft?.fileName?.startsWith(fileStem(item)));
+
 export async function readStopPhotoFile(item) {
   const answer = await readGlassesQueueItem(item.id);
   const blob = answer?.status === 'ok' ? base64ToBlob(answer.dataBase64, 'image/jpeg') : null;
   if (!blob) return null;
-  return new File([blob], `glasses-${item.id}.jpg`, { type: 'image/jpeg', lastModified: Date.parse(item.createdAtISO) || Date.now() });
+  return new File([blob], `${fileStem(item)}jpg`, { type: 'image/jpeg', lastModified: Date.parse(item.createdAtISO) || Date.now() });
 }
 
 async function uploadStopPhoto(item, visit, token) {
@@ -58,10 +63,11 @@ async function uploadStopPhoto(item, visit, token) {
     }, item.stopId, token);
   } catch (error) {
     await markGlassesQueueItem(item.id, 'failed', error.message || 'Upload failed');
-    return;
+    return false;
   }
   await removeStopPhoto(item);
   window.dispatchEvent(new CustomEvent(STOP_PHOTOS_EVENT, { detail: { serviceId: item.stopId } }));
+  return true;
 }
 
 async function uploadForStop(stopId, items, token) {
@@ -69,9 +75,12 @@ async function uploadForStop(stopId, items, token) {
   try { current = await getServicePhotos(stopId, token); } catch { return; }
   // `staged` is true only while the visit has no completion record.
   if (current.staged !== true || current.visit?.status === 'completed') return;
-  const room = Math.max(0, MAX_VISIT_PHOTOS - (current.photos || []).length);
-  // One failed photo stays on the phone and does not hold the ones behind it.
-  for (const item of items.slice(0, room)) await uploadStopPhoto(item, current.visit, token);
+  let room = Math.max(0, MAX_VISIT_PHOTOS - (current.photos || []).length);
+  // A failed photo stays on the phone, takes no room and does not hold the ones behind it.
+  for (const item of items) {
+    if (room === 0) return;
+    if (await uploadStopPhoto(item, current.visit, token)) room -= 1;
+  }
 }
 
 async function uploadAll() {

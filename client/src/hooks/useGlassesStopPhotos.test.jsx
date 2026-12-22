@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import GlassesStatusPill from '../components/admin/GlassesStatusPill';
 import VisitPhotoReview from '../components/tech/VisitPhotoReview';
-import { uploadStopPhotos } from '../lib/glasses-stop-photos';
+import { isDraftOfStopPhoto, uploadStopPhotos } from '../lib/glasses-stop-photos';
 import { activeGlassesVisit, useGlassesActiveStop } from './useGlassesStopPhotos';
 
 vi.mock('../lib/adminAuth', async (original) => ({ ...(await original()), getAdminAuthToken: () => 'token' }));
@@ -61,6 +61,14 @@ describe('sending the saved photos', () => {
     expect(uploads).toHaveLength(3);
   });
 
+  it('gives the last free place to the first photo that uploads', async () => {
+    visits['visit-a'].photos = Array.from({ length: 9 }, (_, id) => ({ id }));
+    queue = [item('1'), item('2'), item('3')];
+    const good = answerUpload;
+    answerUpload = () => { answerUpload = good; return { ok: false, status: 415, json: async () => ({ error: 'bad file' }) }; };
+    expect((await uploadStopPhotos()).map((entry) => entry.id)).toEqual(['1', '3']);
+  });
+
   it('only removes a photo that the server already has', async () => {
     queue = [item('1', 'visit-a', { status: 'verified' })];
     await uploadStopPhotos();
@@ -76,6 +84,13 @@ describe('sending the saved photos', () => {
     queue = [item('1')];
     expect(await uploadStopPhotos()).toHaveLength(1);
     expect(uploads).toEqual([]);
+  });
+
+  it('knows its own saved draft from the draft of another photo', () => {
+    expect(isDraftOfStopPhoto({ fileName: 'glasses-1.jpg' }, item('1'))).toBe(true);
+    expect(isDraftOfStopPhoto({ fileName: 'glasses-12.jpg' }, item('1'))).toBe(false);
+    expect(isDraftOfStopPhoto({ fileName: 'IMG_1.jpg' }, item('1'))).toBe(false);
+    expect(isDraftOfStopPhoto(null, item('1'))).toBe(false);
   });
 
   it('leaves clips and photos without a visit alone', async () => {
@@ -144,6 +159,18 @@ describe('photos in a finish form', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
     await waitFor(() => expect(screen.queryByText(/Photos on this visit/)).not.toBeInTheDocument());
     expect(visits['visit-a'].photos).toEqual([]);
+  });
+
+  it('says so when the list cannot be read, and Retry loads it', async () => {
+    const good = fetch.getMockImplementation();
+    fetch.mockImplementation(async () => { throw new Error('offline'); });
+    render(<VisitPhotoReview visit={{ id: 'visit-a' }} />);
+    const retry = await screen.findByRole('button', { name: 'Retry photos' });
+    fetch.mockImplementation(good);
+    visits['visit-a'].photos = [photo];
+    fireEvent.click(retry);
+    expect(await screen.findByText('Photos on this visit (1)')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry photos' })).not.toBeInTheDocument();
   });
 
   it('shows nothing for a completed visit', async () => {

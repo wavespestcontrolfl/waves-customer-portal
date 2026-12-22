@@ -25,23 +25,34 @@ export default function VisitPhotoReview({ visit, completed = false, locked = fa
   const serviceId = completed ? null : visit?.id;
   const [photos, setPhotos] = useState([]);
   const [error, setError] = useState('');
+  const [readFailed, setReadFailed] = useState(false);
   const [version, setVersion] = useState(0);
   const reload = useCallback(() => setVersion((n) => n + 1), []);
   useEffect(() => {
     if (!serviceId) return undefined;
     let alive = true;
     getServicePhotos(serviceId, getAdminAuthToken())
-      .then((data) => { if (alive) setPhotos(data?.staged === true && Array.isArray(data.photos) ? data.photos : []); })
-      .catch(() => { /* keep what is on screen */ });
+      .then((data) => {
+        if (!alive) return;
+        setReadFailed(false);
+        setPhotos(data?.staged === true && Array.isArray(data.photos) ? data.photos : []);
+      })
+      .catch(() => { if (alive) setReadFailed(true); });
     return () => { alive = false; };
   }, [serviceId, version]);
   useEffect(() => onStopPhotosChanged(serviceId, reload), [serviceId, reload]);
   const [remove, dialog] = useVisitPhotoDelete(serviceId, { onDone: reload, onError: setError });
-  if (!serviceId || (!photos.length && !error)) return null;
+  if (!serviceId || (!photos.length && !error && !readFailed)) return null;
   return (
     <section aria-label="Photos on this visit" className="my-3">
-      <h3 className="text-14 font-medium">Photos on this visit ({photos.length})</h3>
-      <p className="mt-1 text-14">These go on the customer’s report. Delete any that should not.</p>
+      <h3 className="text-14 font-medium">Photos on this visit{photos.length > 0 && ` (${photos.length})`}</h3>
+      {photos.length > 0 && <p className="mt-1 text-14">These go on the customer’s report. Delete any that should not.</p>}
+      {readFailed && (
+        <div className="mt-2">
+          <ActionFeedback error>Could not load the visit’s photos. There may be photos here that go on the customer’s report.</ActionFeedback>
+          <Button type="button" density="comfortable" className="mt-2" onClick={reload}>Retry photos</Button>
+        </div>
+      )}
       <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
         {photos.map((photo, index) => (
           <div key={photo.id} className="grid gap-1">
