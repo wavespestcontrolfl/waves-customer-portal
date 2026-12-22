@@ -30,9 +30,12 @@ class ReviewTextRefusal extends Error {
 }
 const notFound = () => new ReviewTextRefusal(404, 'Customer not found');
 const cannotSend = (message) => new ReviewTextRefusal(409, message, { cannotSend: true });
+const numberChanged = () => cannotSend('The number on file changed. Close this and open it again.');
 
 const pastVisits = (req) => staffPastVisitFilter(req, db('scheduled_services'), { days: REVIEW_TEXT_WINDOW_DAYS });
+// Two visits on one day: the one still open is newer than a finished one, then the one finished last.
 const byNewest = (query) => query.orderBy('scheduled_services.scheduled_date', 'desc')
+  .orderByRaw("(scheduled_services.status <> 'completed') DESC")
   .orderByRaw('scheduled_services.completed_at DESC NULLS LAST').orderBy('scheduled_services.id', 'desc');
 const visitColumns = ['id', 'customer_id', 'technician_id', 'service_type', 'scheduled_date']
   .map((column) => `scheduled_services.${column}`);
@@ -54,8 +57,11 @@ async function resolveTarget(req, { visitId, customerId }) {
 
 async function visitContext(visit) {
   if (!visit) return { technicianId: null, techName: null, serviceRecordId: null };
-  const record = await db('service_records').where({ scheduled_service_id: visit.id }).orderBy('created_at', 'desc')
-    .first('id', 'technician_id');
+  // A visit can hold several records: the one its finish saved, else the newest (the closeout-status.js rule).
+  const records = await db('service_records').where({ scheduled_service_id: visit.id }).orderBy('created_at', 'desc')
+    .select('id', 'technician_id');
+  const finish = await require('./completion-attempts').completionStatusForService({ serviceId: visit.id });
+  const record = records.find((row) => row.id === finish?.serviceRecordId) || records[0];
   const technicianId = record?.technician_id || visit.technician_id || null;
   const tech = technicianId ? await db('technicians').where({ id: technicianId }).first('name') : null;
   return { technicianId, techName: tech?.name || null, serviceRecordId: record?.id || null };
@@ -68,10 +74,9 @@ const askedOn = (at) => `${formatETDate(at)} at ${formatETTime(at)}`;
 // What stops a technician that does not stop the office.
 async function technicianStop(req, { visit, customer }) {
   const day = dateOnly(visit.scheduled_date);
-  const later = await staffPastVisitFilter({ techRole: 'admin' }, db('scheduled_services'))
-    .where('scheduled_services.customer_id', customer.id).where('scheduled_services.scheduled_date', '>', day)
-    .whereNot('scheduled_services.technician_id', req.technicianId).first('scheduled_services.id');
-  if (later) return 'Another technician has visited since. The office can send this one.';
+  const newest = await byNewest(staffPastVisitFilter({ techRole: 'admin' }, db('scheduled_services'))
+    .where('scheduled_services.customer_id', customer.id)).first('scheduled_services.technician_id');
+  if (newest && newest.technician_id !== req.technicianId) return 'Another technician has visited since. The office can send this one.';
   const asked = await lastAskAt(customer.id, parseETDateTime(`${day}T00:00:00`));
   if (asked) return `Not sent. A review text already went out ${askedOn(asked)}.`;
   // The same look back the automatic asks take: a customer who wrote in to cancel or complain hears from the office.
@@ -173,30 +178,26 @@ const OUTCOME_MESSAGES = {
 };
 
 async function refuseOutcome(result, customerId) {
-  if (['deferred', 'send_failed'].includes(result.outcome)) {
-    throw new ReviewTextRefusal(202, 'It could not go out right now. It is waiting and will be sent by itself.', { waiting: true });
+  if (result.code === 'SMS_DELIVERY_UNCERTAIN' || result.reason === 'provider_uncertain') {
+    throw cannotSend('The phone company did not confirm this text. It may have gone out, so do not send it again.');
+  }
+  if (result.reason === 'approved_phone_drift') throw numberChanged();
+  if (result.outcome === 'newer_ask') {
+    throw cannotSend(`A review text went out ${askedOn(await lastAskAt(customerId))}. Close this and open it again to send another.`);
   }
   if (result.outcome === 'cooldown') {
     const at = await lastAskAt(customerId);
     throw cannotSend(at ? `Not sent. A review text already went out ${askedOn(at)}.` : 'Not sent. A review text went out in the last 30 days.');
   }
   if (OUTCOME_MESSAGES[result.outcome]) throw cannotSend(OUTCOME_MESSAGES[result.outcome]);
-  if (result.code === 'SMS_DELIVERY_UNCERTAIN') {
-    throw cannotSend('The phone company did not confirm this text. It may have gone out, so do not send it again.');
-  }
   throw new ReviewTextRefusal(result.outcome === 'blocked' ? 409 : 502, 'The text was not sent. Show the code instead.');
 }
 
-// The number and the last text must still be what the sender saw. A second tap after a slow answer stops here.
-async function assertStillAsShown(draft, { lastFour: shown, lastAskedAt }) {
-  if (!shown || String(shown) !== lastFour(draft.contact.phone)) {
-    throw cannotSend('The number on file changed. Close this and open it again.');
-  }
-  const at = await lastAskAt(draft.customer.id);
-  if (at && (!lastAskedAt || at.getTime() > new Date(lastAskedAt).getTime())) {
-    throw cannotSend(`A review text went out ${askedOn(at)}. Close this and open it again to send another.`);
-  }
-}
+// A staff text goes now or not at all: this send's own row, if left waiting, is closed, so nothing goes later by itself,
+// on a changed number or after the switch is turned off. Never another person's row: theirs may be going out right now.
+const closeWaiting = async (requestId) => requestId && db('review_requests')
+  .where({ id: requestId, status: 'pending' }).whereNull('sms_sent_at')
+  .update({ status: 'suppressed', scheduled_for: null });
 
 async function recordSend(req, draft, requestId) {
   await require('./audit-log').recordAuditEvent({
@@ -209,7 +210,7 @@ async function recordSend(req, draft, requestId) {
 async function send(req, body) {
   const draft = await loadDraft(req, body);
   if (draft.stop) throw cannotSend(draft.stop);
-  await assertStillAsShown(draft, body);
+  if (!body.lastFour || String(body.lastFour) !== lastFour(draft.contact.phone)) throw numberChanged();
   const check = wordingCheck(body.middle, draft);
   if (!check.ok) throw new ReviewTextRefusal(422, check.errors[0]);
   const office = !isTechnicianRequest(req);
@@ -227,8 +228,14 @@ async function send(req, body) {
     strictChannel: true,
     staffComposer: office,
     allowActiveSequence: true,
+    manageRetryVia: 'none',
+    approvedPhone: draft.contact.phone,
+    shownAskAt: body.lastAskedAt || null, // a second tap after a slow answer stops here
   });
-  if (result.outcome !== 'sent') await refuseOutcome(result, draft.customer.id);
+  if (result.outcome !== 'sent') {
+    await closeWaiting(result.requestId);
+    await refuseOutcome(result, draft.customer.id);
+  }
   await recordSend(req, draft, result.requestId);
   return { sent: true };
 }

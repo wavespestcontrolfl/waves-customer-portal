@@ -5014,6 +5014,8 @@ const ReviewService = {
     // skips click guard and 72h spacing while preserving consent/opt-out,
     // already-reviewed, and duplicate/unresolved send locks.
     staffComposer, askContext, eveningCutoff,
+    // The full number the sender approved (staff review text): any other recipient is refused.
+    approvedPhone,
   }) {
     if (templateId === "yearly_ask") return { ok: false, reason: "yearly_removed", terminal: true };
     if (!customer || !customer.id) return { ok: false, reason: "no_customer", terminal: true };
@@ -5116,6 +5118,7 @@ const ReviewService = {
     // The SMS identity also waits for a contact's own YES (recipient-optin.js).
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
     const contact = await resolveServiceContactSmsRecipient(customer);
+    if (approvedPhone && contact.phone !== approvedPhone) return { ok: false, reason: "approved_phone_drift", terminal: true };
     const emailContact = getServiceContact(customer);
 
     // Load consent prefs once. Channel resolution is OPT-OUT-AWARE and honors
@@ -6497,8 +6500,14 @@ const ReviewService = {
    *
    * @returns {{allowed: boolean, outcome?: string, nextAllowedAt?: *}}
    */
-  async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence } = {}) {
+  async checkUnscheduledAskGates(customerId, { isAsk = true, staffComposer = false, allowActiveSequence, shownAskAt } = {}) {
     if (!isAsk) return { allowed: true };
+    // The staff review text passes the last ask its sender saw (null = none). Read here, under the send lock: of two
+    // people texting at once, the second sees the first one's text and stops.
+    if (shownAskAt !== undefined) {
+      const at = await require("./review-ask-history").lastDeliveredAskAt(customerId, { includeReservations: false });
+      if (at && !(at <= new Date(shownAskAt))) return { allowed: false, outcome: "newer_ask" };
+    }
     if (!staffComposer && !allowActiveSequence && await this._activeCadenceFor(customerId)) return { allowed: false, outcome: "in_cadence" };
 
     if (!staffComposer) {
@@ -6564,7 +6573,7 @@ const ReviewService = {
     skipLegacyFollowup = false,
     canonicalTemplate = false,
     strictChannel = false,
-    staffComposer, allowActiveSequence, technicianId, scheduledServiceId,
+    staffComposer, allowActiveSequence, technicianId, scheduledServiceId, approvedPhone, shownAskAt,
   }) {
     const customer = customerArg
       || (customerId ? await db("customers").where({ id: customerId }).first() : null);
@@ -6587,7 +6596,7 @@ const ReviewService = {
       // reuse, and the active-cadence block. getDeliveredAskStats ignores them.
       const isAsk = OUTREACH.isAskTemplate(templateId);
 
-      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer), allowActiveSequence });
+      const gate = await this.checkUnscheduledAskGates(cid, { isAsk, staffComposer: Boolean(staffComposer), allowActiveSequence, shownAskAt });
       if (!gate.allowed) {
         return { outcome: gate.outcome, nextAllowedAt: gate.nextAllowedAt };
       }
@@ -6641,7 +6650,7 @@ const ReviewService = {
         techName: tName,
         serviceType: svcType,
         serviceDate: svcDate,
-        serviceRecordId, technicianId, scheduledServiceId,
+        serviceRecordId, technicianId, scheduledServiceId, approvedPhone,
         triggeredBy,
         manageRetryVia,
         skipLegacyFollowup,
@@ -6698,7 +6707,7 @@ const ReviewService = {
           }
           return { outcome: "deferred", nextAllowedAt: persistedRetryAt, requestId: touch.requestId };
         }
-        return { outcome: "deferred", nextAllowedAt: touch.nextAllowedAt, requestId: touch.requestId };
+        return { outcome: "deferred", reason: touch.uncertain ? "provider_uncertain" : touch.reason, nextAllowedAt: touch.nextAllowedAt, requestId: touch.requestId };
       }
       if (touch.blocked || touch.terminal) {
         return { outcome: "blocked", code: touch.code || null, reason: touch.reason || null, nextAllowedAt: touch.nextAllowedAt || null,
@@ -6717,10 +6726,10 @@ const ReviewService = {
           .first("scheduled_for")
           .catch(() => null);
         if (retryRow?.scheduled_for) {
-          return { outcome: "send_failed", code: touch.code || null, reason: touch.reason || null };
+          return { outcome: "send_failed", code: touch.code || null, reason: touch.reason || null, requestId: touch.requestId };
         }
       }
-      return { outcome: "error", code: touch.code || null, reason: touch.reason || null };
+      return { outcome: "error", code: touch.code || null, reason: touch.reason || null, requestId: touch.requestId };
     }, { recordHealth: false });
 
     if (result && result.skipped) {

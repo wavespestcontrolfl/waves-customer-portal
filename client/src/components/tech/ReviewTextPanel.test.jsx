@@ -70,7 +70,6 @@ describe('ReviewTextCompose', () => {
     ['a proxy error page', refuse(524, 'Request failed (524)'), /may have gone out/],
     ['a server fault', refuse(500, 'Internal server error'), /may have gone out/],
     ['a refusal', refuse(409, 'Not sent. A review text already went out December 22 at 2:14 PM.'), /already went out/],
-    ['a text left waiting', { waiting: true, error: 'It is waiting and will be sent by itself.' }, /waiting/],
   ])('after %s the same screen cannot send again', async (_label, answer, words) => {
     answers.send = answer;
     render(<ReviewTextCompose visitId={VISIT} onShowCode={() => {}} />);

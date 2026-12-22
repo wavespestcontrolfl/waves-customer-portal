@@ -119,6 +119,92 @@ postgres('review text from the app', () => {
     expect((await trx('review_requests').where({ customer_id: id }).first()).technician_id).toBe(other);
   });
 
+  test('two technicians on one day: only the one who finished last can text, or the one still there', async () => {
+    const id = await customer();
+    const at = (hour) => new Date(Date.now() - (24 - hour) * 3600000);
+    // The earlier visit has the highest id, so only the finish time can put the other one first.
+    const early = await visit(id, matt, { id: 'ffffffff-ffff-4fff-bfff-ffffffffffff', scheduled_date: day(-1), completed_at: at(9) });
+    const late = await visit(id, other, { scheduled_date: day(-1), completed_at: at(14) });
+    expect((await staffText.prepare(asTech(matt), { visitId: early })).cannotSend).toMatch(/Another technician/);
+    expect((await staffText.prepare(asTech(other), { visitId: late })).cannotSend).toBeNull();
+    const open = await visit(id, matt, { scheduled_date: day(-1), status: 'on_site' });
+    expect((await staffText.prepare(asTech(matt), { visitId: open })).cannotSend).toBeNull();
+  });
+
+  test('the credit follows the record the finish saved, not a newer one', async () => {
+    const id = await customer();
+    const visitId = await visit(id, matt);
+    const record = (technicianId, minutesAgo) => add('service_records', {
+      customer_id: id, scheduled_service_id: visitId, technician_id: technicianId, service_date: day(0), service_type: 'Pest Control', created_at: new Date(Date.now() - minutesAgo * 60000),
+    });
+    const finished = await record(matt, 60);
+    await record(other, 5);
+    await trx('service_completion_attempts').insert({ service_id: visitId, idempotency_key: randomUUID(), status: 'succeeded', service_record_id: finished });
+    await sendIt(office, { visitId });
+    expect(await trx('review_requests').where({ customer_id: id }).first()).toMatchObject({ technician_id: matt, service_record_id: finished });
+  });
+
+  test('two people at once: the second sees the first text and stops', async () => {
+    const id = await customer();
+    const ids = { visitId: await visit(id, matt) };
+    const shown = await staffText.prepare(office, ids);
+    const body = { ...ids, middle: shown.middle, lastFour: shown.lastFour, lastAskedAt: shown.lastAskedAt };
+    await staffText.send(office, body);
+    expect((await refusal(staffText.send(office, body))).message).toMatch(/A review text went out .* Close this and open it again/);
+    expect((await refusal(staffText.send(office, { ...body, lastAskedAt: 'not a date' }))).status).toBe(409);
+    expect(texts()).toBe(1);
+  });
+
+  test.each([
+    ['held back for now', { sent: false, deliveryOutcome: 'not_sent', deferred: true, nextAllowedAt: new Date(Date.now() + 3600000).toISOString() }, /was not sent/],
+    ['a passing provider fault', { sent: false, deliveryOutcome: 'not_sent', retryable: true, code: 'PROVIDER_FAILURE' }, /was not sent/],
+    ['no clear answer', { sent: false, code: 'PROVIDER_FAILURE' }, /may have gone out/],
+    ['an unknown outcome', { sent: false, deliveryOutcome: 'uncertain', code: 'PROVIDER_FAILURE' }, /may have gone out/],
+  ])('%s: the sender is told, and nothing waits to go later', async (_label, outcome, words) => {
+    sendCustomerMessage.mockResolvedValue(outcome);
+    const id = await customer();
+    expect((await refusal(sendIt(asTech(matt), { visitId: await visit(id, matt) }))).message).toMatch(words);
+    expect(await trx('review_requests').where({ customer_id: id, status: 'pending' })).toEqual([]);
+    expect(await trx('review_requests').where({ customer_id: id }).whereNotNull('scheduled_for')).toEqual([]);
+    await Review.processScheduled();
+    expect(texts()).toBe(1);
+  });
+
+  test.each(['VISIT_SUMMARY_UNCERTAIN', 'VISIT_SUMMARY_STATE_UNAVAILABLE'])('%s: the row left waiting is closed', async (code) => {
+    sendCustomerMessage.mockResolvedValue({ sent: false, blocked: true, code, deliveryOutcome: 'not_sent' });
+    const id = await customer();
+    await refusal(sendIt(office, { visitId: await visit(id, matt) }));
+    expect(await trx('review_requests').where({ customer_id: id }).first()).toMatchObject({ status: 'suppressed', scheduled_for: null });
+  });
+
+  test('a refused second sender never closes the row of the text going out', async () => {
+    const id = await customer();
+    const visitId = await visit(id, matt);
+    const going = await add('review_requests', { customer_id: id, token: randomUUID().replace(/-/g, ''), status: 'pending', triggered_by: 'staff_review_text' });
+    require('../utils/cron-lock').runExclusive.mockResolvedValueOnce({ skipped: true, reason: 'lease_held' });
+    await refusal(sendIt(office, { visitId }));
+    expect((await trx('review_requests').where({ id: going }).first()).status).toBe('pending');
+  });
+
+  test('the recipient is checked in full right before the text', async () => {
+    const id = await customer();
+    const optin = require('../services/recipient-optin');
+    const real = optin.resolveServiceContactSmsRecipient;
+    const visitId = await visit(id, matt);
+    const shown = await staffText.prepare(office, { visitId });
+    let reads = 0;
+    // The last four digits match; the number does not. It changes after the first check.
+    const spy = jest.spyOn(optin, 'resolveServiceContactSmsRecipient').mockImplementation(async (...args) => {
+      reads += 1;
+      const contact = await real(...args);
+      return reads > 1 ? { ...contact, phone: '+18135550142' } : contact;
+    });
+    const err = await refusal(staffText.send(office, { visitId, middle: shown.middle, lastFour: shown.lastFour, lastAskedAt: null }));
+    spy.mockRestore();
+    expect(err.message).toMatch(/number on file changed/);
+    expect(texts()).toBe(0);
+  });
+
   test('one text per visit for a technician, on day 40 too; the office may send again', async () => {
     const id = await customer();
     const visitId = await visit(id, matt, { scheduled_date: day(-45) });
