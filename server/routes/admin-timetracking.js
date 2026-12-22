@@ -1216,7 +1216,7 @@ async function outsideNewShiftReply(conn, before, tech) {
   }
 }
 
-// A staff row with any operational or pay history is a person, not a slot.
+// A staff row with any operational or pay history, or a decision to let them work alone, is a person, not a slot.
 async function technicianHasHistory(conn, technicianId) {
   const tables = [
     'scheduled_services',
@@ -1227,6 +1227,7 @@ async function technicianHasHistory(conn, technicianId) {
     'payroll_pay_lines',
     'payroll_time_off',
     'payroll_w4_elections',
+    'technician_solo_clearances',
   ];
   for (const table of tables) {
     if (await conn(table).where({ technician_id: technicianId }).first('id')) return true;
