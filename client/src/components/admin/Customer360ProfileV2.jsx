@@ -34,7 +34,7 @@ import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
-import { GmailMark } from "./brandMarks";
+import { CardLabel, GmailMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -5452,10 +5452,9 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
                 </Badge>
               </div>
               <div className="text-ink-secondary [overflow-wrap:anywhere]">
-                {[
-                  paymentSourceLabel(p),
-                  fmtDateOnly(p.payment_date),
-                ].filter(Boolean).join(" · ")}
+                <CardLabel brand={p.last_four && p.card_brand}>
+                  {[paymentSourceLabel(p), fmtDateOnly(p.payment_date)].filter(Boolean).join(" · ")}
+                </CardLabel>
               </div>
             </div>
             {p.processor === "stripe" &&
@@ -5608,7 +5607,7 @@ function CustomerProfileBilling({
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
-                  {paymentMethodLabel(cd)}
+                  <CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel>
                   {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
                 </div>
                 {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
