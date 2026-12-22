@@ -14,6 +14,7 @@ const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { VOICE_RELAY_SANDBOX_SOURCE, TECH_VOICE_SOURCE } = require('../voice-agent/relay-protocol');
+const { ownsCampaign } = require('./google-lsa');
 const P = require('./lsa-practice');
 
 // The approved LSA run (owner 2026-12-18). The simulation follows this fixed plan, never a live setting: a finished
@@ -82,7 +83,7 @@ const CALLERS_SQL = `
 const REAL_SQL = `
   select to_char(${et('x.lead_created_at')}, 'YYYY-MM-DD') as date, extract(hour from ${et('x.lead_created_at')})::int as hour,
     extract(minute from ${et('x.lead_created_at')})::int as minute, case when cl.id is null then null else cl.answered_by = 'human' end as answered,
-    ${customerSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as won, ${firstSaleSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as first_sale
+    ${customerSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as won, ${firstSaleSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as first_sale, ld.customer_id
   from lsa_leads x left join call_log cl on cl.id = x.call_log_id left join leads ld on ld.id = x.lead_id
   where x.lead_type = 'calls' and x.charged is true and coalesce(x.credit_state, '') <> 'CREDITED' and ${et('x.lead_created_at')}::date between :start::date and :end::date
   order by x.lead_created_at`;
@@ -120,11 +121,13 @@ async function loadMattWeeks(conn, today) {
 }
 
 async function loadCampaign(conn, today) {
-  const [row, job] = await Promise.all([
-    conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'status', 'daily_budget_current', 'metadata').first(),
+  const [campaigns, job] = await Promise.all([
+    conn('ad_campaigns').where({ platform: 'google_lsa' }).orderBy('created_at').select('id', 'platform', 'status', 'daily_budget_current', 'metadata'),
     // The last sync that worked. Not the campaign's updated_at: an edit on the Ads page moves that without any new cost.
     conn('job_health').where({ job_name: 'google-lsa-sync' }).first('last_success_at'),
   ]);
+  // Not a row someone typed in, nor one of an earlier account: the sync keeps those, but brings them no new cost.
+  const row = campaigns.find(ownsCampaign);
   if (!row) return null;
   const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
   const weekBudget = Number(row.daily_budget_current) * 7;
@@ -150,13 +153,25 @@ function practiceAd(pool, ad, today) {
   };
 }
 
+// A new customer who called twice is two paid calls but one customer: only the first call gets the customer and the sale.
+function oneCustomerOnce(rows) {
+  const seen = new Set();
+  return rows.map((row) => {
+    if (!row.won) return row;
+    if (seen.has(row.customer_id)) return { ...row, won: false };
+    seen.add(row.customer_id);
+    return row;
+  });
+}
+
 // Leads are matched every hour, but Google's cost comes once a day (6:10 AM). So the totals stop at yesterday, and the
 // cost of a day is null until a sync ran after that day ended (at the 5:30 AM email, yesterday's cost is not in yet).
 async function realAd(conn, campaign, today) {
-  const [{ rows }, costs] = await Promise.all([
+  const [leads, costs] = await Promise.all([
     conn.raw(REAL_SQL, { start: PLAN.start, end: RUN_END }),
     conn('ad_performance_daily').where({ campaign_id: campaign.id }).whereBetween('date', [PLAN.start, RUN_END]).select(conn.raw("to_char(date, 'YYYY-MM-DD') as date"), 'cost'),
   ]);
+  const rows = oneCustomerOnce(leads.rows);
   const cost = new Map(costs.map((c) => [c.date, Number(c.cost)]));
   const days = [];
   for (let date = PLAN.start; date <= today && date <= RUN_END; date = P.addDays(date, 1)) days.push({ date, spend: campaign.syncedOn && date < campaign.syncedOn ? cost.get(date) || 0 : null });
@@ -171,7 +186,7 @@ async function realAd(conn, campaign, today) {
   };
 }
 
-/** What the panel and the email show. null after LAST_DAY, or when there is no Local Services row. */
+/** What the panel and the email show. null after LAST_DAY, or when the sync has no Local Services row. */
 async function buildLsaSimulation({ now = new Date(), conn = db } = {}) {
   const today = etDateString(now);
   if (today > LAST_DAY) return null;

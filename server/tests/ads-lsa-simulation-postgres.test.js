@@ -133,5 +133,6 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
       ['2026-12-28', 10, 12, null, true, 150],
       ['2027-01-10', 23, 30, false, false, 0],
     ]);
+    expect(rows.map((r) => r.customer_id)).toEqual([(await db('leads').where({ id: lead_id }).first()).customer_id, null]); // to count a customer once
   });
 });

@@ -4,6 +4,7 @@ const {
   PLAN, RUN_END, EMAIL_LAST_DAY, LAST_DAY, toCaller, buildLsaSimulation, formatLsaSimulationLines, loadLsaSimulationLines,
 } = require('../services/ads/lsa-simulation');
 const { addDays } = require('../services/ads/lsa-practice');
+const { DEFAULT_CUSTOMER_ID } = require('../services/ads/google-lsa')._private;
 
 const call = (date, hour, over = {}) => ({ date, hour, minute: 5, answered: true, won: false, ...over });
 const band = (low, high) => ({ calls: { low, mid: low, high } });
@@ -89,13 +90,15 @@ describe('lsa simulation: the lines of the morning email', () => {
 });
 
 // A database that answers with these rows: callers for the practice ad, leads and costs for the real ad, Matt's booked stops.
-function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, matt = [], syncedAt = '2026-12-23T11:10:00Z' }) {
-  const row = { id: 1, status: 'paused', daily_budget_current: '42.86', metadata: {}, ...campaign };
+// `otherCampaigns` are older Local Services rows that the sync does not own.
+const SYNCED = { lsa_customer_id: DEFAULT_CUSTOMER_ID.replace(/-/g, '') };
+function fakeConn({ callers = [], leads = [], costs = [], campaign = {}, otherCampaigns = [], matt = [], syncedAt = '2026-12-23T11:10:00Z' }) {
+  const row = { id: 1, platform: 'google_lsa', status: 'paused', daily_budget_current: '42.86', ...campaign, metadata: { ...SYNCED, ...campaign.metadata } };
   const query = (answer) => {
     const q = { where: () => q, whereBetween: () => q, orderBy: () => q, first: async () => answer, select: () => (Array.isArray(answer) ? Promise.resolve(answer) : q) };
     return q;
   };
-  return Object.assign((table) => query({ ad_campaigns: row, job_health: { last_success_at: syncedAt } }[table] || costs), {
+  return Object.assign((table) => query({ ad_campaigns: [...otherCampaigns, row], job_health: { last_success_at: syncedAt } }[table] || costs), {
     raw: (sql, bindings) => (bindings ? Promise.resolve({ rows: bindings.start ? leads : bindings.from ? matt : callers }) : sql),
   });
 }
@@ -104,6 +107,10 @@ const dailyCallers = (last, count, hours = [10]) => Array.from({ length: count }
 }))).flat();
 
 describe('lsa simulation: rows from the database', () => {
+  const account = process.env.GOOGLE_LSA_CUSTOMER_ID;
+  beforeAll(() => { delete process.env.GOOGLE_LSA_CUSTOMER_ID; });
+  afterAll(() => { if (account !== undefined) process.env.GOOGLE_LSA_CUSTOMER_ID = account; });
+
   test('the practice ad shows today and 14 finished days, and its totals stop at yesterday', async () => {
     const data = await buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2026-12-23', 120) }), now: new Date('2026-12-23T17:00:00Z') });
     expect([data.ad.days.length, data.ad.days[0].date, data.ad.days.at(-1).date]).toEqual([15, '2026-12-09', '2026-12-23']);
@@ -170,6 +177,23 @@ describe('lsa simulation: rows from the database', () => {
     expect(data.ad.days.map((d) => d.spend)).toEqual([60, 58, null, null]);
     expect(data.text.today).toBe('Today, Dec 31: 9:30 AM answered');
     expect(data.text.sum).toBe('Real ad, Dec 28 to Dec 30: 3 paid calls, $118 until Dec 29, 1 missed, 1 new customer, $100 first-visit sales');
+  });
+
+  test('one new customer behind two paid calls is one customer and one first sale', async () => {
+    const lead = (date, customer_id, over = {}) => ({ date, hour: 9, minute: 30, answered: true, won: true, first_sale: '150.00', customer_id, ...over });
+    const leads = [lead('2026-12-28', 'a', { won: false }), lead('2026-12-28', 'a', { hour: 11 }), lead('2026-12-28', 'a', { hour: 15 }), lead('2026-12-29', 'b')];
+    const { ad, text } = await buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2026-12-31', 130), leads, campaign: { status: 'active' } }), now: new Date('2026-12-31T17:00:00Z') });
+    expect(ad.totals).toMatchObject({ calls: 4, customers: 2, firstSales: 300 });
+    expect(ad.calls.map((c) => c.won)).toEqual([false, true, false, true]);
+    expect(JSON.stringify({ ad, text })).not.toContain('customer_id');
+  });
+
+  test('reads the campaign of the sync, never an older one typed in by hand or from an earlier account', async () => {
+    const old = (id, metadata) => ({ id, platform: 'google_lsa', status: 'active', daily_budget_current: '10.00', metadata });
+    const otherCampaigns = [old(7, null), old(8, { lsa_customer_id: '1112223333' })];
+    const read = (campaign) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2026-12-23', 120), otherCampaigns, campaign }), now: new Date('2026-12-23T17:00:00Z') });
+    expect((await read({})).weekBudget).toBeCloseTo(300.02);
+    expect(await read({ platform: 'other' })).toBeNull(); // no row of the sync: no panel
   });
 
   test('without one sync that worked, no cost is shown', async () => {
