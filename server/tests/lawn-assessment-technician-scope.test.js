@@ -41,7 +41,7 @@ jest.mock('../services/photos', () => ({
   deletePhoto: (...a) => mockDeletePhoto(...a),
   getPhotoBuffer: jest.fn(),
 }));
-jest.mock('../services/lawn-intelligence', () => ({ flagBaselineRecapture: jest.fn(async () => {}) }));
+jest.mock('../services/lawn-intelligence', () => ({}));
 
 const express = require('express');
 const db = require('../models/db');

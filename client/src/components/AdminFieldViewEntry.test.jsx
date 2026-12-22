@@ -59,12 +59,12 @@ describe('AdminFieldViewEntry', () => {
     expect(screen.getByTestId('shell')).toHaveTextContent(/^\/admin$/);
     expect(shellMounts).toHaveBeenCalledTimes(1);
   });
-  it('opens Today for a technician offline pass even with Field view off, and ignores non-staff roles or other paths', () => {
+  it('opens Schedule for a technician offline pass, and ignores non-staff roles or other paths', () => {
     open('/admin', { fieldView: false });
     expect(screen.getByTestId('shell')).toHaveTextContent(/^\/admin$/);
     cleanup();
     open('/admin', { role: 'technician', fieldView: false });
-    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/today');
+    expect(screen.getByTestId('shell')).toHaveTextContent('/admin/dispatch');
     expect(screen.getByTestId('landing')).toHaveTextContent('true');
     cleanup();
     open('/admin', { role: 'customer', fieldView: true });

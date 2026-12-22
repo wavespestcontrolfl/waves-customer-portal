@@ -140,42 +140,6 @@ router.post('/inbox/:id/reply', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-/* ── 4. GET /recent-photos — last 15 service photos with context ── */
-router.get('/recent-photos', async (req, res, next) => {
-  try {
-    const hasTable = await db.schema.hasTable('service_photos');
-    if (!hasTable) return res.json({ photos: [] });
-
-    const photos = await db('service_photos')
-      .leftJoin('service_records', 'service_photos.service_record_id', 'service_records.id')
-      .leftJoin('customers', 'service_records.customer_id', 'customers.id')
-      .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
-      .select(
-        'service_photos.id', 'service_photos.filepath', 'service_photos.caption',
-        'service_photos.qa_status', 'service_photos.created_at',
-        'service_records.service_type', 'service_records.service_date',
-        'customers.first_name', 'customers.last_name',
-        'technicians.name as tech_name'
-      )
-      .orderBy('service_photos.created_at', 'desc')
-      .limit(15);
-
-    res.json({
-      photos: photos.map(p => ({
-        id: p.id,
-        filepath: p.filepath,
-        caption: p.caption,
-        qaStatus: p.qa_status || 'pending',
-        createdAt: p.created_at,
-        serviceType: p.service_type,
-        serviceDate: p.service_date,
-        customerName: p.first_name ? `${p.first_name} ${p.last_name}` : null,
-        techName: p.tech_name,
-      })),
-    });
-  } catch (err) { next(err); }
-});
-
 /* ── 5. POST /photos/:id/flag — flag a photo for QA review ── */
 router.post('/photos/:id/flag', async (req, res, next) => {
   try {
