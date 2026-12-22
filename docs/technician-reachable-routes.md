@@ -317,6 +317,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/stripe/terminal/handoff` | stripe-terminal |
 | GET | `/api/tech/answers` | tech-answers |
 | GET | `/api/tech/answers/:kind` | tech-answers |
+| GET | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat/:id/got-it` | tech-office-chat |
 | POST | `/api/tech/dictation` | tech-dictation |
 | GET | `/api/tech/dictation/availability` | tech-dictation |
 | POST | `/api/tech/dictation/outcome` | tech-dictation |

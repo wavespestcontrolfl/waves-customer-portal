@@ -1,0 +1,166 @@
+// Message office (GATE_OFFICE_CHAT): who can read and write a technician's thread, over the real routes and a real database.
+// Synthetic staff and visits, removed afterwards; self-skips without DATABASE_URL.
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({})) }));
+jest.mock('../services/photos', () => ({
+  putPhotoBuffer: jest.fn(async () => {}), getViewUrl: jest.fn(async (key) => `https://photos.test/${key}`),
+}));
+jest.mock('../middleware/admin-auth', () => {
+  const pass = (req, res, next) => next();
+  return {
+    adminAuthenticate: (req, res, next) => {
+      const staff = global.staffChatLogin;
+      Object.assign(req, { technician: staff, technicianId: staff.id, techRole: staff.role });
+      next();
+    },
+    requireTechOrAdmin: pass,
+    requireAdmin: (req, res, next) => (req.techRole === 'admin' ? next() : res.status(403).json({ error: 'Admin access required' })),
+  };
+});
+
+const crypto = require('crypto');
+const express = require('express');
+const { technicianMayReach } = require('../middleware/technician-scope');
+
+const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const PNG = Buffer.from('iVBORw0KGgo=', 'base64');
+
+test('a technician reaches only his own Message office routes', () => {
+  const id = crypto.randomUUID();
+  expect(technicianMayReach('GET', '/api/tech/office-chat')).toBe(true);
+  expect(technicianMayReach('POST', '/api/tech/office-chat')).toBe(true);
+  expect(technicianMayReach('POST', `/api/tech/office-chat/${id}/got-it`)).toBe(true);
+  expect(technicianMayReach('DELETE', '/api/tech/office-chat')).toBe(false);
+  expect(technicianMayReach('GET', '/api/admin/staff-chat/threads')).toBe(false);
+});
+
+describeDb('Message office', () => {
+  const push = require('../services/push-notifications');
+  const photos = require('../services/photos');
+  const app = express();
+  const saved = { gate: process.env.GATE_OFFICE_CHAT, emails: process.env.IB_FULL_ACCESS_EMAILS };
+  const tag = crypto.randomUUID().slice(0, 8);
+  const staff = {};
+  let db;
+  let customerId;
+  let visitId;
+
+  let server;
+  const call = async (who, method, path, body) => {
+    global.staffChatLogin = staff[who];
+    const json = body && !(body instanceof FormData);
+    const res = await fetch(`http://127.0.0.1:${server.address().port}${path}`, {
+      method, body: json ? JSON.stringify(body) : body, headers: json ? { 'Content-Type': 'application/json' } : {},
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  const get = (who, path) => call(who, 'GET', path);
+  const form = (fields, files = []) => {
+    const data = new FormData();
+    Object.entries({ clientId: crypto.randomUUID(), body: 'Side gate is locked', ...fields }).forEach(([key, value]) => data.append(key, value));
+    files.forEach((type) => data.append('photos', new Blob([PNG], { type }), 'photo'));
+    return data;
+  };
+  const ask = (who, fields, files) => call(who, 'POST', '/api/tech/office-chat', form(fields, files));
+  const settle = () => new Promise((resolve) => { setTimeout(resolve, 50); });
+
+  beforeAll(async () => {
+    db = require('../models/db');
+    app.use(express.json());
+    app.use('/api/tech/office-chat', require('../routes/tech-office-chat'));
+    app.use('/api/admin/staff-chat', require('../routes/admin-staff-chat'));
+    app.use((err, req, res, _next) => res.status(500).json({ error: err.message }));
+    server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    for (const [who, role] of [['tech', 'technician'], ['other', 'technician'], ['owner', 'admin'], ['office', 'admin']]) {
+      [staff[who]] = await db('technicians').insert({ name: `${who} Tester`, role, email: `${who}-${tag}@staff.test`, active: true }).returning('*');
+    }
+    process.env.IB_FULL_ACCESS_EMAILS = staff.owner.email;
+    [{ id: customerId }] = await db('customers').insert({ first_name: 'Dana', last_name: 'Sample', phone: `+1941555${String(Date.now()).slice(-4)}` }).returning('id');
+    [{ id: visitId }] = await db('scheduled_services').insert({
+      customer_id: customerId, technician_id: staff.tech.id, scheduled_date: '2030-01-07', service_type: 'Test visit', status: 'pending',
+    }).returning('id');
+  });
+  beforeEach(() => { process.env.GATE_OFFICE_CHAT = 'true'; jest.clearAllMocks(); });
+  afterEach(async () => { await settle(); await db('staff_chat_messages').whereIn('technician_id', Object.values(staff).map((s) => s.id)).del(); });
+  afterAll(async () => {
+    await new Promise((resolve) => { server.close(resolve); });
+    await db('scheduled_services').where({ id: visitId }).del();
+    await db('customers').where({ id: customerId }).del();
+    await db('technicians').whereIn('id', Object.values(staff).map((s) => s.id)).del();
+    for (const [key, value] of [['GATE_OFFICE_CHAT', saved.gate], ['IB_FULL_ACCESS_EMAILS', saved.emails]]) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
+    }
+    await db.destroy();
+  });
+
+  test('gate off: both reads say off, and every write is refused', async () => {
+    delete process.env.GATE_OFFICE_CHAT;
+    expect((await get('tech', '/api/tech/office-chat')).body).toEqual({ enabled: false });
+    expect((await ask('tech')).status).toBe(404);
+    expect((await get('owner', '/api/admin/staff-chat/threads')).body).toEqual({ enabled: false, threads: [] });
+    expect((await get('owner', `/api/admin/staff-chat/threads/${staff.tech.id}`)).status).toBe(404);
+  });
+
+  test('a question reaches the owner alone, with its stop and photo', async () => {
+    const sent = await ask('tech', { stopKey: `row:${visitId}` }, ['image/png']);
+    expect(sent.status).toBe(201);
+    expect(sent.body.message).toMatchObject({ sender: 'technician', body: 'Side gate is locked', visitLabel: 'Dana Sample' });
+    expect(sent.body.message.photos[0].url).toContain(`staff-chat/${staff.tech.id}/`);
+    await settle();
+    expect(push.sendToAdminUsers).toHaveBeenCalledTimes(1);
+    const [ids, notice] = push.sendToAdminUsers.mock.calls[0];
+    expect(ids).toEqual([staff.owner.id]);
+    expect(notice).toMatchObject({ title: 'tech Tester · Dana Sample', body: 'Side gate is locked' });
+
+    const { threads } = (await get('owner', '/api/admin/staff-chat/threads')).body;
+    expect(threads.find((t) => t.technicianId === staff.tech.id)).toMatchObject({ unread: 1, needsReply: true });
+    expect((await get('office', '/api/admin/staff-chat/threads')).body).toEqual({ enabled: false, threads: [] });
+    expect((await get('office', `/api/admin/staff-chat/threads/${staff.tech.id}`)).status).toBe(403);
+    expect((await call('office', 'POST', `/api/admin/staff-chat/threads/${staff.tech.id}/reply`, form())).status).toBe(403);
+    expect((await get('other', '/api/tech/office-chat')).body.messages).toEqual([]);
+  });
+
+  test('a resend with the same id is one message, one photo and one alert', async () => {
+    const clientId = crypto.randomUUID();
+    const send = () => ask('tech', { clientId }, ['image/png']);
+    const first = await send();
+    const second = await send();
+    await settle();
+    expect(second.body.message.id).toBe(first.body.message.id);
+    expect(photos.putPhotoBuffer).toHaveBeenCalledTimes(1);
+    expect(push.sendToAdminUsers).toHaveBeenCalledTimes(1);
+    expect((await ask('other', { clientId })).status).toBe(409);
+  });
+
+  test('an answer alerts the technician, Got it shows to the owner, and only his own tap counts', async () => {
+    const question = (await ask('tech')).body.message;
+    const url = `/api/admin/staff-chat/threads/${staff.tech.id}`;
+    expect((await call('owner', 'POST', `${url}/read`, { messageId: question.id })).status).toBe(200);
+    const answer = await call('owner', 'POST', `${url}/reply`, form({ body: 'Ring the bell' }));
+    expect(answer.status).toBe(201);
+    await settle();
+    const [ids, notice] = push.sendToAdminUsers.mock.calls.at(-1);
+    expect(ids).toEqual([staff.tech.id]);
+    expect(notice.title).toBe('Office answered');
+    expect((await get('owner', '/api/admin/staff-chat/threads')).body.threads.find((t) => t.technicianId === staff.tech.id))
+      .toMatchObject({ unread: 0, needsReply: false });
+
+    expect((await call('other', 'POST', `/api/tech/office-chat/${answer.body.message.id}/got-it`)).status).toBe(404);
+    expect((await call('tech', 'POST', `/api/tech/office-chat/${answer.body.message.id}/got-it`)).status).toBe(200);
+    const { messages } = (await get('owner', url)).body;
+    expect(messages.at(-1).gotItAt).toBeTruthy();
+  });
+
+  test("another technician's stop is left off, and the question still goes", async () => {
+    const sent = await ask('other', { stopKey: `row:${visitId}` });
+    expect(sent.status).toBe(201);
+    expect(sent.body.message.visitLabel).toBeNull();
+  });
+
+  test('an empty message, a non-photo and a fifth photo are refused in plain words', async () => {
+    expect((await ask('tech', { body: '  ' })).body.error).toBe('Type a message or add a photo.');
+    expect((await ask('tech', {}, ['application/pdf'])).status).toBe(415);
+    expect((await ask('tech', {}, Array(5).fill('image/png'))).body.error).toBe('A message holds up to 4 photos.');
+  });
+});
