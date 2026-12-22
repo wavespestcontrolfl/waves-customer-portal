@@ -229,7 +229,11 @@ describe('POST /:token/request ("None of these work", owner 2026-12-21)', () => 
 
   test('gate off: no route', async () => {
     delete process.env.GATE_RESCHEDULE_REQUEST_BOX;
-    expect((await ask('hello')).status).toBe(404);
+    // One client, past every limiter's count: still 404, never 429, and its tries at moving the visit are untouched.
+    const statuses = await Promise.all(Array.from({ length: 70 }, () => fetch(`${base}/api/public/reschedule/${TOKEN}/request`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-forwarded-for': '10.0.9.9' }, body: '{"message":"hello"}',
+    }).then((r) => r.status)));
+    expect(new Set(statuses)).toEqual(new Set([404]));
     expect(mockDeliver).not.toHaveBeenCalled();
   });
 

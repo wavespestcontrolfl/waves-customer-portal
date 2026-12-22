@@ -61,7 +61,7 @@ jest.setTimeout(30000);
     ['came back within 2 hours', async () => { await opened('5 hours'); await opened('30 minutes'); }],
     ['opened more than a day ago', () => opened('30 hours')],
     ['moved it online', async () => { await opened('3 hours'); await moved('customer_self_serve'); }],
-    ['the office moved it', async () => { await opened('3 hours'); await moved('admin'); }],
+    ...['admin', 'admin_ib', 'admin_bulk', 'tech'].map((by) => [`was moved by the office (${by})`, async () => { await opened('3 hours'); await moved(by); }]),
     ['was already alerted on', async () => { await opened('3 hours'); await alerted('reschedule-left'); }],
     ['already wrote to the office', async () => { await opened('3 hours'); await alerted('reschedule-request'); }],
     ['has no plan', async () => { await opened('3 hours'); await mockTrx('scheduled_services').where({ id: visitId }).update({ is_recurring: false }); }],
@@ -71,6 +71,26 @@ jest.setTimeout(30000);
   ])('no alert when the customer %s', async (_label, arrange) => {
     await arrange();
     expect(await left()).toBe(0);
+  });
+
+  test('an alert from more than a week ago, already handled, does not silence a new one', async () => {
+    await opened('3 hours');
+    await alerted('reschedule-left');
+    await mockTrx('notifications').whereRaw("metadata->'subject'->>'id' = ?", [visitId]).update({ created_at: mockTrx.raw("now() - interval '8 days'") });
+    expect(await left()).toBe(1);
+    await runRescheduleLeftSweep();
+    expect(mockRecord.mock.calls.find(([, f]) => f.subject.id === visitId)[1].dedupeKey).toMatch(/:\d{4}-\d{2}-\d{2}$/);
+  });
+
+  test('the same words are one alert on a quick retry and a new alert later', async () => {
+    const svc = { id: visitId, customer_id: customerId, scheduled_date: '2026-12-30' };
+    const at = new Date('2026-12-21T15:00:00Z').getTime();
+    const clock = jest.spyOn(Date, 'now');
+    for (const later of [0, 60 * 1000, 60 * 60 * 1000]) { clock.mockReturnValue(at + later); await recordRequest(svc, 'call me'); }
+    clock.mockRestore();
+    const [first, retry, later] = mockRecord.mock.calls.map(([, f]) => f.dedupeKey);
+    expect(retry).toBe(first);
+    expect(later).not.toBe(first);
   });
 
   test('a move by the overnight planner is not an answer to the customer', async () => {

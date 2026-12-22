@@ -8,6 +8,8 @@ const { rescheduleRequestBoxLive } = require('../config/feature-gates');
 const { cutAtWord } = require('./admin-alert-compose');
 const { recordOwnerAlert } = require('./owner-alerts');
 const { dayAndTime } = require('./reschedule-failed-confirm');
+const { ADMIN_RESCHEDULE_INITIATORS } = require('./no-show-tracking-rules');
+const { etDateString } = require('../utils/datetime-et');
 
 const LEFT = 'reschedule-left';
 const REQUEST = 'reschedule-request';
@@ -15,6 +17,9 @@ const LEFT_AFTER = "interval '2 hours'";
 const LOOKBACK = "interval '24 hours'";
 const MAX_MESSAGE = 500;
 const REQUESTS_PER_DAY = 3;
+const RETRY_WINDOW_MS = 10 * 60 * 1000;
+// The office moved it, by any of its paths. The overnight planner is not an answer to the customer.
+const OFFICE_MOVERS = [...ADMIN_RESCHEDULE_INITIATORS, 'tech'];
 
 const nameOf = (svc) => [svc.cust_first_name, svc.cust_last_name].filter(Boolean).join(' ') || 'A customer';
 
@@ -48,7 +53,7 @@ async function customersWhoLeft(database = db) {
       AND NOT EXISTS (
         SELECT 1 FROM reschedule_log r
         WHERE r.scheduled_service_id = s.id AND r.created_at >= o.first_open
-          AND (r.initiated_by LIKE 'customer%' OR r.initiated_by = 'admin')
+          AND (r.initiated_by LIKE 'customer%' OR r.initiated_by = ANY(?))
       )
       AND NOT EXISTS (
         SELECT 1 FROM notifications n
@@ -57,7 +62,7 @@ async function customersWhoLeft(database = db) {
           AND n.created_at > now() - interval '7 days'
       )
     ORDER BY s.scheduled_date
-    LIMIT 25`);
+    LIMIT 25`, [OFFICE_MOVERS]);
   return rows;
 }
 
@@ -74,7 +79,8 @@ async function runRescheduleLeftSweep() {
         `Still on the schedule: ${dayAndTime(svc.scheduled_date, svc.window_start)}`,
         'A quick call can find a time that works.',
       ].join('\n'),
-      dedupeKey: `owner-alert:${LEFT}:${svc.id}`,
+      // The query above holds repeats for 7 days; the day in the key lets a later visit to the page ring again.
+      dedupeKey: `owner-alert:${LEFT}:${svc.id}:${etDateString()}`,
       itemKeys: [String(svc.id)],
     });
   }
@@ -94,7 +100,8 @@ async function recordRequest(svc, message) {
   if (Number(count) >= REQUESTS_PER_DAY) {
     return { ok: false, status: 429, error: 'We already have your messages for this visit. Please text or call us and we\'ll sort it out.' };
   }
-  const id = `${svc.id}:${crypto.createHash('sha256').update(message).digest('hex').slice(0, 16)}`;
+  // A retry of the same words within minutes is one alert; the same words later are a new request.
+  const id = `${svc.id}:${Math.floor(Date.now() / RETRY_WINDOW_MS)}:${crypto.createHash('sha256').update(message).digest('hex').slice(0, 16)}`;
   const result = await recordOwnerAlert(REQUEST, {
     ...alertFields(svc),
     action: 'answer a request from the reschedule page',

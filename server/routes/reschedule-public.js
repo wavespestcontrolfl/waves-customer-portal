@@ -434,6 +434,11 @@ function roundsOneOffMismatch(svc, body) {
   return ['maxDays', 'fromDate', 'roundStart', 'roundEnd'].some((key) => sent[key] !== want[key]);
 }
 
+// Gate off: the request route does not exist, so it answers 404 before any limiter counts the call.
+router.post('/:token/request', (req, res, next) => (
+  rescheduleRequestBoxLive() ? next() : res.status(404).json({ error: 'Not found' })
+));
+
 router.use(rateLimit({
   windowMs: 60 * 1000,
   max: 60,
@@ -444,7 +449,7 @@ router.use(rateLimit({
 }));
 
 // Tighter limiter on the commit — actual writes.
-const commitLimiter = rateLimit({
+const writeLimiter = () => rateLimit({
   windowMs: 60 * 1000,
   max: 10,
   standardHeaders: true,
@@ -452,6 +457,9 @@ const commitLimiter = rateLimit({
   keyGenerator: unauthenticatedAuthLimitKey,
   message: { error: 'Too many attempts. Please try again in a minute.' },
 });
+const commitLimiter = writeLimiter();
+// Its own count, so messages to the office never use up a customer's tries at moving the visit.
+const requestLimiter = writeLimiter();
 
 // AI search spends a model call per request — same budget as the estimate
 // page's find-slots limiter.
@@ -1085,8 +1093,8 @@ router.get('/:token', async (req, res, next) => {
 });
 
 // "None of these work": the customer's own words to the office, as one in-app alert. It never changes the visit.
-router.post('/:token/request', commitLimiter, async (req, res, next) => {
-  if (!rescheduleRequestBoxLive() || !TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Not found' });
+router.post('/:token/request', requestLimiter, async (req, res, next) => {
+  if (!TOKEN_RE.test(req.params.token || '')) return res.status(404).json({ error: 'Not found' });
   const message = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
   if (!message || message.length > followUp.MAX_MESSAGE) {
     return res.status(400).json({ error: `Tell us what you need in ${followUp.MAX_MESSAGE} characters or less.` });
