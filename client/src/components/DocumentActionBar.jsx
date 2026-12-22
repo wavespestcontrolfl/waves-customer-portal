@@ -11,53 +11,64 @@ import { CUSTOMER_SURFACE } from '../theme-customer';
 import { docButton } from '../theme-doc';
 import { showCustomerAlert } from './brand/CustomerDialogHost';
 
-// Canonical document button values (incl. the #2532 border-box fix: these
-// render as width-100% grid items — content-box would add padding/border on
-// top of the cell width and overflow the row) now live in theme-doc's
-// docButton so every doc page shares one definition.
 function buttonStyle(kind = 'primary') {
   return docButton(kind);
 }
 
-/**
- * @param {string|null} pdfUrl   Absolute/API URL of the document PDF; omit or
- *                               null to hide the Download button (pages with
- *                               no server-side PDF render).
- * @param {boolean} printFallbackDownload  Owner rule 2026-07-16: every doc
- *                               page shows the same four boxes IN THIS ORDER —
- *                               Download PDF / Share / Print / Portal Login —
- *                               so this defaults ON. Pages with no server-side
- *                               PDF keep the Download box, which opens the
- *                               print dialog (every browser offers Save as PDF
- *                               there). Hidden in the native shell alongside
- *                               Print — window.print() is a no-op in the
- *                               webview. Pass false only if the owner exempts
- *                               a surface.
- * @param {string} pdfFileName   Save-sheet filename in the native shell.
- * @param {string} shareTitle    navigator.share sheet title.
- * @param {string} shareUrl      Defaults to the current location.
- */
-// The ONE document-share mechanism for customer pages (this bar, the
-// estimate's returning-visitor strip). Canonical URL = origin + pathname ONLY
-// — after a Stripe redirect the pay/statement pages carry
-// payment_intent_client_secret/redirect_status params, and an estimate opened
-// with ?intent=accept or a staff-preview marker must never forward those
-// (GH codex P1 on #3708). Order: Capacitor Share plugin (Web Share / Clipboard
-// are unreliable in the webview) → Web Share → the chosen fallback:
-// 'clipboard' (this bar, with its visible "Copied" feedback) or 'sms' (an
-// sms: draft on the customer's own phone — never a Waves-sent message).
-// Returns what happened: 'native' | 'shared' | 'canceled' | 'copied' |
-// 'sms' | 'none'.
+const COMPACT_BTN_STYLE = {
+  boxSizing: 'border-box',
+  minHeight: 44,
+  minWidth: 44,
+  padding: '6px 6px',
+  borderRadius: 10,
+  border: `1px solid ${CUSTOMER_SURFACE.border}`,
+  background: '#FFFFFF',
+  color: '#04395E',
+  fontSize: 14,
+  fontWeight: 600,
+  lineHeight: 1.15,
+  cursor: 'pointer',
+  textDecoration: 'none',
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  gap: 5,
+  whiteSpace: 'nowrap',
+};
+
+const COMPACT_BAR_CSS = `
+  @media print { .doc-action-bar { display: none !important; } }
+  .doc-action-bar--compact .doc-action-bar-compact-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+    gap: 6px;
+  }
+  .doc-action-bar--compact .doc-action-bar-compact-item {
+    color: #04395E;
+  }
+  @media (max-width: 640px) {
+    .doc-action-bar--compact .doc-action-bar-compact-item {
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 4px !important;
+    }
+  }
+`;
+
+const DEFAULT_BAR_CSS = `
+  @media print { .doc-action-bar { display: none !important; } }
+  .doc-action-bar-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .doc-action-bar-buttons > a, .doc-action-bar-buttons > button { width: 100%; }
+  @media (max-width: 640px) {
+    .doc-action-bar { padding: 18px 16px; }
+    .doc-action-bar-buttons { grid-template-columns: 1fr; }
+  }
+`;
+
 export function canonicalShareUrl(shareUrl = null) {
   return shareUrl || `${window.location.origin}${window.location.pathname}`;
 }
 
-// `skipWebShareInNativeShell`: an installed native binary WITHOUT the Share
-// plugin. The bar keeps its legacy path there (Web Share, then clipboard —
-// the only share control on link-only pages must never lose its attempt, GH
-// codex P0); a caller with a native-safe fallback of its own (the sms: draft)
-// passes true and goes straight to it, because Web Share in the webview can
-// swallow the tap.
 export async function shareDocumentLink({ url: shareUrl = null, title, fallback = 'clipboard', skipWebShareInNativeShell = false } = {}) {
   const url = canonicalShareUrl(shareUrl);
   if (canShareNative()) {
@@ -85,35 +96,98 @@ export async function shareDocumentLink({ url: shareUrl = null, title, fallback 
   }
 }
 
-export default function DocumentActionBar({
-  pdfUrl = null,
-  printFallbackDownload = true,
-  pdfFileName = 'Waves_Document.pdf',
-  shareTitle = 'Waves',
-  shareUrl = null,
-  style = null,
-}) {
-  const [copied, setCopied] = useState(false);
+function handleNativePdfClick(event, pdfUrl, pdfFileName) {
+  if (!canSaveNative()) return;
+  event.preventDefault();
+  saveUrlNative(pdfUrl, pdfFileName)
+    .catch(() => showCustomerAlert('Could not save the PDF. Please try again.'));
+}
 
-  // Mirrors the report page's share(): native sheet when available, clipboard
-  // fallback with visible feedback; a canceled sheet or absent Clipboard API
-  // (in-app webviews, non-secure contexts) is not an error and shows nothing.
-  const share = async () => {
-    const outcome = await shareDocumentLink({ url: shareUrl, title: shareTitle, fallback: 'clipboard' });
-    if (outcome === 'copied') {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    }
-  };
+function CompactPdfButton({ pdfUrl, printFallbackDownload, pdfFileName }) {
+  if (pdfUrl && (!isNativeApp() || canSaveNative())) {
+    return (
+      <a
+        className="doc-action-bar-compact-item"
+        aria-label="Download PDF"
+        href={pdfUrl}
+        download
+        onClick={(e) => handleNativePdfClick(e, pdfUrl, pdfFileName)}
+        style={COMPACT_BTN_STYLE}
+      >
+        <Download size={16} aria-hidden="true" />
+        <span>PDF</span>
+      </a>
+    );
+  }
+  if (!printFallbackDownload || isNativeApp()) return null;
+  return (
+    <button className="doc-action-bar-compact-item" type="button" aria-label="Download PDF" onClick={() => window.print()} style={COMPACT_BTN_STYLE}>
+      <Download size={16} aria-hidden="true" />
+      <span>PDF</span>
+    </button>
+  );
+}
 
+function CompactDocumentActionBar({ pdfUrl, printFallbackDownload, pdfFileName, copied, onShare, style }) {
+  return (
+    <nav className="doc-action-bar doc-action-bar--compact" aria-label="Document tools" style={{ margin: '0 0 10px', ...style }}>
+      <style>{COMPACT_BAR_CSS}</style>
+      <div className="doc-action-bar-compact-row">
+        <CompactPdfButton pdfUrl={pdfUrl} printFallbackDownload={printFallbackDownload} pdfFileName={pdfFileName} />
+        <button className="doc-action-bar-compact-item" type="button" aria-label="Share" onClick={onShare} style={COMPACT_BTN_STYLE}>
+          <Share2 size={16} aria-hidden="true" />
+          <span>{copied ? 'Copied' : 'Share'}</span>
+        </button>
+        {isNativeApp() ? null : (
+          <button className="doc-action-bar-compact-item" type="button" aria-label="Print" onClick={() => window.print()} style={COMPACT_BTN_STYLE}>
+            <Printer size={16} aria-hidden="true" />
+            <span>Print</span>
+          </button>
+        )}
+        {signedInSafe() ? (
+          <AccountHomeLink className="doc-action-bar-compact-item" aria-label="My account" style={COMPACT_BTN_STYLE}>
+            <Home size={16} aria-hidden="true" />
+            <span>Account</span>
+          </AccountHomeLink>
+        ) : (
+          <a className="doc-action-bar-compact-item" aria-label="Portal Login" href="/login" style={COMPACT_BTN_STYLE}>
+            <Lock size={16} aria-hidden="true" />
+            <span>Login</span>
+          </a>
+        )}
+      </div>
+    </nav>
+  );
+}
+
+function DefaultPdfButton({ pdfUrl, printFallbackDownload, pdfFileName }) {
+  if (pdfUrl && (!isNativeApp() || canSaveNative())) {
+    return (
+      <a
+        data-glass-accent=""
+        data-glass-size="primary"
+        href={pdfUrl}
+        download
+        onClick={(e) => handleNativePdfClick(e, pdfUrl, pdfFileName)}
+        style={buttonStyle()}
+      ><Download size={16} /> Download PDF</a>
+    );
+  }
+  if (!printFallbackDownload || isNativeApp()) return null;
+  return (
+    <button data-glass-accent="" data-glass-size="primary" type="button" onClick={() => window.print()} style={buttonStyle()}>
+      <Download size={16} /> Download PDF
+    </button>
+  );
+}
+
+function DefaultDocumentActionBar({ pdfUrl, printFallbackDownload, pdfFileName, copied, onShare, style }) {
   return (
     <section
       data-glass="card"
       className="doc-action-bar"
       aria-label="Document tools"
       style={{
-        // Mirrors the report page's .report-action-bar geometry exactly
-        // (owner 2026-07-09: same format as the report bar).
         background: '#FFFFFF',
         border: `1px solid ${CUSTOMER_SURFACE.border}`,
         borderRadius: 16,
@@ -122,54 +196,17 @@ export default function DocumentActionBar({
         ...style,
       }}
     >
-      <style>{`
-        @media print { .doc-action-bar { display: none !important; } }
-        .doc-action-bar-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-        .doc-action-bar-buttons > a, .doc-action-bar-buttons > button { width: 100%; }
-        @media (max-width: 640px) {
-          .doc-action-bar { padding: 18px 16px; }
-          .doc-action-bar-buttons { grid-template-columns: 1fr; }
-        }
-      `}</style>
+      <style>{DEFAULT_BAR_CSS}</style>
       <div className="doc-action-bar-buttons">
-        {/* An installed app built before the Filesystem/Share plugins
-            (2026-07-07) cannot save the file, and the bare link would cover
-            the app with the PDF and no way back: no Download there, as with
-            the receipt download in PortalPage. */}
-        {pdfUrl && (!isNativeApp() || canSaveNative()) ? (
-          <a
-            data-glass-accent=""
-            data-glass-size="primary"
-            href={pdfUrl}
-            download
-            onClick={(e) => {
-              // In the Capacitor shell an <a download> dead-ends the webview —
-              // route through the native share sheet (F-046).
-              if (canSaveNative()) {
-                e.preventDefault();
-                saveUrlNative(pdfUrl, pdfFileName)
-                  .catch(() => showCustomerAlert('Could not save the PDF. Please try again.'));
-              }
-            }}
-            style={buttonStyle()}
-          ><Download size={16} /> Download PDF</a>
-        ) : (printFallbackDownload && !isNativeApp() ? (
-          <button data-glass-accent="" data-glass-size="primary" type="button" onClick={() => window.print()} style={buttonStyle()}>
-            <Download size={16} /> Download PDF
-          </button>
-        ) : null)}
-        <button data-glass="chip" type="button" onClick={share} style={buttonStyle('chip')}>
+        <DefaultPdfButton pdfUrl={pdfUrl} printFallbackDownload={printFallbackDownload} pdfFileName={pdfFileName} />
+        <button data-glass="chip" type="button" onClick={onShare} style={buttonStyle('chip')}>
           <Share2 size={16} /> {copied ? 'Link copied' : 'Share'}
         </button>
-        {/* window.print() is a no-op in the Capacitor webview — hide the
-            button there; the Download PDF share sheet carries Print on iOS. */}
         {isNativeApp() ? null : (
           <button data-glass="chip" type="button" onClick={() => window.print()} style={buttonStyle('chip')}>
             <Printer size={16} /> Print
           </button>
         )}
-        {/* A signed-in customer already has an account: "Portal Login" would
-            only bounce them through /login, so send them straight home. */}
         {signedInSafe() ? (
           <AccountHomeLink data-glass="chip" style={buttonStyle('chip')}>
             <Home size={16} /> My account
@@ -182,4 +219,27 @@ export default function DocumentActionBar({
       </div>
     </section>
   );
+}
+
+export default function DocumentActionBar({
+  pdfUrl = null,
+  printFallbackDownload = true,
+  pdfFileName = 'Waves_Document.pdf',
+  shareTitle = 'Waves',
+  shareUrl = null,
+  compact = false,
+  style = null,
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const share = async () => {
+    const outcome = await shareDocumentLink({ url: shareUrl, title: shareTitle, fallback: 'clipboard' });
+    if (outcome === 'copied') {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    }
+  };
+
+  const props = { pdfUrl, printFallbackDownload, pdfFileName, copied, onShare: share, style };
+  return compact ? <CompactDocumentActionBar {...props} /> : <DefaultDocumentActionBar {...props} />;
 }

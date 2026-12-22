@@ -223,6 +223,131 @@ maybeDescribe('portal inbox (live Postgres)', () => {
     expect(audit.metadata).toMatchObject({ chats: closed.chats, requests: closed.requests });
   });
 
+  // A call request on an estimate (owner 2026-12-22): worked from its admin bell.
+  async function callRequest({ daysOld = 1, bell = 'open' } = {}) {
+    const [row] = await db('service_requests').insert({
+      customer_id: customerId, category: 'contact_request', requested_service: 'estimate_callback_request', source: 'public_estimate',
+      subject: `${RUN} call request`, description: 'x', status: 'new', created_at: ago(daysOld),
+      pricing_revision: JSON.stringify({ notifiedAt: ago(daysOld).toISOString() }),
+    }).returning('id');
+    ids.requests.push(row.id);
+    if (bell === 'none') return { id: row.id };
+    const [n] = await db('notifications').insert({
+      recipient_type: 'admin', category: 'estimate_change_request', title: `Call requested - ${RUN}`, body: 'x',
+      metadata: JSON.stringify({ requestId: row.id, customerId, buttons: { kind: 'call_back', items: [] } }),
+      ...(bell === 'fell-off' ? { done_at: new Date(), done_by: 'quiet-72h' } : {}),
+    }).returning('id');
+    ids.alerts.push(n.id);
+    return { id: row.id, bellId: n.id };
+  }
+  const statusOf = async (id) => (await db('service_requests').where({ id }).first('status', 'admin_notes'));
+
+  test('a call request with an open bell is not in the tab, its count or Close all older; one with no open bell is', async () => {
+    const before = await portalInbox.summary();
+    const inBell = await callRequest();
+    expect((await portalInbox.summary()).count).toBe(before.count);
+    const fellOff = await callRequest({ bell: 'fell-off' });
+    const neverRang = await callRequest({ bell: 'none' });
+    const olderInBell = await callRequest({ daysOld: 20 });
+    expect((await portalInbox.summary()).count).toBe(before.count + 2);
+    const listed = await portalInbox.list();
+    const shown = [...listed.items, ...listed.olderItems].map((i) => i.id);
+    expect(shown).toEqual(expect.arrayContaining([fellOff.id, neverRang.id]));
+    expect(shown).not.toContain(inBell.id);
+    expect(shown).not.toContain(olderInBell.id);
+    await portalInbox.closeOlder(ago(14), { technicianId: null, role: 'admin' });
+    expect((await statusOf(olderInBell.id)).status).toBe('new');
+    // Still an open ask for the lead staleness sweep.
+    const owed = await portalInbox.openRequestScope(db('service_requests as r')).pluck('r.id');
+    expect(owed).toContain(inBell.id);
+  });
+
+  test('Done on the bell closes its call request and no other request', async () => {
+    const call = await callRequest();
+    const other = await callRequest();
+    const plain = await request({ daysOld: 1, withAlert: true });
+    const NotificationService = require('../services/notification-service');
+    expect(await NotificationService.markAdminDone([call.bellId], { by: 'test', role: 'admin' })).toBe(1);
+    expect(await statusOf(call.id)).toEqual({ status: 'resolved', admin_notes: 'Closed with its admin notification.' });
+    expect((await statusOf(other.id)).status).toBe('new');
+    await NotificationService.markAdminDone(ids.alerts.slice(-1), { by: 'test', role: 'admin' });
+    expect((await statusOf(plain)).status).toBe('new');
+    expect(AccountMembershipEmail.sendRequestUpdated).not.toHaveBeenCalled();
+  });
+
+  test('Reopen on the bell opens its call request again, but not one a person settled since or one with a newer ask', async () => {
+    const NotificationService = require('../services/notification-service');
+    const [staff] = await db('technicians').insert({ name: `Synthetic ${RUN}` }).returning('id');
+    const reopen = async (bellId) => {
+      const { token } = await db('notifications').where({ id: bellId }).first(db.raw('done_at::text AS token'));
+      return NotificationService.reopenAdminDone(bellId, { expectedDoneAt: token });
+    };
+    const done = (bellId) => NotificationService.markAdminDone([bellId], { by: String(staff.id), role: 'admin' });
+    try {
+      const undone = await callRequest();
+      await done(undone.bellId);
+      expect(await reopen(undone.bellId)).toBe('reopened');
+      expect((await statusOf(undone.id)).status).toBe('new');
+      await done(undone.bellId);
+      expect((await statusOf(undone.id)).status).toBe('resolved');
+
+      const settled = await callRequest();
+      await done(settled.bellId);
+      await db('service_requests').where({ id: settled.id }).update({ admin_notes: 'Spoke with them; all set.' });
+      expect(await reopen(settled.bellId)).toBe('reopened');
+      expect((await statusOf(settled.id)).status).toBe('resolved');
+
+      const [estimate] = await db('estimates').insert({ customer_id: customerId, customer_name: `Pat Synthetic${RUN}`, status: 'viewed' }).returning('id');
+      const first = await callRequest();
+      await db('service_requests').where({ id: first.id }).update({ estimate_id: estimate.id });
+      await done(first.bellId);
+      const newer = await callRequest();
+      await db('service_requests').where({ id: newer.id }).update({ estimate_id: estimate.id });
+      expect(await reopen(first.bellId)).toBe('reopened');
+      expect((await statusOf(first.id)).status).toBe('resolved');
+      expect((await statusOf(newer.id)).status).toBe('new');
+      await db('service_requests').whereIn('id', [first.id, newer.id]).update({ estimate_id: null });
+      await db('estimates').where({ id: estimate.id }).del();
+    } finally {
+      await db('technicians').where({ id: staff.id }).del();
+    }
+  });
+
+  test('a failure closing the call request leaves the caller\'s own transaction usable', async () => {
+    const asked = await callRequest();
+    const undo = new Error('roll the rename back');
+    await expect(db.transaction(async (trx) => {
+      await trx('notifications').where({ id: asked.bellId }).update({ done_at: new Date(), done_by: 'relevance' });
+      await trx.raw('ALTER TABLE service_requests RENAME TO service_requests_away');
+      expect(await portalInbox.closeCallRequestsOfDoneAlerts([asked.bellId], trx)).toBe(0);
+      expect((await trx('notifications').where({ id: asked.bellId }).first('done_by')).done_by).toBe('relevance');
+      throw undo;
+    })).rejects.toBe(undo);
+  });
+
+  test('the relevance sweep putting the bell back opens its call request again', async () => {
+    const asked = await callRequest();
+    const at = new Date();
+    await db('notifications').where({ id: asked.bellId }).update({
+      done_at: at, read_at: at, done_by: 'relevance', resolution: 'Answered by text',
+      metadata: db.raw('metadata || ?::jsonb', [JSON.stringify({ retired: { by: 'alert-relevance', reason: 'Answered by text', at: at.toISOString() } })]),
+    });
+    await portalInbox.closeCallRequestsOfDoneAlerts([asked.bellId]);
+    expect((await statusOf(asked.id)).status).toBe('resolved');
+    await require('../services/admin-alert-relevance').runAdminAlertRelevanceSweep();
+    expect((await db('notifications').where({ id: asked.bellId }).first('done_at')).done_at).toBeNull();
+    expect((await statusOf(asked.id)).status).toBe('new');
+  });
+
+  test('a repeat ask replaces a call request whose bell is gone, and leaves one whose bell is open', async () => {
+    const open = await callRequest();
+    const silent = await callRequest({ bell: 'fell-off' });
+    expect(await portalInbox.supersedeSilentCallRequest(open.id)).toBe(false);
+    expect(await portalInbox.supersedeSilentCallRequest(silent.id)).toBe(true);
+    expect((await statusOf(silent.id)).status).toBe('resolved');
+    expect((await statusOf(open.id)).status).toBe('new');
+  });
+
   test('the routes answer through HTTP: the list, the count, and a recent cutoff is refused', async () => {
     const recent = await request({ daysOld: 1 });
     const res = await fetch(base);

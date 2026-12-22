@@ -120,9 +120,94 @@ describe('readsOn follows each gate\'s own parser (codex #7732)', () => {
     }
   });
 
+  test('the lifecycle tag in the gate index is never shown as a description', () => {
+    const gates = listGates();
+    expect(gates.filter((g) => /^\[(permanent|rollout)\]/.test(g.description || '')).map((g) => g.name)).toEqual([]);
+    expect(gates.some((g) => g.description === null)).toBe(true);
+  });
+
+  test('a gate read only as === "false" is on until turned off', () => {
+    withEnv({ GATE_FACTCHECK: undefined }, () => expect(row('GATE_FACTCHECK').readsOn).toBe(true));
+    withEnv({ GATE_FACTCHECK: 'false' }, () => expect(row('GATE_FACTCHECK').readsOn).toBe(false));
+  });
+
+  // A switch writes 'true' or 'false'. On a gate with modes that skips the
+  // shadow or pilot step, or writes a value its reader ignores.
+  test('no gate whose description lists modes gets an on/off switch', () => {
+    expect(listGates().filter((g) => g.flippable && /\bmodes: /.test(g.description)).map((g) => g.name)).toEqual([]);
+  });
+
   test('non-kill-switch *_OFF gates are not falsely marked inverted', () => {
     expect(row('GATE_PAYROLL_TIME_OFF').inverted).toBe(false);
     expect(row('GATE_IB_STAFF_AUTOPAY_OFF').inverted).toBe(false);
+  });
+});
+
+describe('mode and version-number gates', () => {
+  test('a mode word or a pinned version is shown; anything else stays hidden', () => {
+    for (const [name, value] of [
+      ['GATE_ALERT_CATALOG', 'watch'], ['GATE_ONE_BREATH_CLOSEOUT', 'pilot'], ['GATE_SCHEDULING_CAPACITY', 'plan'],
+      ['GATE_TRUCK_CLOCK_IN', 'start'], ['GATE_ASK_WAVES_JEV_CHECK', 'enforce'], ['GATE_CALL_CONFERENCE_PATH', 'test'],
+      ['GATE_SMS_VOICE_PROFILE_PIN', '161'],
+    ]) {
+      withEnv({ [name]: value }, () => expect(row(name)).toMatchObject({ set: true, value }));
+    }
+    // A number on a gate that does not take one could be a code or an id.
+    withEnv({ GATE_ALERT_CATALOG: '4821' }, () => expect(row('GATE_ALERT_CATALOG')).toMatchObject({ set: true, value: null }));
+    withEnv({ GATE_SMS_VOICE_PROFILE_PIN: 'v161' }, () => expect(row('GATE_SMS_VOICE_PROFILE_PIN')).toMatchObject({ set: true, value: null }));
+  });
+
+  test('a live mode reads as on; record-only, test and invalid values read as off', () => {
+    for (const [name, value, on] of [
+      ['GATE_ALERT_CATALOG', 'watch', true], ['GATE_ONE_BREATH_CLOSEOUT', 'pilot', true], ['GATE_TRUCK_CLOCK_IN', 'start', true],
+      ['GATE_SERVICE_LINE_MAP', 'live', true], ['GATE_REVIEW_AUTO_REPLY', 'auto', true], ['GATE_VISIT_ACCESS_FLAGS', 'on', true],
+      ['GATE_ASK_WAVES_JEV_CHECK', 'enforce', true], ['GATE_CALL_CONFERENCE_PATH', 'true', true], ['GATE_SMS_VOICE_PROFILE_PIN', '161', true],
+      ['GATE_SERVICE_LINE_MAP', 'shadow', false], ['GATE_TRUCK_CLOCK_IN', 'shadow', false], ['GATE_SMS_UNANSWERED_REPLY', 'shadow', false],
+      ['GATE_CALL_CONFERENCE_PATH', 'test', false], ['GATE_SERVICE_LINE_MAP', 'off', false], ['GATE_SERVICE_LINE_MAP', undefined, false],
+      ['GATE_SERVICE_LINE_MAP', '', false], ['GATE_TRUCK_CLOCK_IN', 'true', false], ['GATE_SMS_VOICE_PROFILE_PIN', '0', false],
+    ]) {
+      withEnv({ [name]: value }, () => expect({ name, value, on: row(name).readsOn }).toEqual({ name, value, on }));
+    }
+  });
+
+  // capacityEnabled() reads 'plan' as off, so a gate that needs capacity mode
+  // does nothing under it and its warning must stay.
+  test('GATE_SCHEDULING_CAPACITY=plan reads the way the capacity check reads it', () => {
+    const { capacityEnabled } = require('../services/scheduling/policy');
+    for (const value of ['plan', 'true', 'off', undefined]) {
+      withEnv({ GATE_SCHEDULING_CAPACITY: value }, () => expect(row('GATE_SCHEDULING_CAPACITY').readsOn).toBe(capacityEnabled()));
+    }
+  });
+});
+
+describe('row summary', () => {
+  const { summarizeGateDescription } = require('../services/gate-list');
+
+  test('drops who approved it, code references and how it is read, and keeps what it does', () => {
+    expect(summarizeGateDescription(
+      'owner 2026-11-04, "yes: go" (page 12): a card on the Team tab shows the week (services/week-card.js weekCard()). '
+      + 'It lists open days. Read at call time via weekCardLive(), strict \'true\', dark by default. Kill = unset.',
+    )).toBe('A card on the Team tab shows the week. It lists open days.');
+    expect(summarizeGateDescription('modes: off | shadow | true; Lawn note, owner 2026-10-08, "ok go": the note moves up.'))
+      .toBe('Lawn note: the note moves up.');
+  });
+
+  test('a one-line description is its own summary', () => {
+    expect(summarizeGateDescription('enable real SMS sending')).toBe('enable real SMS sending');
+    expect(summarizeGateDescription(null)).toBeNull();
+  });
+
+  test('every real description gets a short summary and keeps its full text', () => {
+    const catalog = featureGates.knownGateCatalog();
+    const described = listGates().filter((g) => g.description);
+    expect(described.length).toBeGreaterThan(400);
+    for (const g of described) {
+      expect(g.summary.length).toBeGreaterThan(0);
+      expect(g.summary.length).toBeLessThanOrEqual(220);
+      expect(g.summary === g.description || /[.!?…]$/.test(g.summary)).toBe(true);
+      expect(g.summary).not.toMatch(/^owner 20|read at call time via/i);
+      if (catalog.get(g.name)?.description) expect(g.description).toBe(catalog.get(g.name).description);
+    }
   });
 });
 
@@ -194,7 +279,7 @@ describe('GET /api/admin/settings/gates', () => {
     expect(res.headers.get('cache-control')).toBe('no-store');
     const body = await res.json();
     expect(body.gates.length).toBe(listGates().length);
-    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'value']);
+    expect(Object.keys(body.gates[0]).sort()).toEqual(['description', 'flippable', 'inverted', 'name', 'notFlippableReason', 'readByCode', 'readsOn', 'set', 'summary', 'value']);
     expect(body.flipAvailable).toBe(false);
   });
 });
@@ -336,6 +421,17 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     const res = await post(`/gates/${name}/commit`, { pendingActionId: ibCard.id });
     expect(res.status).toBe(409);
     expect(PendingActions._rows.get(ibCard.id).status).toBe('pending');
+    expect(ops.executeOpsTool).not.toHaveBeenCalled();
+  });
+
+  test('refuses the two retired pay bonus gates in the list and on /preview', async () => {
+    const reason = 'Retired under Offer Letter v11/v12 and must stay off.';
+    for (const name of ['GATE_TECH_REWARDS_MONTHLY_BONUS', 'GATE_TECH_REWARDS_STAY_BONUS']) {
+      expect(row(name)).toMatchObject({ flippable: false, notFlippableReason: reason });
+      const res = await post(`/gates/${name}/preview`, { value: 'true' });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toBe(reason);
+    }
     expect(ops.executeOpsTool).not.toHaveBeenCalled();
   });
 

@@ -75,7 +75,7 @@ function ScoreRow({ item }) {
 }
 
 // The numbers a buyer of a pest control company reads first: recurring revenue large with its 12-month line, LTV
-// beside the cost to win a customer, then seven more in one list (beside them on a wide screen).
+// beside the cost to win a customer, then eight more in one list (beside them on a wide screen).
 export default function OwnerScorecard({ feeds, errors = {}, pending = {}, onRetry }) {
   const { hero, pair, rows, failed } = buildOwnerScorecard(feeds, errors);
   const retrying = FEEDS.some((key) => pending[key]);

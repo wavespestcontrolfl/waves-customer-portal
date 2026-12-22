@@ -425,6 +425,7 @@ const AUTOPAY_SKIP_REASONS = {
   payer_billed: 'This customer bills to a third-party payer — no Auto Pay setup link',
   payer_check_uncertain: 'Could not confirm who this customer bills to — try again in a moment',
   autopay_already_active: 'This customer is already on Auto Pay',
+  saved_method_available: 'This customer already has a saved card. The office can turn on Auto Pay.',
   autopay_paused: 'Auto Pay is already set up but paused — resume it instead of sending a setup link',
   unsupported_billing_lane: 'Auto Pay setup links are only for per-visit and per-application customers',
   completion_in_progress: 'This customer is finishing an Auto Pay setup right now — try again in a few minutes',
@@ -465,11 +466,11 @@ async function autopaySmsLever() {
  * says so explicitly so the operator does not text a link that no longer
  * matters.
  */
-async function buildAutopaySetupLink(customerId) {
+async function buildAutopaySetupLink(customerId, options) {
   const lever = await autopaySmsLever();
   if (lever) return { url: null, line: '', reason: AUTOPAY_SKIP_REASONS[lever] };
   const { requestAutopaySetupLink } = require('./autopay-setup-link');
-  const result = await requestAutopaySetupLink({ customerId, delivery: 'inline', trigger: 'admin' });
+  const result = await requestAutopaySetupLink({ customerId, delivery: 'inline', trigger: 'admin', ...options });
   // A successful mutation, not a missing link (GH Codex #3812 r2 P2): the
   // route answers 200 with autoSecured so the composer reports it as done.
   if (result?.action === 'auto_secured') {

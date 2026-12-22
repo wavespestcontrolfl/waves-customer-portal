@@ -194,6 +194,23 @@ function claimRow(techId, workDate, fired, decision, verified) {
   };
 }
 
+/**
+ * Does this technician's own truck start the shift by itself? The same rule as above:
+ * start mode, a linked truck, a signed agreement. A failed read answers no, so the
+ * technician keeps the Clock in button.
+ */
+async function truckStartsShiftFor(technicianId, conn = db) {
+  if (truckClockInMode() !== 'start') return false;
+  try {
+    const linked = await conn('technicians').where({ id: technicianId, active: true })
+      .whereRaw("NULLIF(TRIM(bouncie_imei), '') IS NOT NULL").first('id');
+    return Boolean(linked) && await hasCompletedIssuedRecord(conn, technicianId, VEHICLE_AGREEMENT_KEY);
+  } catch (err) {
+    logger.warn(`[truck-clock-in] truck link lookup failed: ${err.message}`);
+    return false;
+  }
+}
+
 async function insertClaim(conn, row) {
   const inserted = await conn('truck_clock_in_shadow')
     .insert(row)
@@ -270,6 +287,7 @@ function resetMemo() {
 
 module.exports = {
   maybeClockInFromTruck,
+  truckStartsShiftFor,
   OFFICE_RADIUS_METERS,
   _test: { detectTrigger, decideClockIn, isFirstTripStartOfDay, isSameTrip, isWithinOfficeRadius, resetMemo, MAX_TRIP_START_AGE_MS },
 };

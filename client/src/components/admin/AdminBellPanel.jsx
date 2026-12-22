@@ -2,15 +2,8 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import '../../styles/admin-bell.css';
+import { titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
-
-// The area shows once, on the meta line: a title written as "<Area> — <rest>" drops that prefix.
-function titleWithoutArea(title, area) {
-  const prefix = area ? `${area} \u2014 ` : '';
-  if (!prefix || !title.startsWith(prefix)) return title;
-  const rest = title.slice(prefix.length);
-  return rest.charAt(0).toUpperCase() + rest.slice(1);
-}
 
 function AdminPushStrip({ enabling, error, onClick }) {
   return (
@@ -146,7 +139,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
   );
 }
 
-function RecentlyDoneSection({
+export function RecentlyDoneSection({
   isAdminRole, doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext,
   loadDone, reopenDone, displayTitle, timeAgo,
 }) {

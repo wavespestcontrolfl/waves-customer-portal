@@ -114,7 +114,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // Lawn assessment: the field flow only (the router scopes each of these to
   // the technician's own route/customers; reset-baseline is requireAdmin).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/customers$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm|irrigation-capture)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/(assess|confirm|irrigation-capture|mowing-day)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/lawn-assessment\/photos\/[^/]+\/original$/ },
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/lawn-assessment\/(service|history|baseline|latest)\/[^/]+$/ },
   // Consultation outcome on a visit (the router pins it to the assigned tech).
@@ -181,9 +181,10 @@ const TECHNICIAN_ALLOW_LIST = [
   // list closes the routes a technician has no business calling at all:
   // stats, the compliance export, outbound calls from the business line,
   // and link library configuration.
-  // The reschedule, re-service and customer link builders are not on the list
-  // (owner 2026-11-04): their routes are requireAdmin, so a technician login
-  // never reached them.
+  // Quick Links (owner 2026-12-21, "build all"): the link builders make a link only for a customer on the
+  // technician's own route, never one whose page shows prices, and for a text only while
+  // GATE_TECH_QUICK_LINK_TEXTS is on (services/tech-quick-links.js).
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(customer|reschedule|reservice|moving)-link$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },

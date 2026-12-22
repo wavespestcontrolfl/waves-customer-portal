@@ -236,4 +236,76 @@ async function decideMix({ base, lead, members, replacement, all, capped, svc, r
   return leadMix({ base, lead, members, isCapped, svc, readTemp });
 }
 
-module.exports = { SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, buildWeedMix, currentTempF };
+// The mixes a sheet that records what was already sprayed offers for one decision: the decision's own, and the lead's whenever the
+// decision does not offer it (at a limit, or the limits unread), with the reason as its note.
+function reserviceMixes(mix) {
+  const own = mix.productIds.length ? [{ ids: mix.productIds, note: mix.note }] : [];
+  if (mix.mode === 'lead') return own;
+  const ids = mix.groupProductIds.filter((id) => id !== mix.replacementProductId);
+  const note = mix.mode === 'unavailable' ? 'The weed-spray limits could not be checked.' : mix.limitMessages?.[ids[0]] || mix.note;
+  return [...own, { ids, note }];
+}
+
+/**
+ * The month's weed mix for the lawn re-service sheet, which has no plan: the visit month's staged v13 rows for the lawn's grass, through
+ * the same decision as the Complete sheet. `{ mixes: [{ items, note }] }` (`items` shaped like the plan's add-ons: rate, unit, carrier): the
+ * mix to use, and the first mix too when its replacement is due (it can still go on a side that is not at the limit). A limit is the mix's
+ * note, never a missing mix (this records what was sprayed). Null: a gate off, a grass not on file or with no program, no staged rows, or a failed read (the sheet then keeps its product boxes).
+ */
+async function reserviceWeedMix(svc, knex) {
+  const gates = require('../config/feature-gates');
+  if (!gates.lawnSpotRulesLive() || !gates.lawnV13Live()) return null;
+  try {
+    const { grassType } = await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, knex);
+    if (!grassType) return null;
+    const protocols = require('./lawn-protocol-operating-layer');
+    const { v13ProtocolRows } = require('./waveguard-plan-engine');
+    const { etCalendarDayOf, parseETDateTime } = require('../utils/datetime-et');
+    const structured = protocols.summarizeProtocolContext(await protocols.getProtocolWindowContext(knex, {
+      serviceDate: parseETDateTime(`${etCalendarDayOf(svc.scheduled_date)}T12:00`), grassTrack: grassType, planning: true, strict: true,
+    }));
+    const rows = v13ProtocolRows(structured);
+    const addOns = (structured?.products || []).filter((row) => row.productId && row.applicationMode === 'spot')
+      .map((row) => ({ product: { id: row.productId, name: row.productName }, gates: row.gates }));
+    const mix = await buildWeedMix({ addOns, svc, structured, knex });
+    if (!mix) return null;
+    const { programRateFor } = require('./lawn-fast-complete');
+    const itemsOf = (ids) => ids.map((id) => addOns.find((item) => idOf(item) === id))
+      .map((item) => ({ productId: item.product.id, name: item.product.name, ...programRateFor(item, rows) }));
+    return { mixes: reserviceMixes(mix).map(({ ids, note }) => ({ items: itemsOf(ids), note })) };
+  } catch (err) {
+    logger.warn(`[lawn-weed-mix] re-service weed mix unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
+    return null;
+  }
+}
+
+// Ten fills of the 4 gallon backpack: anything above is a typing slip.
+const MAX_SPRAYED_GALLONS = 40;
+
+/**
+ * What the technician measured on a weed spot: `{ lawnSprayedGallons: { v: 1, rows: [{ productId, gallons }] } }` to spread into
+ * structured_notes, or `{}`. Only the gallons: no area is worked out from them. An unusable number is dropped and logged, never a refusal.
+ */
+function sprayedGallonsFreeze(products) {
+  const rows = new Map();
+  for (const row of Array.isArray(products) ? products : []) {
+    if (!row?.productId || row.sprayedGallons == null || row.sprayedGallons === '') continue;
+    const gallons = Number(row.sprayedGallons);
+    if (gallons > 0 && gallons <= MAX_SPRAYED_GALLONS) rows.set(String(row.productId).toLowerCase(), gallons);
+    else logger.warn('[lawn-weed-mix] sprayed gallons dropped: not a number from 0 to 40');
+  }
+  return rows.size ? { lawnSprayedGallons: { v: 1, rows: [...rows].map(([productId, gallons]) => ({ productId, gallons })) } } : {};
+}
+
+/** The gallons saved for one product of a visit, or null. */
+function sprayedGallonsOf(structuredNotes, productId) {
+  let notes = structuredNotes;
+  if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { return null; } }
+  const rows = notes?.lawnSprayedGallons?.rows;
+  const row = Array.isArray(rows) ? rows.find((entry) => String(entry?.productId).toLowerCase() === String(productId).toLowerCase()) : null;
+  return Number(row?.gallons) > 0 ? Number(row.gallons) : null;
+}
+
+module.exports = {
+  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf,
+};

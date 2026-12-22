@@ -54,6 +54,7 @@ const planTakenHour = require('../services/scheduling/plan-taken-hour');
 const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/invoice-helpers');
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
+const { loadPrefsForVisit } = require('../services/call-notes-by-house');
 const {
   serializeScheduleRowNotes,
   toScheduleRowNoteSpread,
@@ -937,6 +938,9 @@ function visitPremiseFields(s) {
     lat: s.visit_lat != null ? Number(s.visit_lat) : null,
     lng: s.visit_lng != null ? Number(s.visit_lng) : null,
     checkInTime: s.check_in_time,
+    // The customer's email bounced (email-bounce-notice markBouncedEmails):
+    // the visit card asks for a new one. Present only when true.
+    ...(s.email_bounced === true ? { emailBounced: true } : {}),
   };
 }
 
@@ -7548,7 +7552,7 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const addonsByServiceId = await loadAddonsByServiceId(services.map((s) => s.id), { forTech: isTechnicianRequest(req) });
+    const addonsByServiceId = await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id), { forTech: isTechnicianRequest(req) });
     const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
     // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
     const {
@@ -7703,9 +7707,9 @@ router.get('/', async (req, res, next) => {
       let effectivePrefs = null;
       if (s.property_id) {
         effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
-        prefs = effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null;
+        prefs = await loadPrefsForVisit(db, effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null);
       } else {
-        prefs = await db('property_preferences').where({ customer_id: s.customer_id }).first();
+        prefs = await loadPrefsForVisit(db, await db('property_preferences').where({ customer_id: s.customer_id }).first());
       }
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
@@ -8373,7 +8377,7 @@ router.get('/week', async (req, res, next) => {
         'technicians.name as tech_name')
       .orderByRaw('COALESCE(route_order, 999), scheduled_services.id');
 
-    const { byDate: servicesByDate, allServices } = bucketWeekServicesByDate(allWeekRows, calendarDays);
+    const { byDate: servicesByDate, allServices } = bucketWeekServicesByDate(await require('../services/email-bounce-notice').markBouncedEmails(allWeekRows), calendarDays);
     // Every visit of the week, in the shape the community-gates lookup reads.
     const weekGateVisits = calendarDays.flatMap(({ dateStr }) => (servicesByDate.get(dateStr) || []).map((s) => ({
       id: s.id, property_id: s.property_id, customer_id: s.customer_id, technician_id: s.technician_id, status: s.status,
@@ -26324,9 +26328,9 @@ router.get('/:id/estimate-source', async (req, res, next) => {
     }
     if (req.query.completion === '1') {
       if (!isEnabled('completionServicePricing')) return res.json({ completionPricing: null });
-      const { loadCompletionPricing } = require('../services/completion-pricing');
+      const { loadCompletionPricing, completionPricingAnswer } = require('../services/completion-pricing');
       const result = await loadCompletionPricing(req.params.id, { role: req.techRole });
-      return res.json({ completionPricing: result.view });
+      return res.json({ completionPricing: completionPricingAnswer(result.view, req.techRole) });
     }
     const svc = await db('scheduled_services')
       .where({ 'scheduled_services.id': req.params.id })

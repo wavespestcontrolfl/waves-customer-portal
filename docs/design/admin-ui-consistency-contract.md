@@ -2,7 +2,7 @@
 
 **Current standard • December 20, 2026**
 
-Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason in [the decision log](DECISIONS.md).
+Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason as a new file in [the decisions folder](decisions/README.md).
 
 Migrate one page or shared component at a time. Leave the surrounding style intact during unrelated fixes. Customer-facing pages keep their own design. Preserve Customers status colors and Autopilot green.
 
@@ -35,7 +35,7 @@ Place the active create action before navigation, then show sections, search and
 | Subsections | Center plain 14px text. Underline the current subsection at 2px. Keep the background clear. | Scroll this row independently. Keep both ends reachable. |
 | Three or more actions | Keep the buttons together on one line. Use yellow for actions and quiet text for exits or destructive triggers. A row that fits is a plain row with no slider. | Swipe to the remaining buttons. Keep labels intact. Never let the buttons wrap or stack onto a second row, on a desktop too. |
 
-- Supply `sections` and, when needed, `secondarySections` to `AdminCommandHeader`. Use words only in both rows. Omit icons, the section picker, More menus and hidden overflow sections. On phones keep selected tabs free of a filled box in both themes. Desktop keeps the 14px main tray and the plain 14px subrow. Money pages use the same hierarchy.
+- Supply `sections` and, when needed, `secondarySections` to `AdminCommandHeader`. Use words only in both rows. Omit icons, the section picker, More menus and hidden overflow sections. On phones keep selected tabs free of a filled box in both themes. On desktop every section row uses the Taxes look: one white card, 14px words, blue current text with a 3px blue underline, and the 14px subrow inside the same card. Do not use a tinted tray or a filled box.
 - Give each row an accessible name. Mark its current section with `aria-current="page"`. Reveal the selection on direct load, change and resize without scrolling the document. Allow manual scrolling to other options. Preserve existing query parameters and back/forward behavior.
 - Use `ActionSlider` for record actions or `u-mobile-slider` for a custom phone action row. Use `u-scroll-strip` for horizontal scrolling at all widths. Never hide actions behind a Tools dropdown. Keep the existing record-level `Tabs` keyboard behavior.
 
@@ -50,7 +50,7 @@ Place the active create action before navigation, then show sections, search and
 The following scopes use the full shared admin component foundation rather than the older redesign spec's token-only treatment. These entries are additive to previously accepted migrations; they are not an exhaustive route inventory:
 
 - `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing, Mix safety, Truck cards, and Discounts.
-- `/admin/agents`: Triage & Decisions, Shadow Drafts (including voice profiles, sealed exams and pathology review), and Data Hygiene.
+- `/admin/agents`: Overview, Runs and Models, plus the direct-link tabs Drafts, Shadow (including voice profiles, sealed exams and pathology review) and Dispatch.
 - `/admin/lawn-assessments?tab=field`: the assessment hub's field panel, photo/scoring review and turf-profile editor.
 
 These promotions cover presentation and component structure only. Existing data, fields, requests, actions, permissions and approval boundaries remain authoritative. They do not promote any customer-facing report or shared tech-app component. Blog, Reports and Referrals retain their existing scope until explicitly decided separately.
@@ -145,7 +145,7 @@ Component classes own presentation. Customer styles may position record sections
 
 ## Content and visual hierarchy
 
-Keep labels short, specific and in sentence case. Omit decorative icons, emojis, eyebrows, em dashes, pill clutter, decorative animation and summary cards without a useful action or decision. Use functional symbols such as search and dictation where specified. Use synthetic examples without customer details. Keep visible focus, inline errors, loading feedback and action progress.
+Keep labels short, specific and in sentence case. Omit decorative icons, emojis, eyebrows, em dashes, pill clutter, decorative animation and summary cards without a useful action or decision. Use functional symbols such as search and dictation where specified. Where a screen lists a vendor or another outside brand, show its logo beside the name with `BrandLogo` or `BrandName` (owner 2026-12-22); this is identification, not decoration. Keep the name visible. Use synthetic examples without customer details. Keep visible focus, inline errors, loading feedback and action progress.
 
 ## Navigation and accessibility
 

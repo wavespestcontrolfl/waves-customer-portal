@@ -14,6 +14,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const { isTechnicianRequest, technicianCurrentVisitFilter, technicianServicesCustomer, TECH_DEAD_ASSIGNMENT_STATUSES } = require('../services/technician-visit-scope');
 const logger = require('../services/logger');
 const { parseTechIrrigationCapture, applyTechIrrigationCaptureToPrefs } = require('../services/tech-irrigation-capture');
+const { parseTechMowingDayCapture, applyTechMowingDayCaptureToPrefs } = require('../services/tech-mowing-day-capture');
 const lawnAssessment = require('../services/lawn-assessment');
 const visitAssessment = require('../services/lawn-visit-assessment');
 const visitInput = require('../services/lawn-visit-input');
@@ -1890,13 +1891,6 @@ router.post('/reset-baseline/:customerId', requireAdmin, async (req, res, next) 
     const adminName = req.technician?.name || req.technician?.email || 'Unknown';
     const result = await lawnAssessment.resetBaseline(req.params.customerId, adminName, reason, { propertyId, propertyHistoryEnabled });
 
-    // Flag that next visit needs fresh baseline photos
-    try {
-      await LawnIntel.flagBaselineRecapture(req.params.customerId, result.newBaselineId);
-    } catch (flagErr) {
-      logger.error(`[lawn-assessment] flagBaselineRecapture failed (non-blocking): ${flagErr.message}`);
-    }
-
     res.json({ success: true, ...result });
   } catch (err) {
     next(err);
@@ -1997,6 +1991,35 @@ router.post('/irrigation-capture', async (req, res, next) => {
     });
     if (!outcome.ok) return res.status(outcome.status).json({ error: outcome.error });
     res.json({ ok: true, updated: outcome.updated });
+  } catch (err) {
+    if (err?.status === 404) return res.status(404).json({ error: err.message || 'Customer not found' });
+    next(err);
+  }
+});
+
+// POST /mowing-day — optional one-tap mowing day capture during Lawn Care Service visits
+router.post('/mowing-day', async (req, res, next) => {
+  try {
+    const { customerId, serviceId } = req.body || {};
+    const parsed = parseTechMowingDayCapture(req.body);
+    if (!customerId || !serviceId) return res.status(400).json({ error: 'customerId and serviceId are required' });
+    if (parsed.errors.length) return res.status(400).json({ error: parsed.errors[0], details: parsed.errors });
+    if (!(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Customer not found' });
+    const outcome = await db.transaction(async (trx) => {
+      if (isTechnicianRequest(req)) await assertVisitStillOwned(req, trx, serviceId);
+      return applyTechMowingDayCaptureToPrefs({
+        trx, customerId, serviceId, mowingDay: parsed.mowingDay, replacingDay: parsed.replacingDay,
+      });
+    });
+    if (!outcome.ok) {
+      return res.status(outcome.status).json({
+        error: outcome.error,
+        ...(outcome.code ? { code: outcome.code } : {}),
+        ...(outcome.existingMowingDays ? { existingMowingDays: outcome.existingMowingDays } : {}),
+        ...(outcome.hasMowingDetails ? { hasMowingDetails: true } : {}),
+      });
+    }
+    res.json({ ok: true, mowingDays: outcome.mowingDays });
   } catch (err) {
     if (err?.status === 404) return res.status(404).json({ error: err.message || 'Customer not found' });
     next(err);

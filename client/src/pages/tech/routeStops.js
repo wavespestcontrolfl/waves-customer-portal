@@ -251,6 +251,14 @@ export function stopHasCustomerSentPhotos(stop) {
   return !!stop && stop.services.some((s) => s.customerSentPhotos === true);
 }
 
+/**
+ * The customer's email bounced (server: email-bounce-notice.js, open visits
+ * only): the card shows EmailBouncedNote.
+ */
+export function stopEmailBounced(stop) {
+  return !!stop && stop.services.some((s) => s.emailBounced === true);
+}
+
 /** "2 services · ~55 min" for a grouped stop; null for a single row. */
 export function stopSummaryLabel(stop) {
   if (!stop || !stop.isVisit) return null;

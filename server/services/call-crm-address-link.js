@@ -15,6 +15,8 @@ const { normalizeNamePart, sameFirstName } = require('../utils/name-match');
 const { KNOWN_CALLER_PHONE_COLS } = require('../utils/known-caller-phone');
 const { phoneIdentityKey, phoneMatchDigits, isImpossibleNanpPhone, toE164 } = require('../utils/phone');
 const { premiseUnitKey, unitLineValueKey, normalizeUnitLine, unitAnywhereOnLine } = require('../utils/address-normalizer');
+const { combinedUnitsOnFile } = require('../utils/combined-units');
+const { buyerOrMoveInVeto, splitTurns } = require('./call-move-in-veto');
 
 const AUTO_LINK_SOURCE = 'call_crm_address_link';
 const AUDIT_ACTION = 'call.crm_address_auto_link';
@@ -25,10 +27,7 @@ const SKIPPED_CALL_NATURES = new Set(['job_applicant', 'vendor_or_partner', 'spa
 const AGENT_ROLES = new Set(['property_manager', 'real_estate_agent', 'realtor', 'lender', 'builder', 'contractor', 'title_agent']);
 const HOUSEHOLD_CALLER_ROLES = new Set(['spouse_partner', 'family_member', 'tenant']);
 const AUTO_LINK_PHONE_SQL = "EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(service_preferences->'auto_linked_sms_contacts') = 'array' THEN service_preferences->'auto_linked_sms_contacts' ELSE '[]'::jsonb END) elem WHERE regexp_replace(COALESCE(elem->>'phone_key', elem->>'phone', ''), '[^0-9]', '', 'g') = ANY(?::text[]))";
-const BUYER_OR_MOVE_IN_RE = /\b(?:bought|buying|purchased|purchasing|closing\s+on|just\s+closed|closed\s+on|new\s+owner|new\s+homeowner|previous\s+owner|prior\s+owner|old\s+owner|former\s+owner|last\s+owner|just\s+moved\s+in|moving\s+in)\b/i;
 const EXPLICIT_OWNERSHIP_RE = /\b(?:it(?:'s|\s+is)\s+my\s+(?:own\s+)?(?:propert(?:y|ies)|house|home|duplex|unit|building)|my\s+own\s+(?:propert(?:y|ies)|house|home|duplex)|i\s+own\s+(?:it|the\s+(?:house|home|propert(?:y|ies)|duplex|unit|building)|both\s+(?:units|properties|sides)))\b/i;
-const CALLER_LABEL_RE = /^(?:caller|customer)\s*:\s*(.*)$/i;
-const ANY_SPEAKER_LABEL_RE = /^[a-z][a-z0-9 _-]{0,20}\s*:/i;
 const trimStr = (v) => String(v ?? '').trim();
 const zip5Of = (v) => (trimStr(v).match(/\d{5}/) || [''])[0];
 const cityKeyOf = (v) => trimStr(v).toLowerCase().replace(/[^a-z]/g, '');
@@ -36,6 +35,8 @@ const fullPremiseUnitKey = (line1, line2) => premiseUnitKey(line1, line2) || uni
 const escapeRegex = (s) => String(s || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function crmAddressMatchesStrictly(addr, row) {
   if (!statedAddressCorroborates(addr, row)) return false;
+  // Several units on file: the unit was already checked against the set, and no stated unit still matches.
+  if (combinedUnitsOnFile(row.address_line1, row.address_line2)) return true;
   const onFileUnit = fullPremiseUnitKey(row.address_line1, row.address_line2);
   if (!onFileUnit) return true;
   const statedUnit = fullPremiseUnitKey(addr.street_line_1, addr.street_line_2);
@@ -136,14 +137,7 @@ function classifyCandidateName(callerFirst, callerLast, candidate) {
 }
 
 function scrubAddressAndAgentSpeech(rawText, statedAddresses = []) {
-  const callerLines = [];
-  let inCallerTurn = false;
-  for (const rawLine of String(rawText || '').split(/\r?\n/)) {
-    const trimmed = rawLine.trim();
-    const callerHit = trimmed.match(CALLER_LABEL_RE);
-    if (callerHit) { inCallerTurn = true; callerLines.push(callerHit[1]); } else if (ANY_SPEAKER_LABEL_RE.test(trimmed)) { inCallerTurn = false; } else if (inCallerTurn && trimmed) { callerLines.push(trimmed); }
-  }
-  let scrubbed = callerLines.join('\n');
+  let scrubbed = splitTurns(rawText).caller;
   for (const addr of (Array.isArray(statedAddresses) ? statedAddresses : [])) {
     for (const part of [addr?.street_line_1, addr?.city]) {
       const clean = trimStr(part);
@@ -177,7 +171,7 @@ function precheckSkipReason(p) {
   if (!p.callerPhone || isImpossibleNanpPhone(p.callerPhone)) return 'invalid_phone';
   if (p.phoneOwnedElsewhere) return 'phone_owned_elsewhere';
   if (p.isSpam || SKIPPED_CALL_NATURES.has(p.callNature)) return 'non_customer_nature';
-  if (p.callerRole === 'home_buyer' || BUYER_OR_MOVE_IN_RE.test(p.vetoText)) return 'buyer_or_move_in_language';
+  if (p.buyerOrMoveIn) return 'buyer_or_move_in_language';
   return null;
 }
 function decideNameMatchedTier({ callerFirst, callerLast, callerRole, nameMatched, fullNameMatched }) {
@@ -221,9 +215,9 @@ function decideCrmAddressLink(rawParams) {
   const hasV2 = Boolean(params.v2Extraction && typeof params.v2Extraction === 'object');
   const callNature = trimStr(params.v2Extraction?.call_nature).toLowerCase();
   const callerRole = trimStr(params.v2Extraction?.caller?.relationship_to_property).toLowerCase();
-  const vetoText = [params.transcript, params.callSummary].filter(Boolean).join('\n');
+  const buyerOrMoveIn = buyerOrMoveInVeto({ transcript: params.transcript, callSummary: params.callSummary, callerRole });
   const callerText = scrubAddressAndAgentSpeech(params.transcript, params.statedAddresses);
-  const skip = precheckSkipReason({ isOutbound: Boolean(params.isOutbound), isVoicemail: Boolean(params.isVoicemail), aniCannotText: Boolean(params.aniCannotText), missingV2: !hasV2, callerIdDisclaimed: params.v2Extraction?.caller?.caller_id_disclaimed === true, isSpam: Boolean(params.isSpam || params.v2Extraction?.is_spam === true), callerPhone: params.callerPhone, phoneOwnedElsewhere: Boolean(params.phoneOwnedElsewhere), callNature, callerRole, vetoText });
+  const skip = precheckSkipReason({ isOutbound: Boolean(params.isOutbound), isVoicemail: Boolean(params.isVoicemail), aniCannotText: Boolean(params.aniCannotText), missingV2: !hasV2, callerIdDisclaimed: params.v2Extraction?.caller?.caller_id_disclaimed === true, isSpam: Boolean(params.isSpam || params.v2Extraction?.is_spam === true), callerPhone: params.callerPhone, phoneOwnedElsewhere: Boolean(params.phoneOwnedElsewhere), callNature, buyerOrMoveIn });
   if (skip) return { action: 'skip', reason: skip };
   if (params.ambiguousBareStreetCities.length) return { action: 'skip', reason: 'ambiguous_crm_city' };
   if (!params.candidates.length) return { action: 'skip', reason: 'no_crm_address_match' };
@@ -347,5 +341,5 @@ async function executeCallCrmAddressLink(ctx) {
 
 module.exports = {
   AUTO_LINK_SOURCE, AUDIT_ACTION, MAX_AUTO_LINKED_CONTACTS, collectStatedAddresses, findCrmAccountsByStatedAddresses, decideCrmAddressLink, runCallCrmAddressLink, isCallLinkedByCrmAddressMeta, isCallLinkedByCrmAddress, verifiedCustomerIdForCall, effectiveLinkedCustomerId, shouldCheckFamilyCard, resolvePendingCrmLinkState,
-  _test: { BUYER_OR_MOVE_IN_RE, EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
+  _test: { EXPLICIT_OWNERSHIP_RE, AGENT_ROLES, HOUSEHOLD_CALLER_ROLES, corroboratesAccountHolder, isBareStreetAmbiguousInCrm, hasPendingCrmAddressContactOnly, scrubAddressAndAgentSpeech, buildPendingCallContactPrefs },
 };
