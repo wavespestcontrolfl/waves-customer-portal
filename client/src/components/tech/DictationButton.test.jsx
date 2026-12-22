@@ -109,10 +109,44 @@ describe("DictationButton", () => {
     expect(onAppend).not.toHaveBeenCalled();
   });
 
-  it("compensates fixed overlay coordinates inside a transformed dialog host", () => {
+  it("puts the recording bar in the field's own area, so it scrolls with the field", () => {
     window.webkitSpeechRecognition = FakeSpeechRecognition;
     const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
-      if (this.tagName === "TEXTAREA") return { top: 200, left: 300, right: 660, bottom: 260, width: 360, height: 60, x: 300, y: 200, toJSON() {} };
+      if (this.tagName === "TEXTAREA") return { top: 200, left: 300, right: 660, bottom: 260, width: 360, height: 60 };
+      return { top: 150, left: 280, right: 700, bottom: 400, width: 420, height: 250 };
+    });
+    try {
+      render(<div data-testid="area"><textarea aria-label="Ask Waves" /><DictationButton onAppend={vi.fn()} title="Dictate" /></div>);
+      fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+      const bar = screen.getByTestId("dictation-recording-status").parentElement;
+      expect(bar).toHaveClass("absolute");
+      expect(bar.parentElement).toBe(screen.getByTestId("area"));
+      expect(parseFloat(bar.style.top)).toBe(53); // 203 in the window, 150 where the area starts
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("floats over the page when something outside covers the field, such as the phone's tab bar", () => {
+    window.webkitSpeechRecognition = FakeSpeechRecognition;
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => ({ top: 200, left: 300, right: 660, bottom: 260, width: 360, height: 60 }));
+    document.elementsFromPoint = () => [screen.getByTestId("tabs")];
+    try {
+      render(<><div><textarea aria-label="Ask Waves" /><DictationButton onAppend={vi.fn()} title="Dictate" /></div><nav data-testid="tabs" style={{ position: "fixed" }} /></>);
+      fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+      const bar = screen.getByTestId("dictation-recording-status").parentElement;
+      expect(bar).toHaveClass("fixed");
+      expect(bar.parentElement).toBe(document.body);
+    } finally {
+      delete document.elementsFromPoint;
+      rectSpy.mockRestore();
+    }
+  });
+
+  it("floats over the page when the field is off screen, compensating inside a transformed dialog host", () => {
+    window.webkitSpeechRecognition = FakeSpeechRecognition;
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+      if (this.tagName === "TEXTAREA") return { top: 2000, left: 300, right: 660, bottom: 2060, width: 360, height: 60, x: 300, y: 2000, toJSON() {} };
       if (this.getAttribute?.("data-focused-box-mic") === "true" && this.classList.contains("fixed")) {
         const left = parseFloat(this.style.left) || 0;
         const top = parseFloat(this.style.top) || 0;
@@ -131,7 +165,7 @@ describe("DictationButton", () => {
       fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
       const portal = screen.getByTestId("dictation-recording-status").parentElement;
       expect(parseFloat(portal.style.left)).toBe(180); // 300 viewport target - 120 host transform offset
-      expect(parseFloat(portal.style.top)).toBe(123); // 203 viewport target - 80 host transform offset
+      expect(parseFloat(portal.style.top)).toBe(626); // 706, the lowest spot on a 768 screen - 80 host transform offset
     } finally {
       rectSpy.mockRestore();
     }

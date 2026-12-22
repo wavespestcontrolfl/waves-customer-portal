@@ -238,6 +238,16 @@ button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
 input[type="search"]:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 44px !important; }
 /* Words in a multi-line box wrap before the shared mic in its corner. */
 textarea:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 68px !important; }
+/* The area a box's mic sits in so both scroll as one (lib/rideWithBox.js). */
+[data-box-area] { position: relative; }
+
+/* A text box with its round buttons inside it (BoxWithTools.jsx), as in Waves AI. */
+.box-tools { position: relative; }
+.box-tools textarea { padding-right: 108px !important; }
+.box-tools__row { position: absolute; right: 9px; bottom: 9px; display: none; align-items: center; gap: 6px; }
+.box-tools:focus-within > .box-tools__row, .box-tools[data-keep] > .box-tools__row { display: flex; }
+/* A mouse needs the box's resize corner. */
+@media (pointer: fine) { .box-tools__row { right: 20px; } }
 /* The mic sits at a search bar's right edge, so a screen's own clear button goes just left of it. */
 .ui-search + button.absolute { right: 36px !important; }
 .ui-search:has(+ button.absolute) input { padding-right: 80px !important; }
@@ -363,9 +373,9 @@ button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-
 .ask-bar__tools { display: flex; align-self: flex-end; align-items: center; gap: 6px; padding: 9px 9px 9px 0; }
 .ask-bar__mic { display: flex; }
 .ask-bar [hidden] { display: none; }
-.ask-bar button.ui-mic { position: relative; border-radius: 50% !important; }
+:is(.ask-bar, .box-tools__row) button.ui-mic { position: relative; border-radius: 50% !important; }
 /* 38px circles with a 44px press area. */
-.ask-bar button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
+:is(.ask-bar, .box-tools__row) button.ui-mic::after { content: ""; position: absolute; inset: -4px; }
 .ask-bar__note { padding: 0 16px 10px; font-size: 14px; }
 .ask-bar__waiting { padding: 0 16px; }
 .ask-bar__panel { padding: 10px 16px 14px; border-top: 1px solid var(--border-default, #d7e4ef); overflow-wrap: anywhere; }
