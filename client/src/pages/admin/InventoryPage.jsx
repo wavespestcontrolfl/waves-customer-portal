@@ -3175,7 +3175,7 @@ function RegistryTab({ showToast }) {
             <Card key={p.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
-                  <MakerName of={p.manufacturer || p.name}>{p.name}</MakerName>
+                  <MakerName of={p.manufacturer} product={p.name}>{p.name}</MakerName>
                 </span>
                 <span className="text-ui-body text-ink-secondary">
                   {p.category}

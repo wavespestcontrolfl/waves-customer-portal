@@ -73,13 +73,28 @@ test.each([
   ['Rain Bird', '/brands/rain-bird.ico'],
   ['Fordham Supply', null],
   ['Works with FlowZone tanks', null],
-  ['Udor', null],
+  ['B&G', '/brands/bg-equipment.jpg'],
+  ['Hunter', '/brands/hunter.jpg'],
+  ['Orbit B-hyve', '/brands/orbit.jpg'],
+  ['Quali-Pro Bifen I/T', '/brands/quali-pro.png'],
+  ['Hunter Green Dye', null],
+  ['Gowan', null],
   [undefined, null],
 ])('finds the maker of %s', (text, logo) => expect(makerLogo(text)).toBe(logo));
 
-test('an unknown maker stays plain text', () => {
-  const { container, rerender } = render(<MakerName of="Udor">Udor KAPPA-55</MakerName>);
-  expect(container.innerHTML).toBe('Udor KAPPA-55');
+test('a maker without a logo gets its first letter', () => {
+  const { container, rerender } = render(<MakerName of="Gowan">Gowan 100</MakerName>);
+  expect(container.querySelector('.waves-brand-logo')).toHaveTextContent('G');
+  expect(container).toHaveTextContent('Gowan 100');
   rerender(<MakerName of="Ford">Ford Transit</MakerName>);
   expect(container.querySelector('img')).toHaveAttribute('src', '/brands/ford.svg');
+});
+
+test('no maker on file: the product name can find a logo but never gives a letter', () => {
+  const { container, rerender } = render(<MakerName of={null} product="LESCO Crosscheck Plus">LESCO Crosscheck Plus</MakerName>);
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/siteone.jpg');
+  rerender(<MakerName of={null} product="Wetting agent">Wetting agent</MakerName>);
+  expect(container.innerHTML).toBe('Wetting agent');
+  rerender(<MakerName of="Another brand" />);
+  expect(container.innerHTML).toBe('Another brand');
 });

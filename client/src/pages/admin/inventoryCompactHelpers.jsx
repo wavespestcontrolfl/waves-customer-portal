@@ -106,7 +106,7 @@ export function ProductNameButton({ product, expanded, canAuthor }) {
   return (
     <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
       <span className="inv-row-name">
-        <MakerName of={product.manufacturer || product.name}>{product.name}</MakerName>
+        <MakerName of={product.manufacturer} product={product.name}>{product.name}</MakerName>
         {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
       </span>
       <span className="inv-row-meta">

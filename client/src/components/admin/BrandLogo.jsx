@@ -33,23 +33,29 @@ export function BrandName({ name, website }) {
   );
 }
 
-// The logo when there is one, else only the text: a person or an unknown company never gets a letter tile.
-function KnownName({ logo, children }) {
-  if (!logo) return children;
+// The tile and the text on one line; only the text when there is neither a logo nor a `name` for the letter.
+function TileName({ logo, name, children }) {
+  if (!logo && !name) return children;
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle">
-      <BrandLogo logo={logo} size="sm" />
+      <BrandLogo logo={logo} name={name} size="sm" />
       <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
     </span>
   );
 }
 
 // A payee on the money screens. `of` is the vendor's name or the bank's text.
+// No logo, no tile: a payee can be a person, who never gets a letter.
 export function PayeeName({ of, children = of }) {
-  return <KnownName logo={payeeLogo(of)}>{children}</KnownName>;
+  return <TileName logo={payeeLogo(of)}>{children}</TileName>;
 }
 
-// Who makes a product, a machine or a sprinkler timer. `of` is the maker's name, or text that opens with it.
-export function MakerName({ of, children = of }) {
-  return <KnownName logo={makerLogo(of)}>{children}</KnownName>;
+const NO_MAKER = /^(another|other|unknown|unbranded|generic|various|none|n\/a)\b/i;
+
+// Who makes a product, a machine or a sprinkler timer: the logo, else the first letter of `of`, the maker's name.
+// With no maker on file, `product` (its name) can still find a logo, but never gives a letter.
+export function MakerName({ of, product, children = of }) {
+  const maker = String(of || "").trim();
+  const name = NO_MAKER.test(maker) ? "" : maker;
+  return <TileName logo={makerLogo(name || product)} name={name}>{children}</TileName>;
 }
