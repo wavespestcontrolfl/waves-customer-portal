@@ -116,6 +116,14 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(pushedIds()).toEqual([['admin-1']]);
   });
 
+  test('a reschedule request about money rings the technician without the customer\'s words', async () => {
+    await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-own', name: 'Dana Example', message: 'Move it, I mailed a check yesterday' });
+    const [ids, build] = PushService.sendToAdminUsers.mock.calls[0];
+    expect(ids).toContain('tech-own');
+    expect(JSON.stringify(build('tech-own'))).not.toContain('mailed a check');
+    expect(JSON.stringify(build('admin-1'))).toContain('mailed a check');
+  });
+
   test('gate on: the service report alerts carry scopeCustomerId and follow the same rule', async () => {
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     await triggerNotification('service_report_delivery_failed', { scopeCustomerId: 'customer-own', customerName: 'Dana Example' });

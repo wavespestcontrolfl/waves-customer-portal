@@ -57,3 +57,14 @@ test('a technician reads that a billing text came, not its words, wherever the r
   const [asStored] = await NotificationService.getAdminNotifications(50, 0, { role: 'admin' });
   expect(asStored.body).toBe(words);
 });
+
+test('a reschedule request that also talks about money keeps the request and the visit, not the words', async () => {
+  const ask = (message, extra = {}) => ({ id: message, category: 'schedule', title: 'Reschedule request: Pat Example', body: `${message} — Next visit: Jan 5`, link: '/admin/communications?thread=c-1',
+    metadata: { triggerKey: 'appointment_reschedule_intent', payload: { customerId: 'c-1', name: 'Pat Example', visitDate: 'Jan 5', message, ...extra } } });
+  mockRows = [ask('Move it, I mailed a check yesterday'), ask('Can we do Friday instead')];
+  const [money, plain] = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(money).toMatchObject({ title: 'Reschedule request: Pat Example', link: '/admin/communications?thread=c-1' });
+  expect(money.body).toMatch(/^A billing message\. The office has it\. — Next visit: Jan 5/);
+  expect(JSON.stringify([money.body, money.metadata])).not.toContain('mailed a check');
+  expect(plain).toEqual(mockRows[1]);
+});

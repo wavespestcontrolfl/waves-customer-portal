@@ -306,12 +306,14 @@ async function openAlertRows(role, technicianId = null, fullAccess = false) {
 async function withText(page, rowsById, now = new Date(), role = 'admin') {
   const ids = page.filter((item) => item.kind === 'alert').map((item) => item.id);
   if (!ids.length) return page;
-  const text = new Map((await db('notifications').whereIn('id', ids).select('id', 'body', 'detail'))
+  const text = new Map((await db('notifications').whereIn('id', ids).select('id', 'body', 'detail', 'metadata'))
     .map((r) => [String(r.id), r]));
   return page.map((item) => {
     if (item.kind !== 'alert') return item;
     const t = text.get(String(item.id)) || {};
     const row = { ...rowsById.get(String(item.id)), body: t.body ?? null, detail: t.detail ?? null };
+    // The metadata read with the words: a thread row can be rewritten between the two reads.
+    if (t.metadata) row.metadata = t.metadata;
     // A technician reads the same copy as in the bell list: no billing texts, no call content.
     return mapAlertRow(!role || role === 'admin' ? row : require('./notification-triggers').technicianRowCopy(row), now);
   });

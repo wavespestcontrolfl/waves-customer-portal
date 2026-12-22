@@ -201,3 +201,22 @@ describe('feed age rules', () => {
     expect(compiled.sql).not.toContain('$8');
   });
 });
+
+test('a stored text card about money is served to a technician without its words, and to an admin with them', async () => {
+  const card = (body) => ({ id: body, type: 'tech_line_sms', message: `Text from Pat Example: ${body}`, payload: { headline: 'Text on your line', body, from: '+19415550101' } });
+  const chain = {};
+  for (const m of ['where', 'whereNull', 'whereNot', 'orWhereRaw', 'orWhereExists', 'select', 'from', 'whereRaw', 'whereNotIn', 'orWhere', 'join', 'whereIn', 'orderByRaw', 'orderBy', 'limit']) {
+    chain[m] = jest.fn(function (arg) { if (typeof arg === 'function') arg.call(chain, chain); return chain; });
+  }
+  chain.then = (res, rej) => Promise.resolve([card('I mailed a check yesterday'), card('The gate is open')]).then(res, rej);
+  db.mockImplementation(() => chain);
+  db.raw = jest.fn((sql) => sql);
+  const read = async (techRole) => {
+    const res = { json: jest.fn(), status: jest.fn().mockReturnThis() };
+    await getHandler()({ technicianId: 't-1', techRole, query: {} }, res, jest.fn());
+    return res.json.mock.calls[0][0].notifications.map((n) => [n.message, n.payload.body]);
+  };
+  const note = 'A billing message. The office has it.';
+  expect(await read('technician')).toEqual([[note, note], ['Text from Pat Example: The gate is open', 'The gate is open']]);
+  expect((await read('admin'))[0][1]).toBe('I mailed a check yesterday');
+});

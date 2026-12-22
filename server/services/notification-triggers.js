@@ -166,10 +166,12 @@ function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
   const clean = sanitizeNotificationValue(payload);
   // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a billing text.
-  if (triggerKey === 'sms_reply' && isBillingText(payload?.message)) return { ...clean, billing: true };
+  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey) && isBillingText(payload?.message)) return { ...clean, billing: true };
   return clean;
 }
 
+// The technician-visible alerts that quote a customer's text.
+const CUSTOMER_TEXT_TRIGGERS = new Set(['sms_reply', 'appointment_reschedule_intent']);
 const isBillingText = (words) => require('./tech-visit-texts').isBillingBody(words);
 
 // Emoji strip (owner ruling 2026-07-30, see utils/strip-emoji.js) applies
@@ -196,6 +198,12 @@ function sanitizeBuiltNotification(built = {}, trigger = {}) {
 // list a technician reads both use it; an admin's copy is unchanged. Null = the trigger names no techOmit keys.
 function technicianCopy(triggerKey, payload) {
   const trigger = TRIGGER_REGISTRY[triggerKey];
+  // A reschedule request that also talks about money: the request and the visit stay, the customer's words go.
+  if (triggerKey === 'appointment_reschedule_intent' && (payload?.billing || isBillingText(payload?.message))) {
+    const noWords = { ...payload, message: require('./tech-visit-texts').BILLING_NOTE };
+    const { title, body, link } = sanitizeBuiltNotification(trigger.build(noWords), trigger);
+    return { title, body, link, payload: noWords };
+  }
   if (!trigger?.techOmit?.length) return null;
   const techPayload = { ...(payload || {}) };
   for (const key of trigger.techOmit) delete techPayload[key];
@@ -211,7 +219,7 @@ function technicianTextRow(row, meta) {
   const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
   if (!meta.payload?.billing && !isBillingText(words)) return row;
   const { message: _message, ...payload } = meta.payload || {};
-  return { ...row, body: 'A billing message. The office has it.', detail: null, metadata: { ...meta, payload } };
+  return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null, metadata: { ...meta, payload } };
 }
 
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
@@ -223,9 +231,10 @@ function technicianRowCopy(row) {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
   if (meta?.triggerKey === 'sms_reply') return technicianTextRow(row, meta);
-  if (!TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length) return row;
-  if (!meta.payload) return { ...row, body: null };
-  const copy = technicianCopy(meta.triggerKey, meta.payload);
+  const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
+  if (omits && !meta.payload) return { ...row, body: null };
+  const copy = technicianCopy(meta?.triggerKey, meta?.payload);
+  if (!copy) return row;
   return { ...row, title: copy.title, body: copy.body, link: copy.link, metadata: { ...meta, payload: copy.payload } };
 }
 
