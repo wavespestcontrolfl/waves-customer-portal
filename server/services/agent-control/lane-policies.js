@@ -378,7 +378,8 @@ const LANE_RUNTIME = {
   photo_subject_confirm: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
   // offline (Codex r16): classifyQueryIntent calls Anthropic only and drops to keyword rules on a miss (seo-diagnosis-tools.js).
   seo_intent: { side_effect_class: 'read_only', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
-  // M3 (Codex r16): the Monday cron runs generateWeeklyReport unattended, persists seo_advisor_reports and texts the owner — same shape as agent_bi.
+  // M3 (Codex r16): a run persists seo_advisor_reports and alerts the owner with no approval — same shape as agent_bi.
+  // It runs only from the page's button: the Monday cron ended 2026-12-21 (owner "one list").
   seo_advisor: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3', ...LONG_BATCH },
   prospect_score: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'classification' },
   // event, not weekly: a healthy weekly tick over an empty board (or only
@@ -420,7 +421,8 @@ const LANE_RUNTIME = {
   // flip events_raw.admin_status to approved, making model-selected events
   // publishable with no human (pre-push P1, unchanged by the split).
   events_curation: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M3', ...LONG_BATCH },
-  // M3 (Codex r16): the 8am cron runs generateDailyAdvice unattended, persists ad_advisor_reports and texts the owner.
+  // M3 (Codex r16): a run persists ad_advisor_reports and alerts the owner with no approval.
+  // It runs only from the page's button: the Monday cron ended 2026-12-21 (owner "one list").
   ads_advisor: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: null, maturity: 'M3' },
 
   // ── Intelligence Bar & knowledge ──
@@ -458,8 +460,9 @@ const LANE_RUNTIME = {
   portal_assistant: { side_effect_class: 'customer_visible', ledger: 'call', fallback_class: 'offline', eval_family: 'retrieval_qa', maturity: 'M3' },
 
   // ── Managed agents (sessions) ──
-  // M3: the Monday session sends the owner SMS and saves the report without approval (bi-agent-tools) — Codex r13.
-  agent_bi: { side_effect_class: 'internal_write', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', expected_cadence: 'weekly', ...AGENT_SESSION },
+  // M3: a session sends the owner SMS and saves the report without approval (bi-agent-tools) — Codex r13.
+  // event: the Monday cron ended 2026-12-21 (owner "one list"), so silence is normal.
+  agent_bi: { side_effect_class: 'internal_write', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   // offline: Managed Agents are Anthropic-only sessions (switchboard: "Managed agents (Anthropic only)") — no cross-provider path (Codex r12).
   agent_lead: { side_effect_class: 'customer_visible', ledger: 'session', fallback_class: 'offline', eval_family: 'long_running_agent', maturity: 'M3', ...AGENT_SESSION },
   // irreversible_external: distribute_to_social → SocialMedia.publishToAll
