@@ -7,7 +7,7 @@ import { Input } from "../../../components/ui/Input";
 // them; `everyone` (a reply only) is the Cc line that answers the whole conversation.
 export default function CopyFields({ id, copies, everyone, disabled, onChange }) {
   if (copies?.cc === undefined) return <div className="flex flex-wrap gap-2">
-    {everyone && <Button variant="secondary" disabled={disabled} onClick={() => onChange({ cc: everyone, bcc: "" })}>Reply all</Button>}
+    {everyone && <Button variant="primary" disabled={disabled} onClick={() => onChange({ cc: everyone, bcc: "" })}>Reply all</Button>}
     <Button variant="ghost" disabled={disabled} onClick={() => onChange({ cc: "", bcc: "" })}>Cc / Bcc</Button>
   </div>;
   const line = (name, label) => <Field id={`${id}-${name}`} label={label}>
