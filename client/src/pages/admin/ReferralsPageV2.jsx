@@ -475,9 +475,7 @@ function InboundReferralCard({ item, step2, onDone, flash }) {
         `/admin/customers?search=${encodeURIComponent(q.trim())}&limit=8`,
       );
       if (seq !== searchSeq.current) return;
-      setResults(
-        (r.customers || []).filter((c) => c.id !== item.customerId),
-      );
+      setResults((r.customers || []).filter((c) => c.id !== item.customerId));
     } catch (e) {
       if (seq === searchSeq.current) flash("Error: " + e.message);
     }
