@@ -471,6 +471,14 @@
 .tech-report-photo { min-width: 0; border: 0.5px solid var(--tech-border); border-radius: 6px; overflow: hidden; background: var(--tech-card); }
 .tech-report-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .tech-report-photo-caption { display: block; padding: 4px 6px; color: var(--tech-muted); font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+/* Send assessment on the Complete assessment sheet's saved view: the visit's photos as pick tiles. A picked tile
+   carries a ring drawn over its photo; one left out is dimmed. */
+.tech-assess-send { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--tech-border); }
+.tech-assess-photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.ui-action.tech-visit-action.tech-assess-photo { position: relative; display: block; width: 100%; height: auto; min-height: 0; aspect-ratio: 1; padding: 0; overflow: hidden; text-transform: none; letter-spacing: 0; }
+.ui-action.tech-visit-action.tech-assess-photo[aria-pressed='false'] { opacity: 0.5; }
+.tech-assess-photo[aria-pressed='true']::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--tech-accent); border-radius: inherit; pointer-events: none; }
+.tech-assess-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .tech-visit-promise { border-top: 0.5px solid var(--tech-border); padding-top: 10px; margin-top: 4px; }
 .tech-visit-promise-text { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .tech-report-sources { margin: 4px 0 0; padding-left: 20px; color: var(--tech-text); font-size: 14px; }
