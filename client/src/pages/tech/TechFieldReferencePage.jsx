@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { useTechBasePath } from '../../components/tech/techBasePath';
@@ -6,7 +6,9 @@ import { SPRAYERS } from '../../lib/protocol-mix-amounts';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
 import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
+import AdminSectionNav from '../../components/admin/AdminSectionNav';
 import SafeMarkdown from '../../components/SafeMarkdown';
+import PestIdList, { PestIdRow } from '../../components/protocols/PestIdList';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -16,6 +18,7 @@ const SECTIONS = [
   { key: 'protocols', label: 'Protocols' },
   { key: 'products', label: 'Products' },
   { key: 'species', label: 'Pest ID' },
+  { key: 'mix-safety', label: 'Mix safety' },
 ];
 
 function flattenReference(data, displayedPrograms = []) {
@@ -76,10 +79,9 @@ function flattenReference(data, displayedPrograms = []) {
   const species = (data.species || []).map((item) => ({
     uid: `species:${item.id}`,
     kind: 'species',
-    badge: item.verdict || 'Species',
     title: item.title,
     subtitle: item.category,
-    searchText: [item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, ...(item.aliases || [])].join(' ').toLowerCase(),
+    searchText: [item.title, item.category, item.whatItMeans, item.techNotes, ...(item.aliases || [])].join(' ').toLowerCase(),
     data: item,
   }));
   return { articles, protocols, products, species, all: [...articles, ...protocols, ...products, ...species] };
@@ -282,23 +284,6 @@ function ProtocolBody({ protocol }) {
   );
 }
 
-function SpeciesBody({ item }) {
-  return (
-    <div style={{ display: 'grid', gap: 8, marginTop: 10, fontSize: 14, lineHeight: 1.5 }}>
-      {item.safetyLine && (
-        <div className="tf-alert" style={{ padding: '8px 10px' }}>{item.safetyLine}</div>
-      )}
-      {item.whatItMeans && <div>{item.whatItMeans}</div>}
-      {item.traits?.length > 0 && (
-        <div><strong>How to recognize:</strong> {item.traits.join('; ')}</div>
-      )}
-      {item.techNotes && (
-        <div style={{ whiteSpace: 'pre-wrap' }}><strong>Field notes:</strong> {item.techNotes}</div>
-      )}
-    </div>
-  );
-}
-
 const TECH_ARTICLE_THEME = {
   '--safe-md-navy': 'var(--tf-ink)',
   '--safe-md-ink': 'var(--tf-body)',
@@ -319,6 +304,7 @@ function ArticleBody({ article }) {
 }
 
 function ReferenceItemCard({ item, expanded, onToggle }) {
+  if (item.kind === 'species') return <PestIdRow item={item} expanded={expanded} onToggle={onToggle} />;
   return (
     <div className="tf-card" style={{ padding: '12px 14px' }}>
       <button
@@ -353,7 +339,22 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
       {expanded && item.kind === 'articles' && <ArticleBody article={item.data} />}
       {expanded && item.kind === 'protocols' && <ProtocolBody protocol={item.data} />}
       {expanded && item.kind === 'products' && <ProductBody product={item.data} />}
-      {expanded && item.kind === 'species' && <SpeciesBody item={item.data} />}
+    </div>
+  );
+}
+
+function emptyText(query, section) {
+  if (query.trim()) return 'No matching field reference items.';
+  return section === 'articles' ? 'No approved field guides yet.' : 'No field reference items available.';
+}
+
+function ReferenceResults({ items, emptyText: empty, expandedId, onToggle }) {
+  if (items.length === 0) return <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>{empty}</div>;
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      {items.map((item) => (
+        <ReferenceItemCard key={item.uid} item={item} expanded={expandedId === item.uid} onToggle={() => onToggle(item.uid)} />
+      ))}
     </div>
   );
 }
@@ -373,17 +374,6 @@ export default function TechFieldReferencePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
-  const sectionStripRef = useRef(null);
-
-  useEffect(() => {
-    const strip = sectionStripRef.current;
-    const activeBtn = strip?.querySelector('[aria-pressed="true"]');
-    if (!strip || !activeBtn) return;
-    const bounds = strip.getBoundingClientRect();
-    const item = activeBtn.getBoundingClientRect();
-    if (item.left < bounds.left + 8) strip.scrollLeft -= bounds.left + 8 - item.left;
-    else if (item.right > bounds.right - 36) strip.scrollLeft += item.right - bounds.right + 36;
-  }, [section]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -417,6 +407,7 @@ export default function TechFieldReferencePage() {
     return () => controller.abort();
   }, [retryKey]);
 
+  const toggle = (uid) => setExpandedId((prev) => (prev === uid ? null : uid));
   const buckets = useMemo(() => flattenReference(data, glanceProgramKeys), [data, glanceProgramKeys]);
   const visibleItems = useMemo(() => {
     const pool = buckets[section] || buckets.all;
@@ -438,37 +429,26 @@ export default function TechFieldReferencePage() {
         <h1 style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
       </div>
 
-      <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} onCatalogKeys={setGlanceProgramKeys} />
+      {/* Pest ID has its own search at the top. The panel stays loaded behind it, so its picks are still there on the way back. */}
+      <div hidden={section === 'species'}>
+        <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} onCatalogKeys={setGlanceProgramKeys} />
+      </div>
 
-      <section aria-label="More results" style={{ display: 'grid', gap: 12, paddingTop: 8, minWidth: 0 }}>
-        <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>
-        <div className="tf-mix-tabs-wrap tf-mix-tabs-wrap--page">
-          <div ref={sectionStripRef} className="tf-mix-tabs u-scroll-strip" role="group" aria-label="Reference sections">
-            {SECTIONS.map((tab) => {
-              const active = section === tab.key;
-              const count = (buckets[tab.key] || []).length;
-              return (
-                <button
-                  key={tab.key}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => { setSection(tab.key); setExpandedId(null); }}
-                  className={`tf-chip tf-mix-tab${active ? ' tf-chip-active' : ''}`}
-                >
-                  {tab.label} ({count})
-                </button>
-              );
-            })}
+      <section aria-label={section === 'species' ? 'Pest ID' : 'More results'} style={{ display: 'grid', gap: 12, paddingTop: 8, minWidth: 0 }}>
+        {section !== 'species' && <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>}
+        <AdminSectionNav workspace items={SECTIONS} active={section} label="Reference sections" className="ui-workspace-nav">
+          {SECTIONS.map((tab) => (
             <button
+              key={tab.key}
               type="button"
-              aria-pressed={section === 'mix-safety'}
-              onClick={() => { setSection('mix-safety'); setExpandedId(null); }}
-              className={`tf-chip tf-mix-tab${section === 'mix-safety' ? ' tf-chip-active' : ''}`}
+              aria-current={section === tab.key ? 'page' : undefined}
+              onClick={() => { setSection(tab.key); setExpandedId(null); }}
+              className="ui-workspace-nav-action u-focus-ring"
             >
-              Mix safety
+              {tab.label}
             </button>
-          </div>
-        </div>
+          ))}
+        </AdminSectionNav>
 
         {section === 'mix-safety' && <TechMixSafetySection query={query} />}
         {section !== 'mix-safety' && loading && <div className="tf-card" style={{ padding: 16 }}>Loading</div>}
@@ -481,25 +461,11 @@ export default function TechFieldReferencePage() {
           </div>
         )}
 
-        {section !== 'mix-safety' && !loading && !error && visibleItems.length === 0 && (
-          <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
-            {query.trim()
-              ? 'No matching field reference items.'
-              : (section === 'articles' ? 'No approved field guides yet.' : 'No field reference items available.')}
-          </div>
+        {section === 'species' && !loading && !error && (
+          <PestIdList items={buckets.species} query={query} onQueryChange={setQuery} expandedId={expandedId} onToggle={toggle} />
         )}
-
-        {section !== 'mix-safety' && !loading && !error && visibleItems.length > 0 && (
-          <div style={{ display: 'grid', gap: 10 }}>
-            {visibleItems.map((item) => (
-              <ReferenceItemCard
-                key={item.uid}
-                item={item}
-                expanded={expandedId === item.uid}
-                onToggle={() => setExpandedId((prev) => (prev === item.uid ? null : item.uid))}
-              />
-            ))}
-          </div>
+        {!['mix-safety', 'species'].includes(section) && !loading && !error && (
+          <ReferenceResults items={visibleItems} emptyText={emptyText(query, section)} expandedId={expandedId} onToggle={toggle} />
         )}
       </section>
     </div>

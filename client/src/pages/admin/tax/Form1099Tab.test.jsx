@@ -169,3 +169,55 @@ it('shows 1099-MISC rent payees and saves W-9/filing status via PUT', async () =
     w9_status: 'requested',
   });
 });
+
+const tracked = (over) => ({ display_name: null, entity_type: 'unknown', w9_status: 'needed', w9_received_on: null, filed_on: null, notes: null, ...over });
+
+it('under the threshold a W-9 status someone saved shows on the row; the default "needed" does not', async () => {
+  // the server sends a tracking record for every payee, "needed" until someone saves another status
+  list.payees[1] = { ...list.payees[1], tracking: tracked({ w9_status: 'requested' }) };
+  list.payees.push({
+    key: 'kim-fixture', name: 'Kim Fixture', total: 300, count: 1, channels: ['check'], lines: ['11'], needs_1099: false, unclear_method: false,
+    tracking: tracked(), payments: [],
+  });
+  render(<Form1099Tab />);
+  const lee = (await screen.findByText('Lee Sample')).closest('tr');
+  expect(lee).toHaveTextContent('Under $2,000.00');
+  expect(lee).toHaveTextContent('W-9 requested');
+  const kim = screen.getByText('Kim Fixture').closest('tr');
+  expect(kim).toHaveTextContent('Under $2,000.00');
+  expect(kim).not.toHaveTextContent('W-9 needed');
+});
+
+it('over the threshold the default "W-9 needed" still shows, and an exempt corporation shows no W-9 line', async () => {
+  list.payees[0] = { ...list.payees[0], tracking: tracked() };
+  list.payees.push({
+    key: 'sample-supply-inc', name: 'Sample Supply Inc', total: 5200, count: 3, channels: ['check'], lines: ['11'], needs_1099: true, exempt_corp: true, unclear_method: false,
+    tracking: tracked({ entity_type: 'c_corp', w9_status: 'received' }), payments: [],
+  });
+  render(<Form1099Tab />);
+  const pat = (await screen.findByText('Pat Example')).closest('tr');
+  expect(pat).toHaveTextContent('W-9 needed');
+  const corp = screen.getByText('Sample Supply Inc').closest('tr');
+  expect(corp).toHaveTextContent('Exempt corp');
+  expect(corp).not.toHaveTextContent('W-9 received');
+});
+
+it('the W-9 form has date boxes: saved dates show, a cleared date is sent as null, and the other date is kept', async () => {
+  list.payees[0] = { ...list.payees[0], tracking: tracked({ w9_status: 'received', w9_received_on: `${LAST_YEAR}-10-01`, filed_on: `${LAST_YEAR + 1}-01-20` }) };
+  render(<Form1099Tab />);
+  await screen.findByText('Pat Example');
+  fireEvent.click(screen.getAllByRole('button', { name: 'Track W-9' })[0]);
+  const received = screen.getByLabelText('W-9 received date for Pat Example');
+  const filed = screen.getByLabelText('1099 filed date for Pat Example');
+  expect(received).toHaveAttribute('type', 'date');
+  expect(filed).toHaveAttribute('type', 'date');
+  expect(received).toHaveValue(`${LAST_YEAR}-10-01`);
+  expect(filed).toHaveValue(`${LAST_YEAR + 1}-01-20`);
+  fireEvent.change(received, { target: { value: '' } });
+  fireEvent.change(screen.getByLabelText('Notes for Pat Example'), { target: { value: 'asked again by email' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save W-9 / filing' }));
+  await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true));
+  expect(calls.find((c) => c.method === 'PUT').body).toMatchObject({
+    payee_key: 'pat-example', w9_status: 'received', w9_received_on: null, filed_on: `${LAST_YEAR + 1}-01-20`, notes: 'asked again by email',
+  });
+});
