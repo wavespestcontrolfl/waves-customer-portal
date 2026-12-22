@@ -5,13 +5,15 @@
 // still has to be booked; agreedTimes finds those promises so the follow-up pager can say so.
 
 const { LOGGED_MOVE_SQL, DESCRIBES_CURRENT_SQL } = require('./sms-commitment-fulfillment');
+const { CUSTOMER_INITIATORS } = require('./auto-dispatch/eligibility');
 const { loadThreadMessages } = require('./sms-commitment-thread-close');
 const { phoneIdentityKey } = require('../utils/phone');
 
 // Off the books: cancelled, the legacy reschedule's original row, or skipped by the office.
 const OFF_BOOKS = ['cancelled', 'canceled', 'rescheduled', 'skipped'];
-// reschedule_log.initiated_by for a move a person made. The rest (auto_dispatch, day_replan, system) are ours.
-const PERSON_MOVERS = ['admin', 'admin_ib', 'admin_bulk', 'operator', 'tech', 'customer', 'customer_self_serve'];
+// reschedule_log.initiated_by for a move staff made or the customer agreed to. The rest (auto_dispatch, day_replan,
+// booking_make_room, system) are our own planners.
+const PERSON_MOVERS = ['admin', 'admin_ib', 'admin_bulk', 'operator', 'tech', ...CUSTOMER_INITIATORS];
 
 // Narrows a scheduled_services query to visits made for a promise standing from `since`: created after it by someone
 // (never a visit the system generated: a series top-up, a booking's seeded follow-up), or moved after it by a person and

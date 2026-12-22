@@ -290,6 +290,19 @@ maybeDescribe('promises close on proof (live Postgres)', () => {
     await stayOpen('send_estimate', (w) => visit(w, { status: 'completed', completed_at: new Date(Date.now() - 4 * DAY), created_at: new Date(Date.now() - 20 * DAY) }));
   });
 
+  test('an older visit moved after the call counts when staff or the customer moved it, never when our own planners did', async () => {
+    const { liveVisitSince } = require('../services/schedule-visit-proof');
+    const w = await world({ kind: 'schedule_visit' });
+    const v = await visit(w, { created_at: new Date(Date.now() - 20 * DAY), scheduled_date: '2026-12-01' });
+    await db('reschedule_log').insert({ scheduled_service_id: v.id, customer_id: w.customerId, original_date: '2026-11-20', new_date: '2026-12-01', initiated_by: 'admin', created_at: later() });
+    const counts = async (initiated_by) => {
+      await db('reschedule_log').where({ scheduled_service_id: v.id }).update({ initiated_by });
+      return Boolean(await liveVisitSince(db, { customerIds: [w.customerId], since: new Date(w.call.created_at) }));
+    };
+    for (const by of ['admin', 'admin_ib', 'admin_bulk', 'operator', 'tech', 'customer', 'customer_self_serve', 'customer_portal', 'customer_sms', 'sms_offer_ai', 'ai_call_pipeline']) expect([by, await counts(by)]).toEqual([by, true]);
+    for (const by of ['auto_dispatch', 'day_replan', 'booking_make_room', 'system', null]) expect([by, await counts(by)]).toEqual([by, false]);
+  });
+
   test('a visit staff booked while the caller was still on the line keeps a promise to schedule one', async () => {
     const w = await world({ kind: 'schedule_visit' });
     const v = await visit(w, { created_at: new Date(Date.now() - 3 * DAY + 45 * 1000) }); // 45 s into a 90 s call
