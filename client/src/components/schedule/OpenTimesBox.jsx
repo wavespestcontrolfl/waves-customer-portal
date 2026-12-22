@@ -41,9 +41,11 @@ const rankDetour = (hour) => {
 };
 const sameStart = (a, b) => !!a && !!b && String(a).slice(0, 5) === String(b).slice(0, 5);
 // The rain tier (0 sorts first) only orders an outdoor booking's hours; none = drive order.
+// Mow days sort after non-mow days in Best (owner 2026-12-21); staff can still pick them.
 const tier = (hour) => (Number.isFinite(hour.rainTier) ? hour.rainTier : 0);
+const mowRank = (hour) => (hour?.mow ? 1 : 0);
 const byBestHour = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.start.localeCompare(b.start);
-const byBestDate = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.date.localeCompare(b.date);
+const byBestDate = (a, b) => mowRank(a) - mowRank(b) || tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.date.localeCompare(b.date);
 const bySoonestHour = (a, b) => a.start.localeCompare(b.start) || finite(a.detourMinutes) - finite(b.detourMinutes);
 
 // What the hour adds to the day's driving. "~" marks the straight-line
@@ -94,6 +96,14 @@ export const ALREADY_LATE_TAG = 'already late';
 // The van reaches this stop more than END_OF_WINDOW_MINUTES after the hour.
 export const END_OF_WINDOW_TAG = 'end of window';
 export const END_OF_WINDOW_MINUTES = 90;
+// Lawn Care Service mowing-day labels (owner 2026-12-21; warn-only, staff can still pick).
+export const MOW_DAY_TAG = 'mow day';
+export const MOW_BEFORE_TAG = 'day before mowing';
+export function mowTagFor(mow) {
+  if (mow === 'day') return MOW_DAY_TAG;
+  if (mow === 'before') return MOW_BEFORE_TAG;
+  return null;
+}
 const minuteOf = (hhmm) => {
   const m = /^(\d{1,2}):(\d{2})/.exec(String(hhmm || ''));
   return m ? Number(m[1]) * 60 + Number(m[2]) : null;
@@ -184,6 +194,14 @@ function noteElements({ hour, focusDate, isBest, band }) {
     items.push(
       <span key="late" data-testid="already-late-tag" style={{ color: ALERT, fontWeight: 700 }}>
         {ALREADY_LATE_TAG}
+      </span>,
+    );
+  }
+  const mowTag = !focusDate ? mowTagFor(hour.mow) : null;
+  if (mowTag) {
+    items.push(
+      <span key="mow" data-testid="mow-day-tag" style={{ color: TEXT_SECONDARY, fontWeight: 600 }}>
+        {mowTag}
       </span>,
     );
   }
@@ -281,7 +299,7 @@ function useIsWideBox(ref) {
   return isWide;
 }
 
-function OpenTimesControls({ mode, setMode, band, setBand, isWide, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, onAllDates }) {
+function OpenTimesControls({ mode, setMode, band, setBand, isWide, showTech, techs, activeTech, setTechId, focusDate, focusAlreadyLate, focusMowTag, onAllDates }) {
   return (
     <>
       <div role="group" aria-label="Order" style={segWrap}>
@@ -316,12 +334,22 @@ function OpenTimesControls({ mode, setMode, band, setBand, isWide, showTech, tec
                 {ALREADY_LATE_TAG}
               </span>
             ) : null}
+            {focusMowTag ? (
+              <span data-testid="mow-day-tag" style={{ marginLeft: 8, fontSize: 14, fontWeight: 600, color: TEXT_SECONDARY }}>
+                {focusMowTag}
+              </span>
+            ) : null}
           </b>
           <button type="button" style={ghostBtn} onClick={onAllDates}>All dates</button>
         </div>
       )}
     </>
   );
+}
+
+function focusDayDetails(days, focusDate) {
+  const day = focusDate ? days.find((d) => d.date === focusDate) : null;
+  return { found: Boolean(day), alreadyLate: Boolean(day?.alreadyLate), mowTag: mowTagFor(day?.mow) };
 }
 
 function computeOpenTimesView({ availability, mode, band, techId, focusDate, showAll, techPick }) {
@@ -334,9 +362,9 @@ function computeOpenTimesView({ availability, mode, band, techId, focusDate, sho
   const hiddenCount = focusDate ? 0 : Math.max(0, rows.length - INITIAL_VISIBLE);
   const allFar = rows.length > 0 && rows.every((h) => Number.isFinite(h.detourMinutes) && h.detourMinutes > FAR_MINUTES);
   const minFarAdd = allFar ? Math.max(0, Math.round(Math.min(...rows.map((h) => h.detourMinutes)))) : 0;
-  const focusAlreadyLate = Boolean(focusDate && days.find((d) => d.date === focusDate)?.alreadyLate);
-  const emptyText = availability.stale && focusDate && !days.some((d) => d.date === focusDate) ? 'Finding open times…' : empty;
-  return { techs, showTech, activeTech, visibleRows, hiddenCount, allFar, minFarAdd, focusAlreadyLate, emptyText };
+  const focus = focusDayDetails(days, focusDate);
+  const emptyText = availability.stale && focusDate && !focus.found ? 'Finding open times…' : empty;
+  return { techs, showTech, activeTech, visibleRows, hiddenCount, allFar, minFarAdd, focusAlreadyLate: focus.alreadyLate, focusMowTag: focus.mowTag, emptyText };
 }
 
 function matchesCurrentSlot(hour, { currentDate, currentStart, currentTechnicianId }) {
@@ -381,7 +409,7 @@ export default function OpenTimesBox({
       <OpenTimesControls
         mode={mode} setMode={setMode} band={band} setBand={setBand} isWide={isWide}
         showTech={view.showTech} techs={view.techs} activeTech={view.activeTech} setTechId={setTechId}
-        focusDate={focusDate} focusAlreadyLate={view.focusAlreadyLate} onAllDates={() => setFocusDate(null)}
+        focusDate={focusDate} focusAlreadyLate={view.focusAlreadyLate} focusMowTag={view.focusMowTag} onAllDates={() => setFocusDate(null)}
       />
       {view.allFar && (
         <div data-testid="far-stop-note" style={noteBanner}>
@@ -393,19 +421,12 @@ export default function OpenTimesBox({
         {view.visibleRows.length ? view.visibleRows.map((hour, idx) => {
           const current = matchesCurrentSlot(hour, { currentDate, currentStart, currentTechnicianId });
           const far = Number.isFinite(hour.detourMinutes) && hour.detourMinutes > FAR_MINUTES;
-          const isBest = !focusDate && mode === 'best' && idx === 0 && !current;
+          const isBest = !focusDate && mode === 'best' && idx === 0 && !current && !hour.mow;
           return (
             <div role="listitem" key={`${hour.date}-${hour.start}-${hour.technicianId || ''}`}>
               <OpenTimeRow
-                hour={hour}
-                focusDate={focusDate}
-                isWide={isWide}
-                isBest={isBest}
-                band={band}
-                current={current}
-                far={far}
-                takeable={!!pick && !current}
-                onTake={take}
+                hour={hour} focusDate={focusDate} isWide={isWide} isBest={isBest} band={band}
+                current={current} far={far} takeable={!!pick && !current} onTake={take}
               />
             </div>
           );

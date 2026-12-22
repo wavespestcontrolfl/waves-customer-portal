@@ -597,12 +597,15 @@ async function findDerivedCard(pin, sourceId, requestedBy) {
 // the retired row (params parsed), or null when the card is not this actor's,
 // not expired, or was already confirmed or cancelled. `trx`: inside the
 // caller's transaction, so a failed re-proposal puts the card back.
-async function retireExpiredAction(id, requestedBy, { trx = null } = {}) {
+// `replacesStep`: the fresh card takes this card's step in the same task,
+// unless the continued task already replaced this card.
+async function retireExpiredAction(id, requestedBy, { trx = null, replacesStep = false } = {}) {
   const q = trx || db;
   const [row] = await q('ib_pending_actions')
     .where({ id, requested_by: String(requestedBy), status: 'pending' })
     .where('expires_at', '<=', q.fn.now())
-    .update({ status: 'cancelled', updated_at: q.fn.now() })
+    .modify((query) => { if (replacesStep) query.whereRaw('step_key IS DISTINCT FROM ?', [replacedStepKey(id)]); })
+    .update({ status: 'cancelled', updated_at: q.fn.now(), ...(replacesStep ? { step_key: replacedStepKey(id) } : {}) })
     .returning('*');
   return row ? { ...row, params: paramsOf(row) } : null;
 }

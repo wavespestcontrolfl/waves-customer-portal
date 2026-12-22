@@ -90,6 +90,7 @@ async function main() {
       else if (api === '/admin/ads/advisor/history') body = { reports: [] };
       else if (api === '/admin/ads/capacity-heatmap') body = { heatmap: {} };
       else if (api === '/admin/ads/route-fill') body = { status: 'never_ran', gates: {}, health: {}, window: null, portfolio: { status: 'unavailable' }, capacityPool: null, campaigns: [], watchOnlySummary: { windowDays: 14, totalChecks: 0, wouldChangeCount: 0 }, recentBudgetChanges: [] };
+      else if (api === '/admin/ads/lsa-simulation') body = null;
       else if (api === '/admin/ads/gap-rule') body = { mode: 'off', campaigns: [] };
       else if (api === '/admin/ads/health') body = {};
       else if (api === '/admin/seo/dashboard') body = { current: {}, change: {}, topQueries: [], topPages: [], daily: [] };
