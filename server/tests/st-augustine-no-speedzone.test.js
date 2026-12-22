@@ -29,7 +29,7 @@ describe('no SpeedZone on St. Augustine', () => {
     for (const track of ['bermuda', 'zoysia']) expect(JSON.stringify(v13[track])).not.toMatch(SPEEDZONE);
   });
 
-  // 2 x 0.085 oz per 1,000 sq ft is the label's yearly 0.17 oz, and both months carry K-Flow (Celsius never mixes with fertilizer).
+  // Both visits carry K-Flow, a fertilizer, and Celsius never mixes with fertilizer (product_mix_rules).
   test('April and September name no replacement, so scheduled Celsius stays at January and July', () => {
     const scheduled = lawn.st_augustine.visits.filter((visit) => /celsius/i.test(visit.primary)).map((visit) => visit.month);
     expect(scheduled).toEqual(['Jan', 'Jul']);
@@ -66,6 +66,11 @@ describe('no SpeedZone on St. Augustine', () => {
     expect(check('st_augustine').status).toBe('mismatch');
     expect(check('st_augustine').warnings.join(' ')).toMatch(/SpeedZone does not go on any St\. Augustine lawn/);
     expect(check('st_augustine').warnings.join(' ')).not.toMatch(/50-85 F/);
+    for (const extractedText of ['Speed Zone Southern EW', 'SpeedZone® Southern EW', 'SPEED-ZONE']) {
+      const scan = evaluateEpaJugMatch({ productName: 'Herbicide', extractedText, serviceType: 'lawn', grassType: 'st_augustine', protocols: { lawn } });
+      expect(scan.status).toBe('mismatch');
+      expect(scan.warnings.join(' ')).toMatch(/SpeedZone does not go on any St\. Augustine lawn/);
+    }
     for (const grass of ['bermuda', 'zoysia', 'bahia']) {
       expect(check(grass).status).toBe('caution');
       expect(check(grass).warnings.join(' ')).toMatch(/50-85 F/);

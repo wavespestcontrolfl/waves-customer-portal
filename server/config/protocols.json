@@ -76,7 +76,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "CRITICAL: Acelepryn before chinch season. N rate: 0 lb N. ★ No broadleaf spray this visit: the January and July Celsius sprays use the yearly limit, and Celsius never mixes with fertilizer.",
+          "notes": "CRITICAL: Acelepryn before chinch season. N rate: 0 lb N. ★ No broadleaf spray this visit: Celsius never mixes with this visit's fertilizer.",
           "conditional_cost": "0.55"
         },
         {
@@ -156,7 +156,7 @@
             "enhanced": true,
             "premium": true
           },
-          "notes": "K-Flow returns (soil-test gated). ★ No broadleaf spray this visit: the January and July Celsius sprays use the yearly limit, and Celsius never mixes with fertilizer. N rate: 0 lb.",
+          "notes": "K-Flow returns (soil-test gated). ★ No broadleaf spray this visit: Celsius never mixes with this visit's fertilizer. N rate: 0 lb.",
           "conditional_cost": "0.55"
         },
         {
