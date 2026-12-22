@@ -98,6 +98,32 @@ it.each([
   expect(editor.filesOf(replyId)).toEqual([]);
 });
 
+it.each([
+  ["a scheduled email taken back", undefined, () => expect(editor.restoreScheduledDraft({ to: "sam@example.com", subject: "Plan", draftText: "Here" })).toBe(false)],
+  ["a scheduled reply taken back", "e1", () => expect(editor.restoreScheduledDraft({ replyEmailId: "e1", draftText: "Here" })).toBe(false)],
+  ["a forward", undefined, () => editor.openForward({ id: "e9", subject: "Plan" })],
+])("a file still uploading never moves to %s", async (_, replyId, open) => {
+  render(<Screen replyId={replyId} />);
+  await pick(file());
+  await edit(open);
+  await finish(0, reply(201, { file: stored }));
+  expect(replyId ? editor.drafts.replies.e1 || "" : editor.composeForm.subject).toBe("");
+  expect(editor.composeForm.forward).toBeUndefined();
+  expect(editor.filesOf(replyId)).toEqual([stored]);
+});
+
+it.each([
+  ["signing out", () => clearEmailDrafts()],
+  ["another person signing in", () => { loadEmailDrafts("u2"); }],
+])("%s stops an upload, and the files behind it never start", async (_, leave) => {
+  render(<Screen />);
+  await pick(file("a.pdf"), file("b.pdf"));
+  await edit(leave);
+  expect(uploads[0].options.signal.aborted).toBe(true);
+  await finish(0, reply(201, { file: stored }));
+  expect(uploads).toHaveLength(1);
+});
+
 it("a file added after an unconfirmed reply stays when that reply is marked as sent", async () => {
   render(<Screen replyId="e1" />);
   await edit(() => editor.setReplyDraft("e1", "Yes."));

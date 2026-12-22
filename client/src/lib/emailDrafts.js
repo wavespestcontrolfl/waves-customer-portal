@@ -39,8 +39,16 @@ function syncUnloadWarning(session) {
   setUnloadWarning(unsavedText || unresolvedSend || uploading);
 }
 
+// Uploads belong to the person who picked the files: the next login must not finish them.
+function stopUploads() {
+  if (!activeSession) return;
+  for (const entry of Object.values(activeSession.uploads).flat()) entry.controller?.abort();
+  activeSession.uploads = {};
+}
+
 export function loadEmailDrafts(userId) {
   if (activeSession?.userId === userId) return activeSession;
+  stopUploads();
   setUnloadWarning(false);
   let drafts = emptyDrafts();
   let attempts = {};
@@ -140,6 +148,7 @@ export function updateEmailSendAttempt(session, key, attempt, expectedId = null)
 const SCHEDULE_STATE_PREFIXES = ["waves_email_schedule_uncertain:"];
 
 export function clearEmailDrafts() {
+  stopUploads();
   activeSession = null;
   setUnloadWarning(false);
   try {

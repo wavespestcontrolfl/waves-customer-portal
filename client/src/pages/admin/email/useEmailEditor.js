@@ -10,7 +10,7 @@ import {
 } from "../../../lib/emailDrafts";
 import { composePayload, composeReady, copiesPrint, filledCopies, forwardDraft, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
-import emailFiles, { dropUploads } from "./emailFiles";
+import emailFiles, { dropUploads, uploadsIn } from "./emailFiles";
 import { replyAddress } from "./replyAddress";
 import { formatSendAt } from "./scheduleSend";
 
@@ -196,6 +196,11 @@ function draftSnapshot(draftSession) {
   };
 }
 
+// Whether a draft holds something that another email must not replace. A file still uploading
+// counts: it would land on whichever email is there when it finishes.
+const composeStarted = (session) => Object.values(session.drafts.compose).some(Boolean) || uploadsIn(session, "compose").length > 0;
+const replyStarted = (session, id) => Boolean((session.drafts.replies[id] || "").trim() || session.drafts.copies[id]?.files || uploadsIn(session, `reply:${id}`).length);
+
 export default function useEmailEditor(userId) {
   const [draftSession] = useState(() => loadEmailDrafts(userId));
   const [editor, setEditor] = useState(() => draftSnapshot(draftSession));
@@ -356,7 +361,7 @@ export default function useEmailEditor(userId) {
   const setComposeCopies = (copies) => setComposeForm(({ cc, bcc, ...rest }) => ({ ...rest, ...copies }));
   // Never over a new email in progress: that one opens instead, and says why.
   const openForward = (message) => {
-    const blocked = Object.values(draftSession.drafts.compose).some(Boolean);
+    const blocked = composeStarted(draftSession);
     if (!blocked) setComposeForm(() => forwardDraft(message));
     setShowCompose(true);
     if (blocked) setSendFeedback(feedbackFor(null, "This email is still in progress. Send or discard it, then tap Forward again.", true));
@@ -562,8 +567,8 @@ export default function useEmailEditor(userId) {
   // Checked BEFORE the server cancel, so a cancelled email always has a
   // place to land.
   const scheduledDraftBlocked = (draft) => (draft.replyEmailId
-    ? Boolean((draftSession.drafts.replies[draft.replyEmailId] || "").trim() || draftSession.drafts.copies[draft.replyEmailId]?.files)
-    : Object.values(draftSession.drafts.compose).some(Boolean));
+    ? replyStarted(draftSession, draft.replyEmailId)
+    : composeStarted(draftSession));
   // Returns false when blocked, { opened: false } when the tab could not
   // save the Sent-check guard (the draft does not open), else
   // { opened: true, saved }: `saved` is the draft write's own result.

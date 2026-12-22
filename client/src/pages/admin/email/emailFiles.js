@@ -10,7 +10,7 @@ const MAX_FILES = 20;
 export const fileSize = (bytes) => (bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 const slotOf = (replyId) => (replyId ? `reply:${replyId}` : "compose");
 // Still uploading, or refused and not yet dismissed ({ error }).
-const uploadsIn = (session, slot) => session.uploads[slot] || [];
+export const uploadsIn = (session, slot) => session.uploads[slot] || [];
 
 export function dropUploads(session, slot) {
   uploadsIn(session, slot).forEach((entry) => entry.controller?.abort());
