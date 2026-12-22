@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 // Shared pieces of the Referrals tabs.
-import { ActionFeedback, Badge, Button, Card, CardHeader, CardTitle } from "../../../components/ui";
+import { MobileActionScope } from "../../../components/admin/AdminMobileActionSlot";
+import { ActionFeedback, Badge, Button, Card, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 
 const MILESTONE_LABELS = {
   advocate: "Advocate",
@@ -29,6 +30,12 @@ export const promoterName = (r) => (r.promoter_first ? `${r.promoter_first} ${r.
 export const ROW = "border-b border-hairline border-zinc-200 px-4 py-3 last:border-b-0 [overflow-wrap:anywhere]";
 
 export const LINK = "inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] underline [overflow-wrap:anywhere] u-focus-ring";
+
+export function PageFrame({ children }) {
+  return <UiSurface className="mx-auto max-w-[1300px] pb-6 text-14 text-zinc-800">
+    <MobileActionScope>{children}</MobileActionScope>
+  </UiSurface>;
+}
 
 export function StatusTag({ status }) {
   return <Badge tone={ATTENTION.has(status) ? "alert" : "neutral"}>{STATUS_LABELS[status] || words(status)}</Badge>;
