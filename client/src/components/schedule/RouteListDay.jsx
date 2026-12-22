@@ -13,7 +13,7 @@ import {
   CloseoutOwedChip, OUTSIDE_WINDOW_EDGE, blockPromise, clockWithAp, driveInLabel, parseHHMM, plannedTitleLine,
   promiseChipTitle, serviceDisplayName, statusBlockClasses, statusBlockFill,
 } from './TimeGridDay';
-import { interleaveWithReminders, selectInlineReminders } from './inlineReminders';
+import { interleaveWithReminders, mergeCallbackBlockReminders, selectInlineReminders } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 
 const LAYOUT_KEY = 'waves_dispatch_day_layout';
@@ -273,6 +273,7 @@ export default function RouteListDay({
   technicians = [],
   date = null,
   reminders = [],
+  scheduleBlocks = [],
   onReminderStatusChange = null,
   onEditReminder = null,
   reminderBusyId = null,
@@ -288,8 +289,9 @@ export default function RouteListDay({
       if (!byTech.has(s.technicianId)) byTech.set(s.technicianId, []);
       byTech.get(s.technicianId).push(s);
     }
+    const allReminders = mergeCallbackBlockReminders(reminders, scheduleBlocks);
     const stopAddress = (stop) => stop.services?.[0]?.address || stop.services?.[0]?.customerAddress || '';
-    const inlineForTech = (techId, stops) => selectInlineReminders(reminders, {
+    const inlineForTech = (techId, stops) => selectInlineReminders(allReminders, {
       date,
       items: stops,
       getItemMinutes: (stop) => stop.at,
@@ -312,7 +314,7 @@ export default function RouteListDay({
       }
     }
     return out;
-  }, [services, technicians, reminders, date]);
+  }, [services, technicians, reminders, scheduleBlocks, date]);
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-3 p-3" data-testid="route-list">
       {cards.map((card) => (

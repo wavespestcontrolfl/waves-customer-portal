@@ -27,6 +27,7 @@ const { timeFallbackOrder } = require('./route-order-time-fallback');
 const { isBeyondRouteOrderHorizon } = require('./route-order-horizon');
 const {
   loadDayBlocks, mergeDayBlocks, toSimBlock, normalizeScheduleBlock,
+  isNonBlockingScheduleBlock, excludeNonBlockingScheduleBlocks,
 } = require('./day-blocks');
 
 /** The customer's primary premise, aliased the way effectivePremise (and
@@ -70,6 +71,7 @@ function dateOnly(value) {
 function blockedIntervalsFor(blocks, techId = null) {
   const matching = (blocks || [])
     .filter((block) => {
+      if (isNonBlockingScheduleBlock(block)) return false;
       if (block?.source === 'calendar_reminder') {
         return techId == null || (block.technician_id != null && String(block.technician_id) === String(techId));
       }
@@ -86,8 +88,9 @@ function blockedIntervalsFor(blocks, techId = null) {
 // loadArrivalRouteContext); blockedIntervalsFor then picks a tech's own.
 async function loadDayScheduleBlocks(conn, date) {
   if (!capacityEnabled()) return [];
-  return conn('tech_schedule_blocks').where({ date }).whereNot('block_type', 'available')
-    .select('id', 'technician_id', 'start_time', 'end_time');
+  const rows = await excludeNonBlockingScheduleBlocks(conn('tech_schedule_blocks').where({ date }))
+    .select('id', 'technician_id', 'start_time', 'end_time', 'block_type');
+  return Array.isArray(rows) ? rows.filter((r) => !isNonBlockingScheduleBlock(r)) : [];
 }
 
 function minuteOfDay(value) {

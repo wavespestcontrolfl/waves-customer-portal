@@ -461,4 +461,131 @@ describe('calendar reminders schedule feeds (planned-blocks, stop-drive-legs, sc
       else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
     }
   });
+
+  test('reminder-type schedule blocks appear in scheduleBlocks feed without shifting route ETAs or dayBlocks', async () => {
+    const { blockedIntervalsFor } = require('../services/scheduling/arrival-route');
+    const { mergeDayBlocks, loadDayBlocks } = require('../services/scheduling/day-blocks');
+
+    const callbackRow = {
+      id: 'blk-cb-1',
+      date: '2026-12-21',
+      technician_id: 'tech-1',
+      start_time: '08:00:00',
+      end_time: '08:15:00',
+      block_type: 'reminder',
+      source: 'lead_callback',
+      source_id: '55555555-5555-4555-8555-555555555555',
+      title: 'Callback: Pat Sample',
+      notes: 'Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM',
+    };
+    const hardBlockRow = {
+      id: 'blk-hard-1',
+      date: '2026-12-21',
+      technician_id: 'tech-1',
+      start_time: '12:00:00',
+      end_time: '12:30:00',
+      block_type: 'blocked',
+      source: null,
+      source_id: null,
+      title: 'Lunch Hold',
+      notes: null,
+    };
+
+    // Even if passed directly in memory, reminder blocks never enter route/capacity intervals.
+    expect(mergeDayBlocks([callbackRow])).toEqual([]);
+    expect(blockedIntervalsFor([callbackRow], 'tech-1')).toEqual([]);
+    expect(blockedIntervalsFor([callbackRow, hardBlockRow], 'tech-1')).toEqual([{ startMin: 720, endMin: 750 }]);
+
+    const whereNotCalls = [];
+    const fakeConn = (table) => {
+      const q = {
+        whereNot: (...args) => { whereNotCalls.push([table, ...args]); return q; },
+        whereNotNull: () => q,
+        where: () => q,
+        whereIn: () => q,
+        select: async (...cols) => {
+          if (table === 'tech_schedule_blocks') {
+            return cols.includes('updated_at') ? [callbackRow] : [callbackRow];
+          }
+          return [];
+        },
+      };
+      return q;
+    };
+
+    const dayBlocks = await loadDayBlocks(fakeConn, {
+      date: '2026-12-21',
+      technicianId: 'tech-1',
+      includeScheduleBlocks: true,
+      includeReminders: false,
+    });
+    expect(dayBlocks).toEqual([]);
+    expect(whereNotCalls).toEqual(expect.arrayContaining([
+      ['tech_schedule_blocks', 'block_type', 'available'],
+      ['tech_schedule_blocks', 'block_type', 'reminder'],
+    ]));
+
+    const makeVisits = () => ({
+      'tech-1': {
+        technicianId: 'tech-1',
+        services: [{
+          id: 'svc-8am',
+          customerName: 'Morning Stop',
+          windowStart: '08:00',
+          windowEnd: '09:00',
+          estimatedDuration: 45,
+          status: 'confirmed',
+          lat: SOUTH_STOP.lat,
+          lng: SOUTH_STOP.lng,
+        }],
+      },
+    });
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    try {
+      process.env.GATE_SCHEDULING_CAPACITY = 'on';
+      const byTechWithCb = makeVisits();
+      const byTechPlain = makeVisits();
+      const inputsWithCb = await loadScheduleDayReminderInputs({
+        conn: fakeConn,
+        date: '2026-12-21',
+        req: { techRole: 'admin', technicianId: 'tech-1' },
+        byTech: byTechWithCb,
+        legsToday: false,
+        listRemindersFn: async () => [],
+      });
+      const resWithCb = applyScheduleDayReminders({
+        inputs: inputsWithCb,
+        byTech: byTechWithCb,
+        legsToday: false,
+        departureMin: 480,
+        homeFromMap: () => HQ,
+      });
+      const resPlain = applyScheduleDayReminders({
+        inputs: { calendarReminders: [], scheduleBlocks: [], dayBlocks: [], startPoints: new Map() },
+        byTech: byTechPlain,
+        legsToday: false,
+        departureMin: 480,
+        homeFromMap: () => HQ,
+      });
+
+      expect(resWithCb.scheduleBlocks).toEqual([{
+        id: 'blk-cb-1',
+        technicianId: 'tech-1',
+        date: '2026-12-21',
+        startTime: '08:00',
+        endTime: '08:15',
+        blockType: 'reminder',
+        source: 'lead_callback',
+        sourceId: '55555555-5555-4555-8555-555555555555',
+        title: 'Callback: Pat Sample',
+        notes: 'Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM',
+      }]);
+      expect(byTechWithCb['tech-1'].services[0].plannedArrivalMin)
+        .toBe(byTechPlain['tech-1'].services[0].plannedArrivalMin);
+      expect(resWithCb.dayDriveMinutes).toBe(resPlain.dayDriveMinutes);
+    } finally {
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
+  });
 });

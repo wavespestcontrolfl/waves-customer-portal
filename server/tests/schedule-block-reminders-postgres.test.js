@@ -290,4 +290,90 @@ describeDb('schedule-block-reminders (Postgres)', () => {
     });
     expect(delRes.status).toBe(403);
   });
+
+  test('upsertLeadCallbackReminderBlock is non-blocking, idempotent, skips visit 409 and claimDueBlocks, and deletes cleanly', async () => {
+    const { loadDayBlocks } = require('../services/scheduling/day-blocks');
+    const date = `${NEXT_YEAR}-02-12`;
+    const requestId = randomUUID();
+
+    // Existing 8:00–9:00 AM visit on the admin must NOT block creating the 8:00–8:15 AM callback reminder.
+    await db('scheduled_services').insert({
+      id: randomUUID(),
+      customer_id: customerId,
+      technician_id: adminId,
+      scheduled_date: date,
+      window_start: '08:00:00',
+      window_end: '09:00:00',
+      estimated_duration_minutes: 60,
+      service_type: 'General Pest Control',
+      status: 'confirmed',
+    });
+
+    const prevAdamEnv = process.env.ADAM_TECHNICIAN_ID;
+    process.env.ADAM_TECHNICIAN_ID = adminId;
+    try {
+      // 8:00 AM EST = 13:00Z
+      const first = await service.upsertLeadCallbackReminderBlock({
+        requestId,
+        customerName: 'Pat Sample',
+        phone: '+19415550100',
+        scheduledFor: new Date(`${date}T13:00:00Z`),
+      }, db);
+      expect(first).toMatchObject({
+        technician_id: adminId,
+        date,
+        start_time: '08:00:00',
+        end_time: '08:15:00',
+        block_type: 'reminder',
+        source: 'lead_callback',
+        source_id: requestId,
+        reminder_minutes_before: null,
+        reminder_at: null,
+      });
+
+      // Second upsert with same requestId updates the same row (partial unique index).
+      const second = await service.upsertLeadCallbackReminderBlock({
+        requestId,
+        customerName: 'Pat Sample',
+        phone: '+19415550100',
+        scheduledFor: new Date(`${date}T13:15:00Z`),
+      }, db);
+      expect(second.id).toBe(first.id);
+      expect(second.start_time).toBe('08:15:00');
+      expect(second.end_time).toBe('08:30:00');
+
+      const listed = await service.listBlocks({ from: date, to: date, technicianId: adminId }, db);
+      expect(listed).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: first.id, block_type: 'reminder', source: 'lead_callback', source_id: requestId }),
+      ]));
+
+      // Reminder-only callback row must NOT enter loadDayBlocks capacity blocks, while a hard block still does.
+      await db('tech_schedule_blocks').insert({
+        technician_id: adminId,
+        date,
+        start_time: '14:00:00',
+        end_time: '14:30:00',
+        block_type: 'blocked',
+        title: 'Hard Block',
+      });
+      const dayBlocks = await loadDayBlocks(db, {
+        date,
+        technicianId: adminId,
+        includeScheduleBlocks: true,
+        includeReminders: false,
+      });
+      expect(dayBlocks.map((b) => b.title)).toEqual(['Hard Block']);
+
+      // claimDueBlocks never claims callback rows because reminder_at is NULL.
+      const claimed = await service.claimDueBlocks(db);
+      expect(claimed.map((r) => r.id)).not.toContain(first.id);
+
+      const deletedCount = await service.deleteLeadCallbackReminderBlocks([requestId], db);
+      expect(deletedCount).toBe(1);
+      expect(await db('tech_schedule_blocks').where({ id: first.id }).first()).toBeUndefined();
+    } finally {
+      if (prevAdamEnv === undefined) delete process.env.ADAM_TECHNICIAN_ID;
+      else process.env.ADAM_TECHNICIAN_ID = prevAdamEnv;
+    }
+  });
 });

@@ -41,7 +41,7 @@ jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('lead callback scheduler on PostgreSQL', () => {
   let database;
   const schema = `lead_cb_sched_${randomUUID().replaceAll('-', '')}`;
-  const tables = ['customers', 'leads', 'call_log', 'lead_callback_requests', 'current_customer_quote_texts'];
+  const tables = ['customers', 'leads', 'call_log', 'lead_callback_requests', 'current_customer_quote_texts', 'technicians', 'tech_schedule_blocks'];
 
   beforeAll(async () => {
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 3 } });
@@ -49,6 +49,9 @@ jest.setTimeout(30000);
     for (const table of tables) await database.raw('CREATE TABLE ??.?? AS SELECT * FROM public.?? WITH NO DATA', [schema, table, table]);
     const t = `"${schema}".lead_callback_requests`;
     await database.raw(`ALTER TABLE ${t} ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    const b = `"${schema}".tech_schedule_blocks`;
+    await database.raw(`ALTER TABLE ${b} ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()`);
+    await database.raw(`CREATE UNIQUE INDEX ON ${b} (source, source_id) WHERE source IS NOT NULL AND source_id IS NOT NULL`);
     mockConn = database;
   });
   beforeEach(() => {
@@ -283,5 +286,54 @@ jest.setTimeout(30000);
     expect(sendCustomerMessage).not.toHaveBeenCalled();
     expect(raiseAdminAlert).not.toHaveBeenCalled();
     expect((await rowNow(row.id)).state).toBe('cancelled');
+  });
+
+  test('15-minute reminder passes bannerKind lead_callback_reminder for native phone push', async () => {
+    await booked({ at: new Date('2026-10-21T12:00:00Z') });
+    await runLeadCallbackTick({ now: new Date('2026-10-21T11:50:00Z') });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+    expect(raiseAdminAlert.mock.calls[0][2]).toMatchObject({
+      bell: true,
+      bannerKind: 'lead_callback_reminder',
+    });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
+  });
+
+  test('cancelling a callback removes its linked Block Time reminder row across reminder and ring paths', async () => {
+    const adamId = randomUUID();
+    await database('technicians').insert({
+      id: adamId, name: 'Adam', email: `adam-${adamId}@waves.test`, role: 'admin', active: true, auth_token_version: 1,
+    });
+    const seedBlock = (requestId) => database('tech_schedule_blocks').insert({
+      technician_id: adamId,
+      date: '2026-10-21',
+      start_time: '10:00:00',
+      end_time: '10:15:00',
+      block_type: 'reminder',
+      title: 'Callback: Pat Sample',
+      source: 'lead_callback',
+      source_id: requestId,
+    });
+
+    // 1. Cancelled in sendReminders because lead became active customer.
+    const c1 = await booked({ phone: '+19415550161' });
+    await seedBlock(c1.row.id);
+    await database('customers').where({ id: c1.customer.id }).update({ pipeline_stage: 'active_customer' });
+    await runLeadCallbackTick({ now: BEFORE });
+    expect(await database('tech_schedule_blocks').where({ source: 'lead_callback', source_id: c1.row.id })).toHaveLength(0);
+
+    // 2. Cancelled in ringDue because placeRing returned existing_customer.
+    const c2 = await booked({ phone: '+19415550162' });
+    await seedBlock(c2.row.id);
+    mockPlaceRing.mockResolvedValueOnce({ rang: false, reason: 'existing_customer' });
+    await runLeadCallbackTick({ now: new Date(SLOT.getTime() + 30000) });
+    expect(await database('tech_schedule_blocks').where({ source: 'lead_callback', source_id: c2.row.id })).toHaveLength(0);
+
+    // 3. Cancelled in ringDue because customer was soft-deleted.
+    const c3 = await booked({ phone: '+19415550163' });
+    await seedBlock(c3.row.id);
+    await database('customers').where({ id: c3.customer.id }).update({ deleted_at: SLOT });
+    await runLeadCallbackTick({ now: new Date(SLOT.getTime() + 30000) });
+    expect(await database('tech_schedule_blocks').where({ source: 'lead_callback', source_id: c3.row.id })).toHaveLength(0);
   });
 });

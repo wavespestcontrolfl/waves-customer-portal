@@ -14,6 +14,26 @@ const { dateOnlyString } = require('../../utils/date-only');
 
 const DEFAULT_REMINDER_DURATION_MIN = 30;
 const LOCATED_BLOCK_ARRIVAL_GRACE_MIN = 10;
+// Schedule-block types that never occupy technician route/booking capacity.
+// `'available'` marks explicit open availability; `'reminder'` marks non-blocking
+// reminders (such as booked lead callbacks) surfaced under Block Time and on the calendar.
+const NON_BLOCKING_SCHEDULE_BLOCK_TYPES = Object.freeze(['available', 'reminder']);
+const NON_BLOCKING_SCHEDULE_BLOCK_TYPE_SET = new Set(NON_BLOCKING_SCHEDULE_BLOCK_TYPES);
+
+function isNonBlockingScheduleBlock(block) {
+  const type = block?.block_type ?? block?.blockType;
+  return typeof type === 'string' && NON_BLOCKING_SCHEDULE_BLOCK_TYPE_SET.has(type);
+}
+
+function excludeNonBlockingScheduleBlocks(query) {
+  let q = query.whereNot('block_type', 'available');
+  if (q && typeof q.whereNot === 'function') {
+    for (const type of NON_BLOCKING_SCHEDULE_BLOCK_TYPES) {
+      if (type !== 'available') q = q.whereNot('block_type', type);
+    }
+  }
+  return q;
+}
 
 function parseMinute(value) {
   const m = String(value || '').match(/^(\d{1,2}):(\d{2})/);
@@ -162,7 +182,10 @@ function subtractInterval(intervals, cutStart, cutEnd) {
  * deterministic order.
  */
 function mergeDayBlocks(rawBlocks) {
-  const valid = (rawBlocks || []).map((b) => (b && b.source ? b : normalizeScheduleBlock(b))).filter(validInterval);
+  const valid = (rawBlocks || [])
+    .filter((b) => !isNonBlockingScheduleBlock(b))
+    .map((b) => (b && b.source ? b : normalizeScheduleBlock(b)))
+    .filter(validInterval);
   if (valid.length <= 1) return valid;
   const located = valid.filter(hasBlockCoords).map((b) => ({ ...b }));
   let unlocated = mergeUnlocatedIntervals(valid.filter((b) => !hasBlockCoords(b)));
@@ -231,8 +254,7 @@ function normalizeTechList(technicianId, technicianIds) {
 }
 
 async function queryScheduleBlocks(conn, { dateList, techList }) {
-  const q = conn('tech_schedule_blocks')
-    .whereNot('block_type', 'available');
+  const q = excludeNonBlockingScheduleBlocks(conn('tech_schedule_blocks'));
   if (dateList.length === 1) q.where({ date: dateList[0] });
   else q.whereIn('date', dateList);
   if (techList) {
@@ -242,8 +264,8 @@ async function queryScheduleBlocks(conn, { dateList, techList }) {
       else qb.whereNull('technician_id');
     });
   }
-  const rows = await q.select('id', 'date', 'technician_id', 'start_time', 'end_time', 'title', 'updated_at');
-  return Array.isArray(rows) ? rows.map(normalizeScheduleBlock) : [];
+  const rows = await q.select('id', 'date', 'technician_id', 'start_time', 'end_time', 'block_type', 'title', 'updated_at');
+  return Array.isArray(rows) ? rows.filter((r) => !isNonBlockingScheduleBlock(r)).map(normalizeScheduleBlock) : [];
 }
 
 async function queryTimedReminders(conn, { dateList, techList, includeCompletedReminders }) {
@@ -307,6 +329,9 @@ function blocksForTechDate(blocks, techId, dateStr = null) {
 module.exports = {
   DEFAULT_REMINDER_DURATION_MIN,
   LOCATED_BLOCK_ARRIVAL_GRACE_MIN,
+  NON_BLOCKING_SCHEDULE_BLOCK_TYPES,
+  isNonBlockingScheduleBlock,
+  excludeNonBlockingScheduleBlocks,
   parseMinute,
   formatHHMMSS,
   hasBlockCoords,

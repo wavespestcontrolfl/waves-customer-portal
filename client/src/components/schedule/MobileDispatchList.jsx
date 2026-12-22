@@ -25,7 +25,7 @@ import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './ope
 import { formatTimeWindow } from './timeWindow';
 import { paidReportNotSent } from './visitInvoice';
 import { stopDirectionsHref } from '../../lib/directionsHref';
-import { interleaveMobileRows } from './inlineReminders';
+import { interleaveMobileRows, mergeCallbackBlockReminders } from './inlineReminders';
 import { RouteReminderRow } from './InlineReminderCard';
 import { customerMessageHref } from './customerMessageHref';
 import './phoneSchedule.css';
@@ -868,9 +868,13 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, servi
     // workingKey stands in for the filtered roster array.
   }, [onCreateSlot, allOut, dateStr, services, reminders, scheduleBlocks, now, bookingHours, workingKey]);
   const rows = useMemo(() => withOpenHours(sorted, openHours), [sorted, openHours]);
+  const displayReminders = useMemo(
+    () => mergeCallbackBlockReminders(reminders, scheduleBlocks),
+    [reminders, scheduleBlocks],
+  );
   const displayRows = useMemo(
-    () => interleaveMobileRows({ rows, sorted, reminders, dateStr, parseTime: parseHHMM }),
-    [rows, sorted, reminders, dateStr],
+    () => interleaveMobileRows({ rows, sorted, reminders: displayReminders, dateStr, parseTime: parseHHMM }),
+    [rows, sorted, displayReminders, dateStr],
   );
   // The one tech free in that hour, if only one is.
   const soleFreeTech = (hour) => {

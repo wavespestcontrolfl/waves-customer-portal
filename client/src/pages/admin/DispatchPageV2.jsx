@@ -577,7 +577,7 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   );
 }
 
-function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError }) {
+function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal, onReassignError }) {
   const active = mergeScheduleFeedReminders(remindersState.active, safeData.calendarReminders || []);
   const inlineReminderIds = computeDispatchInlineIds({ active, date, isMobile, dayLayout, technicians, services });
   const refreshAll = () => { setScheduleRefreshKey((k) => k + 1); fetchSchedule(date); };
@@ -589,6 +589,13 @@ function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, 
     try { await patchCalendarReminder(adminFetch, id, { assignedToId }); refreshAll(); }
     catch (err) { onReassignError?.(err instanceof Error ? err : new Error(err?.message || "Could not reassign reminder.")); }
   } : undefined;
+  const onEditReminder = (item) => {
+    if (item?.isScheduleBlockCallback) {
+      setShowBlockModal?.(true);
+      return;
+    }
+    setEditingReminder(item);
+  };
   return {
     inlineReminderIds,
     refreshAll,
@@ -597,7 +604,7 @@ function buildDispatchReminderProps({ remindersState, safeData, date, isMobile, 
       scheduleBlocks: safeData.scheduleBlocks || [],
       dayDriveMinutes: safeData.dayDriveMinutes ?? null,
       onReminderStatusChange,
-      onEditReminder: setEditingReminder,
+      onEditReminder,
       onReassignReminder,
       reminderBusyId: remindersState.busyId,
     },
@@ -1574,7 +1581,7 @@ export default function DispatchPageV2({
   });
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
-  const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError: setError });
+  const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, setShowBlockModal, onReassignError: setError });
   const { inlineReminderIds } = reminderCtx;
   const zoneColors = safeData.zoneColors || {};
   const zoneLabels = safeData.zoneLabels || {};

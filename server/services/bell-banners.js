@@ -51,6 +51,9 @@ const BELL_BANNER_KINDS = Object.freeze({
   // Happy customer SMS ready for 1-tap review ask approval (review-praise-card.js, GATE_REVIEW_PRAISE_CARD,
   // owner 2026-12-18 "do all"): office hours only (7 AM–9 PM ET), gated by reviewPraiseCardLive.
   review_praise_card: Object.freeze({ nightQuiet: true, gate: 'reviewPraiseCardLive' }),
+  // Booked lead callback 15-minute reminder (lead-callback-scheduler.js, owner 2026-12-21):
+  // office hours only (7 AM–9 PM ET; covers 7:45 AM for an 8:00 AM callback through 7:45 PM).
+  lead_callback_reminder: Object.freeze({ nightQuiet: true }),
 });
 
 const QUIET_FROM_HOUR = 21;
