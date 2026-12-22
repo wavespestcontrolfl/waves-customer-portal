@@ -3,7 +3,7 @@
  * open bells and then rings at most three, so it runs under runExclusive; a Railway deploy overlap must not run two
  * sweeps that each ring three (Codex #6523). The credential expiry check in the same tick is unchanged.
  *
- * Mock baseline copied from scheduler-bi-briefing-cron.test.js.
+ * Mock baseline shared by the scheduler cron tests.
  */
 jest.mock('../utils/scheduled-cron', () => ({
   schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),

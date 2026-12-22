@@ -133,8 +133,7 @@ export default function AdminDispatchPage() {
   const tabList = TAB_LIST.filter((t) => (isAdmin || !t.adminOnly)
     && (t.key !== TABS.SCOREBOARD || ["ready", "loading"].includes(scoreboard.status)));
 
-  // The tab stays while its check runs, so a technician who lands on it is not sent to Schedule first.
-  // The first allowed tab is Board for an admin or Schedule for a technician.
+  // The scoreboard tab stays while its check runs; the fallback is Board for an admin, Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);

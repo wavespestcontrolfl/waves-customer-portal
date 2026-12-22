@@ -107,17 +107,35 @@ function parseProducts(service) {
   return [];
 }
 
+// The rules a visit is held to now (the server's closeout_in_force): a guessed service's stored
+// boxes can lag the guess the visits are held to.
+function closeoutRules(service) {
+  return service?.closeout_in_force || service;
+}
+
 function closeoutRequirementLabels(service) {
+  const rules = closeoutRules(service);
+  const photos = Number(rules?.required_photo_count || 0);
   return [
-    service?.requires_service_report !== false && "Service report",
-    service?.requires_application_log && "Application/material log",
-    Number(service?.required_photo_count || 0) > 0 &&
-      Number(service.required_photo_count) +
-        " photo" +
-        (Number(service.required_photo_count) === 1 ? "" : "s"),
-    service?.requires_customer_signature && "Customer signature",
-    service?.requires_customer_notice && "Customer notice",
+    rules?.requires_service_report !== false && "Service report",
+    rules?.requires_application_log && "Application/material log",
+    photos > 0 && photos + " photo" + (photos === 1 ? "" : "s"),
+    rules?.requires_customer_signature && "Customer signature",
+    rules?.requires_customer_notice && "Customer notice",
   ].filter(Boolean);
+}
+
+const GUESSED_SOURCES = new Set(["", "default", "inferred_v1", "fallback_inference"]);
+
+function closeoutGuessed(service) {
+  if (service?.closeout_in_force) return service.closeout_in_force.guessed === true;
+  return GUESSED_SOURCES.has(String(service?.closeout_requirements_source || "").trim());
+}
+
+// Where the rules come from, in words: the column keeps a code per data update.
+function closeoutSourceLabel(service) {
+  if (closeoutGuessed(service)) return "Guessed from the service type";
+  return service?.closeout_requirements_source === "manual" ? "Set by hand" : "Set by a system update";
 }
 
 function FormSection({ title, children }) {
@@ -135,10 +153,22 @@ function jsonForEdit(value) {
   return JSON.stringify(value, null, 2);
 }
 
+const CLOSEOUT_BOXES = [
+  "requires_service_report",
+  "requires_application_log",
+  "required_photo_count",
+  "requires_customer_signature",
+  "requires_customer_notice",
+];
+
 function serviceFormValues(svc) {
+  const { closeout_in_force: inForce, ...stored } = svc || {};
+  // The boxes start from the rules in force, so a save sends only the box that was changed.
+  const rules = inForce ? Object.fromEntries(CLOSEOUT_BOXES.map((key) => [key, inForce[key]])) : {};
   return {
     ...EMPTY_SVC,
-    ...svc,
+    ...stored,
+    ...rules,
     default_products: jsonForEdit(svc?.default_products),
   };
 }
@@ -381,13 +411,8 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
                 }
               />
             </Field>
-            <Field label="Requirement Source">
-              <Input
-                id={fieldId("closeout_requirements_source")}
-                name="closeout_requirements_source"
-                value={form.closeout_requirements_source}
-                readOnly
-              />
+            <Field label="Where these rules come from" help="Changing any box sets all of them by hand.">
+              <Input id={fieldId("closeout_requirements_source")} value={closeoutSourceLabel(svc)} disabled />
             </Field>
           </div>
         </FormSection>
@@ -599,7 +624,7 @@ function DetailPane({
             {closeoutRequirements.map((item) => (
               <Badge key={item}>{item}</Badge>
             ))}
-            <Badge>{svc.closeout_requirements_source || "inferred_v1"}</Badge>
+            <Badge>{closeoutSourceLabel(svc)}</Badge>
           </div>
         </section>
       ),

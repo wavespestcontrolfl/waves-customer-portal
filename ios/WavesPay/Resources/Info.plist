@@ -17,7 +17,7 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.11</string>
+	<string>1.12</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
@@ -30,7 +30,7 @@
 		</dict>
 	</array>
 	<key>CFBundleVersion</key>
-	<string>13</string>
+	<string>14</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MWDAT</key>
@@ -49,24 +49,14 @@
 		<key>TeamID</key>
 		<string>$(DEVELOPMENT_TEAM)</string>
 	</dict>
-	<key>NSAccessorySetupKitSupports</key>
-	<array>
-		<string>WiFi</string>
-	</array>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal.</string>
 	<key>NSBluetoothPeripheralUsageDescription</key>
 	<string>Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools.</string>
-	<key>NSBonjourServices</key>
-	<array>
-		<string>_bonjour._tcp</string>
-	</array>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos and videos for service reports.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Waves Admin uses Face ID to unlock the admin screens when a customer hands the phone back.</string>
-	<key>NSLocalNetworkUsageDescription</key>
-	<string>Waves Admin connects to Meta AI glasses over local Wi-Fi to transfer service photos and silent clips.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Waves Admin uses your location for Tap to Pay on iPhone, which needs it to approve card payments, and for field tools.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -85,6 +75,8 @@
 		<string>audio</string>
 		<string>bluetooth-central</string>
 		<string>bluetooth-peripheral</string>
+		<string>external-accessory</string>
+		<string>location</string>
 	</array>
 	<key>UILaunchScreen</key>
 	<dict>
@@ -95,19 +87,15 @@
 	<array>
 		<string>armv7</string>
 	</array>
+	<key>UISupportedExternalAccessoryProtocols</key>
+	<array>
+		<string>com.meta.ar.wearable</string>
+	</array>
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>WAVESPAY_API_BASE</key>
 	<string>https://portal.wavespestcontrol.com/api</string>
-	<key>WiFiAwareServices</key>
-	<dict>
-		<key>_meta-datax._tcp</key>
-		<dict>
-			<key>Subscribable</key>
-			<dict/>
-		</dict>
-	</dict>
 </dict>
 </plist>

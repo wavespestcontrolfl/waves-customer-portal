@@ -163,7 +163,7 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(delta('overdue_count')).toBe(2);
     expect(delta('over_60_count')).toBe(1);
     expect(delta('over_60_amount')).toBeCloseTo(100, 2);
-    expect(after.aging.days_90_plus - before.aging.days_90_plus).toBeCloseTo(100, 2);
+    expect(after.aging.days_90 - before.aging.days_90).toBeCloseTo(100, 2);
   });
 
   test('every per-visit number leaves the test account out, as revenue by city does', async () => {

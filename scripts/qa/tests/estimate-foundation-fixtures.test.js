@@ -16,6 +16,8 @@ test('fixture dispatch rejects wrong methods, unknown IDs, and suffix/prefix loo
     ['GET', '/api/admin/customers/unknown/properties'],
     ['GET', '/api/admin/estimates/unknown/edit-source'],
     ['GET', '/api/admin/estimates/unknown/group'],
+    ['GET', '/api/admin/estimates/unknown/walkthrough-photos'],
+    ['POST', '/api/tech/dictation/availability'],
     ['GET', '/api/admin/pricing-config/unknown'],
     ['GET', '/api/admin/estimates/customer-spend/unknown'],
     ['PUT', '/api/admin/estimates/unknown'],
@@ -51,6 +53,17 @@ test('create waits, fails without saving, and retry supports reopen, preview, dr
   fixtures.state.conflictRevision = true;
   assert.equal((await fixtures.dispatch('PUT', endpoint, { ...update, customerName: 'Unstored example' })).status, 409);
   assert.equal(fixtures.records.get(created.body.id).customerName, update.customerName);
+});
+
+test('the builder\'s newer reads answer: pricing keys not configured, dictation off, an empty photo list once saved', async () => {
+  const fixtures = createFixtures({ baseUrl });
+  for (const key of ['mosquito_misting_pricing', 'onetime_boracare', 'palm_pricing', 'rodent_dead_animal_removal', 'termite_annual_plan']) {
+    assert.deepEqual((await fixtures.dispatch('GET', `/api/admin/pricing-config/${key}`)).body, { data: null, featureAvailable: false, subFeaturesAvailable: {} });
+  }
+  assert.equal((await fixtures.dispatch('GET', '/api/tech/dictation/availability')).body.available, false);
+  const photos = await fixtures.dispatch('GET', `/api/admin/estimates/${source.id}/walkthrough-photos`);
+  assert.deepEqual([photos.status, photos.body.enabled, photos.body.photos], [200, true, []]);
+  await assert.rejects(fixtures.dispatch('GET', '/api/admin/estimates/estimate-example-created/walkthrough-photos'), /unsaved fixture/);
 });
 
 test('browser fixtures and returned data are isolated between scenarios', async () => {

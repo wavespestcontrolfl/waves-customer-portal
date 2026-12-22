@@ -5,6 +5,7 @@ import MWDATCamera
 import MWDATCore
 import MWDATInputs
 import MWDATMockDevice
+import UIKit
 
 // Pure guardrails for Meta AI glasses inside Waves Admin.
 enum GlassesGuardrails {
@@ -45,6 +46,14 @@ enum GlassesGuardrails {
         guard let clean = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               allowedVoiceCommands.contains(clean) else { return nil }
         return clean
+    }
+
+    // Keep the connected pair; else the first connected one; else the pair in use.
+    static func preferredDevice(connected: [Bool], current: Int?) -> Int? {
+        if let current, connected.indices.contains(current), connected[current] { return current }
+        if let live = connected.firstIndex(of: true) { return live }
+        if let current, connected.indices.contains(current) { return current }
+        return connected.isEmpty ? nil : 0
     }
 
     static func clampedVoiceSeconds(_ requested: TimeInterval) -> TimeInterval {
@@ -211,6 +220,8 @@ final class SilentVideoClipWriter: @unchecked Sendable {
         }
         guard let input else { return false }
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
+        // One frame with a repeated or earlier time makes AVAssetWriter fail the whole clip (-11800, under -16364). Skip that frame.
+        if let last = lastPTS, CMTimeCompare(pts, last) <= 0 { return true }
         if startPTS == nil { startPTS = pts; writer.startSession(atSourceTime: pts) }
         guard let start = startPTS, CMTimeGetSeconds(CMTimeSubtract(pts, start)) <= maxSeconds else { return false }
         guard input.isReadyForMoreMediaData else { return true }
@@ -332,7 +343,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private let locationManager = CLLocationManager()
     private let speaker = AVSpeechSynthesizer()
     private let clipWriterBox = ClipWriterBox()
+    private let speechOptions: AVAudioSession.CategoryOptions = [.duckOthers, .interruptSpokenAudioAndMixWithOthers]
+    private var currentUtterance: AVSpeechUtterance?
     private var lastLocation: CLLocation?
+    private var parkedAnchor: CLLocation?
+    private var inputsStateToken: (any AnyListenerToken)?
+    private var inputsRestoreTask: Task<Void, Never>?
+    private var inputsWereActive = false
     private var selectedDeviceId: DeviceIdentifier?
     private var activeSession: DeviceSession?
     private var sessionState: DeviceSessionState = .idle
@@ -341,6 +358,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var activeInputs: Inputs?
     private var voiceInvocations: VoiceInvocationsStream?
     private var deviceStateTokens: [any AnyListenerToken] = []
+    private var pairLinkTokens: [any AnyListenerToken] = []
     private var cameraTokens: [any AnyListenerToken] = []
     private var voiceTokens: [any AnyListenerToken] = []
     private var phoneThermalObserver: NSObjectProtocol?
@@ -399,7 +417,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         catch WearablesError.alreadyConfigured { isSDKConfigured = true }
         catch { isSDKConfigured = false }
         if isSDKConfigured && devicesTask == nil { observeDevices() }
-        if isSDKConfigured && wifiAwareTask == nil { observeWiFiAwarePairing() }
+        if isSDKConfigured && wifiAwareTask == nil && Self.hasWiFiAwareKeys { observeWiFiAwarePairing() }
         return isSDKConfigured
     }
 
@@ -500,6 +518,26 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         lastValidSpeedMps = nil
         lastSpeedAt = nil
         lastMovingAt = nil
+        parkedAnchor = nil
+    }
+
+    // iOS can send one position and then nothing for 15 s while the phone lies still. Two positions a few
+    // seconds apart prove a stop, so ask again. The lock itself does not change.
+    private func refreshParkedReading() async {
+        guard !isStationaryVerified, !isMovingForAudio else { return }
+        startSpeedTracking()
+        // In the background iOS may refuse a restarted request, so only wait for the next position there.
+        let mayAskAgain = UIApplication.shared.applicationState != .background
+        let end = Date().addingTimeInterval(mayAskAgain ? 9 : 16)
+        var asked = Date.distantPast
+        while isTrackingSpeed, !isStationaryVerified, !isMovingForAudio, Date() < end {
+            if mayAskAgain, Date().timeIntervalSince(asked) > 3.5 {
+                asked = Date()
+                locationManager.stopUpdatingLocation()
+                locationManager.startUpdatingLocation()
+            }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
     }
 
     func markSpeedUnknown() {
@@ -517,7 +555,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         lastSpeedAt = timestamp
         if spd > GlassesGuardrails.drivingLockSpeedMps {
             lastMovingAt = timestamp
-            if speaker.isSpeaking { speaker.stopSpeaking(at: .immediate) }
+            if speaker.isSpeaking { stopSpeaking() }
         }
         enforceVisualDrivingLockIfNeeded()
     }
@@ -551,7 +589,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             return false
         }
         let av = AVAudioSession.sharedInstance()
-        try? av.setCategory(.playAndRecord, mode: .spokenAudio, options: [.allowBluetoothA2DP, .allowBluetoothHFP])
+        // Speech needs no microphone, and it stays off the call link (Meta issue 375). A record session cannot
+        // start while the phone is locked. From the background iOS starts only a session that mixes, as map apps do.
+        try? av.setCategory(.playback, mode: .spokenAudio, options: speechOptions)
         if (try? av.setActive(true)) != nil {
             ownsSpeechAudioSession = true
         }
@@ -576,12 +616,15 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         let u = AVSpeechUtterance(string: cleaned)
         u.voice = GlassesAudioRouteGuard.preferredEnhancedVoice()
         u.rate = 0.50
+        currentUtterance = u
         speaker.speak(u)
         return true
     }
 
+    // Ends our words here and now: iOS can report the stop seconds later.
     func stopSpeaking() {
         speaker.stopSpeaking(at: .immediate)
+        if let current = currentUtterance { handleSpeechEnded(ObjectIdentifier(current)) }
         if !isRecordingVoice { removeAudioRouteObserver() }
         deactivateSpeechAudioSession()
     }
@@ -593,19 +636,24 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    private func handleSpeechEnded() {
-        guard !speaker.isSpeaking else { return }
+    // `speaker.isSpeaking` can still be true here, so the end is the end of the words we spoke last.
+    // Else the sound session stays open and other sound stays lowered.
+    func handleSpeechEnded(_ utterance: ObjectIdentifier) {
+        guard let current = currentUtterance, ObjectIdentifier(current) == utterance else { return }
+        currentUtterance = nil
         if !isRecordingVoice { removeAudioRouteObserver() }
         deactivateSpeechAudioSession()
         onHardwareEvent?(["event": "speechFinished"])
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.handleSpeechEnded() }
+        let ended = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in self?.handleSpeechEnded(ended) }
     }
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
-        Task { @MainActor [weak self] in self?.handleSpeechEnded() }
+        let ended = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in self?.handleSpeechEnded(ended) }
     }
 
     // Stops camera streaming immediately so glasses never idle in high-power Wi-Fi mode.
@@ -690,11 +738,12 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func capturePhoto() async throws -> Data {
+        let gen = generation
+        await refreshParkedReading()
+        try validateCaptureAllowed(gen: gen, label: "Photo capture")
         guard capturePhase == .idle else {
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
-        let gen = generation
-        try validateCaptureAllowed(gen: gen, label: "Photo capture")
         captureToken += 1
         let token = captureToken
         capturePhase = .preparingPhoto
@@ -707,7 +756,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         startSpeedTracking()
         try await ensureCameraPermission()
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
-        let stream = try await attachCameraSession()
+        // The glasses stop sending frames of a .raw stream while the app is in the background.
+        let stream = try await attachCameraSession(codec: .hvc1)
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
         capturePhase = .capturingPhoto
         let data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
@@ -725,6 +775,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         guard gen == generation else {
             throw NSError(domain: "WavesAdminGlasses", code: 15, userInfo: [NSLocalizedDescriptionKey: "Session ended during photo capture."])
         }
+        // A capture can open a new glasses session. The buttons belong to a session, so add them if they are missing.
+        if let id = selectedDeviceId { attachPassiveTriggers(deviceId: id) }
         return data
     }
 
@@ -734,11 +786,12 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         backgroundSafeHEVC: Bool = false,
         onAutoFinish: ((Result<(data: Data, durationMs: Int), Error>) -> Void)? = nil
     ) async throws {
+        let gen = generation
+        await refreshParkedReading()
+        try validateCaptureAllowed(gen: gen, label: "Video capture")
         guard capturePhase == .idle else {
             throw NSError(domain: "WavesAdminGlasses", code: 13, userInfo: [NSLocalizedDescriptionKey: "Another capture is already running."])
         }
-        let gen = generation
-        try validateCaptureAllowed(gen: gen, label: "Video capture")
         let requestedLimit = GlassesGuardrails.clampedClipSeconds(maxSeconds)
         let capLimit = healthMonitor.shouldThrottleCapture ? min(requestedLimit, TimeInterval(max(5, healthMonitor.recommendedClipMaxSeconds))) : requestedLimit
         let useHigh = (resolution?.lowercased() == "high") && !healthMonitor.shouldThrottleCapture
@@ -1025,7 +1078,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
     private func cancelDeviceStateTokens() {
-        let tokens = deviceStateTokens; deviceStateTokens = []
+        let tokens = deviceStateTokens + pairLinkTokens; deviceStateTokens = []; pairLinkTokens = []
         if !tokens.isEmpty { Task { for t in tokens { await t.cancel() } } }
     }
     private func emitDeviceStatePayload() { var p = statusPayload(); p["event"] = "deviceState"; onHardwareEvent?(p) }
@@ -1038,9 +1091,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 catch { return }
                 guard let self, !Task.isCancelled else { return }
                 self.disconnectWatchTask = nil
-                if !self.isConnected && !self.isCameraActive && !self.isRecordingClip {
-                    self.stopSpeedTracking()
-                }
+                if !self.isConnected && !self.isCameraActive && !self.isRecordingClip { self.stopSpeedTracking() }
             }
         } else {
             disconnectWatchTask?.cancel(); disconnectWatchTask = nil
@@ -1142,6 +1193,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         sessionErrorTask?.cancel(); sessionErrorTask = nil
         sessionStartTimeoutTask?.cancel(); sessionStartTimeoutTask = nil
         stopCameraSession()
+        dropInputs()
         activeSession?.stop()
         activeSession = nil
         sessionState = .idle
@@ -1166,40 +1218,66 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         devicesTask = Task { [weak self] in
             for await ids in Wearables.shared.devicesStream() {
                 guard let self else { return }
-                let devices = ids.compactMap { Wearables.shared.deviceForIdentifier($0) }
-                guard let chosen = devices.first(where: { $0.linkState == .connected }) ?? devices.first else {
-                    let hadDevice = isConnected || selectedDeviceId != nil
-                    cancelDeviceStateTokens()
-                    selectedDeviceId = nil
-                    deviceModel = "none"
-                    applyHealthSnapshot(GlassesHealthSnapshot(
-                        connected: false,
-                        deviceName: "No glasses paired",
-                        phoneThermalLevel: GlassesHealthSnapshot.phoneThermalName(ProcessInfo.processInfo.thermalState)
-                    ))
-                    if hadDevice {
-                        tearDownPassiveListeners(); resetDeviceSession()
-                    }
-                    syncDisconnectLocationWatch()
-                    continue
-                }
-                let hadPrevious = selectedDeviceId != nil
-                let changed = selectedDeviceId != chosen.identifier
-                selectedDeviceId = chosen.identifier
-                deviceModel = chosen.deviceType().rawValue
-                applyHealthSnapshot(snapshot(from: chosen))
-                if hadPrevious && changed { tearDownPassiveListeners(); resetDeviceSession() }
-                if changed || deviceStateTokens.isEmpty {
-                    attachDeviceStateListeners(for: chosen)
-                }
-                if isConnected && isSessionAuthorized && !HandoffLock.shared.isActive {
-                    disconnectWatchTask?.cancel(); disconnectWatchTask = nil
-                    startSpeedTracking()
-                    attachPassiveTriggers(deviceId: chosen.identifier)
-                } else {
-                    syncDisconnectLocationWatch()
+                self.selectDevice(from: ids.compactMap { Wearables.shared.deviceForIdentifier($0) })
+            }
+        }
+    }
+
+    private func preferredDevice(in devices: [Device]) -> Device? {
+        GlassesGuardrails.preferredDevice(
+            connected: devices.map { $0.linkState == .connected },
+            current: devices.firstIndex { $0.identifier == selectedDeviceId }
+        ).map { devices[$0] }
+    }
+
+    // The list does not change when another known pair connects, so watch the link of every pair.
+    private func watchPairLinks(_ devices: [Device]) {
+        let old = pairLinkTokens
+        if !old.isEmpty { Task { for t in old { await t.cancel() } } }
+        guard devices.count > 1 else { pairLinkTokens = []; return }
+        pairLinkTokens = devices.map { device in
+            device.addLinkStateListener { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let best = self.preferredDevice(in: devices), best.identifier != self.selectedDeviceId else { return }
+                    self.selectDevice(from: devices)
                 }
             }
+        }
+    }
+
+    private func selectDevice(from devices: [Device]) {
+        guard let chosen = preferredDevice(in: devices) else {
+            let hadDevice = isConnected || selectedDeviceId != nil
+            cancelDeviceStateTokens()
+            selectedDeviceId = nil
+            deviceModel = "none"
+            applyHealthSnapshot(GlassesHealthSnapshot(
+                connected: false,
+                deviceName: "No glasses paired",
+                phoneThermalLevel: GlassesHealthSnapshot.phoneThermalName(ProcessInfo.processInfo.thermalState)
+            ))
+            if hadDevice {
+                tearDownPassiveListeners(); resetDeviceSession()
+            }
+            syncDisconnectLocationWatch()
+            return
+        }
+        let hadPrevious = selectedDeviceId != nil
+        let changed = selectedDeviceId != chosen.identifier
+        selectedDeviceId = chosen.identifier
+        deviceModel = chosen.deviceType().rawValue
+        applyHealthSnapshot(snapshot(from: chosen))
+        if hadPrevious && changed { tearDownPassiveListeners(); resetDeviceSession() }
+        if changed || deviceStateTokens.isEmpty {
+            attachDeviceStateListeners(for: chosen)
+        }
+        watchPairLinks(devices)
+        if isConnected && isSessionAuthorized && !HandoffLock.shared.isActive {
+            disconnectWatchTask?.cancel(); disconnectWatchTask = nil
+            startSpeedTracking()
+            attachPassiveTriggers(deviceId: chosen.identifier)
+        } else {
+            syncDisconnectLocationWatch()
         }
     }
 
@@ -1301,6 +1379,13 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 let cfg = InputsConfiguration(sources: [.actionButton, .captureButton, .captouch, .neuralBand], consumeBack: false)
                 guard let inputs = try? session.addInputs(configuration: cfg) else { return }
                 self.activeInputs = inputs
+                self.inputsStateToken = inputs.statePublisher.listen { [weak self] state in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.activeInputs === inputs else { return }
+                        if state == .active { self.inputsWereActive = true }
+                        if state == .inactive && self.inputsWereActive { self.restoreInputs() }
+                    }
+                }
                 self.inputsTask = Task { [weak self] in
                     for await ev in inputs.events {
                         await MainActor.run { self?.forwardInputEvent(ev) }
@@ -1327,10 +1412,34 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    private func tearDownPassiveListeners() {
-        sessionStartTask?.cancel(); sessionStartTask = nil
+    // Meta's kit stops the buttons when the glasses come off. Add them again once they are worn.
+    private func restoreInputs() {
+        inputsRestoreTask?.cancel()
+        inputsRestoreTask = Task { @MainActor [weak self] in
+            while true {
+                do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
+                guard let self, let inputs = self.activeInputs, inputs.state == .inactive else { return }
+                guard !HandoffLock.shared.isActive, self.capturePhase == .idle, self.isConnected,
+                      self.healthMonitor.lastSnapshot.donState == "donned", let id = self.selectedDeviceId else { continue }
+                try? self.activeSession?.removeInputs()
+                self.dropInputs()
+                self.attachPassiveTriggers(deviceId: id)
+                return
+            }
+        }
+    }
+
+    private func dropInputs() {
         inputsTask?.cancel(); inputsTask = nil
+        if let token = inputsStateToken { inputsStateToken = nil; Task { await token.cancel() } }
         activeInputs = nil
+        inputsWereActive = false
+    }
+
+    private func tearDownPassiveListeners() {
+        inputsRestoreTask?.cancel(); inputsRestoreTask = nil
+        sessionStartTask?.cancel(); sessionStartTask = nil
+        dropInputs()
         let tokensToCancel = voiceTokens; voiceTokens = []
         if !tokensToCancel.isEmpty {
             Task { for t in tokensToCancel { await t.cancel() } }
@@ -1357,6 +1466,9 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     static let clipStreamHeight = 896
     static let highClipStreamWidth = 720
     static let highClipStreamHeight = 1280
+    private static let hasWiFiAwareKeys = Bundle.main.object(forInfoDictionaryKey: "WiFiAwareServices") != nil
+    // Over Bluetooth the camera starts in 2-3 s. Without the accessory key the glasses use their own Wi-Fi (up to 46 s).
+    private static let streamWaitSeconds: UInt64 = Bundle.main.object(forInfoDictionaryKey: "UISupportedExternalAccessoryProtocols") != nil ? 25 : 60
 
     private func attachCameraSession(resolution: StreamingResolution = .medium, codec: VideoCodec = GlassesBridge.clipStreamCodec) async throws -> MWDATCamera.Stream {
         let session = try await ensureStartedSession()
@@ -1411,7 +1523,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
                 pendingStreamReadyContinuation = cont
                 streamReadyTimeoutTask = Task { @MainActor [weak self] in
-                    do { try await Task.sleep(nanoseconds: 60_000_000_000) } catch { return }
+                    do { try await Task.sleep(nanoseconds: Self.streamWaitSeconds * 1_000_000_000) } catch { return }
                     guard let self, !Task.isCancelled, self.activeCamera === camera else { return }
                     self.completePendingStreamReady(.failure(NSError(domain: "WavesAdminGlasses", code: 27, userInfo: [NSLocalizedDescriptionKey: "Timed out waiting for glasses camera stream (state: \(String(describing: self.streamState)))."])))
                 }
@@ -1436,33 +1548,41 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
+    func applyLocation(_ loc: CLLocation) {
+        lastLocation = loc
+        let accurate = loc.horizontalAccuracy > 0 && loc.horizontalAccuracy <= 50
+        if loc.speed >= 0 && loc.speed.isFinite {
+            applySpeed(loc.speed, at: loc.timestamp)
+            parkedAnchor = loc
+        } else if accurate, let anchor = parkedAnchor {
+            // No speed: standing still is a position 3-20 s after the anchor that moved under 1 m/s (under 3 m is GPS
+            // noise). While it stands still iOS sends one every 15 s, and a good earlier reading keeps its own time.
+            let dt = loc.timestamp.timeIntervalSince(anchor.timestamp), distance = loc.distance(from: anchor)
+            let recentlyMoved = lastMovingAt.map { loc.timestamp.timeIntervalSince($0) < 10 } ?? false
+            let moved = distance > 15 || (distance >= 3 && distance >= dt)
+            if moved { markSpeedUnknown() }
+            if moved || dt > 20 {
+                parkedAnchor = loc
+            } else if dt >= 3 && !recentlyMoved {
+                applySpeed(0, at: loc.timestamp)
+            }
+        } else if accurate {
+            parkedAnchor = loc
+        } else {
+            markSpeedUnknown()
+        }
+    }
+
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let loc = locations.last else { return }
         Task { @MainActor in
-            let prev = self.lastLocation
-            self.lastLocation = loc
-            if loc.speed >= 0 && loc.speed.isFinite {
-                self.applySpeed(loc.speed, at: loc.timestamp)
-            } else if let prev,
-                      loc.horizontalAccuracy > 0 && loc.horizontalAccuracy <= 50,
-                      prev.horizontalAccuracy > 0 && prev.horizontalAccuracy <= 50 {
-                let dt = loc.timestamp.timeIntervalSince(prev.timestamp)
-                let moved = loc.distance(from: prev)
-                let recentlyMoved = self.lastMovingAt.map { loc.timestamp.timeIntervalSince($0) < 10 } ?? false
-                if dt >= 2 && dt <= 15 && moved < 3.0 && !recentlyMoved {
-                    self.applySpeed(0, at: loc.timestamp)
-                } else {
-                    self.markSpeedUnknown()
-                }
-            } else {
-                self.markSpeedUnknown()
-            }
+            self.applyLocation(loc)
             if let alert = self.healthMonitor.evaluateLocationWhileDisconnected(loc, stopLabel: self.activeStopLabel) {
                 self.handleHealthEvent(alert)
             }
             if !self.isConnected && !self.healthMonitor.needsDisconnectLocationWatch {
                 self.disconnectWatchTask?.cancel(); self.disconnectWatchTask = nil
-                if !self.isCameraActive && !self.isRecordingClip { self.stopSpeedTracking() }
+                if !self.isConnected && !self.isCameraActive && !self.isRecordingClip { self.stopSpeedTracking() }
             }
         }
     }

@@ -227,7 +227,7 @@ function TriageFlagPills({ flags, className }) {
           className={cn(
             "inline-flex items-center rounded border px-2 py-0.5 text-14 font-medium",
             flag.severity === "alert"
-              ? "border-red-300 text-alert-fg bg-red-50/40"
+              ? "border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] text-alert-fg"
               : "border-zinc-200 text-zinc-700 bg-zinc-50",
           )}
         >
@@ -243,7 +243,7 @@ function UntouchedApplicationsBanner({ count, tab, hasSearch, onViewNew }) {
   const canJump = tab !== "new" || hasSearch;
   return (
     <div
-      className="mb-3 rounded border border-red-200 bg-red-50/40 px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
+      className="mb-3 rounded border border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] px-3 py-2 flex items-center justify-between gap-2 flex-wrap"
       role="status"
     >
       <span className="text-14 font-medium text-alert-fg">

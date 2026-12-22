@@ -25,7 +25,6 @@ const SERVER_DIR = path.join(__dirname, '..');
 // Lane id -> the runner that records its sessions (the switchboard's `file`
 // for these lanes is the agent CONFIG, not the runner).
 const SESSION_RUNNERS = {
-  agent_bi: 'bi-agent.js',
   agent_lead: 'lead-response-agent.js',
   agent_content: 'content/agents/agent-dispatcher.js',
   agent_meta: 'content/agents/agent-dispatcher.js',

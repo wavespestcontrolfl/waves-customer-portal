@@ -9,7 +9,8 @@ import { Metric, MetricDash, shortWhen } from "./Metric";
 
 // Everything about one lane that does not fit on its card: what it does, why
 // it needs a look, the window's numbers (a metric with nothing behind it is a
-// dash with the reason), the model it runs on, and the two ways on from here.
+// dash with the reason), the model it runs on, and the way to change it. No
+// Runs button: the Runs tab cannot show one lane's runs.
 
 function Row({ label, children }) {
   return (
@@ -64,7 +65,6 @@ export default function LaneDetailSheet({ lane, basis, onClose }) {
         <p className="m-0 text-14 text-ink-secondary">{cont.help}</p>
       </SheetBody>
       <SheetFooter>
-        <Button onClick={() => navigate("/admin/agents?tab=activity")}>Runs</Button>
         <Button onClick={() => navigate(`/admin/agents?tab=models&lane=${encodeURIComponent(lane.id)}`)}>Change model</Button>
       </SheetFooter>
     </Sheet>

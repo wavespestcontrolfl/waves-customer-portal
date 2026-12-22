@@ -118,6 +118,16 @@ test('the page’s own refusals reach the shim unchanged', async () => {
   expect(leadAttribution.markConverted).toHaveBeenCalledTimes(1);
 });
 
+test('a malformed lead or customer id is a clear 400 before any query, from the page or the bar', async () => {
+  expect(await leadsRouter.convertLeadFromBar({ leadId: LEAD, body: { ...BODY, customer_id: 'Robin Sample' } }))
+    .toEqual({ status: 400, json: { error: 'Invalid customer id' } });
+  expect(await leadsRouter.convertLeadFromBar({ leadId: 'lead-7', body: BODY }))
+    .toEqual({ status: 400, json: { error: 'Invalid lead id' } });
+  expect(await viaPage({ ...BODY, customer_id: '12345' })).toEqual({ status: 400, json: { error: 'Invalid customer id' } });
+  expect(db.mock.calls.filter(([table]) => table === 'leads' || table === 'customers')).toEqual([]);
+  expect(leadAttribution.markConverted).not.toHaveBeenCalled();
+});
+
 test('an error inside the handler rejects the shim, never resolves a success', async () => {
   leadAttribution.markConverted.mockRejectedValueOnce(new Error('db down'));
   await expect(leadsRouter.convertLeadFromBar({ leadId: LEAD, body: BODY })).rejects.toThrow('db down');

@@ -62,6 +62,11 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/spoken-alerts.js',
+    snippet: "const query = db('sms_log as s')",
+    reason: 'speakableTexts: inbound-only (s.direction inbound), and a send reservation is always an outbound row. Only the message id and a topic code are kept; it presents rows to nobody.',
+  },
+  {
     file: 'services/alert-call-button.js',
     snippet: "const text = await db('sms_log').where({ twilio_sid: sid, direction: 'inbound' }).first('from_phone', 'customer_id');",
     reason: 'The bell Call on a new-lead alert for an unknown sender\'s text: one inbound row keyed by its twilio_sid, reading only the sender\'s number and customer; a send reservation is an outbound placeholder with no sid, so it can never match.',

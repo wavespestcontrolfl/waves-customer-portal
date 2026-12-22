@@ -211,7 +211,7 @@ describe("Ads page Advisor tab", () => {
       ],
     });
     await openAdvisor();
-    expect(await screen.findByText("AI Campaign Advisor — December 14, 2026")).toBeInTheDocument();
+    expect(await screen.findByText("AI Campaign Advisor · Last run December 14, 2026")).toBeInTheDocument();
     expect(screen.getByText("Dec 7")).toBeInTheDocument();
     expect(screen.getByText("Nov 30")).toBeInTheDocument();
     expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
@@ -222,7 +222,7 @@ describe("Ads page Advisor tab", () => {
       report: { date: "2026-10-01", grade: "B", report_data: REPORT_DATA },
     });
     await openAdvisor();
-    expect(await screen.findByText("AI Campaign Advisor — October 1, 2026")).toBeInTheDocument();
+    expect(await screen.findByText("AI Campaign Advisor · Last run October 1, 2026")).toBeInTheDocument();
   });
 
   it("falls back to 'Date unavailable' for malformed and impossible rollover dates", async () => {
@@ -235,7 +235,7 @@ describe("Ads page Advisor tab", () => {
       ],
     });
     await openAdvisor();
-    expect(await screen.findByText("AI Campaign Advisor — Date unavailable")).toBeInTheDocument();
+    expect(await screen.findByText("AI Campaign Advisor · Last run Date unavailable")).toBeInTheDocument();
     expect(screen.getAllByText("Date unavailable")).toHaveLength(2);
     expect(screen.queryByText(/Invalid Date/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Mar/)).not.toBeInTheDocument();

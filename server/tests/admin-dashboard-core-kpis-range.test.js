@@ -1,6 +1,6 @@
 /**
  * computeCoreKpis(period, range) — the optional range.to window-end override
- * (Codex P1, bi-agent-tools.js:121: the Weekly BI Briefing's Monday-morning
+ * (Codex P1, the Weekly BI Briefing's Monday-morning
  * run must close its windows YESTERDAY so Monday's not-yet-done appointments
  * never count as an incomplete in completion_rate's denominator).
  *

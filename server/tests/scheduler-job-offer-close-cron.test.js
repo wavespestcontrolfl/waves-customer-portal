@@ -5,7 +5,7 @@
  * records it) and never throws out of the tick. The same tick then runs the staff record pass (makeDueStaffRecords) and
  * the first-days checklist's morning bell (ringDueChecklists), each as its own job, whatever the one before it did.
  *
- * Mock baseline copied from scheduler-bi-briefing-cron.test.js.
+ * Mock baseline shared by the scheduler cron tests.
  */
 jest.mock('../utils/scheduled-cron', () => ({
   schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),

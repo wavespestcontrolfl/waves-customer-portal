@@ -39,6 +39,7 @@ actually need.
 | `missed_call`, `lead_auto_reply_biz`, `voicemail_quote_link`, `dropped_call_address_request`, `booking_abandonment_recovery`, `lead_consultation_link` | Lead first contact — not a customer yet. |
 | `job_application_received`, `job_application_received_es` | First text to an applicant's phone — a stranger, same as a lead's first touch. `job_interview_invite` and `job_interview_confirmation` are transactional to a known applicant already mid-process and go without the line. |
 | `estimate_sent`, `estimate_extended`, `estimate_followup_deposit`, `quote_wizard_booking_invite` | Estimate delivery / program entry; the recipient is often still a prospect. |
+| `assessment_report_link` | A photo assessment report sent by a staff tap (`GATE_ASSESSMENT_ESTIMATE_PAGE`); the recipient is often a prospect from the lawn or pest photo funnel. |
 | `referral_invite` | A stranger the referrer named. |
 | `referral_nudge` | A $25-off pitch — marketing content. |
 | Hardcoded lawn-program-overview body in `server/routes/admin-service-outlines.js` | Sent against an estimate; audience can be `lead`. |

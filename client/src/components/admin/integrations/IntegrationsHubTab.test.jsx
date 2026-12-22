@@ -577,6 +577,60 @@ describe("IntegrationsHubTab", () => {
     expect(within(pplxDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
   });
 
+  it("renders Step 3 30-day activity counts on cards and detail sheet, merges Meta activity, and shows No count yet on partial failure", async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: [
+        {
+          ...SAMPLE_INTEGRATIONS[0],
+          activity: { tracked: true, available: true, count: 1552, label: "1,240 texts · 312 calls (30d)", window: "30d" },
+        },
+        {
+          ...SAMPLE_INTEGRATIONS[1],
+          activity: { tracked: true, available: true, count: 519, label: "519 ad clicks (30d)", window: "30d" },
+        },
+        {
+          ...SAMPLE_INTEGRATIONS[2],
+          activity: { tracked: true, available: true, count: 94, label: "94 conversions sent (30d)", window: "30d" },
+        },
+        SAMPLE_INTEGRATIONS[3],
+        {
+          id: "sendgrid",
+          category: "Messaging",
+          name: "SendGrid",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, children: [] },
+          activity: { tracked: true, available: false, count: null, label: null, window: "30d" },
+          env: [{ key: "SENDGRID_API_KEY", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "railway",
+          category: "Infrastructure",
+          name: "Railway",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, children: [] },
+          activity: null,
+          env: [{ key: "RAILWAY_TOKEN", present: true, required: false }],
+          gates: [],
+        },
+      ],
+    });
+
+    mountHub();
+    expect(await screen.findByText("1,240 texts · 312 calls (30d)")).toBeInTheDocument();
+    expect(screen.getByText("519 ad clicks · 94 conversions sent (30d)")).toBeInTheDocument();
+    expect(screen.getByText("No count yet")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Twilio"));
+    const twilioDialog = screen.getByRole("dialog", { name: "Twilio details" });
+    expect(within(twilioDialog).getByText("Activity")).toBeInTheDocument();
+    expect(within(twilioDialog).getByText("1,240 texts · 312 calls (30d)")).toBeInTheDocument();
+    fireEvent.click(within(twilioDialog).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByText("Railway"));
+    const railwayDialog = screen.getByRole("dialog", { name: "Railway details" });
+    expect(within(railwayDialog).queryByText("Activity")).not.toBeInTheDocument();
+  });
+
   it("redirects to /admin/login preserving ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });

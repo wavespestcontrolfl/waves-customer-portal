@@ -26,6 +26,7 @@ import {
   ActionFeedback,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { AGING_LABELS } from "../../lib/aging-buckets";
 
 const money = (n) =>
   n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -60,13 +61,7 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
   }, [attempt]);
 
   const buckets = ar?.buckets || {};
-  const bucketRows = [
-    ["Current", buckets.current],
-    ["1–15 days", buckets.b1_15],
-    ["16–30 days", buckets.b16_30],
-    ["31–45 days", buckets.b31_45],
-    ["46+ days", buckets.b45_plus],
-  ];
+  const bucketRows = AGING_LABELS.map(([key, label]) => [label, buckets[key]]);
   const terms = ar?.by_terms || {};
 
   return (

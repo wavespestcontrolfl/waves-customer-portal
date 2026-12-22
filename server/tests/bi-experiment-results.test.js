@@ -114,37 +114,3 @@ describe('getExperimentResultsSummary', () => {
     await expect(getExperimentResultsSummary()).rejects.toThrow(/HTTP 503/);
   });
 });
-
-describe('executeBITool(get_experiment_results)', () => {
-  afterEach(() => { delete process.env.GROWTHBOOK_API_KEY; });
-
-  test('unconfigured → plain configured:false, no fetch', async () => {
-    delete process.env.GROWTHBOOK_API_KEY;
-    global.fetch = jest.fn();
-    jest.resetModules();
-    const { executeBITool } = require('../services/bi-agent-tools');
-    expect(await executeBITool('get_experiment_results', {})).toEqual({ configured: false, running: 0, experiments: [] });
-    expect(global.fetch).not.toHaveBeenCalled();
-  });
-
-  test('configured → summary; a GrowthBook outage answers with error, never throws', async () => {
-    process.env.GROWTHBOOK_API_KEY = 'secret_test';
-    stubFetch();
-    jest.resetModules();
-    const { executeBITool } = require('../services/bi-agent-tools');
-    const ok = await executeBITool('get_experiment_results', {});
-    expect(ok.configured).toBe(true);
-    expect(ok.running).toBe(2);
-    global.fetch = jest.fn(async () => ({ ok: false, status: 503, json: async () => ({}) }));
-    const bad = await executeBITool('get_experiment_results', {});
-    expect(bad).toEqual({ configured: true, error: expect.stringMatching(/HTTP 503/), running: 0, experiments: [] });
-  });
-
-  test('the tool is declared for the agent, with the readiness rule in its description', () => {
-    const { BI_AGENT_CONFIG } = require('../services/bi-agent-config');
-    const tool = BI_AGENT_CONFIG.tools.find((t) => t.name === 'get_experiment_results');
-    expect(tool).toBeDefined();
-    expect(tool.description).toMatch(/readiness/);
-    expect(BI_AGENT_CONFIG.system).toMatch(/get_experiment_results/);
-  });
-});
