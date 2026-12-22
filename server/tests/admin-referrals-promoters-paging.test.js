@@ -98,24 +98,15 @@ describe('GET /admin/referrals/promoters paging', () => {
     expect(body.limit).toBe(200);
   });
 
-  it('passes search to the query as a case-insensitive pattern', async () => {
-    await get('?status=all&search=Promoter%2060');
-    const likes = mockCalls.filter((c) => /ILike$/.test(c[0]) || c[0] === 'search.whereILike' || c[0] === 'search.orWhereILike');
-    expect(likes.length).toBe(4);
-    expect(likes.every((c) => c[2] === '%Promoter 60%')).toBe(true);
-  });
-
-  it('matches a full name across first and last name, as the old page filter did', async () => {
+  // What the search matches is covered on real rows in staff-search-reach-postgres.test.js.
+  it('narrows the query when there is search text', async () => {
     await get('?status=all&search=Jane%20Smith');
-    const fullName = mockCalls.find((c) => c[0] === 'search.orWhereRaw');
-    expect(fullName).toBeDefined();
-    expect(fullName[1]).toMatch(/concat_ws\(' ', referral_promoters\.first_name, referral_promoters\.last_name\) ILIKE \?/);
-    expect(fullName[2]).toEqual(['%Jane Smith%']);
+    expect(mockCalls.some((c) => c[0].startsWith('search.'))).toBe(true);
   });
 
   it('applies no search filter when search is blank', async () => {
     await get('?status=all&search=%20%20');
-    expect(mockCalls.some((c) => /ILike$/.test(c[0]))).toBe(false);
+    expect(mockCalls.some((c) => c[0].startsWith('search.'))).toBe(false);
   });
 
   it.each([

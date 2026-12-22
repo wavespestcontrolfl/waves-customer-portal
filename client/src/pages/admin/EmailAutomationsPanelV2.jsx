@@ -237,6 +237,11 @@ const SEGMENT_LOCATION_OPTIONS = [
 // ── Manual send modal — one customer (search by name) or a whole segment
 //    (preview count → explicit confirm; built for announcement automations
 //    like Pricing Update). The server responds with exactly what happened.
+function CustomerSearchNote({ results }) {
+  if (!results) return <div role="alert" className="text-14 text-alert-fg">Customers could not be searched. Change the text to try again.</div>;
+  return results.length === 0 && <div className="text-14 text-ink-secondary">No customers found.</div>;
+}
+
 function SendAutomationModal({ template, onClose, onSent }) {
   const [mode, setMode] = useState("single");
   const [search, setSearch] = useState("");
@@ -346,7 +351,7 @@ function SendAutomationModal({ template, onClose, onSent }) {
         );
         if (!cancelled) setResults(data?.customers || []);
       } catch {
-        if (!cancelled) setResults([]);
+        if (!cancelled) setResults(null); // null = the search failed
       } finally {
         if (!cancelled) setSearching(false);
       }
@@ -524,14 +529,10 @@ function SendAutomationModal({ template, onClose, onSent }) {
               {searching && (
                 <div className="text-14 text-ink-secondary">Searching…</div>
               )}
-              {!searching &&
-                search.trim().length >= 2 &&
-                results.length === 0 && (
-                  <div className="text-14 text-ink-secondary">
-                    No customers found.
-                  </div>
-                )}
-              {results.length > 0 && (
+              {!searching && search.trim().length >= 2 && (
+                <CustomerSearchNote results={results} />
+              )}
+              {results?.length > 0 && (
                 <div className="border-hairline border-zinc-200 rounded-sm divide-y divide-zinc-100 max-h-60 overflow-y-auto">
                   {renderWithDidYouMean(results, (c) => (
                     <button

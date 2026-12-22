@@ -186,7 +186,7 @@ async function main() {
       await page.getByRole('button', { name: 'Cancel' }).click();
       await page.getByRole('button', { name: 'Archive' }).click();
       await page.getByRole('dialog', { name: 'Archive credential' }).waitFor();
-      await page.getByRole('button', { name: 'Archive', exact: true }).last().click();
+      await page.getByRole('button', { name: 'Archive credential', exact: true }).click();
       await page.getByRole('heading', { name: 'Archived' }).waitFor();
       await page.reload();
       await page.getByRole('heading', { name: 'Archived' }).waitFor();

@@ -188,6 +188,16 @@ describe('AgentEstimatePage canonical send flow and blocked Add photo', () => {
     expect(adminFetch.mock.calls.some(([path]) => String(path).endsWith('/send'))).toBe(false);
   });
 
+  it('says the lead search failed instead of showing no matches', async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path.startsWith('/admin/leads')) throw new Error('Synthetic outage');
+      return { memories: [] };
+    });
+    mountPage();
+    expect(await screen.findByText(/Leads could not be loaded/)).toBeInTheDocument();
+    expect(screen.queryByText('No open leads match this search.')).not.toBeInTheDocument();
+  });
+
   it('disables Add photo when the selected lead is closed', async () => {
     adminFetch.mockImplementation(async (path) => {
       if (path.startsWith('/admin/agent-estimate/lead/')) {

@@ -157,6 +157,20 @@ describe("FocusedBoxMic", () => {
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
+  it("sits inside a search bar even with free space beside it, unlike a plain input", async () => {
+    stubServer({ available: true });
+    await mount(<><input type="search" aria-label="find" /><input type="text" aria-label="subject" /></>);
+    // Both boxes have the same mocked rectangle, so only the box type moves the mic.
+    const micLeft = async (label) => {
+      await act(async () => { screen.getByLabelText(label).focus(); });
+      const left = parseFloat((await screen.findByRole("button", { name: MIC })).style.left);
+      await act(async () => { screen.getByLabelText(label).blur(); });
+      return left;
+    };
+    const inside = await micLeft("find");
+    expect(await micLeft("subject")).toBeGreaterThan(inside + 28);
+  });
+
   it("keeps focus in the box on press, and puts the words at the caret of a controlled box", async () => {
     stubServer({ available: true });
     const onChange = vi.fn();

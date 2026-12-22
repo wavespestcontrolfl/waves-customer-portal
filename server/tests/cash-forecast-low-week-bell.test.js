@@ -22,7 +22,8 @@ const Bell = require('../services/cash-forecast/low-week-bell');
 
 const { lowWeeks, composeLowWeeks, ringOnNewWeek } = Bell._private;
 
-const week = (start, expected) => ({ week_start: start, end_booked: expected - 900, end_expected: expected });
+const week = (start, expected, hire = 0) => ({ week_start: start, end_booked: expected - 900, end_expected: expected, end_expected_with_hire: expected - hire });
+const low = (start, hireOnly = false) => ({ week: start, hireOnly });
 const forecast = (over = {}) => ({
   opening: { bank_usd: 9000, partial: false },
   expected_available: true,
@@ -39,21 +40,35 @@ beforeEach(() => {
 
 describe('which weeks are low', () => {
   test('a week whose end on the expected line is under the floor; the booked-only line never decides', () => {
-    expect(lowWeeks(forecast(), 5500)).toEqual(['2026-12-14', '2026-12-21']);
-    expect(lowWeeks(forecast(), 5400)).toEqual(['2026-12-21']); // at the floor is not below it
+    expect(lowWeeks(forecast(), 5500)).toEqual([low('2026-12-14'), low('2026-12-21')]);
+    expect(lowWeeks(forecast(), 5400)).toEqual([low('2026-12-21')]); // at the floor is not below it
+  });
+
+  test('the planned hire counts: a week it takes under the floor is low, and marked', () => {
+    const weeks = [week('2026-12-14', 9000, 1000), week('2026-12-21', 9000, 4000), week('2026-12-28', 5000, 4500)];
+    expect(lowWeeks(forecast({ weeks }), 5500)).toEqual([low('2026-12-21', true), low('2026-12-28')]);
   });
 });
 
 describe('the bell', () => {
   test('one week: names it; several: the count and the first; never a money figure', () => {
-    const one = composeLowWeeks(['2026-12-14']);
+    const one = composeLowWeeks([low('2026-12-14')]);
     const alert = composeAdminAlert(one.spec);
     expect(alert.headline).toBe('Billing — check the low week on the cash forecast');
     expect(alert.why).toBe('The week of Dec 14 ends below your floor on the expected line.');
-    const two = composeAdminAlert(composeLowWeeks(['2026-12-14', '2026-12-21']).spec);
+    const two = composeAdminAlert(composeLowWeeks([low('2026-12-14'), low('2026-12-21')]).spec);
     expect(two.why).toBe('2 weeks ahead end below your floor on the expected line, the first the week of Dec 14.');
     for (const text of [alert.headline, alert.why, two.why, one.detail]) expect(text).not.toMatch(/\$|\d{4,}/);
     expect(one.spec).toMatchObject({ severity: 'needs-you', who: 'person', link: '/admin/banking?tab=forecast', doneWhen: 'no_low_week' });
+  });
+
+  test('a week low only with the planned hire: the bell says so and names which weeks', async () => {
+    const weeks = [week('2026-12-14', 9000, 4000), week('2026-12-21', 5000, 4500)];
+    expect(await run(forecast({ weeks }))).toEqual({ count: 2, outcome: 'raised' });
+    const [, , why, opts] = episodes.raiseAdminAlertWithReopen.mock.calls[0];
+    expect(why).toBe('2 weeks ahead end below your floor on the expected line with the planned hire, the first the week of Dec 14.');
+    expect(opts.detail).toContain('Week of Dec 14 (only with the planned hire)\nWeek of Dec 21\n');
+    expect(opts.metadata.itemKeys).toEqual(['2026-12-14:hire', '2026-12-21']);
   });
 
   test('raised as an owner-only standing row keyed on the low weeks', async () => {
@@ -72,6 +87,8 @@ describe('the bell', () => {
     expect(ring({}, { itemKeys: ['2026-12-14', '2026-12-21'] })).toBe(false); // the same weeks: refreshed quietly
     expect(ring({}, { itemKeys: ['2026-12-14'] })).toBe(true); // Dec 21 is new
     expect(ring({}, {})).toBe(true);
+    expect(ring({}, { itemKeys: ['2026-12-14', '2026-12-21:hire'] })).toBe(true); // now low without the hire too: worse
+    expect(ringOnNewWeek(['2026-12-14:hire'])({}, { itemKeys: ['2026-12-14'] })).toBe(false); // better, still low
   });
 
   test('with the episode gate off, the plain raise writes the row', async () => {

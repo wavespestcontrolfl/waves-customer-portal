@@ -117,6 +117,11 @@
  *      updates, dynamic/spread update payloads, and raw SQL slot updates across all
  *      runtime `server/` files (including pinning update counts in canonical writers).
  *
+ *  22. design-log-closed — docs/design/DECISIONS.md takes no entry dated
+ *      2026-12-24 or later; each new decision is its own file in
+ *      docs/design/decisions/, so two PRs that add one never conflict.
+ *      Warning only on Railway, like rule 7.
+ *
  * Scope: runtime server/ + client/src (.js/.jsx/.ts/.tsx) for rules 1–4, 9–12,
  * 17–21; server/tests/ and client/src/ `*.test.*` for rules 13–16.
  *
@@ -745,6 +750,21 @@ function checkMarkdownBudgets() {
   return violations;
 }
 
+/** Headings in the closed design log dated after it closed. Undated ones are old. */
+function lateDesignLogHeadings(text) {
+  return text.split('\n').filter((line) => (/^## (\d{4}-\d{2}-\d{2})/.exec(line)?.[1] || '') >= '2026-12-24');
+}
+
+function checkDesignLogClosed(onRailway) {
+  const late = lateDesignLogHeadings(fs.readFileSync(path.join(ROOT, 'docs/design/DECISIONS.md'), 'utf8'));
+  for (const heading of late) {
+    console.error(`docs/design/DECISIONS.md  [design-log-closed]${onRailway ? ' (warning only on Railway)' : ''}`);
+    console.error(`    ${heading}`);
+    console.error('    This file is closed. Put the decision in its own file: docs/design/decisions/YYYY-MM-DD-short-title.md\n');
+  }
+  return onRailway ? 0 : late.length;
+}
+
 function checkGateIndex(onRailway) {
   const { INDEX_FILE: GATE_INDEX_FILE, expectedIndex, currentIndex } = require('./generate-gate-index');
   const problems = [];
@@ -876,6 +896,7 @@ function main() {
   // developer exports (RAILWAY_TOKEN must not switch the rule off locally).
   const onRailway = Boolean(process.env.RAILWAY_DEPLOYMENT_ID || process.env.RAILWAY_GIT_COMMIT_SHA);
   violations += checkMarkdownBudgets();
+  violations += checkDesignLogClosed(onRailway);
   violations += checkGateIndex(onRailway);
   violations += checkGateCatalogue(onRailway);
 
@@ -890,6 +911,7 @@ if (require.main === module) main();
 
 module.exports = {
   RULES,
+  lateDesignLogHeadings,
   checkSource,
   checkVirtualMocksInSource,
   checkMutedTestsInSource,
