@@ -80,4 +80,15 @@ describe('TeamTab Can create estimates', () => {
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canRaiseEstimatePrices).toBe(true);
   });
+
+  it('shows Can handle billing on Edit and sends it on toggle', async () => {
+    const puts = setup({ ...BASE_TECH, can_manage_billing: false });
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+    const box = screen.getByRole('checkbox', { name: /Can handle billing/ });
+    expect(box).not.toBeChecked();
+    fireEvent.click(box);
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].canManageBilling).toBe(true);
+  });
 });

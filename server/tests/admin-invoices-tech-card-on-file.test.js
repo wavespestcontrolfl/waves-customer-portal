@@ -57,6 +57,8 @@ jest.mock('../services/stripe', () => ({
   quoteInvoiceSavedCardCharge: jest.fn(async () => ({ base: 100, surcharge: 2.9, total: 102.9 })),
 }));
 jest.mock('../services/invoice', () => ({ getById: jest.fn() }));
+const mockNotify = jest.fn(async () => ({ id: 'bell-1' }));
+jest.mock('../services/notification-service', () => ({ notifyAdmin: (...a) => mockNotify(...a) }));
 
 const express = require('express');
 const StripeService = require('../services/stripe');
@@ -300,6 +302,21 @@ describe('admin-invoices: a technician\'s card on file at the visit', () => {
       await expect(r.json()).resolves.toEqual({ error: 'expectedTotal required' });
     });
     expect(StripeService.chargeInvoiceWithSavedCard).not.toHaveBeenCalled();
+  });
+
+  test('a finished technician charge gives the admins a bell; a refused one does not, and a failed bell keeps the 200', async () => {
+    const charge = () => withServer(async (baseUrl) => (await post(baseUrl, 'charge-card', { paymentMethodId: 'pm-1', expectedTotal: 102.9 })).status);
+    mockNotify.mockClear();
+    expect(await charge()).toBe(200);
+    expect(mockNotify).toHaveBeenCalledTimes(1);
+    expect(mockNotify.mock.calls[0][1]).toContain('$102.90 saved-card charge');
+
+    StripeService.chargeInvoiceWithSavedCard.mockRejectedValueOnce(new Error('declined'));
+    expect(await charge()).toBe(400);
+    expect(mockNotify).toHaveBeenCalledTimes(1);
+
+    mockNotify.mockRejectedValueOnce(new Error('notifications down'));
+    expect(await charge()).toBe(200);
   });
 
   test('gate on: an admin charge is unchanged (operator override, no visit pin)', async () => {

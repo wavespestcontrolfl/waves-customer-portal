@@ -330,10 +330,13 @@ function getHandoffSecret() {
 // Technician scope for in-person Tap to Pay collection (owner 2026-12-17):
 // locked strictly to an invoice bound to the technician's own current assigned
 // visit (matching invoice.scheduled_service_id). Other open customer invoices
-// or unlinked balances stay admin-only. Admins pass unscoped.
+// or unlinked balances stay admin-only, except the annual prepay invoice of a
+// customer on the route of a technician who handles billing (tech-billing.js,
+// owner 2026-12-22). Admins pass unscoped.
 async function technicianMayCollectInvoice(req, invoice) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
+  if (!invoice?.customer_id) return false;
+  if (!invoice.scheduled_service_id) return require('../services/tech-billing').techMayCollectPrepay(req, invoice);
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
   const assigned = await technicianCurrentVisitFilter(
     req,
@@ -348,7 +351,8 @@ async function technicianMayCollectInvoice(req, invoice) {
 // Re-judge own-visit scope under row lock; pass { noWait: true } when holding the invoice lock.
 async function technicianMayCollectInvoiceLocked(trx, req, invoice, { noWait = false } = {}) {
   if (req.techRole !== 'technician') return true;
-  if (!invoice?.customer_id || !invoice?.scheduled_service_id) return false;
+  if (!invoice?.customer_id) return false;
+  if (!invoice.scheduled_service_id) return require('../services/tech-billing').techMayCollectPrepay(req, invoice, trx);
   const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
   let query = technicianCurrentVisitFilter(
     req,
@@ -876,7 +880,7 @@ router.post('/validate-handoff', async (req, res) => {
         code: 'staff_session_revoked',
       });
     }
-    const visitScopeRefusal = await terminalVisitScopeRefusal({ techRole: tech.role, technicianId: tech.id }, invoice);
+    const visitScopeRefusal = await terminalVisitScopeRefusal({ techRole: tech.role, technicianId: tech.id, technician: tech }, invoice);
     if (visitScopeRefusal) {
       auditTerminalHandoffValidate({
         tech_user_id: handoffRow.tech_user_id || null,

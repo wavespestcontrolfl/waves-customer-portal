@@ -150,10 +150,11 @@ export const visitWarningText = (list, tail) =>
     ? `${list.length} upcoming visit${list.length === 1 ? "" : "s"} ${tail}`
     : "";
 
-// Estimate tool switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE): unknown values stay unsent.
+// Estimate and billing switches (GATE_TECH_ESTIMATES / GATE_ESTIMATE_PRICE_RAISE / GATE_TECH_BILLING): unknown values stay unsent.
 const estimateSwitchesFromTech = (tech) => ({
   canCreateEstimates: typeof tech.can_create_estimates === "boolean" ? tech.can_create_estimates : undefined,
   canRaiseEstimatePrices: typeof tech.can_raise_estimate_prices === "boolean" ? tech.can_raise_estimate_prices : undefined,
+  canManageBilling: typeof tech.can_manage_billing === "boolean" ? tech.can_manage_billing : undefined,
 });
 
 // Form fields filled from a text column of the row; an empty column opens as "".
@@ -401,6 +402,7 @@ function SwitchFields({ form, setForm, editingId }) {
       <Checkbox label="Can move visits" checked={form.canMoveVisits === true} onChange={check("canMoveVisits")} />
       {editingId && <Checkbox label="Can create estimates" checked={form.canCreateEstimates === true} onChange={check("canCreateEstimates")} />}
       {editingId && <Checkbox label="Can raise estimate prices" checked={form.canRaiseEstimatePrices === true} onChange={check("canRaiseEstimatePrices")} />}
+      {editingId && <Checkbox label="Can handle billing" checked={form.canManageBilling === true} onChange={check("canManageBilling")} />}
       <Checkbox label="Auto-flip to en route on exit" checked={form.autoFlipEnabled !== false} onChange={check("autoFlipEnabled")} />
     </div>
   );

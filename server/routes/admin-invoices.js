@@ -22,16 +22,19 @@ const { getInvoiceEmailRecipients, getPrimaryContact } = require('../services/cu
 const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
+const { techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
-// 2026-08-25 role lockdown: the invoice workspace is owner-only, with two
+// 2026-08-25 role lockdown: the invoice workspace is owner-only, with three
 // staff exemptions. (1) The single-invoice GET (/:id exactly). The technician
 // tap-to-pay checkout on the Dispatch surface reads it after tender to
 // confirm settlement (PrepaySwitchSheet/AnnualPrepayLauncher); without it
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
-// on; each handler pins a technician to its own visit today. Named GET
+// on; each handler pins a technician to its own visit today. (3) Record a
+// payment and void, for a technician who handles billing (tech-billing.js),
+// on an invoice of a customer on their route. Named GET
 // siblings (/stats, list, search, recipients, attachments, credit-context,
 // followup) and every other mutation require the admin role.
 // The id must be a UUID, in any letter case: Express matches routes without
@@ -40,9 +43,12 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 const INVOICE_ID_SEGMENT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
+const TECH_BILLING_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(record-payment|void)$`, 'i');
 function staffInvoiceExemption(req) {
   if (req.method === 'GET') return SINGLE_INVOICE_GET_RE.test(req.path);
-  return req.method === 'POST' && CARD_ON_FILE_POST_RE.test(req.path) && techCardOnFileLive();
+  if (req.method !== 'POST') return false;
+  if (CARD_ON_FILE_POST_RE.test(req.path)) return techCardOnFileLive();
+  return TECH_BILLING_POST_RE.test(req.path) && techHandlesBilling(req);
 }
 router.use((req, res, next) => (staffInvoiceExemption(req) ? next() : requireAdmin(req, res, next)));
 
@@ -2187,7 +2193,7 @@ router.post('/:id/schedule-send', requireAdmin, invoiceScheduleSendHandler);
 async function technicianCardOnFileInvoice(req) {
   if (!isTechnicianRequest(req)) return { ok: true, invoice: null };
   const invoice = await db('invoices').where({ id: req.params.id })
-    .first('id', 'customer_id', 'scheduled_service_id', 'line_items');
+    .first('id', 'customer_id', 'invoice_number', 'scheduled_service_id', 'line_items');
   return { ok: !!invoice && techCardOnFileLive() && await technicianMayChargeCardOnFile(req, invoice), invoice };
 }
 
@@ -2286,6 +2292,7 @@ router.post('/:id/charge-card', async (req, res, next) => {
           },
         },
     );
+    await alertTechBilling(req, { invoice: techCharge.invoice, what: `${money(expectedTotal)} saved-card charge`, did: 'charged the saved card' });
     res.json({ success: true, ...result });
   } catch (err) {
     logger.error(`[admin-invoices] charge-card failed: ${err.message}`);
@@ -2331,7 +2338,8 @@ const invoiceVoidHandler = async (req, res, next) => {
     const invoice = req.ibExpectedVoid
       ? await InvoiceService.voidInvoice(req.params.id, { expected: req.ibExpectedVoid })
       : await InvoiceService.voidInvoice(req.params.id);
-    res.json(invoice);
+    await alertTechBilling(req, { invoice, what: `voided ${money(invoice.total)} invoice`, did: 'voided it' });
+    res.json(invoiceForCaller(req, invoice));
   } catch (err) {
     if (/Invoice not found/i.test(err.message)) {
       return res.status(404).json({ error: err.message });
@@ -2347,7 +2355,7 @@ const invoiceVoidHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/void', requireAdmin, invoiceVoidHandler);
+router.post('/:id/void', billingAccess(customerOfInvoice), invoiceVoidHandler);
 
 // POST /:id/unvoid — restore an accidentally-voided invoice to an editable,
 // collectible draft. InvoiceService.unvoidInvoice fails closed on any void
@@ -3074,7 +3082,8 @@ const cardPinsOf = (req) => (req.ibApprovedPayment
     requireSelfPay: true,
     ...(req.ibApprovedPayment.part ? { barApprovedPart: true } : {}),
   }
-  : {});
+  // A technician never settles a payer-billed invoice, and records the whole balance only.
+  : isTechnicianRequest(req) && { requireSelfPay: true });
 
 // The card is told what the post-payment closeout did (the Invoices page's answer is unchanged).
 const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: closeout || null } : {});
@@ -3153,7 +3162,7 @@ const recordPaymentHandler = async (req, res, next) => {
     // effects and the receipt all live in services/invoice-manual-payment.js
     // — the one manual-settlement path (shared with the Zelle notice
     // reconciler). Refusals arrive as statusCode-shaped errors.
-    const { invoice, receipt, closeout, partial } = await recordManualPayment(id, {
+    const { invoice, receipt, closeout, partial, settledAmount } = await recordManualPayment(id, {
       method, reference, note, recordedBy, sendReceipt: Boolean(checkout) || sendReceipt, via, recordedByTechnicianId: req.technicianId || null,
       // requireSelfPay: the checkout refuses in-person collection for a payer-billed visit when it opens, but a Bill-To change
       // while the sheet is open can keep the same balance. The existing self-pay fence (pre-lock and on the locked row) refuses it.
@@ -3161,7 +3170,8 @@ const recordPaymentHandler = async (req, res, next) => {
       ...(amountCents != null ? { amountCents, owedCentsSeen } : {}),
       ...cardPinsOf(req),
     });
-    res.json({ ok: true, invoice, receipt, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
+    await alertTechBilling(req, { invoice, what: `${money(settledAmount)} ${method} payment`, did: 'recorded it' });
+    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
   } catch (err) {
     // 400 / 404 refusals and the 409-shaped conflicts (combined-session
     // reservation, PI in flight, lost race — the latter carries the
@@ -3178,7 +3188,7 @@ const recordPaymentHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/record-payment', requireAdmin, recordPaymentHandler);
+router.post('/:id/record-payment', billingAccess(customerOfInvoice), recordPaymentHandler);
 
 // GET /:id/undo-payment — can the manual payment on this invoice be undone? The Invoices page asks before it opens the confirm, so the
 // rules live in one place (services/invoice-manual-payment-undo.js). 404 while GATE_UNDO_MANUAL_PAYMENT is off.

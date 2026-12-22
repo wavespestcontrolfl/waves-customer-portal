@@ -906,7 +906,7 @@ async function recordManualPayment(id, {
   });
 
   const final = await db('invoices').where({ id }).first();
-  return { invoice: final, receipt, closeout };
+  return { invoice: final, receipt, closeout, settledAmount };
 }
 
 module.exports = {
