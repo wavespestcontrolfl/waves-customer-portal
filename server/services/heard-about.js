@@ -11,11 +11,21 @@
  * themselves, and unknown stays unknown (null) rather than being guessed at.
  */
 
-const HEARD_ABOUT_OPTIONS = new Set([
-  'google_search', 'google_maps', 'chatgpt', 'other_ai',
-  'facebook_instagram', 'facebook_group', 'nextdoor', 'yelp', 'friend_neighbor',
-  'truck_yard_sign', 'other',
-]);
+// Allowed answer -> the words staff see (HEARD_ABOUT_LABELS in LeadsTabs.jsx).
+const HEARD_ABOUT_LABELS = {
+  google_search: 'Google search',
+  google_maps: 'Google Maps / Business Profile',
+  chatgpt: 'ChatGPT',
+  other_ai: 'Another AI assistant',
+  facebook_instagram: 'Facebook or Instagram',
+  facebook_group: 'Facebook group',
+  nextdoor: 'Nextdoor',
+  yelp: 'Yelp',
+  friend_neighbor: 'Friend or neighbor',
+  truck_yard_sign: 'Truck or yard sign',
+  other: 'Other',
+};
+const HEARD_ABOUT_OPTIONS = new Set(Object.keys(HEARD_ABOUT_LABELS));
 
 function sanitizeHeardAbout(value) {
   const key = String(value || '').trim().toLowerCase();
@@ -101,6 +111,7 @@ function heardAboutFromCallReferral(text) {
 }
 
 module.exports = {
+  HEARD_ABOUT_LABELS,
   HEARD_ABOUT_OPTIONS,
   HEARD_ABOUT_PROMPT_MAX,
   HEARD_ABOUT_PROMPT_KEYS,
