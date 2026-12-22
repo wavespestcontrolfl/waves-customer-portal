@@ -3972,8 +3972,8 @@ function EmptyQuoteList({ selectedQuote, hasRows }) {
   </>;
 }
 
-// The desktop totals on a phone. Closed until tapped, and it loads its own rows then: the phone list holds the open
-// or the archived quotes, never both. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
+// The desktop totals on a phone. Closed until tapped, and it loads its own rows then: on Archived the phone list
+// holds only archived quotes. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
 function PhoneQuoteTotals({ listRows, filter, filterOptions, setFilter, setDate, setPage }) {
   const ref = useRef(null);
   const [open, setOpen] = useState(false);
@@ -4060,13 +4060,14 @@ function EstimatesMobileListView({
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
   const estimatesRequestRef = useRef(0);
-  // The list holds the open rows or the archived ones, never both.
+  // The list holds the archived rows, or the open ones plus archived wins (which only Won shows, as on desktop).
   const rowsArchivedRef = useRef(false);
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
     const loadFilter = activeFilterRef.current;
     setError(null);
-    fetchEstimatePipelineRows(loadFilter, selectedQuote)
+    const ownRead = selectedQuote || loadFilter === "archived";
+    (ownRead ? fetchEstimatePipelineRows(loadFilter, selectedQuote) : fetchEstimateAnalyticsRows())
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
           rowsArchivedRef.current = loadFilter === "archived";
@@ -4213,12 +4214,8 @@ function EstimatesMobileListView({
       ...e,
       _class: classifyEstimateForPipeline(e),
     }));
-    let list = classified;
-    if (filter === "call_today") {
-      list = list.filter((e) => callOutcomes.onCallToday(e));
-    } else if (filter !== "all") {
-      list = list.filter((e) => estimateMatchesFilter(e, filter));
-    }
+    // A linked quote opens even when it is archived, which All leaves out.
+    let list = selectedQuote ? classified : classified.filter((e) => matchesListFilter(e, filter, callOutcomes));
     if (dateFilter !== "all") {
       const nowYmd = etYearMonthDay(new Date(now));
       list = list.filter((e) =>
@@ -4254,6 +4251,7 @@ function EstimatesMobileListView({
     );
     return sortedGroups;
   }, [
+    selectedQuote,
     estimates,
     search,
     filter,
@@ -4265,7 +4263,7 @@ function EstimatesMobileListView({
   // Only the chips of the rows on screen get a count: Archived until its rows load, the rest while they show.
   const filterCounts = useMemo(() => {
     if (rowsArchivedRef.current) return { archived: estimates.length };
-    const counts = { all: estimates.length };
+    const counts = { all: estimates.filter((e) => estimateMatchesFilter(e, "all")).length };
     for (const f of pipelineChips()) {
       if (f.key === "all" || f.key === "archived") continue;
       counts[f.key] = estimates

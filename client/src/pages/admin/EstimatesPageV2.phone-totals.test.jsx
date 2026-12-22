@@ -44,7 +44,9 @@ beforeEach(() => {
     let body = {};
     let ok = true;
     if (pathname === "/api/admin/estimates") {
-      if (searchParams.get("archived") === "only") {
+      if (searchParams.get("selectedQuote")) {
+        body = { estimates: [ARCHIVED_WIN] };
+      } else if (searchParams.get("archived") === "only") {
         if (searchParams.get("status") === "accepted") {
           archivedWinReads += 1;
           ok = !failTotals;
@@ -61,6 +63,14 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
+});
+
+it("a linked archived quote still opens on its own", async () => {
+  const { container } = render(
+    <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates&selectedQuote=won-old"]}><EstimatesPageV2 /></MemoryRouter>,
+  );
+  await waitFor(() => expect(rowIds(container)).toEqual(["won-old"]));
+  expect(archivedWinReads).toBe(0);
 });
 
 async function renderList(width) {
@@ -94,10 +104,23 @@ it("shows the desktop's numbers on a phone, archived wins included", async () =>
 it("loads the totals only when they are opened", async () => {
   await renderList(390);
   expect(totals().getByRole("button", { name: "Quote totals" })).toHaveAttribute("aria-expanded", "false");
-  expect(archivedWinReads).toBe(0);
+  expect(archivedWinReads).toBe(1); // the list's own load
   openTotals();
   await totals().findByText("Pipeline value");
-  expect(archivedWinReads).toBe(1);
+  expect(archivedWinReads).toBe(2);
+});
+
+it("the Won tile, the Won chip and the Won list agree, archived wins included; All leaves them out", async () => {
+  const { container } = await renderList(390);
+  expect(rowIds(container)).toEqual(["lost-1", "sent-1", "sent-2", "won-1"]);
+  expect(screen.getByRole("button", { name: "All (4)" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Won (2)" })).toBeInTheDocument();
+  openTotals();
+  await totals().findByText("Pipeline value");
+  const wonTile = totals().getByRole("button", { name: /^Won / });
+  expect(within(wonTile).getByText("2")).toBeInTheDocument();
+  fireEvent.click(wonTile);
+  await waitFor(() => expect(rowIds(container)).toEqual(["won-1", "won-old"]));
 });
 
 it("keeps the same totals while the phone list shows Archived", async () => {
