@@ -3733,3 +3733,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
 **Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
 **Revisit if** the messages push the visit note too far down on a phone.
+
+## 2026-12-21 — Settings audit: six integration tabs, gate list accuracy, tier card removed
+
+**Decision** Integrations keeps six tabs: All, Needs attention, Messaging (with mobile push), Marketing (ads and social), Operations (payments and fleet) and Systems (AI, data and infra). Cards still name their finer category, search still finds it, and links saved with an old `?category=` open the tab that holds it. The WaveGuard tiers card is gone from General. The integration sheet says "What is on" only for real gates. Features shows no lifecycle tag as a description, marks an unset gate that runs by default, and offers no on/off switch on the four gates that take a pilot, shadow or live mode. Removing a saved link or a referral partner asks first. Pest pressure, Costs cards, Usage and Referral partners now carry the admin standard marker.
+**Why** The owner asked for the tiers section to go, fewer integration tabs, and accurate gates. A switch wrote `true` to `GATE_CARD_ASK_RETURNING_ONETIME`, which its reader ignores, and skipped the shadow or pilot step on the other three.
+**Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
+**Revisit if** the owner wants to pick a gate's mode from Settings.
