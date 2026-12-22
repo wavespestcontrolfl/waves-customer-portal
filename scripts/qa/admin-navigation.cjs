@@ -208,7 +208,7 @@ async function main() {
     const assistantInput = desktop.getByLabel('Ask Waves AI', { exact: true });
     await finder.waitFor({ state: 'hidden' });
     check('Ask Waves in the finder puts the cursor in the box', await isFocused(assistantInput));
-    const photo = desktop.getByRole('button', { name: 'Attach a photo', exact: true });
+    const photo = desktop.getByRole('button', { name: 'Add a photo', exact: true });
     check('The box shows its buttons while it is in use', await photo.isVisible());
     await desktop.keyboard.press('Escape');
     await photo.waitFor({ state: 'hidden' });

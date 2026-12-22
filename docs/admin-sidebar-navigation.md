@@ -25,7 +25,7 @@ Settings opens directly at `/admin/settings`. Menu also holds the device prefere
 
 ## Ask Waves
 
-The Ask Waves box sits at the top of every admin page, for every login, so the sidebar and the phone top bar have no Ask button. Its photo and mic buttons show only while the box is in use. The answer opens under the box and pushes the page down.
+The Ask Waves box sits at the top of every admin page, for every login, so the sidebar and the phone top bar have no Ask button. Its plus (photos) and mic buttons show only while the box is in use. The answer opens under the box and pushes the page down.
 
 ## Search and pins
 

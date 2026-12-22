@@ -23,7 +23,7 @@ import {
   forwardRef,
 } from "react";
 import { createPortal, flushSync } from "react-dom";
-import { ArrowUp, Image, X } from "lucide-react";
+import { ArrowUp, Camera, Image, Plus, X } from "lucide-react";
 import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
@@ -1102,7 +1102,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
           enterKeyHint="send"
         />
         {!loading && (
-          <AskBarTools shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
+          <AskBarTools open={open} shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
               key={micEpoch}
@@ -1153,20 +1153,28 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   </>;
 }
 
-// The yellow buttons inside the box: a photo, and Talk until there is something
-// to send. The mic is hidden, not removed: words can land while it still records.
-function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, children }) {
+// The yellow buttons inside the box: a plus for photos, and Talk until there is
+// something to send. The mic is hidden, not removed: words can land while it
+// still records. On a phone or tablet the plus offers the camera or the photo
+// library, in a row inside the box; a computer goes straight to its files.
+function AskBarTools({ open, shown, hasText, busy, attaching, addAttachments, onSend, children }) {
   const fileInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const [choosing, setChoosing] = useState(false);
+  useEffect(() => { if (!open) setChoosing(false); }, [open]);
+  const pick = (inputRef) => { setChoosing(false); inputRef.current?.click(); };
+  const onPlus = () => (window.matchMedia?.("(pointer: fine)").matches ? pick(fileInputRef) : setChoosing(!choosing));
+  const onFiles = (e) => { addAttachments(e.target.files); e.target.value = ""; };
   // Keeps the phone keyboard up while a button is pressed.
   const keepFocus = (e) => e.preventDefault();
-  return (
+  return <>
     <div className="ask-bar__tools" hidden={!shown} onMouseDown={keepFocus}>
       <button type="button" className="ui-mic u-focus-ring" style={{ "--mic-size": "38px" }} disabled={attaching}
-        title="Attach a photo" aria-label="Attach a photo" onClick={() => fileInputRef.current?.click()}>
-        <Image size={20} aria-hidden />
+        title="Add a photo" aria-label="Add a photo" aria-expanded={choosing} onClick={onPlus}>
+        <Plus size={22} aria-hidden />
       </button>
-      <input ref={fileInputRef} type="file" accept="image/*" multiple hidden
-        onChange={(e) => { addAttachments(e.target.files); e.target.value = ""; }} />
+      <input ref={fileInputRef} type="file" accept="image/*" multiple hidden onChange={onFiles} />
+      <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" hidden onChange={onFiles} />
       <span className="ask-bar__mic" hidden={hasText}>{children}</span>
       {hasText && (
         <button type="button" className="ui-mic u-focus-ring" style={{ "--mic-size": "38px" }} disabled={busy}
@@ -1175,7 +1183,13 @@ function AskBarTools({ shown, hasText, busy, attaching, addAttachments, onSend, 
         </button>
       )}
     </div>
-  );
+    {choosing && (
+      <div className="ask-bar__pick" role="group" aria-label="Add a photo" onMouseDown={keepFocus}>
+        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={() => pick(cameraInputRef)}><Camera size={20} aria-hidden />Take photo</button>
+        <button type="button" className="ask-bar__quiet u-focus-ring" onClick={() => pick(fileInputRef)}><Image size={20} aria-hidden />Photo library</button>
+      </div>
+    )}
+  </>;
 }
 
 // What unfolds under the box. `admin-palette-dialog` gives the legacy inline

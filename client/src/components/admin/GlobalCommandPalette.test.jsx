@@ -556,7 +556,7 @@ describe('auto-growing composer', () => {
   it('at rest shows no buttons; a tap shows photo and mic; a press outside hides them; typing swaps the mic for Ask', async () => {
     const ref = createRef();
     render(<MemoryRouter><RouteHarness paletteRef={ref} /></MemoryRouter>);
-    const photo = () => screen.queryByRole('button', { name: 'Attach a photo' });
+    const photo = () => screen.queryByRole('button', { name: 'Add a photo' });
     expect(photo()).not.toBeInTheDocument();
     const box = screen.getByLabelText('Ask Waves AI');
     fireEvent.focus(box);
@@ -571,6 +571,36 @@ describe('auto-growing composer', () => {
     expect(photo()).toBeInTheDocument();
     expect(document.querySelector('.ask-bar__mic')).not.toBeVisible();
     expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
+  });
+
+  it('the plus offers the camera and the photo library on a phone, and closes when the box is left', async () => {
+    await mount();
+    const plus = screen.getByRole('button', { name: 'Add a photo' });
+    fireEvent.click(plus);
+    const clicked = [];
+    const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function click() { clicked.push(this.getAttribute('capture')); });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Take photo' }));
+      expect(screen.queryByRole('button', { name: 'Photo library' })).not.toBeInTheDocument();
+      fireEvent.click(plus);
+      fireEvent.click(screen.getByRole('button', { name: 'Photo library' }));
+      expect(clicked).toEqual(['environment', null]);
+    } finally { spy.mockRestore(); }
+    fireEvent.change(document.querySelector('input[capture]'), { target: { files: [new File(['x'], 'fixture-camera.png', { type: 'image/png' })] } });
+    expect(await screen.findByRole('button', { name: 'Remove fixture-camera.png' })).toBeInTheDocument();
+    fireEvent.click(plus);
+    leave();
+    expect(screen.queryByRole('button', { name: 'Take photo' })).not.toBeInTheDocument();
+  });
+
+  it('on a computer the plus goes straight to the file picker', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: fine)', addEventListener() {}, removeEventListener() {} }));
+    await mount();
+    const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Add a photo' }));
+    expect(spy).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Take photo' })).not.toBeInTheDocument();
+    spy.mockRestore();
   });
 
   it('the answer opens in the page, not in a dialog, and folds away without losing the conversation', async () => {
