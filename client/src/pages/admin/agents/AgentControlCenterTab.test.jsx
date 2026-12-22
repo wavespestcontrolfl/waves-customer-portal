@@ -167,7 +167,7 @@ describe("AgentControlCenterTab", () => {
     await screen.findByText("SMS intent");
     const card = document.querySelector('[data-lane="sms_intent"]');
     expect(card).toHaveAttribute("data-status", "attention");
-    expect(card.className).toContain("border-l-alert-fg");
+    expect(card.className).toContain("!border-l-alert-fg");
     expect(within(card).getByText("3 of 6 calls failed in the last hour")).toBeInTheDocument();
     // the active chip is the alert variant only here: attention, active, count > 0
     const strip = screen.getByRole("group", { name: "Lane status" });
