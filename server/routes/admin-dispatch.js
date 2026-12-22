@@ -1417,6 +1417,20 @@ router.get('/:serviceId/property-map', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/dispatch/maps/station-outline?lat&lng&zoom — the public
+// building outline under a property map's center, for the termite station
+// placement plan (GATE_STATION_PLACEMENT_PLAN). No customer data is read.
+router.get('/maps/station-outline', async (req, res, next) => {
+  try {
+    if (!require('../config/feature-gates').stationPlacementPlanLive()) return res.json({ available: false, reason: 'disabled' });
+    const [lat, lng, zoom] = ['lat', 'lng', 'zoom'].map((key) => Number.parseFloat(req.query[key]));
+    if (!(Math.abs(lat) <= 85 && Math.abs(lng) <= 180 && zoom >= 15 && zoom <= 22)) {
+      return res.status(400).json({ error: 'lat, lng and zoom are required' });
+    }
+    return res.json(await require('../services/station-outline').loadStationOutline({ lat, lng, zoom }));
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dispatch/customers/:customerId/property-map — same payload,
 // customer-scoped, for the office desk-backfill flow (Customer 360 / job
 // sheet), where there is no in-flight completion to hang a serviceId on.

@@ -231,6 +231,75 @@ function ScurryingRat({ from, to }) {
   );
 }
 
+// Bait-station pins drawn as the station the customer sees in the yard, from
+// above (owner 2026-12-22): the green in-ground termite cap (Trelona ATBS) and
+// the black tamper-resistant rodent box (PROTECTA EVO Express). No product name
+// is shown: the registry does not record which model is at a station.
+function TermiteStationGlyph() {
+  return (
+    <g aria-hidden="true">
+      <circle r={13} fill="#1F6B4A" stroke="#fff" strokeWidth={2} />
+      <circle r={8.5} fill="#2A7F59" stroke="#124A32" strokeWidth={1.2} />
+      {[90, 210, 330].map((angle) => (
+        <rect key={angle} x={9} y={-2} width={3.4} height={4} rx={0.8} fill="#124A32" transform={`rotate(${angle})`} />
+      ))}
+      <path d="M -5.5 -4 A 7 7 0 0 1 2 -6.6" fill="none" stroke="#8FCDB0" strokeWidth={1.2} strokeLinecap="round" />
+    </g>
+  );
+}
+
+function RodentStationGlyph() {
+  return (
+    <g aria-hidden="true">
+      <path d="M -13 -10 H 13 Q 15.5 -10 15 -7.5 L 13.5 8 Q 13.2 10.5 10.5 10.5 H -10.5 Q -13.2 10.5 -13.5 8 L -15 -7.5 Q -15.5 -10 -13 -10 Z" fill="#23272D" stroke="#fff" strokeWidth={2} />
+      {/* raised lid */}
+      <path d="M -10.5 -6.5 H 10.5 L 9.3 6.5 H -9.3 Z" fill="#3A4048" stroke="#111418" strokeWidth={1} strokeLinejoin="round" />
+      <path d="M -9 -4.6 H 9" stroke="#7B838D" strokeWidth={1} strokeLinecap="round" />
+      {/* entry holes at the two front corners, lock at the back */}
+      <path d="M -13.9 2.5 L -13.4 7.5 M 13.9 2.5 L 13.4 7.5" stroke="#05070A" strokeWidth={2.6} strokeLinecap="round" />
+      <rect x={-2} y={-9.3} width={4} height={2} rx={0.8} fill="#7B838D" />
+    </g>
+  );
+}
+
+const STATION_GLYPHS = { termite: TermiteStationGlyph, rodent: RodentStationGlyph };
+
+function StationPinArt({ program, station, meta, cx, cy }) {
+  const Glyph = STATION_GLYPHS[program];
+  if (!Glyph) {
+    return (
+      <>
+        <circle cx={cx} cy={cy} r={12} fill={meta.color} stroke={meta.ringColor || '#fff'} strokeWidth={2.5} />
+        <text x={cx} y={cy + 4} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">{station.number}</text>
+      </>
+    );
+  }
+  return (
+    <g transform={`translate(${cx}, ${cy})`}>
+      <Glyph />
+      <g transform="translate(11,-11)">
+        <circle r={10.5} fill={meta.color} stroke={meta.ringColor || '#fff'} strokeWidth={2} />
+        <text y={5} textAnchor="middle" fontSize={14} fontWeight={700} fill="#fff">{station.number}</text>
+      </g>
+    </g>
+  );
+}
+
+// The intro, with a picture of the station large enough to recognize in the yard.
+function StationMapIntro({ intro, program, plan, mutedColor }) {
+  const Glyph = STATION_GLYPHS[program];
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 12, margin: '0 0 12px' }}>
+      {Glyph && (
+        <svg data-testid="station-picture" viewBox="-17 -15 34 30" width={64} height={56} aria-hidden="true" style={{ flexShrink: 0 }}>
+          <Glyph />
+        </svg>
+      )}
+      <p style={{ fontSize: plan ? 14 : 15, color: mutedColor, lineHeight: 1.5, margin: 0 }}>{intro}</p>
+    </div>
+  );
+}
+
 function prefersReducedMotion() {
   return typeof window !== 'undefined'
     && typeof window.matchMedia === 'function'
@@ -419,7 +488,7 @@ function buildStationLegend(stations, programMeta, plan, initialSetup, onFileMet
 
 function StationPinMarker({
   station, index, width, height, meta, pinKey, pinNoun, isSelected,
-  useTrapPins, useStationPinAnim, animate, ratRun, onToggle, onKeyDown,
+  useTrapPins, useStationPinAnim, animate, ratRun, onToggle, onKeyDown, program,
 }) {
   const cx = station.cx * width;
   const cy = station.cy * height;
@@ -456,10 +525,7 @@ function StationPinMarker({
       {useStationPinAnim && station.status === 'activity' && (
         <circle className="station-pulse" cx={cx} cy={cy} r={12} fill="none" stroke={meta.color} strokeWidth={3.5} aria-hidden="true" />
       )}
-      <circle cx={cx} cy={cy} r={12} fill={meta.color} stroke={meta.ringColor || '#fff'} strokeWidth={2.5} />
-      <text x={cx} y={cy + 4} textAnchor="middle" fontSize={12} fontWeight={700} fill="#fff">
-        {station.number}
-      </text>
+      <StationPinArt program={program} station={station} meta={meta} cx={cx} cy={cy} />
     </g>
   );
 }
@@ -567,9 +633,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
       ) : (
         <h2>{programMeta.title}</h2>
       )}
-      <p style={{ fontSize: plan ? 14 : 15, color: mutedColor, lineHeight: 1.5, margin: '0 0 12px' }}>
-        {intro}
-      </p>
+      <StationMapIntro intro={intro} program={stationMap.program} plan={plan} mutedColor={mutedColor} />
       <div style={{ position: 'relative', borderRadius: 10, overflow: 'hidden', border: `1px solid ${lineColor}` }}>
         {/* role="group" keeps interactive pin buttons in the accessibility tree */}
         <svg viewBox={`0 0 ${width} ${height}`} role="group" aria-label={programMeta.ariaLabel} style={{ display: 'block', width: '100%' }}>
@@ -590,6 +654,7 @@ export function StationMapCard({ stationMap, sectionId = 'station-map', variant 
               <StationPinMarker
                 key={pinKey}
                 station={station}
+                program={stationMap.program}
                 index={index}
                 width={width}
                 height={height}

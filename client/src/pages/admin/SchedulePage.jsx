@@ -22,6 +22,7 @@ import {
   StationSelectedControls,
   StationZoomStack,
 } from "../../components/StationMarkingControls";
+import { StationPlanBar, StationPlanSpots, useStationPlacementPlan } from "../../components/StationPlacementPlan";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from "../../components/schedule/ScheduleAppointmentNoteField";
 import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
@@ -11617,6 +11618,7 @@ export function StationMarkingStep({
   const [view, setView] = useState(STATION_FULL_VIEW);
   const svgRef = useRef(null);
   const gestureRef = useRef(null);
+  const plan = useStationPlacementPlan({ map, program, stations, maxStations, disabled, onAddStation });
 
   useEffect(() => {
     setView(STATION_FULL_VIEW);
@@ -11642,13 +11644,6 @@ export function StationMarkingStep({
   const viewScale = view.w / STATION_FRAME_W;
   const zoomLevel = Math.round(1 / viewScale);
   const canPan = view.w < STATION_FRAME_W;
-
-  const svgPointFromEvent = (evt) => svgPointFromClient({
-    clientX: evt.clientX,
-    clientY: evt.clientY,
-    rect: svgRef.current?.getBoundingClientRect(),
-    view,
-  });
 
   const nearestPin = (pt) => findNearestPin(pinned, pt, {
     radiusPx: STATION_TAP_RADIUS_PX,
@@ -11739,6 +11734,7 @@ export function StationMarkingStep({
       setArmedMoveKey(null);
       return;
     }
+    if (plan.takeAt(pt, { rect: svgRef.current?.getBoundingClientRect(), view })) return;
     if (addMode) {
       if (nearestPin(pt) || stations.length >= maxStations) return;
       setMoveHint("");
@@ -11762,7 +11758,7 @@ export function StationMarkingStep({
       return;
     }
     setDragPreview(null);
-    const pt = svgPointFromEvent(evt);
+    const pt = svgPointFromClient({ clientX: evt.clientX, clientY: evt.clientY, rect: svgRef.current?.getBoundingClientRect(), view });
     if (pt) applyCanvasTap(pt);
   };
 
@@ -11895,6 +11891,7 @@ export function StationMarkingStep({
             height={STATION_FRAME_H}
             preserveAspectRatio="xMidYMid slice"
           />
+          <StationPlanSpots plan={plan} viewScale={viewScale} />
           {pinned.filter((station) => station.key !== topKey).map(renderPin)}
           {topPin ? renderPin(topPin) : null}
         </svg>
@@ -11910,6 +11907,7 @@ export function StationMarkingStep({
           </div>
         ) : null}
       </div>
+      <StationPlanBar plan={plan} dark={dark} />
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 8, flexWrap: "wrap" }}>
         <button
           type="button"

@@ -284,3 +284,27 @@ describe('StationMapCard — phone-tappable station & trap pins', () => {
     expect(queryByTestId('station-pin-detail')).toBeNull();
   });
 });
+
+describe('StationMapCard — station pictures', () => {
+  const mapOf = (program) => ({
+    available: true,
+    program,
+    image: { url: 'https://maps.example/x.png', width: 640, height: 340 },
+    stations: [{ number: 7, cx: 0.4, cy: 0.4, status: 'activity' }],
+    summary: { total: 1, checked: 1, activity: 1, serviced: 0, inaccessible: 0 },
+  });
+  it.each(['termite', 'rodent'])('draws the %s station, keeps its number and status color, and names no product', (program) => {
+    for (const variant of ['report', 'plan']) {
+      const { container, getByTestId, unmount } = render(<StationMapCard stationMap={mapOf(program)} variant={variant} />);
+      expect(getByTestId('station-picture')).toBeInTheDocument();
+      expect(container.querySelector('.station-pin-btn text')).toHaveTextContent('7');
+      expect(container.querySelector('.station-pin-btn circle[fill="#DC2626"]')).not.toBeNull();
+      expect(container.textContent).not.toMatch(/trelona|protecta|evo/i);
+      unmount();
+    }
+  });
+  it('draws no station picture on a trap map', () => {
+    const { queryByTestId } = render(<StationMapCard stationMap={mapOf('trapping')} />);
+    expect(queryByTestId('station-picture')).toBeNull();
+  });
+});

@@ -130,6 +130,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dispatch/:stageCompleteServiceId/stage-complete/cancel` | admin-dispatch |
 | POST | `/api/admin/dispatch/:stageCompleteServiceId/stage-complete/flush` | admin-dispatch |
 | GET | `/api/admin/dispatch/:stageCompleteServiceId/stage-complete/status` | admin-dispatch |
+| GET | `/api/admin/dispatch/maps/station-outline` | admin-dispatch |
 | GET | `/api/admin/dispatch/products/catalog` | admin-dispatch |
 | POST | `/api/admin/dispatch/recap-preview` | admin-dispatch |
 | PUT | `/api/admin/dispatch/reorder/bulk` | admin-dispatch |
