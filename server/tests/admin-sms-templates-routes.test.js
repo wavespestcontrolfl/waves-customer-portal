@@ -321,6 +321,32 @@ describe('admin SMS template routes', () => {
     });
   });
 
+  // assessment_report_link is on the same keep-list: its recipient is often
+  // still a prospect, so the line is required on it too.
+  test('rejects assessment_report_link edits that drop "Reply STOP to opt out.", and accepts one that keeps it', async () => {
+    const updateQuery = chain();
+    const template = { id: 'sms-9', template_key: 'assessment_report_link', category: 'estimates', variables: JSON.stringify(['first_name', 'assessment_label', 'report_url']) };
+    const put = (baseUrl, body) => fetch(`${baseUrl}/admin/sms-templates/sms-9`, {
+      method: 'PUT', headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' }, body: JSON.stringify({ body }),
+    });
+
+    setDbQueues({ sms_templates: [chain({ first: template }), updateQuery] });
+    await withServer(async (baseUrl) => {
+      const res = await put(baseUrl, "Hi {first_name}, it's Waves. Your {assessment_label} is ready: {report_url}");
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/Reply STOP to opt out/);
+      expect(updateQuery.update).not.toHaveBeenCalled();
+    });
+
+    const kept = chain();
+    setDbQueues({ sms_templates: [chain({ first: template }), kept] });
+    await withServer(async (baseUrl) => {
+      const res = await put(baseUrl, "Hi {first_name}, it's Waves. Your {assessment_label} is ready: {report_url}\n\nReply STOP to opt out.");
+      expect(res.status).toBe(200);
+      expect(kept.update).toHaveBeenCalled();
+    });
+  });
+
   // Pre-push Codex P1: the earlier detector checked `dropStop(body) !==
   // body` — dropStop also normalizes whitespace unrelated to the STOP
   // line (collapses 3+ newlines, trims trailing spaces before a newline,
