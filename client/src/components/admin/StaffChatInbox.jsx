@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Badge, Button, Card, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
-import { StaffChatComposer, StaffChatPhotos, staffChatTime, useStaffChatRead, useVisiblePoll } from "./StaffChat";
+import { StaffChatComposer, StaffChatPhotos, staffChatTime, useMicOffWhenHidden, useStaffChatRead, useVisiblePoll } from "./StaffChat";
 
 // The owner's side of Message office: a technician's thread sits in the SMS list beside customer texts (owner 2026-12-22,
 // "like text messages from customer"). The server answers enabled:false to every other login, and nothing shows.
@@ -97,8 +97,10 @@ export function EmptyTextList({ chat, loadError }) {
   );
 }
 
-// An open technician thread takes the place of the text list and its composer.
-export function StaffInboxPane({ chat, className, children }) {
+// An open technician thread takes the place of the text list and its composer, so the customer mic stops too,
+// whether a row or a notification link opened it. Words already spoken still land in the customer draft.
+export function StaffInboxPane({ chat, dictation, className, children }) {
+  useMicOffWhenHidden(!chat.openId, dictation);
   return (
     <div className={className}>
       {chat.openId ? <StaffChatThread key={chat.openId} technicianId={chat.openId} active={chat.active} onBack={chat.close} /> : children}

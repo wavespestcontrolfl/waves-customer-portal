@@ -3913,7 +3913,7 @@ export function SmsTab({
       } }} />
   );
   return (
-    <StaffInboxPane chat={staffChat} className={customer ? undefined : "staff-inbox-sms"}>
+    <StaffInboxPane chat={staffChat} dictation={smsDict.dictation} className={customer ? undefined : "staff-inbox-sms"}>
       {spamDialog}
       {!customer && (
         <>

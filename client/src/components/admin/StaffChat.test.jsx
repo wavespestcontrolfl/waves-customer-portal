@@ -22,9 +22,10 @@ function Tech({ active = true }) {
   const chat = useMessageOffice({ active });
   return <>{chat.enabled && <><MessageOfficeStatus chat={chat} /><MessageOfficeButton chat={chat} /></>}<MessageOfficeSheet chat={chat} stopKey="row:v1" /></>;
 }
-function Inbox({ active = true }) {
+const quietMic = { listening: false, starting: false, toggle: () => {}, cancel: () => {} };
+function Inbox({ active = true, dictation = quietMic }) {
   const chat = useStaffChatInbox({ active, isAdmin: true, hash: useLocation().hash });
-  return <StaffInboxPane chat={chat}><StaffChatRows threads={chat.waiting} onOpen={chat.open} /></StaffInboxPane>;
+  return <StaffInboxPane chat={chat} dictation={dictation}><StaffChatRows threads={chat.waiting} onOpen={chat.open} /></StaffInboxPane>;
 }
 
 beforeEach(() => { adminFetch.mockReset(); });
@@ -163,4 +164,14 @@ test("leaving the Messages tab stops the mic", async () => {
   view.rerender(page(false));
   expect(toggle).toHaveBeenCalled();
   useSpeechDictation.mockImplementation(real);
+});
+
+test.each([["listening", "toggle"], ["starting", "cancel"]])("opening a technician thread ends a customer mic that is %s", async (state, ends) => {
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [{ technicianId: "t1", name: "Matt Tester", snippet: question.body, lastMessageAt: question.createdAt, unread: 1, needsReply: true }] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
+  const dictation = { listening: false, starting: false, toggle: vi.fn(), cancel: vi.fn(), [state]: true };
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms"]}><Inbox dictation={dictation} /></MemoryRouter>);
+  const row = await screen.findByText("Matt Tester");
+  expect(dictation[ends]).not.toHaveBeenCalled();
+  fireEvent.click(row);
+  await waitFor(() => expect(dictation[ends]).toHaveBeenCalledTimes(1));
 });

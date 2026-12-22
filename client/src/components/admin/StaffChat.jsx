@@ -137,7 +137,7 @@ function useAutoListen(autoListen, dictation) {
 }
 
 // The composer can stay mounted behind another Messages tab: the mic must not go on listening there.
-function useMicOffWhenHidden(active, { listening, starting, toggle, cancel }) {
+export function useMicOffWhenHidden(active, { listening, starting, toggle, cancel }) {
   useEffect(() => {
     if (active) return;
     if (listening) toggle();
