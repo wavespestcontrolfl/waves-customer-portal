@@ -75,6 +75,8 @@ export const ADMIN_NAV_ITEMS = {
     id: "today",
     path: "/admin/today",
     label: "Today",
+    // The phone Menu names what is still only there.
+    moreLabel: "Time clock and truck check",
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
   },
@@ -413,7 +415,7 @@ function materializeItem(itemId, surface) {
     label:
       surface === "mobileTab" && item.mobileTabLabel
         ? item.mobileTabLabel
-        : item.label,
+        : (surface === "more" && item.moreLabel) || item.label,
     icon:
       surface === "mobileTab" && item.mobileTabIcon
         ? item.mobileTabIcon
@@ -512,6 +514,13 @@ const MOBILE_BUSINESS_GROUPS = [
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
   { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },
 ];
+// Sections of Schedule a technician's phone Menu also lists, so they are findable there.
+const TECH_SCHEDULE_LINKS = [
+  { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
+  { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "Protocols", icon: ClipboardList },
+  { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
+  { id: "scheduleResources", path: "/admin/dispatch?tab=resources", label: "Resources", icon: BookOpen },
+];
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 
 export const ADMIN_WORKSPACE_GROUP_IDS = [
@@ -543,7 +552,7 @@ export function getAdminWorkspaceGroups(role, flags = {}) {
   }).filter(({ items }) => items.length);
 }
 
-export function getAdminMobileMenu(role, { flags = {} } = {}) {
+export function getAdminMobileMenu(role, { flags = {}, scoreboard = false } = {}) {
   if (!role) return { businessGroups: [], systemLinks: [] };
   const tabIds = new Set(getAdminMobileTabs(role).map(({ id }) => id));
   const pick = (ids) => ids
@@ -551,10 +560,14 @@ export function getAdminMobileMenu(role, { flags = {} } = {}) {
     .map((id) => materializeItem(id, "more"))
     .filter((item) => isItemVisibleForRole(item, role, flags));
 
+  const scheduleLinks = role === "technician"
+    ? TECH_SCHEDULE_LINKS.filter(({ id }) => scoreboard || id !== "scheduleScoreboard")
+    : [];
+
   return {
     businessGroups: MOBILE_BUSINESS_GROUPS.map((group) => ({
       ...group,
-      items: pick(group.itemIds),
+      items: [...(group.id === "fieldOps" ? scheduleLinks : []), ...pick(group.itemIds)],
     })).filter(({ items }) => items.length > 0),
     systemLinks: pick(MOBILE_SYSTEM_IDS),
   };

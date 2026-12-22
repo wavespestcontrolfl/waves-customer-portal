@@ -243,7 +243,7 @@ export default function InsertLinkSheet({
   });
   const showEmergency = () => setScreen({
     className: "!max-w-3xl",
-    content: <EmergencyContactsView variant="communications" active reporterId={emergency.reporterId} />,
+    content: <EmergencyContactsView active reporterId={emergency.reporterId} />,
   });
   const close = () => {
     if (prepSending) return;
