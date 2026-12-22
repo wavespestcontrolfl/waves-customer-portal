@@ -1101,7 +1101,7 @@ function StageActionFooter({ status, refreshError, offerPending, onStageButton, 
     <DialogFooter className="items-center">
       <ActionSlider
         label="Move to stage"
-        className="flex-1"
+        className="flex-1 max-md:-ml-5 max-md:pl-5 max-md:scroll-px-5"
         actions={moves.map(({ key, label }) => ({
           key,
           label,
@@ -1189,7 +1189,7 @@ function ApplicationDetailContent({
             onCancel={() => setEditingContact(false)}
           />
         ) : (
-          <div role="group" aria-label="Contact" className="u-mobile-slider u-action-row flex items-center gap-2 mb-4">
+          <div role="group" aria-label="Contact" className="u-mobile-slider u-action-row flex items-center gap-2 mb-4 max-md:-mx-5 max-md:px-5 max-md:scroll-px-5 max-md:!max-w-none">
             {CONTACT_LINKS.filter(({ key }) => contact[key]).map(
               ({ key, scheme, Icon, label, format }) => (
                 <a key={scheme} className={contactLinkClass} href={`${scheme}:${contact[key]}`}>

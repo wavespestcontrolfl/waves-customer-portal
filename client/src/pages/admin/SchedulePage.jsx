@@ -9491,14 +9491,6 @@ const CP_M = {
   destructive: "var(--cp-error, #C2410C)",
 };
 
-const mobileDetailsStyle = {
-  height: 44, minWidth: 44, padding: "0 12px", whiteSpace: "nowrap", cursor: "pointer",
-  borderRadius: "var(--cp-btn-radius, 999px)",
-  background: "var(--cp-cta-bg, var(--cp-card, #FFFFFF))",
-  border: "1px solid var(--cp-cta-border, var(--cp-border, #E5E5E5))",
-  color: "var(--cp-cta-fg, var(--cp-text, #111111))",
-  fontSize: 14, fontWeight: "var(--cp-btn-weight, 500)",
-};
 const CP_FONT = "'Roboto', Arial, sans-serif";
 const CP_EYEBROW = {
   display: "block",
@@ -12311,27 +12303,23 @@ const SUBMIT_PREVIEW_TIMEOUT_MS = 8000;
 
 const maxCompletionPhotosFor = (treeShrubCloseoutOn) => (treeShrubCloseoutOn ? 5 : 10);
 
-function DesktopCompletionHeading({ service, admin, onPrepared, onViewDetails, onClose }) {
+function DesktopCompletionHeading({ service, admin, onPrepared, onClose }) {
   const D = CP_DESKTOP;
   const customerId = service.customerId || service.customer_id;
   const nameStyle = { fontSize: 14, color: D.text, fontWeight: 500 };
   const secondary = { fontSize: 12, color: D.muted, marginTop: 2 };
   return (
     <>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: admin ? 0 : 8 }}>
-        <div id={`completion-panel-title-${service.id}`} style={{ fontSize: 18, fontWeight: 500, color: D.heading }}>
+      <div style={{ display: "grid", gridTemplateColumns: "44px minmax(0, 1fr) 44px", alignItems: "center", gap: 8, marginBottom: admin ? 0 : 8 }}>
+        <button type="button" aria-label="Close complete service"
+          onClick={(event) => { event.stopPropagation(); onClose(false); }}
+          style={{ background: "none", border: "none", color: D.muted, fontSize: 24, cursor: "pointer", padding: 4 }}>
+          &times;
+        </button>
+        <div id={`completion-panel-title-${service.id}`} style={{ fontSize: 18, fontWeight: 500, color: D.heading, textAlign: "center" }}>
           {onPrepared ? "Service form" : "Complete Service"}
         </div>
-        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          {admin && onViewDetails && (
-            <button type="button" className="waves-cs-details" onClick={() => onViewDetails(service)}>Details</button>
-          )}
-          <button type="button" aria-label="Close complete service"
-            onClick={(event) => { event.stopPropagation(); onClose(false); }}
-            style={{ background: "none", border: "none", color: D.muted, fontSize: 24, cursor: "pointer", padding: 4 }}>
-            &times;
-          </button>
-        </div>
+        <span aria-hidden />
       </div>
       {!admin && (
         <>
@@ -12421,7 +12409,7 @@ export function CompletionPanel({
   const [profile, setProfile] = useState({});
   const contact = profile.id === cid ? profile.contact : null;
   const customerEmail = contact?.email;
-  const adminContact = isAdminV2 && <FullFormContact service={service} contact={contact} request={adminFetch} />;
+  const adminContact = isAdminV2 && <FullFormContact service={service} contact={contact} request={adminFetch} onViewDetails={onViewDetails} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
@@ -20264,20 +20252,7 @@ export function CompletionPanel({
                 {onPrepared ? "Service form" : "Complete service"}
               </div>{" "}
             </div>
-            {onViewDetails ? (
-              <button
-                type="button"
-                onClick={() => onViewDetails(service)}
-                style={{
-                  ...mobileDetailsStyle,
-                  fontFamily: font,
-                }}
-              >
-                Details
-              </button>
-            ) : (
-              <div style={{ width: 44, height: 44 }} aria-hidden />
-            )}
+            <div style={{ width: 44, height: 44, flexShrink: 0 }} aria-hidden />
           </div>{" "}
           <div style={{ padding: 20, maxWidth: 560, margin: "0 auto" }}>
             {/* Visit recap (pest) — below the title, top of the form body */}
@@ -22691,8 +22666,7 @@ export function CompletionPanel({
             flexShrink: 0,
           }}
         >
-          <DesktopCompletionHeading service={service} admin={isAdminV2} onPrepared={onPrepared}
-            onViewDetails={onViewDetails} onClose={onClose} />
+          <DesktopCompletionHeading service={service} admin={isAdminV2} onPrepared={onPrepared} onClose={onClose} />
           {/* Service duration — prominent display */}
           {onSiteTime && (
             <div

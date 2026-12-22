@@ -1,13 +1,12 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import StaffDocumentLibrary from "../../components/staffDocuments/Library";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import PayrollSettings from "../../components/payroll/PayrollSettings";
 import ProtocolAudit from "../../components/techRewards/ProtocolAudit";
-import Scoreboard, { ScoreboardPreview } from "../../components/techRewards/Scoreboard";
-import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
+import { ScoreboardPreview } from "../../components/techRewards/Scoreboard";
 import usePayrollAvailable from "../../hooks/usePayrollAvailable";
 import TechPayStubs from "../../components/payroll/TechPayStubs";
 import useTechPayStubs from "../../hooks/useTechPayStubs";
@@ -38,7 +37,6 @@ const STAFF_SECTIONS = [
   { key: "protocol-audit", label: "Protocol audit" },
   { key: "payroll", label: "Payroll" },
   { key: "pay-stubs", label: "Pay stubs" },
-  { key: "scoreboard", label: "Scoreboard" },
   { key: "scoreboard-preview", label: "Scoreboard preview" },
 ];
 
@@ -60,7 +58,7 @@ const TIMETRACKING_TAB_GROUPS = [
   {
     key: "pay-rewards",
     label: "Pay & Rewards",
-    tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard", "scoreboard-preview"],
+    tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard-preview"],
   },
 ];
 
@@ -70,7 +68,7 @@ const STAFF_LEAF_BY_KEY = Object.fromEntries(
 
 // Office-only leaves read routes a technician login cannot reach
 // (docs/technician-reachable-routes.md), so a technician never sees them: its
-// Staff page is Dashboard, its own pay stubs, its scoreboard and the roster.
+// Staff page is Dashboard, its own pay stubs and the roster.
 const OFFICE_ONLY_STAFF_TABS = new Set([
   "timesheet",
   "entries",
@@ -82,12 +80,11 @@ const OFFICE_ONLY_STAFF_TABS = new Set([
 ]);
 
 // Resolve the LEAF the page will actually render for a ?tab= deep link.
-export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubsStatus = "off", scoreboardStatus = "off") {
+export function resolveStaffTab(rawTab, role, payrollAvailable = false, payStubsStatus = "off") {
   if (role !== "admin" && OFFICE_ONLY_STAFF_TABS.has(rawTab)) return "dashboard";
-  const gatedStatus = new Map([["pay-stubs", payStubsStatus], ["scoreboard", scoreboardStatus]]).get(rawTab);
-  if (gatedStatus !== undefined) {
-    if (gatedStatus === "ready") return rawTab;
-    if (gatedStatus === "loading") return null;
+  if (rawTab === "pay-stubs") {
+    if (payStubsStatus === "ready") return rawTab;
+    if (payStubsStatus === "loading") return null;
     return role === "admin" ? "timesheet" : "dashboard";
   }
   if (rawTab === "payroll") {
@@ -104,7 +101,6 @@ function openStaffLeaves(group, leafOpen, role) {
 const AVAILABILITY_WORDS = {
   payroll: "Checking payroll availability…",
   "pay-stubs": "Checking pay stub availability…",
-  scoreboard: "Checking scoreboard availability…",
 };
 
 const LEGACY_TABS = new Set(["analytics", "team"]);
@@ -118,7 +114,6 @@ const MODERN_TABS = {
   "scoreboard-preview": ScoreboardPreview,
   payroll: PayrollSettings,
   "pay-stubs": TechPayStubs,
-  scoreboard: Scoreboard,
 };
 
 function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
@@ -208,16 +203,14 @@ export default function TimeTrackingPage() {
   const controlledDocumentsAvailable = useStaffDocumentsAvailable();
   const payrollAvailable = usePayrollAvailable(staffRole === "admin");
   const payStubs = useTechPayStubs();
-  const scoreboard = useTechScoreboardAvailability();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = STAFF_LEAF_BY_KEY[searchParams.get("tab")] ? searchParams.get("tab") : "dashboard";
   const payrollGateOpen = payrollAvailable === true && staffRole === "admin";
-  const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status, scoreboard.status);
+  const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status);
   const ModernTab = MODERN_TABS[tab];
   const leafOpen = {
     payroll: payrollGateOpen,
     "pay-stubs": payStubs.status === "ready",
-    scoreboard: scoreboard.status === "ready",
   };
   const visibleLeaves = (group) => openStaffLeaves(group, leafOpen, staffRole);
   const setTab = (value, weekStart = null) => {
@@ -254,6 +247,8 @@ export default function TimeTrackingPage() {
     .map((g) => ({ key: g.key, label: g.label }));
   const secondaryLeaves = visibleLeaves(activeGroup);
 
+  // The scoreboard lives on Schedule; pushes already sent still link here.
+  if (searchParams.get("tab") === "scoreboard") return <Navigate to="/admin/dispatch?tab=scoreboard" replace />;
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
       <AdminMobileActionSlot slotRef={setMobileActionSlot} />

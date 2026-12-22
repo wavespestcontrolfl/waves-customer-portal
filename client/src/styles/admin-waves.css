@@ -998,10 +998,11 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   display: flex;
   align-items: center;
   max-width: 100%;
-  gap: 8px;
+  gap: 6px; /* Call, Text, Email and Details fit a 390px phone without a swipe. */
   margin-top: 5px;
   scroll-padding-inline: 0;
 }
+.admin-shell-v2 .waves-cs-contact-actions:empty { display: none; }
 @media (min-width: 768px) {
   .admin-shell-v2 .waves-cs-contact-actions { flex-wrap: wrap; }
 }
@@ -1033,9 +1034,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
 }
 /* Visit actions use gold. Choice chips retain their blue pressed states. */
 .admin-shell-v2:is(.tech-visit-surface, .waves-complete-panel) .ui-control.lawn-assessment-outline:not([aria-pressed]),
-.admin-shell-v2.tech-visit-surface .tech-lawn-sheet .tech-lawn-details,
-.admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action,
-.admin-shell-v2.waves-complete-panel .waves-cs-details {
+.admin-shell-v2.tech-visit-surface .tech-visit-header--compact .tech-visit-header-actions .tech-visit-action {
   border: 1px solid var(--waves-gold-border);
   border-radius: 10px;
   background: var(--waves-gold);
@@ -1043,7 +1042,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   font-size: 14px;
   font-weight: 600;
 }
-.admin-shell-v2 .waves-cs-details { padding: 6px 12px; min-height: 44px; cursor: pointer; }
 
 /* Brand logo tile (BrandLogo.jsx): white in both light and dark themes, so every logo stays legible. */
 .admin-shell-v2 .waves-brand-logo,

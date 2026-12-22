@@ -6,7 +6,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
@@ -16,7 +16,6 @@ import { TimesheetTab } from "./staff/TimesheetTab";
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/useTechPayStubs", () => ({ default: () => ({ status: "off" }) }));
-vi.mock("../../hooks/useTechScoreboardAvailability", () => ({ default: () => ({ status: "off" }) }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -35,6 +34,20 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
   localStorage.clear();
+});
+
+it("sends an old scoreboard link to the scoreboard on Schedule", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => json({})));
+  const Schedule = () => <p>{useLocation().pathname + useLocation().search}</p>;
+  render(
+    <MemoryRouter initialEntries={["/admin/timetracking?tab=scoreboard"]}>
+      <Routes>
+        <Route path="/admin/timetracking" element={<TimeTrackingPage />} />
+        <Route path="/admin/dispatch" element={<Schedule />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("/admin/dispatch?tab=scoreboard")).toBeInTheDocument();
 });
 
 describe("timesheet day entries", () => {

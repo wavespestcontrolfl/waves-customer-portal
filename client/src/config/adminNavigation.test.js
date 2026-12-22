@@ -118,9 +118,23 @@ describe("getAdminMobileMenu", () => {
     const menu = getAdminMobileMenu("technician");
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
-    expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual(["today", "jobs", "assessments", "equipment", "knowledge"]);
+    expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual([
+      "scheduleProtocols", "scheduleReports", "scheduleResources", "today", "jobs", "assessments", "equipment", "knowledge",
+    ]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
+  });
+
+  it("lists the Schedule sections for a technician, with Scoreboard only while it is on", () => {
+    const field = (role, options) => getAdminMobileMenu(role, options).businessGroups.find(({ id }) => id === "fieldOps").items;
+    expect(field("technician", { scoreboard: true }).slice(0, 5).map(({ label, path }) => [label, path])).toEqual([
+      ["Scoreboard", "/admin/dispatch?tab=scoreboard"],
+      ["Protocols", "/admin/dispatch?tab=protocols"],
+      ["Reports", "/admin/dispatch?tab=reports"],
+      ["Resources", "/admin/dispatch?tab=resources"],
+      ["Time clock and truck check", "/admin/today"],
+    ]);
+    expect(field("admin", { scoreboard: true }).some(({ id }) => id.startsWith("schedule"))).toBe(false);
   });
 
   it("returns empty menu sections without a role and preserves exact desktop destination parity for each role", () => {
@@ -131,7 +145,8 @@ describe("getAdminMobileMenu", () => {
       const menu = getAdminMobileMenu(role);
       const mobileIds = [
         ...tabIds,
-        ...menu.businessGroups.flatMap(({ items }) => items.map(({ id }) => id)),
+        // Sections inside Schedule are extra links, not pages of their own.
+        ...menu.businessGroups.flatMap(({ items }) => items.map(({ id }) => id)).filter((id) => !id.startsWith("schedule")),
         ...menu.systemLinks.map(({ id }) => id),
       ];
       expect(mobileIds, `${role} duplicate`).toHaveLength(new Set(mobileIds).size);
@@ -334,6 +349,8 @@ describe("shared Field item list", () => {
     expect(desktopFieldOps).toEqual(expected);
     expect(moreFieldOps).toEqual(expected);
     expect(phoneDefaultFieldOps).toEqual(["today", ...expected]);
-    expect(techPhoneFieldOps).toEqual(["today", "jobs", "assessments", "equipment", "knowledge"]);
+    expect(techPhoneFieldOps).toEqual([
+      "scheduleProtocols", "scheduleReports", "scheduleResources", "today", "jobs", "assessments", "equipment", "knowledge",
+    ]);
   });
 });

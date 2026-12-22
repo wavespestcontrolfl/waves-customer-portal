@@ -246,6 +246,21 @@ describe("AdminDispatchPage", () => {
     } finally { mockLock.navigationBusy = false; }
   });
 
+  it("opens a technician's Schedule on the stops, with the notices on the Scoreboard they land on", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({
+      ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+      json: async () => (String(url).includes("rewards-scoreboard/availability") ? { available: true } : {}),
+    })));
+    try {
+      renderSchedule("/admin/dispatch?tab=scoreboard");
+      expect(await screen.findByText("Field notices")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Schedule" }));
+      expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
+      expect(screen.queryByText("Field notices")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
+  });
+
   it("shows the office no field notices", async () => {
     renderSchedule("/admin/dispatch?tab=schedule");
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();

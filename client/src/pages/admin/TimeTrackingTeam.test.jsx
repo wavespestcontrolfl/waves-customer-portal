@@ -164,19 +164,11 @@ describe('TimeTrackingPage protocol-audit deep-link resolution', () => {
   });
 });
 
-describe('TimeTrackingPage scoreboard deep-link resolution (GATE_TECH_REWARDS_SCOREBOARD)', () => {
-  it('opens only while the gate answers, waits while it is pending, and falls back when off', () => {
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'ready')).toBe('scoreboard');
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'loading')).toBeNull();
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'off')).toBe('dashboard');
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'error')).toBe('dashboard');
-    expect(resolveStaffTab('scoreboard', 'admin', false, 'off', 'off')).toBe('timesheet');
-    expect(resolveStaffTab('scoreboard', 'technician')).toBe('dashboard');
-  });
+describe('TimeTrackingPage scoreboard preview', () => {
 
   it('the admin preview is an office-only tab that does not depend on the gate', () => {
-    expect(resolveStaffTab('scoreboard-preview', 'admin', false, 'off', 'off')).toBe('scoreboard-preview');
-    expect(resolveStaffTab('scoreboard-preview', 'technician', false, 'off', 'ready')).toBe('dashboard');
+    expect(resolveStaffTab('scoreboard-preview', 'admin')).toBe('scoreboard-preview');
+    expect(resolveStaffTab('scoreboard-preview', 'technician')).toBe('dashboard');
   });
 });
 

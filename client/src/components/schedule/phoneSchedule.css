@@ -2,17 +2,9 @@
 .phone-day-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 2px;
-  font-size: 14px;
-  margin: -6px 0 5px;
-  background: var(--surface-primary);
-  box-shadow: var(--waves-shadow-panel);
-  border-radius: 12px;
   color: var(--waves-ocean);
 }
-.phone-day-tools > span { flex: 1 1 3rem; line-height: 1.2; font-weight: 700; color: var(--waves-navy); }
 .phone-day-tools button {
   display: inline-flex;
   align-items: center;
@@ -125,10 +117,7 @@
 }
 @media (max-width: 359px) {
   .admin-phone-days { margin-inline: -12px; }
-  .phone-day-tools { flex-wrap: nowrap; }
   [data-compact-day="true"] .open-hour-row { padding-inline: 6px !important; gap: 6px !important; }
-  .phone-day-tools > span { flex-basis: 0; }
-  .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 6px; }
   :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { flex: 0 0 44px; min-width: 44px; width: 44px; padding: 0; }
 }

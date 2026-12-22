@@ -248,12 +248,12 @@ describe('Phone schedule shortcuts', () => {
   });
 });
 
-it('moves one day in either direction from the phone header', () => {
-  const onShiftDay = vi.fn();
-  render(<PendingDayControls date={TODAY} onShiftDay={onShiftDay} />);
-  fireEvent.click(screen.getByRole('button', { name: 'Previous day' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Next day' }));
-  expect(onShiftDay.mock.calls).toEqual([[-1], [1]]);
+it('offers only Today while the phone schedule loads', () => {
+  const onToday = vi.fn();
+  render(<PendingDayControls date={TODAY} onToday={onToday} />);
+  expect(screen.getAllByRole('button')).toHaveLength(1);
+  fireEvent.click(screen.getByRole('button', { name: 'Go to today' }));
+  expect(onToday).toHaveBeenCalledOnce();
 });
 
 describe('phone Schedule reply shortcut', () => {

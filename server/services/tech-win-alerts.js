@@ -129,7 +129,7 @@ async function notify(conn, id, push, clock) {
   const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent };
   const details = { ...common, title: COPY[row.payload.kind][0],
     body: row.payload.pushOnly ? '' : 'Open Waves for details.',
-    url: techRewardsScoreboardLive() ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
+    url: techRewardsScoreboardLive() ? '/admin/dispatch?tab=scoreboard' : '/admin/today' };
   const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
   const content = forDevice(details, () => verified, generic);
   const permittedDevices = deviceMap(await staffPhones(id, conn));

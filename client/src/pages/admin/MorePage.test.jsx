@@ -74,7 +74,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/admin/invoices')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Field', exact: true }));
-    expect(screen.getByRole('link', { name: 'Today', exact: true })).toHaveAttribute('href', '/admin/today');
+    expect(screen.getByRole('link', { name: 'Time clock and truck check', exact: true })).toHaveAttribute('href', '/admin/today');
     expect(screen.getByRole('link', { name: 'Assessments', exact: true })).toHaveAttribute('href', '/admin/lawn-assessments?tab=field');
 
     fireEvent.click(screen.getByRole('button', { name: 'Sales', exact: true }));

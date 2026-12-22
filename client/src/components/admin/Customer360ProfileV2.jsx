@@ -7701,13 +7701,10 @@ function CustomerProfileEditor({
           )}
         </DialogBody>
         <DialogFooter>
-              <Button
-            variant="ghost"
-                onClick={() => setEditOpen(false)}
-                disabled={savingEdit || deletingCustomer}
-              >
+          <div className="u-mobile-slider flex w-full justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditOpen(false)} disabled={savingEdit || deletingCustomer}>
                 Cancel
-          </Button>
+              </Button>
               <Button
                 onClick={async () => {
                   setSavingEdit(true);
@@ -7811,6 +7808,7 @@ function CustomerProfileEditor({
           >
             Delete customer
           </Button>
+          </div>
         </DialogFooter>
       </Dialog>
       {confirmDialog}
