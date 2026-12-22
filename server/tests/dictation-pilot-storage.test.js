@@ -66,6 +66,7 @@ describe('dictation pilot storage', () => {
     ['digit groups and words', 'four one one one and 1111 then 1111 and after that 1111'],
     ['a security code after other words', 'the security code on the back she said is 123'],
     ['the code on the back of the card', 'on the back of the card it says seven three one'],
+    ['a code named only by its place', 'the three digits on the back are 123'],
     ['a spelled-out CVV', 'The C V V on the back is 123'], ['a hyphenated CVV', 'The C\u2011V\u2011V is 123'],
     ['a repeated-digit code', 'the CVV is triple five'], ['a code said as a time', 'the security code is nine thirty'],
     ['a code written as a time', 'the security code is 9:30'], ['a code written as an amount', 'the security code on the back is 1,234'],

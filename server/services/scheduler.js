@@ -1405,8 +1405,7 @@ function initScheduledJobs() {
       });
     } catch (err) {
       logger.error(`Consultation-outcome reconcile tick failed: ${err.message}`);
-    }
-    await runDictationPilotPurge();
+    } finally { await runDictationPilotPurge(); }
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

@@ -148,6 +148,19 @@ router.get('/availability', (req, res) => {
   });
 });
 
+// The customer-name section and surname keyword hints. A technician login's names come from its OWN stops
+// only (the word list reads req's scope from the login, never from the client).
+async function wordListFor(req) {
+  const { buildDictationHints } = require('../services/dictation-word-list');
+  const { meta: { bankSize = 0, productsSent = 0 } = {}, ...hints } = await buildDictationHints({
+    customerId: req.dictationContext.customerId,
+    serviceId: req.dictationContext.serviceId,
+    ...(req.dictationChannel !== 'general' ? { channel: req.dictationChannel } : {}),
+    scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
+  });
+  return { ...hints, bankSize, productsSent };
+}
+
 // Gate first, so a gate-off request never costs 15 MB of memory in multer.
 router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(NOT_AVAILABLE)),
   dictationLimiter, fenceContext, dictationAudioUpload(), async (req, res, next) => {
@@ -159,19 +172,10 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       // Ids only, already fenced. The prompt is built here from our own records;
       // nothing the client sends other than an id ever reaches the transcriber.
       const totalStart = Date.now();
-      const { buildDictationHints } = require('../services/dictation-word-list');
       const { customerId, serviceId } = req.dictationContext;
-      // The customer-name section and surname keyword hints. A technician login's names come
-      // from its OWN stops only (the word list reads req's scope from the login, never from
-      // the client).
-      const hintsStart = Date.now();
       const channel = req.dictationChannel; // always set by fenceContext
-      const { prompt, keywords, recordName, cleanupContext, meta: { bankSize = 0, productsSent = 0 } = {} } = await buildDictationHints({
-        customerId,
-        serviceId,
-        ...(channel !== 'general' ? { channel } : {}),
-        scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
-      });
+      const hintsStart = Date.now();
+      const { prompt, keywords, recordName, cleanupContext, bankSize, productsSent } = await wordListFor(req);
       const hintsMs = Date.now() - hintsStart;
       const bankMeta = ` bankSize=${bankSize} productsSent=${productsSent}`;
 
