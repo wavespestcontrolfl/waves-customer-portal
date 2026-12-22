@@ -119,7 +119,7 @@ export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
         <button type="button" onClick={grabGps} disabled={busy} className="rounded-sm border border-solid border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-14 font-medium text-zinc-900 cursor-pointer">
           {coords ? `GPS pinned (${coords.lat.toFixed(4)}, ${coords.lng.toFixed(4)})` : 'Use my parked GPS'}
         </button>
-        <button type="submit" disabled={busy} className="rounded-sm border-0 bg-zinc-900 px-3 py-1.5 text-14 font-medium text-white cursor-pointer">
+        <button type="submit" disabled={busy} className="min-h-[44px] rounded-[10px] border border-solid border-[var(--waves-gold-border)] bg-[var(--waves-gold)] px-3 py-1.5 text-14 font-semibold text-[var(--waves-gold-ink)] cursor-pointer">
           {busy ? 'Sending…' : 'Send report'}
         </button>
         <button type="button" onClick={onClose} disabled={busy} className="rounded-sm border-0 bg-transparent px-2 py-1.5 text-14 text-ink-secondary cursor-pointer">Cancel</button>
@@ -193,22 +193,22 @@ function GateActionButtons({ entryHref, hideEntry, houseHref, canSpeak, speaking
   return (
     <div className="flex flex-wrap items-center gap-2">
       {entryHref && !hideEntry && (
-        <a href={entryHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm bg-[#065A8C] px-3.5 py-2 font-bold text-white no-underline">
+        <a href={entryHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-solid border-[var(--waves-gold-border)] bg-[var(--waves-gold)] px-3.5 py-2 font-semibold text-[var(--waves-gold-ink)] no-underline">
           <Navigation size={16} aria-hidden="true" />Drive to Visitor Gate
         </a>
       )}
       {houseHref && (
-        <a href={houseHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center rounded-sm border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 no-underline">
+        <a href={houseHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center rounded-[10px] border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 no-underline">
           {entryHref ? 'Direct to house' : 'Drive to house'}
         </a>
       )}
       {canSpeak && (
-        <button type="button" onClick={onToggleSpeak} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 cursor-pointer">
+        <button type="button" onClick={onToggleSpeak} className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 cursor-pointer">
           <Volume2 size={16} aria-hidden="true" />{speaking ? 'Stop brief' : 'Read gate brief'}
         </button>
       )}
       {hasTrack && (
-        <button type="button" onClick={onToggleTrack} className="inline-flex min-h-[44px] items-center rounded-sm border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 cursor-pointer">
+        <button type="button" onClick={onToggleTrack} className="inline-flex min-h-[44px] items-center rounded-[10px] border border-solid border-zinc-300 bg-white px-3 py-2 font-medium text-zinc-900 cursor-pointer">
           {showTrack ? 'Hide inside path' : 'Guide inside (offline)'}
         </button>
       )}

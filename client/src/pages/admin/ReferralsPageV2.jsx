@@ -109,8 +109,6 @@ function Stat({ label, value, sub }) {
         style={{
           color: D.muted,
           fontSize: 14,
-          textTransform: "uppercase",
-          letterSpacing: 1,
           marginBottom: 6,
         }}
       >
@@ -169,10 +167,8 @@ function Badge({ status }) {
         fontSize: 14,
         fontFamily: MONO,
         fontWeight: state === "active" || state === "alert" ? 500 : 400,
-        textTransform: "uppercase",
         color,
-        letterSpacing: "0.04em",
-      }}
+              }}
     >
       <span
         aria-hidden="true"
@@ -205,8 +201,6 @@ function MilestoneBadge({ level }) {
         borderRadius: 3,
         background: D.bg,
         color: c,
-        textTransform: "uppercase",
-        letterSpacing: 0.5,
       }}
     >
       {label}
@@ -222,8 +216,6 @@ const thSt = {
   fontWeight: 500,
   color: D.muted,
   borderBottom: `1px solid ${D.border}`,
-  textTransform: "uppercase",
-  letterSpacing: "0.5px",
 };
 const thR = { ...thSt, textAlign: "right" };
 const recordRow = "ui-table-row max-[1100px]:!px-0 last:!border-b-0";
@@ -330,8 +322,6 @@ function SettingCaption({ htmlFor, children }) {
         fontSize: 14,
         color: D.muted,
         marginBottom: 4,
-        textTransform: "uppercase",
-        letterSpacing: 0.5,
       }}
     >
       {children}

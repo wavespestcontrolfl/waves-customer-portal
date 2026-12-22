@@ -158,17 +158,17 @@ function ApplicationLogTab({ token }) {
     </CardBody></Card>
     {exportError && <ActionFeedback error>{exportError}</ActionFeedback>}
     {error ? <ErrorState onRetry={reload}>Couldn't load applications — {error}</ErrorState> : loading ? <ActionFeedback className="min-h-16">Loading…</ActionFeedback> : <>
-      <Card><CardBody className="p-0"><Table className="min-w-[900px]">
+      <Card><CardBody className="p-0"><Table layout="records">
         <THead><TR>{["Date", "Product", "Active Ingredient", "EPA Reg #", "Rate", "Customer", "Tech", "Method"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
         <TBody>
           {data?.applications?.map((application) => <TR key={application.id}>
-            <TD className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
-            <TD className="font-medium text-zinc-900">{application.productName}</TD>
-            <TD className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
-            <TD className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
-            <TD className="u-nums">{application.applicationRate ? `${application.applicationRate} ${application.rateUnit || ""}` : "—"}</TD>
-            <TD>{application.customerName || "—"}</TD><TD>{application.techName || "—"}</TD>
-            <TD className="text-ink-secondary">{application.applicationMethod || "—"}</TD>
+            <TD data-label="Date" className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
+            <TD data-label="Product" className="font-medium text-zinc-900">{application.productName}</TD>
+            <TD data-label="Active ingredient" className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
+            <TD data-label="EPA Reg #" className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
+            <TD data-label="Rate" className="u-nums">{application.applicationRate ? `${application.applicationRate} ${application.rateUnit || ""}` : "—"}</TD>
+            <TD data-label="Customer">{application.customerName || "—"}</TD><TD data-label="Tech">{application.techName || "—"}</TD>
+            <TD data-label="Method" className="text-ink-secondary">{application.applicationMethod || "—"}</TD>
           </TR>)}
           {!data?.applications?.length && <TR><TD colSpan={8} className="py-8 text-center text-ink-secondary">No applications found</TD></TR>}
         </TBody>

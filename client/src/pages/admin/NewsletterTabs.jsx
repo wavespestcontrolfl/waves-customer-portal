@@ -606,7 +606,7 @@ function QuizResultsBreakdown({ data, onRetry }) {
                     </span>
                     <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
                       <span
-                        className="block h-full bg-zinc-900"
+                        className="block h-full bg-[var(--waves-ocean)]"
                         style={{
                           width: `${Math.round((a.count / max) * 100)}%`,
                         }}
@@ -703,7 +703,7 @@ function FeedbackBreakdown({ data, onRetry }) {
               </span>
               <span className="flex-1 h-3 bg-zinc-100 rounded-sm overflow-hidden">
                 <span
-                  className="block h-full bg-zinc-900"
+                  className="block h-full bg-[var(--waves-ocean)]"
                   style={{
                     width: `${Math.round((count / max) * 100)}%`,
                   }}
