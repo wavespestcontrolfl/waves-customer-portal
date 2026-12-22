@@ -79,7 +79,6 @@ const REASON_LABELS = {
   family_account_candidates: "Caller may match an account — confirm, then link",
   name_spelling_differs: "Caller spelled their name — check it",
   new_number_booking: "Booked from a new number — confirm it",
-  pending_crm_address_link: "Not booked — number not confirmed",
   call_prepay_choice: "Caller chose annual prepay — accept the estimate",
   call_phone_yes: "Call booked a visit on an open estimate",
   property_role_confirm: "Property roles",
@@ -619,9 +618,9 @@ export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isO
       {id && (
         <a href={`/admin/customers?customerId=${id}`} className="mt-1 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">Open customer</a>
       )}
-      {id && isOpenView && isAdmin && !p.unlinked && (
+      {isOpenView && isAdmin && !p.unlinked && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => settle("confirm")}>Confirm number</Button>
+          {id && <Button size="sm" variant="primary" disabled={busy} onClick={() => settle("confirm")}>Confirm number</Button>}
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => settle("unlink")}>Remove number</Button>
         </div>
       )}

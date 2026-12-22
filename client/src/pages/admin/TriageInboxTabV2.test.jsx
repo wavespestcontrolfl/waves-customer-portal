@@ -548,6 +548,10 @@ describe('NewNumberEvidence', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm number' }));
     expect(await screen.findByText(/slots are full/)).toBeInTheDocument();
   });
+  it('offers only Remove when no live customer is left to confirm it on', () => {
+    render(<NewNumberEvidence payload={{ ...payload, customer_ids: [] }} tapFor={item} openCustomerIds={[]} isOpenView isAdmin />);
+    expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Remove number']);
+  });
   it('offers neither once the number is removed, nor to a technician', () => {
     const { rerender } = render(<NewNumberEvidence payload={{ ...payload, unlinked: true }} isOpenView isAdmin />);
     expect(screen.queryByRole('button')).toBeNull();

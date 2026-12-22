@@ -1124,7 +1124,7 @@ function buildTriageItem({
     call_prepay_choice: 'billing_review',
     // A call booked a pest visit while the customer had an open estimate (call-phone-yes-accept.js,
     // GATE_CALL_PHONE_YES_ACCEPT), or named a distinct paying party without an active payer_id.
-    call_phone_yes: 'billing_review', unresolved_billing_party: 'billing_review', new_number_booking: 'customer_field_conflict', pending_crm_address_link: 'customer_field_conflict',
+    call_phone_yes: 'billing_review', unresolved_billing_party: 'billing_review', new_number_booking: 'customer_field_conflict',
   };
 
   const synopsis = extraction?.meta?.call_summary || null;

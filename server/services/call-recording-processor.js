@@ -23763,7 +23763,7 @@ const CallRecordingProcessor = {
                   } catch (alertErr) {
                     logger.warn(`[call-proc] agreed one-time job alert failed for ${maskSid(callSid)}: ${alertErr.code || alertErr.name || 'error'}`);
                   }
-                } else if (svc.__held.reason !== 'on_file_house_number_conflict') await db('triage_items')
+                } else if (!['on_file_house_number_conflict', 'pending_crm_address_link'].includes(svc.__held.reason)) await db('triage_items')
                   .insert(buildTriageItem({
                     callLogId: call.id,
                     flag: svc.__held.reason,
@@ -25560,7 +25560,7 @@ const CallRecordingProcessor = {
     if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed) {
       const bookedServiceId = appointmentResult?.scheduledServiceId || null;
       // Held bookings already opened their own reason-specific card above.
-      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'pending_crm_address_link', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
+      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
       if (isMarinTranscriptOnlyCall) heldReasons.add('marin_live_handles_booking');
       // The house-number hold has its own card only when that card actually
       // landed (a thrown insert or a lost claim holds the booking without

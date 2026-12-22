@@ -26,7 +26,10 @@ const removedNumberCard = (conn, callId) => conn('triage_items').select('id').wh
 // in its window, which a booking would turn into spendable money before anyone confirmed who booked.
 async function officeMustBook(conn, callId, customerId) {
   return Boolean(await removedNumberCard(conn, callId).first()
-    || await conn('inspection_credit_offers').where({ customer_id: customerId }).where('expires_at', '>=', new Date()).first('id'));
+    || await conn('inspection_credit_offers').where({ customer_id: customerId }).where('expires_at', '>=', new Date()).first('id')
+    // Promised at a closeout whose offer never saved: the hourly sweep still adds it, dated back to the closeout.
+    || await conn('service_records as r').join('scheduled_services as s', 's.id', 'r.scheduled_service_id').leftJoin('inspection_credit_offers as o', 'o.source_scheduled_service_id', 's.id')
+      .where('s.customer_id', customerId).whereRaw("(r.service_data->>'inspectionCreditOptIn') = 'true'").whereNull('o.id').first('r.id'));
 }
 
 // Confirm saves US numbers only, so only those may book.
@@ -60,7 +63,7 @@ const visitAddress = (visit) => (visit.service_address_line1 ? {
 // (reprocessing a call whose number was settled must not ask for a second one).
 async function officeStillBooks(conn, { pending, call, customerId }) {
   return Boolean(pending) && !await conn('scheduled_services').where({ customer_id: customerId, source_call_log_id: call.id })
-    .whereNotIn('status', ['cancelled', 'rescheduled']).first('id');
+    .whereNull('parent_service_id').whereNotIn('status', ['cancelled', 'rescheduled']).first('id');
 }
 
 // What an unconfirmed caller's booking does inside the booking transaction; nothing for anyone else. A refusal throws,
@@ -79,8 +82,9 @@ function newNumberBooking({ pending, customerId, link, crmArgs }) {
     // A newer pass owns the call: this one stops here and files nothing.
     if (claimLost) throw Object.assign(new Error('processing claim lost before the booking'), { abortProcessing: true });
     if (!linked) throw hold('pending_crm_address_link');
-    // The call's "number not on file" card asks the same thing: this booking's card replaces it.
-    await trx('triage_items').where({ call_log_id: call.id, reason_code: 'caller_phone_not_on_file' }).whereIn('status', LIVE)
+    // This booking's card replaces the call's "number not on file" card, and an earlier pass's "book this by hand" one.
+    await trx('triage_items').where({ call_log_id: call.id }).whereIn('status', LIVE)
+      .whereRaw("(reason_code = 'caller_phone_not_on_file' OR (reason_code = 'auto_booking_skipped_after_approval' AND payload->>'skipped_reason' = 'pending_crm_address_link'))")
       .update({ status: 'resolved', resolution_source: 'auto', resolution_note: 'Replaced by the new-number booking card', resolved_at: new Date(), updated_at: new Date() });
   };
   return {

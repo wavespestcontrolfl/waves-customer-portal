@@ -319,6 +319,9 @@ describe('what a strong link may do before the number is confirmed', () => {
   test('reprocessing a call that already has its visit does not ask the office to book again', async () => {
     const asks = (over = {}) => booking.officeStillBooks(trx, { pending: true, call: { id: callId }, customerId, ...over });
     expect(await asks()).toBe(false);
+    // Only a follow-up left: the visit itself still needs booking.
+    const followUp = randomUUID();
+    await trx('scheduled_services').insert({ id: followUp, customer_id: customerId, scheduled_date: '2027-01-26', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId, parent_service_id: visitId });
     await trx('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
     expect(await asks()).toBe(true);
     expect(await asks({ pending: false })).toBe(false);
@@ -371,6 +374,22 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await heldFor(lane().recheck(trx))).toBe('pending_crm_address_link');
   });
 
+  test('so is one owed a credit whose offer never saved', async () => {
+    const inspection = randomUUID();
+    await trx('scheduled_services').insert({ id: inspection, customer_id: customerId, scheduled_date: '2026-12-01', service_type: 'Pest Inspection', status: 'completed' });
+    await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: inspection, service_date: '2026-12-01', service_type: 'Pest Inspection', service_data: JSON.stringify({ inspectionCreditOptIn: true }) });
+    expect(await heldFor(lane().recheck(trx))).toBe('pending_crm_address_link');
+    // Saved after all, and since run out: nothing is owed.
+    await trx('inspection_credit_offers').insert({ customer_id: customerId, source_scheduled_service_id: inspection, amount: 75, status: 'expired', created_at: new Date(Date.now() - 86400000), expires_at: new Date(Date.now() - 3600000) });
+    expect(await heldFor(lane().recheck(trx))).toBeNull();
+  });
+
+  test('a held booking files the one protected "book this by hand" card, not a card of its own', () => {
+    const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+    expect(src).toContain("!['on_file_house_number_conflict', 'pending_crm_address_link'].includes(svc.__held.reason)) await db('triage_items')");
+    expect(src.match(/const heldReasons = new Set\(\[[^\]]*\]/)[0]).not.toContain('pending_crm_address_link');
+  });
+
   test('a number the account lost, as a merge can do, still waits for Remove', async () => {
     await file();
     await trx('customers').where({ id: customerId }).update({ service_preferences: '{}' });
@@ -389,7 +408,14 @@ describe('what a strong link may do before the number is confirmed', () => {
 
   test('one card for the number: the general one is closed by the booking, and not opened again after Remove', async () => {
     await trx('triage_items').insert({ call_log_id: callId, reason_code: 'caller_phone_not_on_file', status: 'open', category: 'customer_field_conflict', severity: 'advisory', payload: '{}' });
+    // An earlier pass could not book: its task goes too. One skipped for another reason stays.
+    const skipped = async (skipped_reason) => trx('triage_items').insert({ call_log_id: callId, reason_code: 'auto_booking_skipped_after_approval', status: 'open', category: 'time_ambiguous', severity: 'blocking', payload: JSON.stringify({ skipped_reason }) });
+    await skipped('unparseable_date');
     await file();
+    expect(await trx('triage_items').where({ call_log_id: callId, status: 'open' }).pluck('reason_code')).toEqual(expect.arrayContaining(['auto_booking_skipped_after_approval', 'new_number_booking']));
+    await trx('triage_items').where({ call_log_id: callId, reason_code: 'auto_booking_skipped_after_approval' }).del();
+    await skipped('pending_crm_address_link');
+    await lane().reuse(trx, await visit());
     expect(await trx('triage_items').where({ call_log_id: callId, status: 'open' }).pluck('reason_code')).toEqual(['new_number_booking']);
     expect(await booking.removedNumberCard(trx, callId)).toHaveLength(0);
     expect((await office('unlink')).code).toBe(200);
