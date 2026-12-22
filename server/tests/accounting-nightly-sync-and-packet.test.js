@@ -9,6 +9,7 @@ const mockGetSalesTax = jest.fn();
 const mockGetTrialBalance = jest.fn();
 const mockGetArIntegrity = jest.fn().mockResolvedValue({ negative_customer_ar: [], overpaid_invoices: [] });
 const mockRaiseAdminAlert = jest.fn();
+const mockGetLedgerGaps = jest.fn();
 const mockGetPlaidSnapshots = jest.fn().mockResolvedValue({ as_of: '2026-12-01', accounts: [], unavailable: [] });
 const mockHasTable = jest.fn().mockResolvedValue(true);
 let mockUnreviewedCount = 3;
@@ -41,6 +42,10 @@ jest.mock('../services/accounting/statements', () => ({
 jest.mock('../services/accounting/plaid-reconcile', () => ({
   getPlaidReconciliationSnapshots: (...args) => mockGetPlaidSnapshots(...args),
 }));
+jest.mock('../services/accounting/ledger-gaps', () => ({
+  ...jest.requireActual('../services/accounting/ledger-gaps'),
+  getLedgerGaps: (...args) => mockGetLedgerGaps(...args),
+}));
 jest.mock('../services/admin-alert-compose', () => ({
   raiseAdminAlert: (...args) => mockRaiseAdminAlert(...args),
 }));
@@ -56,6 +61,7 @@ const {
   runMonthlyClosePacket,
   _private,
 } = require('../services/accounting/nightly-sync-and-packet');
+const { collectLedgerGapExceptions } = require('../services/accounting/ledger-gaps');
 const accountingRouter = require('../routes/admin-accounting');
 
 async function withServer(fn) {
@@ -83,6 +89,7 @@ beforeEach(() => {
     rows: [{ code: '1050', debit_balance_cents: 1500, credit_balance_cents: 0 }],
   });
   mockGetArIntegrity.mockResolvedValue({ negative_customer_ar: [], overpaid_invoices: [] });
+  mockGetLedgerGaps.mockResolvedValue({ accounts: [], unposted_expenses: 0, stripe_gap_cents: 0 });
   mockRaiseAdminAlert.mockResolvedValue({ id: 'alert-1' });
 });
 
@@ -131,7 +138,8 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     });
   });
 
-  test('builds pure-SQL close packet with accrual/cash P&L, DR-15, Stripe clearing check, Plaid drift check, and unreviewed bank count', async () => {
+  test('builds pure-SQL close packet with accrual/cash P&L, DR-15, Ledger gaps, Plaid drift check, and unreviewed bank count', async () => {
+    mockGetLedgerGaps.mockResolvedValueOnce({ accounts: [], unposted_expenses: 0, stripe_gap_cents: 1500 });
     mockGetSalesTax.mockResolvedValueOnce({ ending_payable_cents: -500 });
     mockGetPlaidSnapshots.mockResolvedValueOnce({
       as_of: '2026-12-01',
@@ -148,17 +156,30 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     expect(packet.stripeClearing).toEqual({ code: '1050', balanceCents: 1500, cleared: false });
     expect(packet.unreviewedBankCount).toBe(3);
     expect(packet.exceptions).toEqual([
-      'Stripe Clearing (1050) has an open balance of $15.00',
+      "Stripe Clearing (1050) differs from Stripe's own balance by $15.00",
       '3 bank transactions still unreviewed in Tax Inbox',
       'Florida sales tax payable shows a negative ending balance',
       'Capital One Operating Checking (1010) differs from live Plaid balance by $25.00',
+      'Business Credit Cards (2000) cannot be compared with the bank: its bank account is not linked',
     ]);
+    expect(mockGetLedgerGaps).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', now: new Date('2026-12-01T12:22:00Z'), conn: mockDb });
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'accrual', conn: mockDb });
     expect(mockGetProfitAndLoss).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', basis: 'cash', conn: mockDb });
     expect(mockGetSalesTax).toHaveBeenCalledWith({ from: '2026-11-01', to: '2026-11-30', conn: mockDb });
     expect(mockGetTrialBalance).toHaveBeenCalledWith({ asOf: '2026-11-30', conn: mockDb });
     expect(bankWhereRawCalls.some((sql) => sql.includes('later'))).toBe(true);
     expect(bankWhereRawCalls.some((sql) => sql.includes('income'))).toBe(true);
+  });
+
+  test('money still with Stripe is not an exception while Stripe agrees, but a check that could not run is', async () => {
+    mockUnreviewedCount = 0;
+    const agreed = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
+    expect(agreed.stripeClearing.balanceCents).toBe(1500);
+    expect(agreed.exceptions).toEqual([]);
+
+    mockGetLedgerGaps.mockRejectedValueOnce(new Error('synthetic timeout'));
+    const failed = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
+    expect(failed.exceptions).toEqual(['Ledger to bank check failed: compare the bank accounts and Stripe by hand before close']);
   });
 
   test('runMonthlyClosePacket raises one idempotent monthly-close-packet bell when live', async () => {
@@ -239,5 +260,30 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
       expect(body.month).toBe('2026-10');
       expect(body.to).toBe('2026-10-31');
     });
+  });
+});
+
+describe('close packet words for a gap between the Ledger and the bank', () => {
+  const account = (over) => ({ code: '1010', name: 'Operating Checking', bank_rows: 0, bank_cents: 0, ledger_lines: 0, ledger_cents: 0, ...over });
+  const gaps = (over) => ({ accounts: [account()], unposted_expenses: 0, stripe_gap_cents: 0, ...over });
+
+  test('says nothing when every side agrees, or when unposted rows cancel out', () => {
+    expect(collectLedgerGapExceptions(gaps())).toEqual([]);
+    expect(collectLedgerGapExceptions(gaps({ accounts: [account({ bank_rows: 2, bank_cents: 0 })] }))).toEqual([]);
+  });
+
+  test('names each side that is missing something', () => {
+    expect(collectLedgerGapExceptions(gaps({
+      accounts: [account({ bank_rows: 1, bank_cents: -2500, ledger_lines: 2, ledger_cents: -4000 })], unposted_expenses: 3, stripe_gap_cents: -1500,
+    }))).toEqual([
+      'Operating Checking (1010): 1 bank row not in the Ledger, $25.00',
+      'Operating Checking (1010): 2 Ledger items the bank never showed, $40.00',
+      '3 expenses not in the Ledger',
+      "Stripe Clearing (1050) differs from Stripe's own balance by $15.00",
+    ]);
+  });
+
+  test('a failed check is never reported as clean', () => {
+    expect(collectLedgerGapExceptions(null)).toEqual(['Ledger to bank check failed: compare the bank accounts and Stripe by hand before close']);
   });
 });
