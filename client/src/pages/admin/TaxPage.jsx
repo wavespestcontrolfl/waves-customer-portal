@@ -978,7 +978,7 @@ export function EquipmentTab() {
                   }))
                 }
                 style={{
-                  width: 130,
+                  width: 150,
                 }}
                 disabled={!!pendingAction}
               />
@@ -1605,7 +1605,7 @@ export function ExpensesTab() {
                   }))
                 }
                 style={{
-                  width: 130,
+                  width: 150,
                 }}
                 disabled={!!pendingAction}
               />
@@ -1934,7 +1934,7 @@ export function FilingCalendarTab() {
                   fontSize: 14,
                   fontWeight: 500,
                   color: "var(--text-primary)",
-                  flex: 1,
+                  flex: "1 1 200px",
                 }}
               >
                 {f.title}
@@ -1962,7 +1962,7 @@ export function FilingCalendarTab() {
             </div>{" "}
             <div
               style={{
-                display: "flex",
+                display: "flex", flexWrap: "wrap",
                 alignItems: "center",
                 gap: 12,
                 fontSize: 14,
@@ -2055,7 +2055,7 @@ export function FilingCalendarTab() {
                 style={{
                   fontSize: 14,
                   color: "var(--text-primary)",
-                  flex: 1,
+                  flex: "1 1 200px",
                 }}
               >
                 {f.title}
@@ -2321,7 +2321,6 @@ export function AdvisorTab() {
             marginBottom: 20,
           }}
         >
-          {" "}
           <div
             style={{
               display: "flex",
@@ -2330,7 +2329,6 @@ export function AdvisorTab() {
               marginBottom: 10,
             }}
           >
-            {" "}
             <div
               style={{
                 fontSize: 14,
@@ -2340,6 +2338,7 @@ export function AdvisorTab() {
             >
               Action Items
             </div>
+            <div className="flex items-center gap-2 u-mobile-slider max-md:basis-full" role="group" aria-label="Action item status">
             {["new", "reviewed", "acted_on", "dismissed"].map((s) => (
               <Button
                 key={s}
@@ -2355,6 +2354,7 @@ export function AdvisorTab() {
                 {alertCounts[s] ? `(${alertCounts[s]})` : ""}
               </Button>
             ))}
+            </div>
           </div>
           {alerts.map((a) => (
             <Card
@@ -2367,7 +2367,7 @@ export function AdvisorTab() {
               {" "}
               <div
                 style={{
-                  display: "flex",
+                  display: "flex", flexWrap: "wrap",
                   alignItems: "center",
                   gap: 8,
                   marginBottom: 4,
@@ -2389,7 +2389,7 @@ export function AdvisorTab() {
                     fontSize: 14,
                     fontWeight: 500,
                     color: "var(--text-primary)",
-                    flex: 1,
+                    flex: "1 1 200px",
                   }}
                 >
                   {a.title}
@@ -2463,14 +2463,7 @@ export function AdvisorTab() {
       )}
       {/* Report selector */}
       {reports.length > 0 && (
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            marginBottom: 14,
-            flexWrap: "wrap",
-          }}
-        >
+        <div className="flex gap-1.5 u-mobile-slider" style={{ marginBottom: 14 }} role="group" aria-label="Report">
           {reports.slice(0, 8).map((rp) => (
             <Button
               key={rp.id}
@@ -2597,7 +2590,7 @@ export function AdvisorTab() {
                   {" "}
                   <div
                     style={{
-                      display: "flex",
+                      display: "flex", flexWrap: "wrap",
                       alignItems: "center",
                       gap: 8,
                     }}
@@ -2617,7 +2610,7 @@ export function AdvisorTab() {
                         fontSize: 14,
                         fontWeight: 500,
                         color: "var(--text-primary)",
-                        flex: 1,
+                        flex: "1 1 200px",
                       }}
                     >
                       {s.title}
@@ -2669,7 +2662,7 @@ export function AdvisorTab() {
                 <Card
                   key={i}
                   style={{
-                    display: "flex",
+                    display: "flex", flexWrap: "wrap",
                     alignItems: "center",
                     gap: 10,
                     padding: "8px 12px",
@@ -2681,7 +2674,7 @@ export function AdvisorTab() {
                     style={{
                       fontSize: 14,
                       color: "var(--text-primary)",
-                      flex: 1,
+                      flex: "1 1 200px",
                     }}
                   >
                     {d.deduction}
@@ -2728,7 +2721,7 @@ export function AdvisorTab() {
                 <Card
                   key={i}
                   style={{
-                    display: "flex",
+                    display: "flex", flexWrap: "wrap",
                     alignItems: "center",
                     gap: 8,
                     padding: "8px 12px",
@@ -2749,7 +2742,7 @@ export function AdvisorTab() {
                     style={{
                       fontSize: 14,
                       color: "var(--text-primary)",
-                      flex: 1,
+                      flex: "1 1 200px",
                     }}
                   >
                     {a.alert}
@@ -2867,7 +2860,7 @@ function ExemptionsTab() {
             {" "}
             <div
               style={{
-                display: "flex",
+                display: "flex", flexWrap: "wrap",
                 alignItems: "center",
                 gap: 8,
               }}
@@ -2878,7 +2871,7 @@ function ExemptionsTab() {
                   fontSize: 14,
                   fontWeight: 500,
                   color: "var(--text-primary)",
-                  flex: 1,
+                  flex: "1 1 200px",
                 }}
               >
                 {e.customerName}
@@ -2918,7 +2911,6 @@ export function MileageTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(640);
   const readSeq = useRef(0);
   const [listError, setListError] = useState("");
   const [entries, setEntries] = useState([]);
@@ -3151,7 +3143,7 @@ export function MileageTab() {
           gap: 8,
           marginBottom: 12,
           flexWrap: "wrap",
-          alignItems: "center",
+          alignItems: "flex-end",
         }}
       >
         <Field label="Show:" className="min-w-0">
@@ -3166,14 +3158,18 @@ export function MileageTab() {
             <option value="personal">Personal</option>
           </Select>
         </Field>
+        {/* out of the table header: the header row is hidden on a phone */}
+        {entries.length > 0 && (
+          <Checkbox
+            label="Select all"
+            checked={selected.size === entries.length}
+            onChange={(ev) => setSelected(ev.target.checked ? new Set(entries.map((e) => e.id)) : new Set())}
+            disabled={!!pendingAction}
+          />
+        )}
         {selected.size > 0 && (
           <>
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-secondary)",
-              }}
-            >
+            <span className="inline-flex min-h-11 items-center" style={{ fontSize: 14, color: "var(--text-secondary)" }}>
               {selected.size} selected
             </span>
             <Button
@@ -3181,7 +3177,7 @@ export function MileageTab() {
               disabled={!!pendingAction || classifying}
               type="button"
               variant="primary"
-              className="min-w-11"
+              className="min-w-11 max-sm:grow max-sm:basis-[calc(50%-5px)]"
             >
               Mark business
             </Button>
@@ -3189,7 +3185,7 @@ export function MileageTab() {
               onClick={() => bulkClassify("personal")}
               disabled={!!pendingAction || classifying}
               type="button"
-              className="min-w-11"
+              className="min-w-11 max-sm:grow max-sm:basis-[calc(50%-5px)]"
             >
               Mark personal
             </Button>
@@ -3228,7 +3224,7 @@ export function MileageTab() {
           }}
         >
           {" "}
-          <div>
+          <div className="max-sm:basis-full">
             <Field label="Date" className="min-w-0">
               <Input
                 type="date"
@@ -3239,14 +3235,12 @@ export function MileageTab() {
                     tripDate: e.target.value,
                   }))
                 }
-                style={{
-                  width: 130,
-                }}
+                className="sm:w-[150px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <div>
+          <div className="max-sm:basis-full">
             <Field label="From" className="min-w-0">
               <Input
                 value={form.startAddress}
@@ -3257,14 +3251,12 @@ export function MileageTab() {
                   }))
                 }
                 placeholder="Start"
-                style={{
-                  width: 140,
-                }}
+                className="sm:w-[140px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <div>
+          <div className="max-sm:basis-full">
             <Field label="To" className="min-w-0">
               <Input
                 value={form.endAddress}
@@ -3275,14 +3267,12 @@ export function MileageTab() {
                   }))
                 }
                 placeholder="End"
-                style={{
-                  width: 140,
-                }}
+                className="sm:w-[140px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <div>
+          <div className="max-sm:flex-1">
             <Field label="Miles" className="min-w-0">
               <Input
                 type="number"
@@ -3295,14 +3285,12 @@ export function MileageTab() {
                 }
                 placeholder="0.0"
                 step="0.1"
-                style={{
-                  width: 70,
-                }}
+                className="sm:w-[70px]"
                 disabled={!!pendingAction}
               />
             </Field>
           </div>{" "}
-          <Field label="Trip purpose" className="min-w-0">
+          <Field label="Trip purpose" className="min-w-0 max-sm:flex-1">
             <Select
               value={form.purpose}
               onChange={(e) =>
@@ -3350,32 +3338,10 @@ export function MileageTab() {
           }}
         >
           {" "}
-          <Table
-            style={{
-              minWidth: isMobile ? 600 : undefined,
-            }}
-          >
+          <Table layout="records">
             <THead>
               <TR>
-                <TH>
-                  <label className="ui-choice-label justify-center">
-                    <Checkbox
-                      type="checkbox"
-                      checked={
-                        entries.length > 0 && selected.size === entries.length
-                      }
-                      onChange={(ev) =>
-                        setSelected(
-                          ev.target.checked
-                            ? new Set(entries.map((e) => e.id))
-                            : new Set(),
-                        )
-                      }
-                      aria-label="Select all listed trips"
-                      disabled={!!pendingAction}
-                    />
-                  </label>
-                </TH>
+                <TH><span className="sr-only">Select</span></TH>
                 {[
                   "Date",
                   "From",
@@ -3403,12 +3369,13 @@ export function MileageTab() {
               {entries.map((e, i) => (
                 <TR
                   key={e.id || i}
+                  className="max-[1100px]:!grid-cols-[minmax(0,1fr)_auto]"
                   style={{
                     borderBottom: "1px solid var(--border-subtle)",
                   }}
                 >
-                  <TD>
-                    <label className="ui-choice-label justify-center">
+                  <TD className="max-[1100px]:col-start-2 max-[1100px]:row-start-1">
+                    <label className="ui-choice-label flex items-center">
                       <Checkbox
                         type="checkbox"
                         checked={selected.has(e.id)}
@@ -3425,28 +3392,14 @@ export function MileageTab() {
                       />
                     </label>
                   </TD>
-                  <TD>{fmtD(e.tripDate || e.trip_date)}</TD>
-                  <TD
-                    style={{
-                      color: "var(--text-secondary)",
-                      maxWidth: 150,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
+                  <TD data-label="Date" className="max-[1100px]:col-start-1 max-[1100px]:row-start-1 max-[1100px]:self-center">{fmtD(e.tripDate || e.trip_date)}</TD>
+                  <TD data-label="From" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
                     {e.startAddress || e.start_address || "—"}
                   </TD>
-                  <TD
-                    style={{
-                      color: "var(--text-secondary)",
-                      maxWidth: 150,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
+                  <TD data-label="To" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
                     {e.endAddress || e.end_address || "—"}
                   </TD>
-                  <TD
+                  <TD data-label="Miles" className="max-[1100px]:col-span-2"
                     style={{
                       color: "var(--text-primary)",
                     }}
@@ -3455,17 +3408,17 @@ export function MileageTab() {
                       e.distanceMiles ?? e.distance_miles ?? 0,
                     ).toFixed(1)}
                   </TD>
-                  <TD>
+                  <TD data-label="Purpose" className="max-[1100px]:col-span-2">
                     <Badge tone="neutral">{e.purpose}</Badge>
                   </TD>
-                  <TD
+                  <TD data-label="Deduction" className="max-[1100px]:col-span-2"
                     style={{
                       color: "var(--text-primary)",
                     }}
                   >
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
-                  <TD>
+                  <TD data-label="Source" className="max-[1100px]:col-span-2">
                     <Badge tone="neutral">{e.source || "manual"}</Badge>
                   </TD>
                 </TR>
@@ -3873,7 +3826,7 @@ function PnlTab() {
       )}{" "}
       <div
         style={{
-          display: "flex",
+          display: "flex", flexWrap: "wrap", gap: 8,
           justifyContent: "space-between",
           alignItems: "center",
           marginBottom: 14,
@@ -3926,16 +3879,8 @@ function PnlTab() {
           Download P&L
         </Button>{" "}
       </div>
-      {/* Period selector */}
-      <div
-        style={{
-          display: "flex",
-          gap: 4,
-          marginBottom: 14,
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
-      >
+      {/* Period selector: one strip; the Custom dates get their own row under it */}
+      <div className="flex items-center gap-1 u-mobile-slider" style={{ marginBottom: 14 }} role="group" aria-label="Period">
         {periods.map((p) => (
           <Button
             key={p.id}
@@ -3948,26 +3893,21 @@ function PnlTab() {
             {p.label}
           </Button>
         ))}
+      </div>
         {period === "custom" && (
-          <>
-            {" "}
+          <div className="flex flex-wrap items-end gap-2" style={{ marginBottom: 14 }}>
             <Field label="Start date" className="min-w-0">
               <Input
                 type="date"
                 value={customStart}
                 onChange={(e) => setCustomStart(e.target.value)}
                 style={{
-                  width: 130,
+                  width: 150,
                 }}
                 disabled={!!pendingAction}
               />
             </Field>{" "}
-            <span
-              style={{
-                color: "var(--text-secondary)",
-                fontSize: 14,
-              }}
-            >
+            <span className="inline-flex min-h-11 items-center" style={{ color: "var(--text-secondary)", fontSize: 14 }}>
               to
             </span>{" "}
             <Field label="End date" className="min-w-0">
@@ -3976,14 +3916,13 @@ function PnlTab() {
                 value={customEnd}
                 onChange={(e) => setCustomEnd(e.target.value)}
                 style={{
-                  width: 130,
+                  width: 150,
                 }}
                 disabled={!!pendingAction}
               />
             </Field>{" "}
-          </>
+          </div>
         )}
-      </div>
       {loading ? (
         <div
           style={{
@@ -4483,7 +4422,7 @@ function ExportsTab() {
             value={startDate}
             onChange={(e) => setStartDate(e.target.value)}
             style={{
-              width: 130,
+              width: 150,
             }}
             disabled={!!pendingAction}
           />
@@ -4502,7 +4441,7 @@ function ExportsTab() {
             value={endDate}
             onChange={(e) => setEndDate(e.target.value)}
             style={{
-              width: 130,
+              width: 150,
             }}
             disabled={!!pendingAction}
           />
@@ -5835,6 +5774,7 @@ export function BankImportTab() {
             <option value="card">Credit card</option>
           </Select>
         </Field>
+        <div className="flex items-center gap-2 u-mobile-slider max-md:basis-full">
         <label
           className={buttonStyles({
             density: "comfortable",
@@ -5853,7 +5793,6 @@ export function BankImportTab() {
         </label>
         <Button
           type="button"
-          style={{}}
           disabled={!!busy}
           onClick={() =>
             act("match", "/admin/tax/bank-import/match").then((r) => {
@@ -5869,7 +5808,6 @@ export function BankImportTab() {
         </Button>
         <Button
           type="button"
-          style={{}}
           disabled={!!busy}
           onClick={() => {
             // scoped to the rows on screen — a global oldest-first pass can
@@ -5905,6 +5843,7 @@ export function BankImportTab() {
         >
           {busy === "suggest" ? "Suggesting…" : "Suggest categories (AI)"}
         </Button>
+        </div>
         <Field label="Status" className="min-w-0">
           <Select
             value={filter}
@@ -6094,7 +6033,7 @@ export function BankImportTab() {
           overflowX: "auto",
         }}
       >
-        <Table>
+        <Table layout="records">
           <THead>
             <TR
               style={{
@@ -6132,14 +6071,14 @@ export function BankImportTab() {
             )}
             {rows.map((r) => (
               <TR key={r.id} style={{ borderBottom: "1px solid var(--border-default)" }}>
-                <TD
+                <TD data-label="Date"
                   style={{
                     whiteSpace: "nowrap",
                   }}
                 >
                   {fmtD(r.txn_date)}
                 </TD>
-                <TD
+                <TD data-label="Account"
                   className="whitespace-nowrap"
                   style={{
                     color: "var(--text-secondary)",
@@ -6147,23 +6086,23 @@ export function BankImportTab() {
                 >
                   {r.account_label}
                 </TD>
-                <TD style={{ maxWidth: 320 }} title={r.description}>
-                  <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {/* one cut-off line in the desktop table; the whole text on a phone card */}
+                <TD className="max-[1100px]:order-first max-[1100px]:font-medium min-[1101px]:max-w-80" title={r.description}>
+                  <div className="break-words min-[1101px]:truncate">
                     {r.description}
                   </div>
                   {/* a row the ledger import parked (open, no expense) says
                       why here, next to the action that would book it */}
                   {r.suggestion?.review && r.suggestion?.note ? (
                     <div
-                      className="text-sm text-ink-secondary"
-                      style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}
+                      className="text-sm text-ink-secondary break-words min-[1101px]:truncate"
                       title={r.suggestion.note}
                     >
                       {r.suggestion.note}
                     </div>
                   ) : null}
                 </TD>
-                <TD
+                <TD data-label="Amount"
                   style={{
                     whiteSpace: "nowrap",
                     color: r.direction === "credit" ? "var(--text-primary)" : "var(--text-primary)",
@@ -6172,7 +6111,7 @@ export function BankImportTab() {
                   {r.direction === "credit" ? "+" : "−"}
                   {fmtM(r.amount)}
                 </TD>
-                <TD>
+                <TD data-label="Status">
                   <Badge
                     tone={
                       BANK_STATUS_COLORS[r.status] === "var(--waves-ring-alert)"
@@ -6184,13 +6123,11 @@ export function BankImportTab() {
                   </Badge>
                 </TD>
                 <TD
-                  style={{
-                    color: "var(--text-secondary)",
-                    maxWidth: 260,
-                    overflow: "hidden",
-                    whiteSpace: "nowrap",
-                  }}
+                  data-label="Suggestion"
+                  className="max-[1100px]:has-[[data-empty]:only-child]:!hidden min-[1101px]:max-w-[260px] min-[1101px]:overflow-hidden min-[1101px]:whitespace-nowrap"
+                  style={{ color: "var(--text-secondary)" }}
                 >
+                  <div className="min-w-0">
                   {(r.suggestion?.plaidModified ||
                     r.suggestion?.plaidRemoved) && (
                     <div
@@ -6491,14 +6428,12 @@ export function BankImportTab() {
                       </Select>
                     </Field>
                   ) : (
-                    r.suggestion?.categoryName || ""
+                    r.suggestion?.categoryName || <span data-empty className="[&:not(:only-child)]:hidden">—</span>
                   )}
+                  </div>
                 </TD>
-                <TD
-                  style={{
-                    whiteSpace: "nowrap",
-                  }}
-                >
+                <TD className="min-[1101px]:whitespace-nowrap">
+                  <div className="max-[1100px]:flex max-[1100px]:flex-wrap max-[1100px]:items-end max-[1100px]:gap-y-2">
                   {bankRowClaimable(r) &&
                     r.direction === "debit" &&
                     linkPick[r.id] && (
@@ -6747,6 +6682,7 @@ export function BankImportTab() {
                       Release
                     </Button>
                   )}
+                  </div>
                 </TD>
               </TR>
             ))}

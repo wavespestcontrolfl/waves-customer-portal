@@ -9,7 +9,7 @@ import {
   SheetBody,
   SheetHeader,
 } from "../../ui";
-import { IntegrationLogoTile } from "./IntegrationCard";
+import { BrandLogo } from "../BrandLogo";
 import { formatRelativeCheck } from "./integrationsHubCatalog";
 
 function resolveConnectAction(signin, part, oauth) {
@@ -226,7 +226,7 @@ export default function IntegrationDetailSheet({
         <>
           <SheetHeader className="gap-3">
             <div className="flex min-w-0 items-center gap-3">
-              <IntegrationLogoTile logo={item.logo} name={item.name} />
+              <BrandLogo logo={item.logo} name={item.name} />
               <div className="min-w-0">
                 <h2 className="truncate text-16 font-medium text-ink-primary">{item.name}</h2>
                 <p className="truncate text-ui-caption text-ink-tertiary">{item.categoryLabel}</p>

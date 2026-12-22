@@ -217,6 +217,31 @@ describe('schedule-notes-and-alerts', () => {
       expect(candidates).toHaveLength(1);
     });
 
+    test('Week view: a call note that names no house shows only for a customer with one home we could read', async () => {
+      const visit = { id: 'svc-w1', customer_id: 'cust-1', property_id: null, scheduled_date: '2099-06-15', window_start: '09:00:00', status: 'confirmed', service_type: 'Pest Control' };
+      const alertsWith = async (readHomes) => {
+        const base = buildWeekMockConn({ prefsRows: [{ customer_id: 'cust-1', access_notes: 'Side gate sticks\n[call Wed Aug 05] Tenant lets you in' }] });
+        const conn = (table) => {
+          const chain = base(table);
+          if (table === 'customer_properties') chain.select = readHomes;
+          return chain;
+        };
+        const row = { id: 'svc-w1' };
+        await attachWeekNotesAndPropertyAlerts({
+          conn, req: adminReq, allServices: [visit], weekGateVisits: [{ ...visit, address_line1: '100 Main St' }],
+          days: [{ date: '2099-06-15', services: [row] }], normalizeServiceType: (s) => s, logger: { warn: jest.fn() },
+        });
+        return JSON.stringify(row.propertyAlerts);
+      };
+      const home = (id) => ({ id, customer_id: 'cust-1', is_primary: id === 'h1' });
+      expect(await alertsWith(async () => [home('h1')])).toContain('Tenant lets you in');
+      for (const readHomes of [async () => [home('h1'), home('h2')], async () => { throw new Error('down'); }]) {
+        const alerts = await alertsWith(readHomes);
+        expect(alerts).toContain('Side gate sticks');
+        expect(alerts).not.toContain('Tenant lets you in');
+      }
+    });
+
     test('recheckTechWeekNotesAndAlerts redacts notes and strips gate codes if visit loses window mid-request', async () => {
       const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
       const rawVisit = {
