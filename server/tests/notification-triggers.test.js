@@ -1580,7 +1580,7 @@ describe('bell banner triggers', () => {
       return chain;
     });
   };
-  const bannerPayload = { alertRowId: 'n-42', alertTitle: 'Reply to Pat S. on Facebook', alertBody: 'Facebook: can you call me?', alertLink: '/admin/communications#tab=messenger&thread=t-1' };
+  const bannerPayload = { alertRowId: 'n-42', alertTitle: 'Reply to Pat S.', alertBody: 'Can you call me?', alertLink: '/admin/communications?thread=t-1' };
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -1588,10 +1588,9 @@ describe('bell banner triggers', () => {
   });
 
   test('builds prefer the written row\'s words and keep today\'s shapes without them', () => {
-    const { sms_operational_followup: sms, call_commitment_overdue: calls, messenger_reply: fb } = TRIGGER_REGISTRY;
+    const { sms_operational_followup: sms, call_commitment_overdue: calls } = TRIGGER_REGISTRY;
     expect(sms.build({ customerId: 'c-1', ...bannerPayload })).toEqual({ title: bannerPayload.alertTitle, body: bannerPayload.alertBody, link: bannerPayload.alertLink });
     expect(calls.build({ count: 3, summary: 'old', ...bannerPayload })).toEqual({ title: bannerPayload.alertTitle, body: bannerPayload.alertBody, link: bannerPayload.alertLink });
-    expect(fb.build(bannerPayload)).toEqual({ title: bannerPayload.alertTitle, body: bannerPayload.alertBody, link: bannerPayload.alertLink });
     // No alert fields: the shapes the registry always had.
     expect(sms.build({ customerId: 'c 1' })).toEqual({
       title: 'An SMS request needs follow-up',
@@ -1602,17 +1601,6 @@ describe('bell banner triggers', () => {
     expect(calls.build({}).title).toBe('A promise to a caller is overdue');
     expect(calls.build({ summary: 'Call Pat S. back.' }).body).toBe('Call Pat S. back.');
     expect(calls.build({}).link).toBe('/admin/communications#tab=owed');
-    expect(fb.build({}).link).toBe('/admin/communications#tab=messenger');
-  });
-
-  test('messenger_reply is a needs-you customer contact for a person, closed by the Messenger inbox, and admin-only like its bell', () => {
-    const fb = TRIGGER_REGISTRY.messenger_reply;
-    expect(fb).toEqual(expect.objectContaining({ label: 'Facebook message', category: 'alert', priority: 'high', group: 'Communication' }));
-    expect(fb.techVisible).toBeUndefined();
-    expect(fb.rule).toEqual({ area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'customer_answered', closedBy: 'server/services/messenger-inbox.js', contact: true });
-    // It sits right after sms_reply.
-    const keys = Object.keys(TRIGGER_REGISTRY);
-    expect(keys.indexOf('messenger_reply')).toBe(keys.indexOf('sms_reply') + 1);
   });
 
   test('new_lead_email builds from the written row, is admin-only, and pushes with the New lead sound', async () => {
@@ -1640,19 +1628,19 @@ describe('bell banner triggers', () => {
   });
 
   test('the banner is tagged by its row, so a refresh ring replaces it, and a second row never does', () => {
-    expect(__private.pushTagFor('messenger_reply', { alertRowId: 'n-42' })).toBe('waves-messenger_reply-n-42');
+    expect(__private.pushTagFor('new_lead_email', { alertRowId: 'n-42' })).toBe('waves-new_lead_email-n-42');
     expect(__private.pushTagFor('call_commitment_overdue', { alertRowId: 'n-43' })).toBe('waves-call_commitment_overdue-n-43');
-    expect(__private.pushTagFor('messenger_reply', { alertRowId: 'n-42' })).not.toBe(__private.pushTagFor('messenger_reply', { alertRowId: 'n-44' }));
+    expect(__private.pushTagFor('new_lead_email', { alertRowId: 'n-42' })).not.toBe(__private.pushTagFor('new_lead_email', { alertRowId: 'n-44' }));
     // Without a row id the old behavior stands.
-    expect(__private.pushTagFor('messenger_reply', {})).toBe('waves-messenger_reply');
+    expect(__private.pushTagFor('new_lead_email', {})).toBe('waves-new_lead_email');
   });
 
   test('pushOnly sends the row\'s words with its sound, re-alerts on a repeat, and writes no bell', async () => {
-    await triggerNotification('messenger_reply', bannerPayload, { pushOnly: true, adminOnly: true });
+    await triggerNotification('new_lead_email', bannerPayload, { pushOnly: true, adminOnly: true });
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     expect(PushService.sendToAdminUsers).toHaveBeenCalledTimes(1);
     const sent = PushService.sendToAdminUsers.mock.calls[0][1]('admin-1');
-    expect(sent).toMatchObject({ title: bannerPayload.alertTitle, body: bannerPayload.alertBody, url: bannerPayload.alertLink, tag: 'waves-messenger_reply-n-42', renotify: true, sound: 'waves-text.caf' });
+    expect(sent).toMatchObject({ title: bannerPayload.alertTitle, body: bannerPayload.alertBody, url: bannerPayload.alertLink, tag: 'waves-new_lead_email-n-42', renotify: true, sound: 'waves-lead.caf' });
   });
 
   test('the two reminders keep their reminder sound', async () => {
