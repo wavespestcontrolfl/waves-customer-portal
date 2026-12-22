@@ -38,7 +38,7 @@ function withServer(fn) {
   return fn(base).finally(() => new Promise((r) => server.close(r)));
 }
 
-const tables = { communications: [], upsell_rules_increments: 0, customer_interactions: [] };
+const tables = { upsell_rules_increments: 0, customer_interactions: [] };
 // Serializes db.transaction bodies one at a time, the way a real Postgres
 // pg_advisory_xact_lock would serialize two concurrent requests for the
 // same customer — otherwise this in-memory fake has no lock of its own and
@@ -55,7 +55,6 @@ function setupDb(customerRow) {
       return customerRow; // serves both customers + notification_prefs
     });
     q.insert = jest.fn(async (row) => {
-      if (table === 'communications') tables.communications.push(row);
       if (table === 'customer_interactions') tables.customer_interactions.push(row);
       return [1];
     });
@@ -79,7 +78,7 @@ const upsell = { type: 'cross_sell', service: 'Mosquito Control', category: 'mos
 describe('audit r1-races-2: trigger-upsell double-send guard', () => {
   beforeEach(() => {
     db.mockReset(); mockFindBestUpsell.mockReset(); mockSend.mockReset();
-    tables.communications.length = 0; tables.upsell_rules_increments = 0; tables.customer_interactions.length = 0;
+    tables.upsell_rules_increments = 0; tables.customer_interactions.length = 0;
     txQueue = Promise.resolve();
   });
 
@@ -99,7 +98,7 @@ describe('audit r1-races-2: trigger-upsell double-send guard', () => {
     expect(r2.status).toBe(409);
     expect(body2.code).toBe('UPSELL_ALREADY_SENT');
     expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(tables.communications).toHaveLength(1);
+    expect(tables.customer_interactions).toHaveLength(1);
     expect(tables.upsell_rules_increments).toBe(1);
   });
 
@@ -123,7 +122,7 @@ describe('audit r1-races-2: trigger-upsell double-send guard', () => {
     const blocked = results.find((r) => r.status === 409);
     expect(['UPSELL_SEND_IN_PROGRESS', 'UPSELL_ALREADY_SENT']).toContain(blocked.body.code);
     expect(mockSend).toHaveBeenCalledTimes(1);
-    expect(tables.communications).toHaveLength(1);
+    expect(tables.customer_interactions).toHaveLength(1);
     expect(tables.upsell_rules_increments).toBe(1);
   });
 });

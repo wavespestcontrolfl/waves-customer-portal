@@ -2273,6 +2273,18 @@ describe('customer-contact classes', () => {
         expect(mockLoadContactBundles.mock.calls.pop()[0].map((i) => [i.kind, i.refs, i.bellAt])).toEqual([['customer', { customerId: CUST }, T0]]);
       });
 
+      test('a call request on an estimate closes once a person reached the customer, never on an estimate; a change request is not judged', async () => {
+        const callBell = (over = {}) => note({
+          category: 'estimate_change_request', link: `/admin/customers?customerId=${CUST}`,
+          metadata: { requestId: REQ, customerId: CUST, estimateId: uid(62), buttons: { kind: 'call_back', items: [] }, ...over },
+        });
+        expect(classify(callBell()).key).toBe('estimate_call_request');
+        expect(classify(callBell({ buttons: undefined }))).toBeNull();
+        expect((await judged(callBell(), { backAt: at(20) })).reason).toBe('A person called back');
+        expect((await judged(callBell(), { textAt: at(20) })).reason).toBe('Answered by text');
+        expect(await judged(callBell(), { backAt: at(-20), visitAt: at(20), quote: true })).toMatchObject({ reason: null });
+      });
+
       test('an add-service request bell closes on an estimate handed to its customer, not on contact alone; the estimate lookup is made for it', async () => {
         mockTables.service_requests = [{ id: REQ, customer_id: CUST, requested_service: 'mosquito' }];
         expect(await judged(bundleBell(), { backAt: at(20), textAt: at(20) })).toMatchObject({ cls: 'portal_add_service_request', reason: null });
