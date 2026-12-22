@@ -115,7 +115,7 @@ async function technicianOfLinkText(phone, { database = db, receivedAt = new Dat
   try {
     const newest = await database('walkup_link_texts').where({ phone: normalized }).whereIn('outcome', ['claimed', 'sent'])
       .where('created_at', '<=', receivedAt).orderBy('created_at', 'desc').first('technician_id', 'outcome', 'sent_at');
-    if (newest?.outcome !== 'sent' || !newest.technician_id) return null;
+    if (newest?.outcome !== 'sent' || !newest.technician_id || newest.sent_at > receivedAt) return null;
     const tech = await require('./lead-webhook-intake').resolveWalkupTech(newest.technician_id, { database });
     return tech && { ...tech, via: 'text', late: receivedAt - new Date(newest.sent_at) > CREDIT_MS };
   } catch (err) {

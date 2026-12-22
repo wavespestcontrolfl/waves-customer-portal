@@ -109,7 +109,7 @@ const router = require('../routes/lead-webhook');
 const { triggerNotification } = require('../services/notification-triggers');
 
 const {
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   normalizeWalkupTechId,
   resolveWalkupTech,
   resolveWalkupLeadSourceId,
@@ -251,6 +251,13 @@ describe('POST /api/leads walkup attribution', () => {
     expect(lookup.mock.calls[0][1].receivedAt).toBeInstanceOf(Date); // the 14 days count from the form's arrival
     lookup.mockRestore();
     expect(triggerNotification).toHaveBeenCalledWith('new_lead', expect.objectContaining({ source: 'Texted quote link (Jordan)' }));
+  });
+
+  test('a form held for a missing bot check keeps its arrival time too', async () => {
+    const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText').mockResolvedValue(null);
+    await resolveUnverifiedHoldAttribution(buildLeadWebhookIntake(walkupBody()), new Date(0));
+    expect(lookup.mock.calls[0][1].receivedAt).toEqual(new Date(0));
+    lookup.mockRestore();
   });
 
   test.each([

@@ -292,7 +292,7 @@ async function resolveLeadSourceId(leadSource, utmContent) {
  * Returns true if the response was already sent (either 400 out_of_area or
  * 200 held); returns false so the caller falls through to the 403 refusal.
  */
-async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
+async function handleUnverifiedTokenlessHold(req, res, body, turnstile, receivedAt) {
   if (turnstile.reason !== 'missing_token' || !isEnabled('leadUnverifiedHold') || !isHoldableTokenlessPost(req)) {
     return false;
   }
@@ -308,7 +308,7 @@ async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
     })) {
       return true;
     }
-    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
+    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake, receivedAt);
     const held = await holdUnverifiedLead({
       intake: heldIntake,
       commercialFields: commercialLeadFields(evaluateLeadEstimateAutomationReadiness({
@@ -404,7 +404,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           `(enforced=${turnstile.enforced}, gate=${isEnabled('leadTurnstile')})`
       );
       if (isEnabled('leadTurnstile') && turnstile.enforced) {
-        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile)) return;
+        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile, leadReceivedAt)) return;
         return res.status(403).json({ error: 'Verification failed. Please try again.' });
       }
     }
@@ -1758,8 +1758,8 @@ function normalizeSignHost(value) {
   return Array.from(cleaned).slice(0, SIGN_HOST_MAX_LENGTH).join('').trim();
 }
 
-async function resolveUnverifiedHoldAttribution(heldIntake) {
-  const walkupTech = await resolveFormTech(heldIntake);
+async function resolveUnverifiedHoldAttribution(heldIntake, receivedAt) {
+  const walkupTech = await resolveFormTech(heldIntake, { receivedAt });
   const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
   const leadSourceId = await resolveWalkupLeadSourceId({
     walkupTech,
@@ -2387,7 +2387,7 @@ module.exports._test = {
   ringCustomerQuoteFormAlert,
   attachVoicemailPrefillLead,
   attachOpenCallLeadByPhone,
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   quizHandoffFor,
   submitsServiceKey,
   normalizeSignHost,

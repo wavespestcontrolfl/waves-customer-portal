@@ -87,6 +87,7 @@ postgres('credit for a texted quote link', () => {
     ['a text that failed', { outcome: 'failed', sent_at: null }],
     ['a text with no clear answer', { outcome: 'claimed', sent_at: null }],
     ['a text from an office login', { technician_id: null }],
+    ['a text that went out only after the form arrived', { sent_at: new Date(Date.now() + HOUR) }],
   ])('nobody for %s', async (_label, patch) => {
     await text(patch);
     expect(await form()).toBeNull();
