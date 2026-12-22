@@ -35,7 +35,7 @@ import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
-import { Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Badge, Button, Card, Switch, UiSurface, cn } from "../../components/ui";
+import { Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Badge, Button, Card, Switch, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -111,75 +111,71 @@ export default function EmailAutomationsPanelV2() {
       ) : (
         <Card className="p-0 overflow-hidden">
           {" "}
-          <div className="overflow-x-auto">
-          <table className="w-full text-14">
+          <Table layout="records">
             {" "}
-            <thead className="bg-zinc-50 border-b border-hairline border-zinc-200">
+            <THead>
               {" "}
-              <tr>
+              <TR>
                 {" "}
-                <th className="px-4 py-2 text-left text-14 uppercase tracking-label text-ink-tertiary font-medium">
+                <TH>
                   Name
-                </th>{" "}
-                <th className="px-4 py-2 text-left text-14 uppercase tracking-label text-ink-tertiary font-medium">
+                </TH>{" "}
+                <TH>
                   Group
-                </th>{" "}
-                <th className="px-4 py-2 text-left text-14 uppercase tracking-label text-ink-tertiary font-medium">
+                </TH>{" "}
+                <TH>
                   Steps
-                </th>{" "}
-                <th className="px-4 py-2 text-left text-14 uppercase tracking-label text-ink-tertiary font-medium">
+                </TH>{" "}
+                <TH>
                   Active
-                </th>{" "}
-                <th className="px-4 py-2 text-left text-14 uppercase tracking-label text-ink-tertiary font-medium">
+                </TH>{" "}
+                <TH>
                   Enabled
-                </th>{" "}
-                <th className="px-4 py-2"></th>{" "}
-              </tr>{" "}
-            </thead>{" "}
-            <tbody>
+                </TH>{" "}
+                <TH></TH>{" "}
+              </TR>{" "}
+            </THead>{" "}
+            <TBody>
               {templates.map((t) => {
                 const activeCount = t.enrollment_counts?.active || 0;
                 return (
-                  <tr
-                    key={t.key}
-                    className="border-b border-hairline border-zinc-100 last:border-b-0 hover:bg-zinc-50/50"
-                  >
+                  <TR key={t.key}>
                     {" "}
-                    <td className="px-4 py-3">
+                    <TD data-label="Name"><div className="min-w-0">
                       {" "}
                       <div className="text-14 font-medium text-zinc-900">
                         {t.name}
                       </div>{" "}
                       <div className="text-14 text-ink-tertiary">
                         {t.description}
-                      </div>{" "}
-                    </td>{" "}
-                    <td className="px-4 py-3">
+                      </div>{" "}</div>
+                    </TD>{" "}
+                    <TD data-label="Group"><div className="min-w-0">
                       {" "}
                       <Badge tone="neutral">
                         {t.asm_group}
-                      </Badge>{" "}
-                    </td>{" "}
-                    <td className="px-4 py-3">
+                      </Badge>{" "}</div>
+                    </TD>{" "}
+                    <TD data-label="Steps"><div className="min-w-0">
                       {" "}
                       <span className="u-nums text-zinc-900 mr-2">
                         {t.step_count}
                       </span>
                       {t.step_count === 0 && (
                         <Badge tone="alert">No steps — won't send</Badge>
-                      )}
-                    </td>{" "}
-                    <td className="px-4 py-3 u-nums text-ink-secondary">
+                      )}</div>
+                    </TD>{" "}
+                    <TD data-label="Active" className="u-nums text-ink-secondary">
                       {activeCount}
-                    </td>{" "}
-                    <td className="px-4 py-3">
+                    </TD>{" "}
+                    <TD data-label="Enabled"><div className="min-w-0">
                       {" "}
                       <Switch
                         checked={!!t.enabled}
                         onChange={() => toggleEnabled(t)}
-                      />{" "}
-                    </td>{" "}
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                      />{" "}</div>
+                    </TD>{" "}
+                    <TD className="text-right whitespace-nowrap">
                       {" "}
                       <Button
                         className="mr-2"
@@ -200,12 +196,12 @@ export default function EmailAutomationsPanelV2() {
                       >
                         Edit steps
                       </Button>{" "}
-                    </td>{" "}
-                  </tr>
+                    </TD>{" "}
+                  </TR>
                 );
               })}
-            </tbody>{" "}
-          </table></div>{" "}
+            </TBody>{" "}
+          </Table>{" "}
         </Card>
       )}
       {selectedKey && (
