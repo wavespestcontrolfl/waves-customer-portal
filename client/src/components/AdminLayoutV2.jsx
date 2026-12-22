@@ -232,12 +232,15 @@ function WorkspaceStatus({ status, transition }) {
   );
 }
 
+// Pages with no menu entry still name themselves in the phone top bar.
+const UNLISTED_PAGE_TITLES = { "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
+
 function useWorkspaceViewport(location) {
   const isMobile = useIsMobile();
   if (!isMobile) return { isMobile, phoneTitle: "" };
   const phoneTitle = location.pathname === "/admin/more"
     ? ADMIN_NAV_ITEMS.more.label
-    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
+    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || UNLISTED_PAGE_TITLES[location.pathname] || "";
   return { isMobile, phoneTitle };
 }
 
