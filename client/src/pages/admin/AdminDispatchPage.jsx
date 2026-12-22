@@ -33,9 +33,11 @@ import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailabi
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
+import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
+const SopStepReports = lazyPanel(() => import("../../components/protocols/SopStepReports"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
@@ -88,13 +90,14 @@ const PLAIN_PANELS = {
   [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
-function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
+function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
       <div className="p-3 sm:p-4">
+        {isAdmin && <SopStepReports />}
         <ProtocolGlancePanel searchParams={searchParams} />
       </div>
     );
@@ -122,6 +125,13 @@ function adminDestination(params) {
     );
   }
   return null;
+}
+
+// Above the open tab: an admin fills open hours on Schedule, and a technician sees what waits on them.
+function AboveTab({ role, tab, onVisitMoved }) {
+  if (role === "admin" && tab === TABS.SCHEDULE) return <FillOpenHoursPanel />;
+  if (role !== "technician" || ![TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab)) return null;
+  return <Suspense fallback={null}><FieldNotices onVisitMoved={onVisitMoved} /></Suspense>;
 }
 
 // The tabs this login sees and the one that is open.
@@ -207,7 +217,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
-      {verifiedRole === "technician" && [TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab) && <Suspense fallback={null}><FieldNotices onVisitMoved={() => setVisitMoves((n) => n + 1)} /></Suspense>}
+      <AboveTab role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
@@ -229,6 +239,7 @@ export default function AdminDispatchPage() {
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}
+            isAdmin={isAdmin}
           />
         </Suspense>
       </div>{" "}

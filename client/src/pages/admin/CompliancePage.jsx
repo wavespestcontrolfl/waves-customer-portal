@@ -15,6 +15,7 @@ import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./compliance/complianceShared";
+import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
 
 const APPLICATION_PAGE_SIZE = 25;
@@ -125,17 +126,17 @@ function ApplicationLogTab({ token }) {
     </CardBody></Card>
     {exportError && <ActionFeedback error>{exportError}</ActionFeedback>}
     {error ? <ErrorState onRetry={reload}>Couldn't load applications — {error}</ErrorState> : loading ? <ActionFeedback className="min-h-16">Loading…</ActionFeedback> : <>
-      <Card><CardBody className="p-0"><Table className="min-w-[900px]">
+      <Card><CardBody className="p-0"><Table layout="records">
         <THead><TR>{["Date", "Product", "Active Ingredient", "EPA Reg #", "Rate", "Customer", "Tech", "Method"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
         <TBody>
           {data?.applications?.map((application) => <TR key={application.id}>
-            <TD className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
-            <TD className="font-medium text-zinc-900">{application.productName}</TD>
-            <TD className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
-            <TD className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
-            <TD className="u-nums">{application.applicationRate ? `${application.applicationRate} ${application.rateUnit || ""}` : "—"}</TD>
-            <TD>{application.customerName || "—"}</TD><TD>{application.techName || "—"}</TD>
-            <TD className="text-ink-secondary">{application.applicationMethod || "—"}</TD>
+            <TD data-label="Date" className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
+            <TD data-label="Product" className="font-medium text-zinc-900">{application.productName}</TD>
+            <TD data-label="Active ingredient" className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
+            <TD data-label="EPA Reg #" className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
+            <TD data-label="Rate" className="u-nums">{application.applicationRate ? `${application.applicationRate} ${application.rateUnit || ""}` : "—"}</TD>
+            <TD data-label="Customer">{application.customerName || "—"}</TD><TD data-label="Tech">{application.techName || "—"}</TD>
+            <TD data-label="Method" className="text-ink-secondary">{application.applicationMethod || "—"}</TD>
           </TR>)}
           {!data?.applications?.length && <TR><TD colSpan={8} className="py-8 text-center text-ink-secondary">No applications found</TD></TR>}
         </TBody>
@@ -464,6 +465,7 @@ const COMPLIANCE_TABS = [
   { key: "log", label: "Applications" },
   { key: "limits", label: "Limits" },
   { key: "licenses", label: "Licenses" },
+  { key: "work-alone", label: "Work alone", adminOnly: true },
   { key: "credentials", label: "Credentials", adminOnly: true },
   { key: "field-ai", label: "Field AI", adminOnly: true },
 ];
@@ -486,11 +488,12 @@ export default function CompliancePage() {
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
-      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
+      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-7" : "grid-cols-2 lg:grid-cols-4"} />
     {tab === "dashboard" && <DashboardTab token={token} />}
     {tab === "log" && <ApplicationLogTab token={token} />}
     {tab === "limits" && <ProductLimitsTab token={token} />}
     {tab === "licenses" && <LicensesTab token={token} />}
+    {tab === "work-alone" && isAdmin && <SoloClearanceTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
     {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
     </MobileActionScope></UiSurface>;

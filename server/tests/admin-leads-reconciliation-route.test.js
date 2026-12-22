@@ -54,7 +54,7 @@ test('includes source evidence in standard detail and keeps reconciliation opt-i
   expect(error).toBeUndefined();
   expect(body).toEqual({
     lead: { ...lead, source_evidence: {
-      kind: 'unknown', label: 'Source unknown', detail: null,
+      kind: 'unknown', label: 'Source unknown', detail: null, strength: 'unknown', said: null,
       basis: 'No verified source evidence was captured for this lead.',
     } },
     activities,

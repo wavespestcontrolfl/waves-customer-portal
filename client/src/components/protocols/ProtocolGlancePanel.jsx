@@ -15,7 +15,7 @@ const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const ST_AUG_FALLBACK_RULES = [
   "Celsius WG: MAX 3 apps/year/property",
-  "SpeedZone: verify cultivar; apply only 50-85°F; NOT during spring green-up or fall transition",
+  "No SpeedZone on any St. Augustine lawn (Waves rule)",
   "Hold PGR/hot herbicide on stressed turf",
   "N blackout Jun 1 to Sep 30",
 ];

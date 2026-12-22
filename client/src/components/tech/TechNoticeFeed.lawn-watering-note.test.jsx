@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // A lawn visit whose watering text could not go out because two products clash
 // (lawn-watering-sms.js → lawn_watering_tech_note) renders as a kept card:
-// headline, customer, the server's message, "Got it" dismiss.
+// headline, customer, the server's message, an X to dismiss.
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
 
@@ -40,7 +41,7 @@ describe('TechNoticeFeed — lawn watering note card', () => {
 
   it('shows the headline, the customer and the message', async () => {
     stubFeed([NOTE]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     const card = await screen.findByTestId('lawn-watering-tech-note');
     expect(card).toHaveTextContent('Water this in before you leave');
@@ -50,14 +51,14 @@ describe('TechNoticeFeed — lawn watering note card', () => {
 
   it('falls back to the default headline when the payload has none', async () => {
     stubFeed([{ ...NOTE, payload: { customer_name: 'Pat Sample' } }]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('lawn-watering-tech-note')).toHaveTextContent('Water this in before you leave');
   });
 
-  it('stays until "Got it"; the reminder timer never marks it read', async () => {
+  it('stays until the X; the reminder timer never marks it read', async () => {
     const calls = stubFeed([NOTE]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('lawn-watering-tech-note')).toBeInTheDocument();
 
@@ -65,7 +66,7 @@ describe('TechNoticeFeed — lawn watering note card', () => {
     expect(screen.getByTestId('lawn-watering-tech-note')).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith('/read'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('lawn-watering-tech-note')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/n-water/dismiss'))).toBe(true);

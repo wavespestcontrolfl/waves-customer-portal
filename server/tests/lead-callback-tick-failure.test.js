@@ -30,7 +30,7 @@ const { runLeadCallbackTick } = require('../services/lead-callback-scheduler');
 const NOON_ET = new Date('2026-11-05T17:00:00Z');
 
 // Chainable query stub. The four steps each end their first read with
-// .limit(), in tick order (reminded, rang, stranded, noAnswer), so a step is
+// .limit(), in tick order (reminded, rang, stranded, noAnswer; quoteTexts reads nothing while its gate is off), so a step is
 // failed by its position.
 function stubDb({ failStep = [], rows = {}, customerReadFails = false } = {}) {
   const state = { limitCalls: 0, tablesAtLimit: [] };
@@ -80,7 +80,7 @@ describe('runLeadCallbackTick', () => {
 
   test('four clean steps resolve with their counts', async () => {
     stubDb();
-    await expect(runLeadCallbackTick({ now: NOON_ET })).resolves.toEqual({ reminded: 0, rang: 0, stranded: 0, noAnswer: 0 });
+    await expect(runLeadCallbackTick({ now: NOON_ET })).resolves.toEqual({ reminded: 0, rang: 0, stranded: 0, noAnswer: 0, quoteTexts: {} });
   });
 
   test("one request's failed ring is released for the next tick and does not fail the tick", async () => {
@@ -125,7 +125,7 @@ describe('runLeadCallbackTick', () => {
     });
 
     const out = await runLeadCallbackTick({ now: NOON_ET });
-    expect(out).toEqual({ reminded: 1, rang: 0, stranded: 0, noAnswer: 0 });
+    expect(out).toEqual({ reminded: 1, rang: 0, stranded: 0, noAnswer: 0, quoteTexts: {} });
     expect(_shared.raiseLeadBell).toHaveBeenCalledWith(expect.objectContaining({
       requestId: 'req-rem',
       why: expect.stringMatching(/paused/i),

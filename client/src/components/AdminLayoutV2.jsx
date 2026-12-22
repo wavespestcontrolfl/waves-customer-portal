@@ -251,14 +251,14 @@ function MobilePageTitle({ title }) {
 
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
-// The top bar's lead-form code. The bar is its own layer under the bottom tabs, so the drawer is
+// The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
 // drawn on the shell itself. A wider screen has no top bar, so the button sits in the sidebar there.
-function QuoteButton({ user, sidebar = false }) {
+function CodesButton({ user, sidebar = false }) {
   const [shell, setShell] = useState(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
-    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><QrCode size={18} aria-hidden />Quote</Button> : <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><QrCode size={18} aria-hidden />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
       onClick={open}>
       <QrCode size={20} strokeWidth={1.75} aria-hidden />
     </button>}
@@ -548,12 +548,12 @@ export default function AdminLayoutV2() {
           }}
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
-              (owner 2026-10-29), so the top bar keeps search, Quote and the bell.
+              (owner 2026-10-29), so the top bar keeps search, the codes and the bell.
               Ask Waves is the box at the top of every page. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} />
           <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
-          <QuoteButton user={user} />
+          <CodesButton user={user} />
           {/* Only the verified bell starts polling, once per page. */}
           {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
             <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
@@ -583,7 +583,7 @@ export default function AdminLayoutV2() {
             overflowY: "hidden",
           }}
         >
-          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} quoteAction={<QuoteButton user={user} sidebar />} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
+          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} codesAction={<CodesButton user={user} sidebar />} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
         </aside>
       )}
 

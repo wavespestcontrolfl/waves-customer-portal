@@ -254,7 +254,7 @@ function AutomationStatusBanner({ automation, pauseLoading, onTogglePause }) {
           <div
             className={cn(
               "w-2.5 h-2.5 rounded-full",
-              automation.paused ? "bg-alert-fg" : "bg-zinc-900",
+              automation.paused ? "bg-alert-fg" : "bg-[var(--waves-ring-quality)]",
             )}
           />
           <div>
@@ -2570,8 +2570,8 @@ function AnalyticsTab() {
             No published posts
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table className="w-full border-collapse text-ui-body">
+          <div>
+            <Table layout="records" className="w-full border-collapse text-ui-body">
               <THead>
                 <TR className="text-ink-secondary text-left">
                   <TH className="px-2 py-1.5 font-medium">Post</TH>
@@ -2590,22 +2590,22 @@ function AnalyticsTab() {
                   const num = (v) => (e ? v : "—");
                   return (
                     <TR key={p.id}>
-                      <TD className="px-2 py-1.5 text-zinc-900 max-w-[360px] overflow-hidden text-ellipsis whitespace-nowrap">
+                      <TD data-label="Post" className="px-2 py-1.5 text-zinc-900 min-[1101px]:max-w-[360px] min-[1101px]:overflow-hidden min-[1101px]:text-ellipsis min-[1101px]:whitespace-nowrap">
                         {p.title || "(untitled)"}
                       </TD>
-                      <TD className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">
+                      <TD data-label="Published" className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">
                         {p.publishedAt ? formatETDate(p.publishedAt) : "—"}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right">
+                      <TD nums data-label="Likes" className="px-2 py-1.5 text-right">
                         {num(e?.likes)}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right">
+                      <TD nums data-label="Comments" className="px-2 py-1.5 text-right">
                         {num(e?.comments)}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right">
+                      <TD nums data-label="Shares" className="px-2 py-1.5 text-right">
                         {e && e.shares != null ? e.shares : "—"}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right text-zinc-900 font-medium">
+                      <TD nums data-label="Score" className="px-2 py-1.5 text-right text-zinc-900 font-medium">
                         {num(e?.score)}
                       </TD>
                     </TR>
@@ -2646,7 +2646,7 @@ function AnalyticsTab() {
                       }}
                       className={cn(
                         "w-full rounded-xs",
-                        w.published > 0 ? "bg-zinc-900" : "bg-zinc-200",
+                        w.published > 0 ? "bg-[var(--waves-ocean)]" : "bg-zinc-200",
                       )}
                     />{" "}
                     <div className="text-ui-body text-ink-secondary -rotate-45 origin-center whitespace-nowrap">

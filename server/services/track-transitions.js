@@ -1599,15 +1599,13 @@ async function markComplete(serviceId, opts = {}) {
   }
   if (svc.technician_id) {
     try {
-      await clearTechCurrentJob({
-        tech_id: svc.technician_id,
-        current_job_id: svc.id,
-        status: 'idle',
-      });
+      await clearTechCurrentJob({ tech_id: svc.technician_id, current_job_id: svc.id, status: 'idle' });
     } catch (err) {
       logger.error(`[track-transitions] tech_status complete clear failed: ${err.message}`);
     }
   }
+  // Every completion route ends here, once: record which SOP revision applied (never throws).
+  await require('./visit-sop').saveVisitSop(serviceId);
   emitCustomerTrackRefresh(svc, 'complete', completedAtStamp || now);
   return {
     ok: true,

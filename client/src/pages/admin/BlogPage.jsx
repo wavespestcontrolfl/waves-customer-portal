@@ -308,7 +308,7 @@ function PostListFilters({
           enterKeyHint="search"
           autoComplete="off"
           style={{
-            padding: "8px 12px 8px 40px",
+            padding: "8px 40px",
             minHeight: 44,
             borderRadius: 10,
             border: `1px solid ${D.inputBorder}`,

@@ -128,7 +128,7 @@ describe('Pipeline queue navigation', () => {
         return { ok: true, json: async () => ({ related_visits: [{ id: 'visit-5', scheduled_date: '2022-05-01', status: 'pending', invoices: [] }] }) };
       }
       if (!String(url).includes('/admin/leads?')) return response;
-      return { ok: true, json: async () => ({ leads: [{ ...lead, heard_about: 'neighbor', source_evidence: source }], total: 88 }) };
+      return { ok: true, json: async () => ({ leads: [{ ...lead, heard_about: 'friend_neighbor', source_evidence: source }], total: 88 }) };
     });
     vi.stubGlobal('innerWidth', 1440);
     mount('/admin/pipeline?leadPage=2');
@@ -140,7 +140,7 @@ describe('Pipeline queue navigation', () => {
     });
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect', exact: true }));
     expect(await screen.findByText(source.basis)).toBeInTheDocument();
-    expect(screen.getByText(/Heard about us/)).toHaveTextContent(/neighbor/i);
+    expect(screen.getByRole('combobox', { name: 'How did you find us?' })).toHaveValue('friend_neighbor');
     expect(calls.some(({path}) => path.includes('include_outcomes=1'))).toBe(false);
     fireEvent.click(screen.getByText('Linked visits and invoices'));
     expect(await screen.findByRole('link', { name: 'May 1 visit · pending' })).toHaveAttribute('href', '/admin/dispatch?tab=schedule&date=2022-05-01&appointment=visit-5');
