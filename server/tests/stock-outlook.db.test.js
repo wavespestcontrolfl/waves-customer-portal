@@ -1,0 +1,49 @@
+// The low-stock rule's reads on the migrated PostgreSQL (CI's DB-gated pass): the real 7-day demand, recorded use, what
+// is on order and the verified pack size. Everything is written in one transaction that is rolled back.
+const { randomUUID } = require('crypto');
+const knex = require('knex');
+
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+const { buildStockOutlook, lowReason } = require('../services/procurement/stock-outlook');
+const { etDateString, addETDays } = require('../utils/datetime-et');
+
+jest.setTimeout(60000);
+(process.env.DATABASE_URL ? describe : describe.skip)('stock outlook on PostgreSQL', () => {
+  let conn;
+  let trx;
+  beforeAll(async () => {
+    conn = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+    trx = await conn.transaction();
+  });
+  afterAll(async () => {
+    await trx?.rollback();
+    await conn?.destroy();
+  });
+
+  test('booked pest visits, recorded use, the pack size and an order on its way each reach the answer', async () => {
+    const add = async (fields) => (await trx('products_catalog').insert({ id: randomUUID(), active: true, category: 'Synthetic', ...fields }).returning('id'))[0].id;
+    await trx('products_catalog').whereRaw("name ~* '^lesco\\s*cross-?check\\s*plus'").update({ active: false });
+    const cross = await add({ name: 'LESCO CrossCheck Plus', inventory_unit: 'gal', inventory_on_hand: 0.03, container_size: '1 gal' });
+    const spot = await add({ name: 'Synthetic Spot Herbicide', inventory_unit: 'oz', inventory_on_hand: 0.1086, container_size: '10 oz' });
+    const used = await add({ name: 'Synthetic Steady Liquid', inventory_unit: 'gal', inventory_on_hand: 3, container_size: '1 gal' });
+    await trx('product_inventory_movements').insert([7, 14, 21, 28].map((days) => ({
+      id: randomUUID(), product_id: used, movement_type: 'usage', quantity: -5, unit: 'gal', created_at: addETDays(new Date(), -days),
+    })));
+    const visit = (days) => ({ id: randomUUID(), service_type: 'Quarterly Pest Control', scheduled_date: etDateString(addETDays(new Date(), days)), status: 'confirmed', is_callback: false });
+    // Two visits inside the window (2.5 fl oz each) and one on day 8, outside it.
+    await trx('scheduled_services').insert([visit(0), visit(6), visit(7)]);
+
+    const before = await buildStockOutlook({ knex: trx });
+    expect(before.get(cross)).toMatchObject({ onHand: 0.03, onOrder: 0, lowAt: 1 });
+    expect(before.get(cross).need).toBeCloseTo(5 / 128, 4);
+    expect(lowReason(before.get(cross), 0.03, 'gal')).toBe('upcoming');
+    expect(before.get(spot)).toMatchObject({ need: 0, lowAt: 2.5 });
+    expect(lowReason(before.get(spot), 0.1086, 'oz')).toBe('level');
+    expect(before.get(used).lowAt).toBeGreaterThan(3);
+
+    await trx('product_restock_requests').insert({ id: randomUUID(), product_id: cross, status: 'ordered', requested_quantity: 1, unit: 'gal' });
+    const after = await buildStockOutlook({ knex: trx });
+    expect(after.get(cross).onOrder).toBe(1);
+    expect(lowReason(after.get(cross), 0.03, 'gal')).toBe('level');
+  });
+});
