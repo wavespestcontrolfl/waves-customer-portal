@@ -2,6 +2,7 @@ import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Phone, MessageSquare, X } from "lucide-react";
 import {
+  ActionFeedback,
   Badge,
   Button,
   Checkbox,
@@ -25,6 +26,7 @@ import {
   Textarea,
 } from "../../components/ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
+import useOutreachPipeline from "./useOutreachPipeline";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
@@ -683,6 +685,22 @@ function SectionLabel({ children }) {
   );
 }
 
+const searchOutreachCandidates = (text) =>
+  adminFetch(`/admin/reviews/outreach-candidates?search=${encodeURIComponent(text)}`)
+    .then((d) => (d.customers || []).map(apiToCustomer));
+
+function PipelineSearchNote({ search, empty }) {
+  if (search.error) {
+    return <ActionFeedback error onRetry={search.retry}>Couldn't search all customers: {search.error}</ActionFeedback>;
+  }
+  if (!empty) return null;
+  return (
+    <div className="p-[40px] text-center text-zinc-900 text-ui-body">
+      {search.loading ? "Searching…" : "No customers match your filters"}
+    </div>
+  );
+}
+
 // ══════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ══════════════════════════════════════════════════════════════
@@ -715,13 +733,11 @@ export default function ReviewVelocityEngine() {
   const batchRefreshSuppressedRef = useRef(false);
   const [toast, setToast] = useState("");
   const [batchModal, setBatchModal] = useState(false);
-  const drawerCust = useMemo(
-    () =>
-      drawerCustId
-        ? customers.find((c) => c.id === drawerCustId) || null
-        : null,
-    [customers, drawerCustId],
-  );
+  const { known, list: pipelineList, patchFound, server: serverSearch } = useOutreachPipeline({
+    customers, search: pipeSearch, location: locationFilter, filter: currentFilter, load: searchOutreachCandidates,
+  });
+  const { retry: refreshSearch } = serverSearch;
+  const drawerCust = drawerCustId ? known.find((c) => c.id === drawerCustId) || null : null;
   const activityRequest = useRef(0);
   const loadActivity = useCallback(() => {
     const request = ++activityRequest.current;
@@ -782,6 +798,7 @@ export default function ReviewVelocityEngine() {
             : null,
         );
         setLoading(false);
+        refreshSearch();
       })
       .catch((err) => {
         // A failed reload must not keep an earlier success's gate verdict —
@@ -793,7 +810,7 @@ export default function ReviewVelocityEngine() {
         setLoading(false);
       });
     return Promise.all([candidates, loadAnalytics(), loadActivity()]);
-  }, [loadAnalytics, loadActivity]);
+  }, [loadAnalytics, loadActivity, refreshSearch]);
   useEffect(() => {
     loadCandidates();
   }, [loadCandidates]);
@@ -822,6 +839,7 @@ export default function ReviewVelocityEngine() {
     setTimeout(() => setToast(""), 3500);
   }, []);
   const updateCustomer = useCallback((id, updates) => {
+    patchFound(id, updates);
     setCustomers((prev) =>
       prev.map((c) =>
         c.id === id
@@ -832,7 +850,7 @@ export default function ReviewVelocityEngine() {
           : c,
       ),
     );
-  }, []);
+  }, [patchFound]);
 
   // Send a real review request via the server, using the chosen template/body
   // (audit O2). Handles the accurate send-status responses (sent / deferred /
@@ -955,30 +973,6 @@ export default function ReviewVelocityEngine() {
     [eligible],
   );
 
-  // ── Pipeline filtered list ──
-  const pipelineList = useMemo(() => {
-    let list = customers.filter((c) => !c.suppressed);
-    if (locationFilter !== "all")
-      list = list.filter((c) => c.gbpId === locationFilter);
-    if (currentFilter === "hot")
-      list = list.filter((c) => c.score >= 70 && c.stage === "not_contacted");
-    else if (currentFilter === "winback")
-      list = list.filter((c) => c.daysAgo >= 60 && c.askCount === 0);
-    else if (currentFilter !== "all")
-      list = list.filter((c) => c.stage === currentFilter);
-    if (pipeSearch) {
-      const q = pipeSearch.trim().toLowerCase();
-      if (q) {
-        list = list.filter(
-          (c) =>
-            c.name.toLowerCase().includes(q) ||
-            c.addr.toLowerCase().includes(q) ||
-            c.lastSvc.toLowerCase().includes(q),
-        );
-      }
-    }
-    return list.sort((a, b) => b.score - a.score);
-  }, [customers, locationFilter, currentFilter, pipeSearch]);
   const tabs = [
     {
       key: "dashboard",
@@ -998,7 +992,7 @@ export default function ReviewVelocityEngine() {
   // ── Actions ──
   const quickSend = async (id) => {
     if (sendingRowIdsRef.current.has(id)) return;
-    const c = customers.find((x) => x.id === id);
+    const c = known.find((x) => x.id === id);
     if (!c) return;
     if (!c.sendable) {
       showToast(
@@ -1040,7 +1034,7 @@ export default function ReviewVelocityEngine() {
   };
   const quickStartSequence = async (id) => {
     if (startingCadenceIdsRef.current.has(id)) return;
-    const c = customers.find((x) => x.id === id);
+    const c = known.find((x) => x.id === id);
     if (!c) return;
     startingCadenceIdsRef.current.add(id);
     setStartingCadenceIds((prev) => ({ ...prev, [id]: true }));
@@ -1123,6 +1117,7 @@ export default function ReviewVelocityEngine() {
           locationFilter={locationFilter}
           setLocationFilter={setLocationFilter}
           pipeSearch={pipeSearch}
+          serverSearch={serverSearch}
           setPipeSearch={setPipeSearch}
           quickSend={quickSend}
           quickStartSequence={quickStartSequence}
@@ -1158,7 +1153,7 @@ export default function ReviewVelocityEngine() {
       {batchModal && (
         <BatchModal
           selectedIds={selectedIds}
-          customers={customers}
+          customers={known}
           onClose={() => setBatchModal(false)}
           addLog={addLog}
           showToast={showToast}
@@ -1636,6 +1631,7 @@ function Pipeline({
   locationFilter,
   setLocationFilter,
   pipeSearch,
+  serverSearch,
   setPipeSearch,
   quickSend,
   quickStartSequence,
@@ -1967,11 +1963,7 @@ function Pipeline({
             })}
           </TBody>
         </Table>
-        {customers.length === 0 && (
-          <div className="p-[40px] text-center text-zinc-900 text-ui-body">
-            No customers match your filters
-          </div>
-        )}
+        <PipelineSearchNote search={serverSearch} empty={customers.length === 0} />
       </div>{" "}
       <ConfirmSendSmsDialog
         customer={confirmSendCust}

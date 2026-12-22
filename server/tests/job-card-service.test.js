@@ -4619,7 +4619,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       deps: { getHourly: async () => readinessHourly },
       now: new Date('2028-03-10T15:00:00Z'),
     });
-    expect(mosquitoBtiReadiness.issues.some((i) => i.kind === 'stock')).toBe(false);
+    // Conditional and at zero: a reminder to order, never the red "Out of stock" hold (owner 2026-12-22).
+    expect(mosquitoBtiReadiness.issues.filter((i) => i.kind === 'stock')).toEqual([{ kind: 'stock', status: 'low', label: 'Out, if needed: Summit Mosquito Dunk Tablets' }]);
     const mosquitoBtiCard = await jobCard.buildJobCard('svc26', {
       dbh: mosquitoBtiDb,
       deps: { getRecentCalls: async () => [], getHourly: async () => readinessHourly },

@@ -16,6 +16,7 @@ import {
   TH,
   TD,
 } from "../../../components/ui";
+import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { etParts } from "../../../lib/timezone";
 
 // Shared bills + home office. A shared bill is a
@@ -166,7 +167,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
   );
 }
 
-function BillsBox({ categories }) {
+function BillsBox({ categories, ask }) {
   const [bills, setBills] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -193,7 +194,11 @@ function BillsBox({ categories }) {
   };
 
   const change = (bill, patch) => run(() => put(`${T}/shared-bills/${bill.id}`, patch));
-  const remove = (bill) => run(() => del(`${T}/shared-bills/${bill.id}`));
+  // The share stops applying once the bill is gone: ask first.
+  const remove = async (bill) => {
+    const yes = await ask(`Remove the shared bill "${bill.label}"? Its business share (${Number(bill.business_pct)}%) is no longer applied to expenses made from its bank rows.`, { confirmLabel: "Remove bill" });
+    if (yes) run(() => del(`${T}/shared-bills/${bill.id}`));
+  };
 
   const add = async (e) => {
     e.preventDefault();
@@ -248,7 +253,7 @@ function BillsBox({ categories }) {
   );
 }
 
-function HomeOfficeBox() {
+function HomeOfficeBox({ ask }) {
   const thisYear = etParts().year;
   const [year, setYear] = useState(thisYear);
   const [form, setForm] = useState(EMPTY_HOME);
@@ -294,8 +299,9 @@ function HomeOfficeBox() {
     }
   };
 
+  // The year's figures are deleted, and its deduction with them: ask first.
   const remove = async () => {
-    if (busy || loading) return;
+    if (busy || loading || !(await ask(`Remove the ${year} home office? Its saved figures are deleted, and ${year} has no home office deduction until you save one again.`, { confirmLabel: `Remove ${year}` }))) return;
     setBusy(true);
     setError("");
     setNotice("");
@@ -383,6 +389,7 @@ function HomeOfficeBox() {
 
 export default function SharedBillsPanel() {
   const [categories, setCategories] = useState([]);
+  const { ask, dialog } = useAdminDialogs();
 
   useEffect(() => {
     adminFetch(`${T}/expense-categories`)
@@ -392,8 +399,9 @@ export default function SharedBillsPanel() {
 
   return (
     <div className="flex flex-col gap-4 min-w-0">
-      <BillsBox categories={categories} />
-      <HomeOfficeBox />
+      <BillsBox categories={categories} ask={ask} />
+      <HomeOfficeBox ask={ask} />
+      {dialog}
     </div>
   );
 }
