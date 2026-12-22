@@ -148,6 +148,16 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     ['the booking page was started from this quote with another phone', 'checkout_started', () => trx('booking_intents')
       .insert({ phone: '9415550199', session_id: randomUUID(), pricing_estimate_id: quoteId, last_activity_at: new Date() })],
     ['staff sent a follow-up from the quote', 'staff_contact', () => text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'estimate_followup_manual' })],
+    ['an existing customer sent the form after the price', 'they_asked', () => trx('customer_interactions')
+      .insert({ customer_id: customerId, interaction_type: 'note', subject: 'Form submission (existing customer)', created_at: new Date(Date.now() + 1000) })],
+    ['they said "no texts" on a call long ago', 'opted_out', () => trx('call_log').insert({
+      direction: 'inbound', from_phone: phone, to_phone: '+19415550000', twilio_call_sid: `CA${randomUUID().replaceAll('-', '')}`, created_at: new Date('2026-06-01'),
+      v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ consent: { sms_declined: true } }),
+    })],
+    ['the same text went at once, before the switch', 'already_texted', () => trx('messaging_audit_log').insert({
+      to_hash: 'synthetic', to_last4: '0000', lead_id: leadId, audience: 'lead', purpose: 'conversational', channel: 'sms',
+      entry_point: 'public_quote_booking_sms', body_hash: 'synthetic', sent_at: new Date(),
+    })],
     ['staff logged a follow-up on the quote', 'staff_contact', () => trx('estimates').where({ id: quoteId }).update({ last_follow_up_at: new Date() })],
     ['the office corrected the phone on the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
     ['staff changed something on the lead', 'staff_contact', () => trx('lead_activities').insert({ lead_id: leadId, activity_type: 'updated', description: 'Lead updated: notes', performed_by: 'Staff' })],
@@ -256,6 +266,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
   test.each([
     ['needs a price from the office', { link: null, estimateId: null, quoteRequired: true }, {}],
     ['shows a price again', { link: null, estimateId: null }, { sent: 1 }],
+    ['prices the same quote again, with a link', {}, { sent: 1 }],
   ])('a new run that %s while the text was on its way out: the last check stops it', async (_label, over, later) => {
     await priceShown();
     beforeProvider = () => priceShown(over);

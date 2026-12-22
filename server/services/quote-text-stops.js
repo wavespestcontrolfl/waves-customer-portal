@@ -17,7 +17,7 @@ const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql')
 const { toE164 } = require('../utils/phone');
 const { KEY_PREFIX: FIRST_VISIT_KEY_PREFIX } = require('./estimate-first-visit-request');
 const { wizardDraftSelfServeBookable } = require('./booking-pay-at-visit');
-const { deliveredTexts } = require('./messaging/auto-text-holds');
+const { callVetoesForNumber, deliveredTexts } = require('./messaging/auto-text-holds');
 const { recipientStillCurrent } = require('./lead-auto-reply');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
@@ -98,6 +98,8 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
     ['they_asked', () => byPhone(recent('leads'), 'phone').whereRaw(
       "((lead_type = ANY(?)) IS NOT TRUE OR (lead_type = 'form_submission' AND created_at > ?))", [SELF_SERVE_LEADS, estimate.created_at],
     )],
+    // An existing customer's form makes no lead, only a note on the customer (lead-webhook.js).
+    ['they_asked', () => theirs('customer_interactions').where('created_at', '>', estimate.created_at).where('subject', 'like', 'Form submission%')],
     // On the quote page or in the portal: a change or a callback, a new measurement, another service.
     ['they_asked', () => recent('service_requests').where((q) => q.whereIn('customer_id', customerIds).orWhere({ estimate_id: estimateId }))],
     ['they_asked', () => conn('activity_log').where({ estimate_id: estimateId, action: 'estimate_customer_still_deciding' })],
@@ -113,6 +115,8 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
     ['staff_contact', () => recent('lead_activities').whereIn('activity_type', CONTACT_ACTIVITIES)
       .whereRaw("COALESCE(performed_by, '') <> 'system'")
       .whereIn('lead_id', leadIds)],
+    // The same text, sent at once before the switch was on.
+    ['already_texted', () => recent('messaging_audit_log').where({ entry_point: 'public_quote_booking_sms' }).whereNotNull('sent_at').whereIn('lead_id', leadIds)],
     // The form's own unsent draft is not a quote they have.
     ['other_quote', () => byPhone(conn('estimates'), 'customer_phone').whereNot({ id: estimateId }).whereNull('archived_at')
       .where((q) => q.where('created_at', '>=', estimate.created_at).orWhere('sent_at', '>=', estimate.created_at).orWhere({ status: 'sending' }))
@@ -121,7 +125,9 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
   for (const [reason, query] of checks) {
     if (await query().first(conn.raw('1 AS hit'))) return reason;
   }
-  return null;
+  // "Do not contact me" or "no texts", said on any call with or about this number.
+  const said = await callVetoesForNumber(toE164(phoneDigits), { dbi: conn });
+  return said.doNotContact || said.smsDeclined ? 'opted_out' : null;
 }
 
 module.exports = { quoteTextStop };

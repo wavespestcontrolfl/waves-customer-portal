@@ -38,6 +38,8 @@ function renderWizardText({ firstName, serviceLabel, link, leadId }, opts) {
 // was already decided, either way, and a phone texted in the last 24 hours
 // ('sending' = nobody knows whether it went, so it counts as texted).
 async function queueWizardText({ to, leadId, estimateId, serviceLabel, link, published }, conn = db, now = new Date()) {
+  const details = JSON.stringify({ serviceLabel, link, published });
+  const dueAt = new Date(now.getTime() + WAIT_MS);
   const { rows } = await conn.raw(
     `INSERT INTO ${TEXTS} AS t (phone_digits, to_phone, lead_id, estimate_id, details, due_at) VALUES (?, ?, ?, ?, ?, ?)
      ON CONFLICT (phone_digits) DO UPDATE SET to_phone = EXCLUDED.to_phone, lead_id = EXCLUDED.lead_id,
@@ -46,10 +48,12 @@ async function queueWizardText({ to, leadId, estimateId, serviceLabel, link, pub
      WHERE t.outcome IS NULL OR (t.estimate_id <> EXCLUDED.estimate_id
        AND (t.outcome NOT IN ('sending', 'sent') OR t.decided_at < ?))
      RETURNING phone_digits`,
-    [last10(to), to, leadId, estimateId, JSON.stringify({ serviceLabel, link, published }),
-      new Date(now.getTime() + WAIT_MS), new Date(now.getTime() - DAY_MS)],
+    [last10(to), to, leadId, estimateId, details, dueAt, new Date(now.getTime() - DAY_MS)],
   );
-  return rows.length > 0;
+  if (rows.length) return true;
+  // The same quote priced again while its text is on the way out: as in waitAgain.
+  await conn(TEXTS).where({ phone_digits: last10(to), estimate_id: estimateId, outcome: 'sending' }).update({ details, due_at: dueAt });
+  return false;
 }
 
 // The price must be from after the switch: a row left from an earlier time it was on
