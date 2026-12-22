@@ -185,6 +185,7 @@ router.get('/oauth/status', async (req, res) => {
     const state = await db('email_sync_state').first();
     res.json({
       connected,
+      address: gmailClient.ownAddress(),
       lastSync: state?.last_sync_at,
       emailsSynced: state?.emails_synced || 0,
       lastError: state?.errors,

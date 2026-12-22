@@ -58,7 +58,7 @@ async function main() {
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0 };
       else if (api === '/admin/usage/track') body = {};
-      else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected }; }
+      else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected, address: 'office@waves.invalid' }; }
       else if (api === '/admin/email/signature') body = { signature: '<div><b>Waves Pest Control</b><br>(941) 555-0100<br>www.wavespestcontrol.com</div>' };
       else if (api === '/admin/email/reclassify-options') body = { categories: [] };
       else if (api === '/admin/email/oauth/auth-url') body = { url: `${server.baseUrl}/synthetic-oauth` };
@@ -398,6 +398,31 @@ async function main() {
           if (width === 390) assert.equal(await reply.count(), 0, 'A sent reply closes its screen');
           else assert.equal(await reply.inputValue(), '');
           await shot(page, `sent-reply-${width}`);
+          await page.close();
+        });
+        await scenario(`Reply all, Cc and Bcc reach everyone and survive a reload at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          const group = { ...a, to_address: 'office@waves.invalid, Sam <sam@example.invalid>', cc_address: 'jo@example.invalid' };
+          state.emails = [group, ...state.emails.filter((mail) => mail.id !== a.id)]; state.history = [group];
+          await inbox(page); await openMail(page);
+          await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
+          await openReply(page);
+          await shot(page, `reply-before-all-${width}`);
+          await page.getByRole('button', { name: 'Reply all', exact: true }).click();
+          const cc = page.getByLabel('Cc', { exact: true }), bcc = page.getByLabel('Bcc', { exact: true });
+          assert.equal(await cc.inputValue(), 'sam@example.invalid, jo@example.invalid');
+          await bcc.fill('records@example.invalid');
+          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Thanks, everyone.');
+          await geometry(page, `Reply all ${width}`);
+          await shot(page, `reply-all-${width}`);
+          await page.reload();
+          await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
+          await openReply(page);
+          assert.equal(await bcc.inputValue(), 'records@example.invalid');
+          await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+          await page.getByText('Reply sent.', { exact: true }).waitFor();
+          const { to, cc: sentCc, bcc: sentBcc } = state.sends[0];
+          assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
           await page.close();
         });
         await scenario(`Compose recovery, customer lookup, Quick Links and focus at ${width}`, async () => {
