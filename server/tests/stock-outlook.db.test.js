@@ -8,7 +8,8 @@ const { buildStockOutlook, lowReason, stockChangeMark } = require('../services/p
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
-(process.env.DATABASE_URL ? describe : describe.skip)('stock outlook on PostgreSQL', () => {
+const SKIP = !process.env.DATABASE_URL;
+(SKIP ? describe.skip : describe)('stock outlook on PostgreSQL', () => {
   let conn;
   let trx;
   beforeAll(async () => {
