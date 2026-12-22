@@ -30,14 +30,12 @@ function Pages() {
     <RoutesErrorBoundary>
       <Routes>
         <Route path="/admin/login" element={<div>Staff login</div>} />
-        <Route path="/admin" element={<AdminLayoutV2 />}>
-          <Route element={<AdminPageBoundary />}>
-            <Route path="pipeline" element={<div>Quotes content</div>} />
-            <Route path="more" element={<div>Menu content</div>} />
-            <Route path="communications" element={<Inbox />} />
-            <Route path="customers" element={<Broken />} />
-            <Route path="dispatch" element={<div>Schedule content</div>} />
-          </Route>
+        <Route path="/admin" element={<AdminLayoutV2 pageBoundary={AdminPageBoundary} />}>
+          <Route path="pipeline" element={<div>Quotes content</div>} />
+          <Route path="more" element={<div>Menu content</div>} />
+          <Route path="communications" element={<Inbox />} />
+          <Route path="customers" element={<Broken />} />
+          <Route path="dispatch" element={<div>Schedule content</div>} />
         </Route>
       </Routes>
     </RoutesErrorBoundary>

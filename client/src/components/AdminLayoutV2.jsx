@@ -13,7 +13,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * clinical zinc). The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
-import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
@@ -228,7 +228,7 @@ function CodesButton({ user, sidebar = false }) {
   </>;
 }
 
-function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
+function WorkspaceOutlet({ pageBoundary: PageBoundary = Fragment, user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
   const location = useLocation();
   const navigation = useNavigationType();
   const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
@@ -236,7 +236,7 @@ function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, p
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      <Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} />
+      <PageBoundary><Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} /></PageBoundary>
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
   );
@@ -311,7 +311,8 @@ function usePendingAlertBanner({ sessionReady, fieldBusy, location, navigate }) 
   return { path: pendingAlertPath, open, dismiss: () => setPendingAlertPath(null) };
 }
 
-export default function AdminLayoutV2() {
+// `pageBoundary` (App.jsx) starts each page fresh and keeps its crash inside the frame.
+export default function AdminLayoutV2({ pageBoundary }) {
   const navigate = useNavigate();
   const location = useLocation();
   const navigationType = useNavigationType();
@@ -575,7 +576,7 @@ export default function AdminLayoutV2() {
           <>
             <GlobalCommandPalette key={location.pathname} ref={paletteRef} user={user} hold={fieldHold} askDraft={askDraft} />
             <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
-            <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
+            <WorkspaceOutlet pageBoundary={pageBoundary} isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
         ) : (
           <WorkspaceStatus status={authStatus} />

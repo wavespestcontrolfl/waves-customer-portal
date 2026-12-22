@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React, { Component, useEffect, useRef, useState } from 'react';
-import { BrowserRouter, Routes, Route, Navigate, Outlet, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { reportError } from './lib/reportError';
 import {
   CHUNK_RELOAD_FLAG, isChunkError, isStaleChunkReloadPending, markStaleChunkReloadPending, missingCodeIsNewVersion,
@@ -598,9 +598,8 @@ export function RoutesErrorBoundary({ children }) {
 
 // The page area of the admin frame: a new pathname mounts a new page, and a
 // crashed page shows its error here, with the menu still in reach.
-export function AdminPageBoundary() {
-  const { pathname } = useLocation();
-  return <PageErrorBoundary key={pathname}><Outlet context={useOutletContext()} /></PageErrorBoundary>;
+export function AdminPageBoundary({ children }) {
+  return <PageErrorBoundary key={useLocation().pathname}>{children}</PageErrorBoundary>;
 }
 
 // A profile-only link (every push minted before the composers carry the
@@ -854,7 +853,7 @@ export default function App() {
               /admin/today. Installed PWAs, push notifications and bookmarks still
               open /tech/*, so every such URL redirects there permanently. */}
           <Route path="/tech/*" element={<TechPortalRedirect />} />
-          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout /></AdminFieldViewEntry></Suspense>}><Route element={<AdminPageBoundary />}>
+          <Route path="/admin" element={isNativeApp() ? <Navigate to="/" replace /> : <Suspense fallback={<RouteFallback label="Loading admin..." />}><AdminFieldViewEntry><AdminLayout pageBoundary={AdminPageBoundary} /></AdminFieldViewEntry></Suspense>}>
             <Route index element={<AdminIndexRedirect />} />
             <Route path="dashboard" element={<Suspense fallback={<RouteFallback label="Loading dashboard..." />}><AdminDashboardPage /></Suspense>} />
             <Route path="alerts" element={<Suspense fallback={<RouteFallback label="Loading alerts..." />}><AdminAlertsPage /></Suspense>} />
@@ -991,7 +990,7 @@ export default function App() {
               <Route path="social-post" element={<Suspense fallback={<RouteFallback label="Loading social post..." />}><TechSocialPostPage /></Suspense>} />
               <Route path="truck-check" element={<Suspense fallback={<RouteFallback label="Loading truck check…" />}><TechTruckCheckPage /></Suspense>} />
             </Route>
-          </Route></Route>
+          </Route>
           <Route path="/*" element={<ProtectedRoute><Suspense fallback={<div style={{background:'#EDF4FA',minHeight:'100vh'}}/>}><PortalPage /></Suspense></ProtectedRoute>} />
         </Routes>
         </RoutesErrorBoundary>
