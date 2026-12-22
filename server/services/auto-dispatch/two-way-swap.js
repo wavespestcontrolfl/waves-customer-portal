@@ -39,6 +39,7 @@ const resolveSwapRamp = (explicitRamp, run, techId) => normalizeRampMinutes(
 const flexTier = require('./flex-tier');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
+const rainTerm = require('./rain-term');
 const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { checkHardDateBounds, hasSameHousePartner, movedRowsSplitSameHouse } = require('./placement-guards');
@@ -127,13 +128,14 @@ function passesPreferenceChecks(service, prefs, targetDate, targetSlot) {
   return true;
 }
 
-function passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run }) {
+function passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run, wetDates = null }) {
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, targetDate)) return false;
   if (!checkHardDateBounds(service, targetDate).ok) return false;
   const nowDate = ctx.nowDate || (run && run.nowDate) || new Date();
   if (flexTier.destinationFrozen(service, targetDate, targetSlot.start_time, nowDate, true)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, targetDate)) return false;
   if (service.skip_weekends === true && cs().isWeekendDay && cs().isWeekendDay(targetDate)) return false;
+  if (wetDates && wetDates.has(targetDate)) return false; // rain-term.js wetLandingDates
   return true;
 }
 
@@ -151,7 +153,7 @@ function canLegLandOnTarget({ entry, targetDate, targetSlot, southRule, run, abs
   const { openMin, closeMin } = slotShiftBounds(shiftOf, service.technician_id, targetDate);
   if (targetSlot.startMin < openMin || targetSlot.endMin > closeMin) return false;
   if (!sundayAllowed(service, targetDate, run)) return false;
-  if (!passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run })) return false;
+  if (!passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run, wetDates: entry.wetDates })) return false;
   if (!passesPreferenceChecks(service, prefs, targetDate, targetSlot)) return false;
   return !southDayKept.blocks(targetDate, southRule, service.technician_id);
 }
@@ -606,6 +608,7 @@ async function collectCandidatePairs(eligibleEntries, run) {
   const southRuleById = new Map();
   for (const entry of eligibleEntries) {
     southRuleById.set(String(entry.service.id), await southDayKept.ruleFor(entry.service, entry.ctx));
+    entry.wetDates = await rainTerm.wetLandingDates(run.rainTerm, entry.service, run);
   }
 
   const stopsByTechDay = new Map();

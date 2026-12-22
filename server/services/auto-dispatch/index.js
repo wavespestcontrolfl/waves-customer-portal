@@ -1502,6 +1502,8 @@ async function evaluateServiceForRun(service, run) {
     nightLock24h: true,
     // Anti-oscillation cooldown: dates auto-dispatch moved this visit off recently.
     recentLeftDates: recentLeftDatesFor(run, service),
+    // The run's loaded forecast: an outdoor visit never moves onto a wet day (candidate-slots.js wet_day).
+    rainLanding: run.rainTerm,
     // ROUTE-TIERS: pre-intersected candidate window (null/absent when the
     // gate is off — candidate-slots then runs its legacy window math).
     ...(guard.window ? { tierWindow: guard.window, tierMeta: guard.meta } : {}),

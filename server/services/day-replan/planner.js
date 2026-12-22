@@ -338,7 +338,7 @@ function buildContext(stops, origin, departureMin, legMin, options) {
     blocks, grandfathered, bookedOverlaps, dayEndMin: Infinity,
     longIndices, shortIndices, hasMixedMorning: longIndices.length > 0 && shortIndices.length > 0,
     blockedHours, stopHouseholdIdx, householdCount: hhMap.size,
-    maxReturnAtMin: opts.returnByMin, iterations: 0, maxIterations: opts.maxSearchIterations, iterationLimitExceeded: false,
+    maxReturnAtMin: opts.returnByMin, iterations: 0, spentIterations: 0, maxIterations: opts.maxSearchIterations, iterationLimitExceeded: false, cutShort: false,
   };
 }
 
@@ -755,7 +755,7 @@ function exhaustiveSearch(ctx) {
     }
   }
   visit(startState(ctx), 0);
-  return ctx.iterationLimitExceeded ? null : best;
+  return best; // stopped by the step limit or not: every plan kept here is complete and legal
 }
 
 function* neighbours(order) {
@@ -783,7 +783,7 @@ function descend(ctx, startOrder) {
   for (let pass = 0; pass < MAX_LOCAL_PASSES; pass += 1) {
     let improved = false;
     for (const candidate of neighbours(best.order)) {
-      if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return null;
+      if (ctx.iterationLimitExceeded || !consumeIteration(ctx)) return best;
       const plan = evaluate(ctx, candidate);
       if (plan && comparePlans(ctx, plan, best) < 0) {
         best = plan;
@@ -862,13 +862,11 @@ function localSearch(ctx) {
   const starts = [ctx.baseOrder, nearestNeighbourOrder(ctx)];
   if (ctx.opts.maxPerHour > 1 || ctx.overlapLimit != null) {
     const greedy = greedyFeasibleOrder(ctx);
-    if (ctx.iterationLimitExceeded) return null;
     if (greedy) starts.push(greedy);
   }
   let best = null;
   for (const start of starts) {
     const plan = descend(ctx, start);
-    if (ctx.iterationLimitExceeded) return null;
     if (plan && betterPlan(ctx, plan, best)) best = plan;
   }
   return best;
@@ -1000,15 +998,35 @@ function evaluateVerdict(args) {
   return { accepted: false, reason: 'saving_below_floor' };
 }
 
+// Each search gets its own step allowance. planDay reports the total, and `cutShort` when any search was stopped.
+function searchWithAllowance(ctx, search) {
+  ctx.spentIterations += ctx.iterations;
+  ctx.iterations = 0;
+  ctx.iterationLimitExceeded = false;
+  const plan = search(ctx);
+  ctx.cutShort = ctx.cutShort || ctx.iterationLimitExceeded;
+  return plan;
+}
+
+/**
+ * One search of the day. Up to exactLimit stops every order is tried; when the step limit cuts that short, the
+ * quick local search plans the day as well and the better plan of the two is kept. A day is never left without
+ * a plan only because the exact search was stopped (2026-12-21: Dec 30 failed five nights that way).
+ */
+function searchOnce(ctx) {
+  if (ctx.n > ctx.opts.exactLimit) return searchWithAllowance(ctx, localSearch);
+  const exact = searchWithAllowance(ctx, exhaustiveSearch);
+  if (!ctx.iterationLimitExceeded) return exact;
+  const quick = searchWithAllowance(ctx, localSearch);
+  return !exact || (quick && betterPlan(ctx, quick, exact)) ? quick : exact;
+}
+
 function searchBestPlan(ctx) {
-  const run = () => (ctx.n <= ctx.opts.exactLimit ? exhaustiveSearch(ctx) : localSearch(ctx));
-  if (ctx.overlapLimit == null) return run();
+  if (ctx.overlapLimit == null) return searchOnce(ctx);
   ctx.preferOwnHour = true;
-  const keepBest = run();
-  if (ctx.iterationLimitExceeded) return null;
+  const keepBest = searchOnce(ctx);
   ctx.preferOwnHour = false;
-  const flexBest = run();
-  if (ctx.iterationLimitExceeded) return null;
+  const flexBest = searchOnce(ctx);
   return !keepBest || (flexBest && betterPlan(ctx, flexBest, keepBest)) ? flexBest : keepBest;
 }
 
@@ -1040,12 +1058,12 @@ function planDay({ stops, origin, departureMin, legMin, options = {} }) {
   const best = found ? describePlan(ctx, found) : null;
   const plannedOverlaps = best ? countIllegalOverlaps(stops, best.slots, ctx.opts.maxPerHour, ctx.blockedHours) : currentOverlaps;
   const movedHouseholds = best ? countMovedHouseholds(stops, best.slots) : 0;
-  const verdict = evaluateVerdict(verdictInputForCtx(ctx, best, plannedOverlaps, movedHouseholds, ctx.iterationLimitExceeded));
+  const verdict = evaluateVerdict(verdictInputForCtx(ctx, best, plannedOverlaps, movedHouseholds, !best && ctx.cutShort));
   return {
     current,
     best,
     ...verdict,
-    currentOverlaps, plannedOverlaps, movedHouseholds, searchIterations: ctx.iterations,
+    currentOverlaps, plannedOverlaps, movedHouseholds, searchIterations: ctx.spentIterations + ctx.iterations, cutShort: ctx.cutShort,
     savedMin: best ? current.driveMin - best.driveMin : 0,
     grandfathered: [...ctx.grandfathered].sort((a, b) => a - b).map((i) => ctx.stops[i].id),
     changes: found && verdict.accepted ? slotChanges(ctx, found) : [],
