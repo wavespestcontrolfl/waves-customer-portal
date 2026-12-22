@@ -22,9 +22,19 @@ const RECONCILABLE_SUB_TYPES = [
   'loan_payable',
 ];
 
-const INTERNAL_BANK_TRANSFER_RE = /\b(TRANSFER WITHDRAWAL|ONLINE TRANSFER|INTERNAL TRANSFER|CAPITAL ONE BANK|TRANSFER (?:TO|FROM)|MERCURY)\b/i;
+const INTERNAL_BANK_TRANSFER_RE = /\b(TRANSFER (?:WITHDRAWAL|DEPOSIT)|ONLINE TRANSFER|INTERNAL TRANSFER|CAPITAL ONE BANK|TRANSFER (?:TO|FROM)|MERCURY)\b/i;
 const CARD_PAYOFF_PREFIX_RE = /^(?:CAPITAL ONE(?:$|\s+(?:AUTO\s*PAY\b|AUTOPAY\b|(?:ONLINE|MOBILE)\s+(?:PMT|PYMT|PAYMENT)\b|CRCARDPMT\b|E-?PAYMENT\b|PAYMENT\b|PMT\b|PYMT\b))|AMEX\s+(?:E-?PAYMENT|PAYMENT|AUTOPAY)\b|AMERICAN EXPRESS\b|CHASE CARD\b|DISCOVER\s+(?:E-?PAYMENT|PAYMENT|CARD)\b|CITI CARD\b)/i;
 const CARD_PAYOFF_BODY_RE = /\b((?:CREDIT\s+)?CARD\s+(?:PMT|PYMT|PAYMENT)|EPAYMENT\s+CAPITAL\s+ONE)\b/i;
+// CSV imports word the same payoff as "Withdrawal from CAPITAL ONE MOBILE PMT" / "ACH Withdrawal ...".
+const WITHDRAWAL_PREFIX_RE = /^(?:ACH\s+)?WITHDRAWAL\s+(?:FROM\s+)?/i;
+const RETURNED_CARD_PAYMENT_RE = /\bRETURNED\b.*\b(?:PAY|PMT|PYMT|ACH)/i;
+const CARD_REWARD_RE = /\bCASH\s*BACK\b/i;
+// The payroll bank pulls its funding under our own name, cut to the 16 letters an ACH allows.
+const PAYROLL_BANK_RE = /\bMERCURY\b|^WAVES PEST CONTR$/i;
+// The owner testing a payment on our own checkout.
+const OWN_CHECKOUT_RE = /\bWAVES PEST CONTROL\b/i;
+// A card payment and the checking row that paid it land within days of each other.
+const CARD_PAIR_DAYS = 7;
 
 function parseJsonObj(val) {
   if (!val) return {};
@@ -57,7 +67,7 @@ function isInternalBankTransferDescription(description) {
  * Pure: identify checking outflows that pay down a business credit card balance.
  */
 function isCardPayoffDescription(description) {
-  const text = String(description || '').trim();
+  const text = String(description || '').trim().replace(WITHDRAWAL_PREFIX_RE, '');
   if (!text || isInternalBankTransferDescription(text)) return false;
   return CARD_PAYOFF_PREFIX_RE.test(text) || CARD_PAYOFF_BODY_RE.test(text);
 }
@@ -135,6 +145,50 @@ function resolveCardPayoffTarget(bt, cardAccounts) {
   return genericPrimary.length === 1 ? toTargetRef(genericPrimary[0]) : null;
 }
 
+const dayNumber = (day) => Math.round(Date.parse(`${day}T00:00:00Z`) / 86400000);
+
+function nearestOpenPayment(open, amountCents, day, maxDays) {
+  let best = null;
+  for (const p of open) {
+    const gap = Math.abs(dayNumber(p.day) - dayNumber(day));
+    if (p.cents === amountCents && gap <= maxDays && (!best || gap < best.gap)) best = { p, gap };
+  }
+  return best?.p || null;
+}
+
+/**
+ * Pure: pair the payments the business card received with the business-checking rows that
+ * paid them. A returned payment cancels the payment it undoes. Once CARD_PAIR_DAYS have
+ * passed, a card payment with no checking row was paid by the owner, and a checking payoff
+ * with no card payment paid a card that is not on the books. Younger rows wait: the other
+ * side may still be on its way into the feed.
+ */
+function pairCardPayments({ checkingRows = [], cardRows = [], today }) {
+  const slim = (r) => ({
+    id: r.id, day: r.txn_date, cents: toCents(r.amount), direction: String(r.direction || '').toLowerCase(), text: r.description, account: r.account,
+  });
+  const byDay = (a, b) => (a.day < b.day ? -1 : Number(a.day > b.day));
+  const card = cardRows.map(slim).sort(byDay);
+  const open = new Set(card.filter((r) => r.direction === 'credit' && isCardPayoffDescription(r.text)));
+  for (const ret of card.filter((r) => r.direction === 'debit' && RETURNED_CARD_PAYMENT_RE.test(r.text))) {
+    open.delete(nearestOpenPayment([...open].filter((p) => p.day <= ret.day), ret.cents, ret.day, CARD_PAIR_DAYS));
+  }
+  const settled = (r) => dayNumber(today) - dayNumber(r.day) > CARD_PAIR_DAYS;
+  const cardByPayoffId = new Map();
+  const strayPayoffIds = new Set();
+  const payoffs = checkingRows.map(slim).filter((r) => r.direction === 'debit' && isCardPayoffDescription(r.text)).sort(byDay);
+  for (const out of payoffs) {
+    const paid = nearestOpenPayment(open, out.cents, out.day, CARD_PAIR_DAYS);
+    if (paid) {
+      open.delete(paid);
+      cardByPayoffId.set(out.id, { id: paid.id, day: paid.day, account: paid.account });
+    } else if (settled(out)) {
+      strayPayoffIds.add(out.id);
+    }
+  }
+  return { cardByPayoffId, strayPayoffIds, ownerPaidIds: new Set([...open].filter(settled).map((p) => p.id)) };
+}
+
 function classifyPersonalIgnored(direction, amountCents) {
   if (direction === 'debit') {
     return {
@@ -187,16 +241,52 @@ function classifyCardPayoff(bt, amountCents, direction, cardAccounts) {
 }
 
 /**
- * Pure: classify a non-operating bank_transactions row into its Balance Sheet
- * journal movement, or null if handled elsewhere (or still unmatched).
+ * Pure: flows that exist only once the business bank accounts are linked in the Ledger, so
+ * each one stands for a single real account and the owner's own accounts sit outside it.
  */
-function classifyBankFlowRow(bt, linkedExpense = null, { cardAccounts = null } = {}) {
+function classifyLinkedFlow(bt, amountCents, direction, { ownerMasks, pairs }) {
+  const text = String(bt.description || '');
+  const out = direction === 'debit';
+  const flow = (kind, code) => ({
+    kind,
+    amountCents,
+    entryType: kind === 'card_reward' ? 'operational' : 'transfer',
+    ...(out ? { debitAccountCode: code, creditBank: true } : { creditAccountCode: code, debitBank: true }),
+  });
+  if (out && OWN_CHECKOUT_RE.test(text)) return flow('own_test_charge', SYSTEM_CODES.OWNER_EQUITY);
+  if (String(bt.account_type || '').toLowerCase() === 'card') {
+    if (pairs.ownerPaidIds.has(bt.id)) return flow('card_paid_by_owner', SYSTEM_CODES.OWNER_EQUITY);
+    return !out && CARD_REWARD_RE.test(text) ? flow('card_reward', SYSTEM_CODES.COGS_MERCHANT_FEES) : null;
+  }
+  if (PAYROLL_BANK_RE.test(text.trim())) return flow('payroll_funding', SYSTEM_CODES.CHECKING_PAYROLL);
+  if (isInternalBankTransferDescription(text)) {
+    const numbers = text.split(/\D+/);
+    if (!ownerMasks.some((mask) => numbers.includes(mask))) return null;
+    return flow('owner_transfer', out ? SYSTEM_CODES.OWNER_DRAWS : SYSTEM_CODES.OWNER_EQUITY);
+  }
+  if (pairs.strayPayoffIds.has(bt.id)) return flow('personal_card_payoff', SYSTEM_CODES.OWNER_DRAWS);
+  const paid = pairs.cardByPayoffId.get(bt.id);
+  if (!paid) return null;
+  return {
+    ...flow('card_payoff', paid.account.accountCode),
+    debitAccountId: paid.account.accountId,
+    cardTxnId: paid.id,
+    cardTxnDate: paid.day,
+  };
+}
+
+/**
+ * Pure: classify a non-operating bank_transactions row into its Balance Sheet
+ * journal movement, or null if handled elsewhere (or still unmatched). `links` carries the
+ * linked-account context (see classifyLinkedFlow); without it the older grouped rules apply.
+ */
+function classifyBankFlowRow(bt, linkedExpense, { cardAccounts, links } = {}) {
   if (!bt) return null;
   const status = String(bt.status || '').toLowerCase();
   if (status === 'unmatched') return null;
 
   const amountCents = toCents(bt.amount);
-  if (amountCents === null || amountCents <= 0) return null;
+  if (!(amountCents > 0) || links?.onOwnerAccount) return null;
 
   const direction = String(bt.direction || '').toLowerCase();
   if (isHomeOfficeExpense(status, direction, linkedExpense)) {
@@ -225,6 +315,7 @@ function classifyBankFlowRow(bt, linkedExpense = null, { cardAccounts = null } =
 
   if (status !== 'ignored') return null;
   if (isPersonalMarked(bt)) return classifyPersonalIgnored(direction, amountCents);
+  if (links) return classifyLinkedFlow(bt, amountCents, direction, links);
   return classifyCardPayoff(bt, amountCents, direction, cardAccounts);
 }
 
@@ -234,6 +325,12 @@ const BANK_FLOW_MEMO_PREFIX = {
   owner_draw_refund: 'Personal refund/credit',
   home_office_draw: 'Home office draw (Line 30)',
   home_office_refund: 'Home office refund (Line 30)',
+  owner_transfer: 'Transfer with owner personal account',
+  payroll_funding: 'Payroll account transfer',
+  personal_card_payoff: 'Owner draw: paid a personal card',
+  card_paid_by_owner: 'Business card paid from owner personal account',
+  card_reward: 'Card cash back',
+  own_test_charge: 'Owner test payment on our own checkout',
 };
 
 /**
@@ -261,7 +358,7 @@ function buildBankFlowEntry({
 
   const lines = classification.creditBank
     ? [
-      { ...debitRef, debitCents: amt, creditCents: 0, memo },
+      { ...debitRef, debitCents: amt, creditCents: 0, ...(classification.cardTxnId && { bankTransactionId: classification.cardTxnId }), memo },
       { ...bankLineRef, debitCents: 0, creditCents: amt, bankTransactionId: bt.id, memo },
     ]
     : [
@@ -447,6 +544,7 @@ module.exports = {
   isInternalBankTransferDescription,
   isCardPayoffDescription,
   resolveCardPayoffTarget,
+  pairCardPayments,
   classifyBankFlowRow,
   buildBankFlowEntry,
   getPlaidReconciliationSnapshots,
