@@ -221,7 +221,34 @@ function initialPhotoTypeOf(value) {
   return PHOTO_TYPES.includes(value) ? value : 'after';
 }
 
-export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType }) {
+// Treated-point marking (GATE_PHOTO_MARKS, dark). The probe 404s when the
+// gate is off, which leaves marksSupported false and the affordance absent —
+// no separate client-side flag to keep in sync.
+function useMarksSupported(serviceId) {
+  const [marksSupported, setMarksSupported] = useState(false);
+  // Probe whether this lane takes treated-point marks. Fail-soft in both
+  // directions: gate off returns 404 and any error leaves the affordance
+  // hidden, so a marks outage never blocks ordinary photo capture.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = getAdminAuthToken();
+        const res = await fetch(`${API}/api/tech/services/${serviceId}/photo-marks`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled) setMarksSupported(Boolean(data.supported));
+      } catch { /* affordance stays hidden */ }
+    })();
+    return () => { cancelled = true; };
+  }, [serviceId]);
+  return marksSupported;
+}
+
+// `onPhotoSaved({ id, staged, photoType, caption })` runs after each upload; `children` lead the window.
+export default function TechServicePhotosModal({ serviceId, customerName, onClose, darkSurface, defaultPhotoType, onPhotoSaved, children }) {
   const { portalClasses, inspectionAttr } = useTechSurfacePortal(darkSurface);
   const isMobile = useIsMobile();
   const [photos, setPhotos] = useState([]);
@@ -234,10 +261,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   const [visitReadReady, setVisitReadReady] = useState(false);
   const [deviceIdentity] = useState(createServicePhotoDeviceIdentity);
   const loadSequence = useRef(0);
-  // Treated-point marking (GATE_PHOTO_MARKS, dark). The probe 404s when the
-  // gate is off, which leaves marksSupported false and the affordance absent —
-  // no separate client-side flag to keep in sync.
-  const [marksSupported, setMarksSupported] = useState(false);
+  const marksSupported = useMarksSupported(serviceId);
   const [markTarget, setMarkTarget] = useState(null);
   const fileInputRef = useRef(null);
 
@@ -273,8 +297,9 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     setStatusMsg(data.photo?.staged
       ? 'Photo saved — it will attach when the visit is completed'
       : 'Photo uploaded');
+    onPhotoSaved?.({ id: data.photo?.id, staged: Boolean(data.photo?.staged), photoType, caption: caption.trim() });
     setCaption('');
-  }, []);
+  }, [onPhotoSaved, photoType, caption]);
   const uploadFailed = useCallback(() => setVisitReadReady(false), []);
   const {
     pendingPhoto,
@@ -317,25 +342,6 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   const close = () => (!uploadInFlight.current && !batchUploading && (closeNeedsConfirmation
     ? void confirmAndRun(closeConfirmationMessage(pendingPhoto), { title: 'Close photos?', confirmLabel: 'Close anyway', cancelLabel: 'Keep open' }, () => onClose?.())
     : onClose?.()));
-
-  // Probe whether this lane takes treated-point marks. Fail-soft in both
-  // directions: gate off returns 404 and any error leaves the affordance
-  // hidden, so a marks outage never blocks ordinary photo capture.
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const token = getAdminAuthToken();
-        const res = await fetch(`${API}/api/tech/services/${serviceId}/photo-marks`, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (!cancelled) setMarksSupported(Boolean(data.supported));
-      } catch { /* affordance stays hidden */ }
-    })();
-    return () => { cancelled = true; };
-  }, [serviceId]);
 
   const handlePickFile = () => {
     if (uploadInFlight.current || pendingPhoto || restoring || !visitReadReady) return;
@@ -389,6 +395,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={close} disabled={uploading} aria-label="Close service photos">×</Button>
         </header>
         <div className="tech-visit-body">
+          {children && <div className="tech-visit-card">{children}</div>}
           <div className="tech-visit-card">
             <h3 className="tech-visit-section-title">Type</h3>
             <div className="tech-visit-photo-types" role="group" aria-label="Photo type">
