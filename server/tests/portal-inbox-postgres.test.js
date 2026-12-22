@@ -313,6 +313,20 @@ maybeDescribe('portal inbox (live Postgres)', () => {
     }
   });
 
+  test('the relevance sweep putting the bell back opens its call request again', async () => {
+    const asked = await callRequest();
+    const at = new Date();
+    await db('notifications').where({ id: asked.bellId }).update({
+      done_at: at, read_at: at, done_by: 'relevance', resolution: 'Answered by text',
+      metadata: db.raw('metadata || ?::jsonb', [JSON.stringify({ retired: { by: 'alert-relevance', reason: 'Answered by text', at: at.toISOString() } })]),
+    });
+    await portalInbox.closeCallRequestsOfDoneAlerts([asked.bellId]);
+    expect((await statusOf(asked.id)).status).toBe('resolved');
+    await require('../services/admin-alert-relevance').runAdminAlertRelevanceSweep();
+    expect((await db('notifications').where({ id: asked.bellId }).first('done_at')).done_at).toBeNull();
+    expect((await statusOf(asked.id)).status).toBe('new');
+  });
+
   test('a repeat ask replaces a call request whose bell is gone, and leaves one whose bell is open', async () => {
     const open = await callRequest();
     const silent = await callRequest({ bell: 'fell-off' });

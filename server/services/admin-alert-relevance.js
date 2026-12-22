@@ -2168,16 +2168,19 @@ const undone = (ourDone) => ({
 // Puts back one retired row whose subject is relevant again onto exactly the
 // version read (category, link, metadata) and only while the row's done is
 // still the one this module wrote (the stamp's `at`): a row a person reopened
-// is theirs, on this run and every later one. Nothing is pushed.
-function putBack(row) {
+// is theirs, on this run and every later one. Nothing is pushed. A class that
+// settled its request with the bell (`onRetired`) opens it again (`onPutBack`).
+async function putBack(row, cls) {
   const ourDone = new Date(parseMeta(row.metadata).retired?.at || NaN);
   if (Number.isNaN(ourDone.getTime())) return 0;
-  return sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }), row)
+  const back = await sameVersion(db('notifications').where({ id: row.id, recipient_type: 'admin' }), row)
     .where({ done_at: ourDone })
     // A re-arm is news: it also stamps the quiet fall-off's hold (admin-alert-retention.js), so a row older than
     // 72 hours is not closed again 10 minutes after the put-back. The retire's own after-write put-back (above) is
     // not: that restores the bell exactly as it was.
     .update({ ...undone(ourDone), metadata: db.raw("(metadata - 'retired') || ?::jsonb", [JSON.stringify({ [doneState().QUIET_HOLD_KEY]: new Date().toISOString() })]) });
+  if (back && cls.onPutBack) await cls.onPutBack(row);
+  return back;
 }
 
 // The emitters in the table are one-shot: a booking cancelled or a visit or
@@ -2213,9 +2216,7 @@ async function rearmRelevantAgain(now, todayET) {
         if ([CALL_QUOTE_CLASS, LIVE_CALL_NEXT_STEP_CLASS].includes(cls.key) && subject.callQuoteUnknown) continue;
         if (cls.key === SMS_QUOTE_CLASS && subject.smsQuoteUnknown) continue;
         if (judge(cls, subject).reason) continue;
-        const back = await putBack(row);
-        rearmed += back;
-        if (back && cls.onPutBack) await cls.onPutBack(row);
+        rearmed += await putBack(row, cls);
       } catch (err) {
         logger.warn(`[alert-relevance] notification ${row.id} not re-armed: ${errSummary(err)}`);
       }
