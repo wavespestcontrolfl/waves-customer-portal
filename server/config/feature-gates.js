@@ -10230,6 +10230,7 @@ module.exports.rescheduleRequestBoxLive = rescheduleRequestBoxLive;
 // Kill = unset.
 function dictationPilotCaptureLive(env = process.env, now = new Date()) {
   const raw = String(env.GATE_DICTATION_PILOT_CAPTURE || '');
+  if (!raw) return false;
   const { etDateString, validCalendarDate } = require('../utils/datetime-et');
   return validCalendarDate(raw) !== null && etDateString(now) <= raw;
 }
