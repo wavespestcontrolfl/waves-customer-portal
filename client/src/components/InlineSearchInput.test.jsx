@@ -23,6 +23,11 @@ describe("InlineSearchInput", () => {
     expect(icon).toBeInTheDocument();
     expect(icon).toHaveAttribute("aria-hidden", "true");
 
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute("placeholder", "Search");
+    fireEvent.blur(input);
+    expect(input).not.toHaveAttribute("placeholder");
+
     fireEvent.change(input, { target: { value: "bifen" } });
     expect(onChange).toHaveBeenCalledOnce();
   });

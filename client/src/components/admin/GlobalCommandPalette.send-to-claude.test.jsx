@@ -48,10 +48,10 @@ async function mount({ mobile = false } = {}) {
     </MemoryRouter>,
   );
   act(() => ref.current.open());
-  await screen.findByPlaceholderText(/Ask Waves|Ask a follow-up/);
+  await screen.findByPlaceholderText(/Waves AI|Ask a follow-up/);
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/claude-ideas/status'))).toBe(true));
 }
-const type = (text) => fireEvent.change(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/), { target: { value: text } });
+const type = (text) => fireEvent.change(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/), { target: { value: text } });
 const callsTo = (suffix) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix));
 
 beforeEach(() => {
@@ -97,7 +97,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
 
   it('posts the idea with the page and record ids, clears the box, and never calls the Ask query', async () => {
     await mount({ mobile });
-    const box = screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/);
+    const box = screen.getByPlaceholderText(/Waves AI|Ask a follow-up/);
     fireEvent.paste(box, { clipboardData: { getData: () => 'pasted words' } });
     type('Show the last tech note on this card.');
     fireEvent.click(await screen.findByRole('button', { name: 'Send to Claude (free)' }));
@@ -132,7 +132,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
     fireEvent.click(await screen.findByRole('button', { name: 'Send to Claude (free)' }));
     expect(await screen.findByText("Photos can't go to Claude yet. Describe it in words.")).toBeInTheDocument();
     expect(callsTo('/claude-ideas').filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('Look at this');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('Look at this');
   });
 
   it('Undo cancels with the answer\'s time and says so', async () => {
@@ -154,10 +154,10 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
     type(raw);
     fireEvent.click(await screen.findByRole('button', { name: 'Send to Claude (free)' }));
     await screen.findByRole('button', { name: 'Undo' });
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('');
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Cancelled. Your text is back in the box.')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue(raw);
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue(raw);
     expect(screen.queryByRole('button', { name: /^Remove / })).not.toBeInTheDocument();
   });
 
@@ -170,12 +170,12 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Cancelled.')).toBeInTheDocument();
     expect(screen.queryByText(/back in the box/)).not.toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('A new thought');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('A new thought');
   });
 
   it('a pasted idea keeps its paste mark through Undo, so the next send still says pasted', async () => {
     await mount({ mobile });
-    const box = screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/);
+    const box = screen.getByPlaceholderText(/Waves AI|Ask a follow-up/);
     fireEvent.paste(box, { clipboardData: { getData: () => 'Pasted words' } });
     type('Pasted words');
     fireEvent.click(await screen.findByRole('button', { name: 'Send to Claude (free)' }));
@@ -199,10 +199,10 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
     type('More words typed meanwhile');
     await act(async () => { finish(); });
     expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('More words typed meanwhile');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('More words typed meanwhile');
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Cancelled.')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('More words typed meanwhile');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('More words typed meanwhile');
   });
 
   it('a failed Undo restores nothing', async () => {
@@ -212,7 +212,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
     fetchMock.mockImplementationOnce(() => Promise.resolve(reply(409, { error: 'started' })));
     fireEvent.click(await screen.findByRole('button', { name: 'Undo' }));
     expect(await screen.findByText('Claude already started on it.')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('');
   });
 
   it('says Claude already started when the cancel answers 409 started, and has it for any other failure', async () => {
@@ -237,11 +237,11 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude beside Ask 
     ideaAnswer = () => reply(200, { duplicate: true, id: IDEA_ID });
     fireEvent.click(await screen.findByRole('button', { name: 'Send to Claude (free)' }));
     expect(await screen.findByText('You already sent this idea. Claude has it.')).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('An idea');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('An idea');
     ideaAnswer = () => reply(422, { error: 'not_sent' });
     fireEvent.click(screen.getByRole('button', { name: 'Send to Claude (free)' }));
     expect(await screen.findByText("Couldn't send it. Try again.")).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('An idea');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('An idea');
   });
 
   it('drops the Undo after ten seconds', async () => {
@@ -262,7 +262,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude under a stu
   const stuck = (gapId) => ({ response: ANSWER, toolCalls: [], pendingActions: [], conversationHistory: [], answerClaude: { stuck: true, gapId } });
   const QUESTION = 'Switch Pat Placeholder to annual prepay';
   async function askQuestion(question = QUESTION, { paste = false } = {}) {
-    const box = screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/);
+    const box = screen.getByPlaceholderText(/Waves AI|Ask a follow-up/);
     if (paste) fireEvent.paste(box, { clipboardData: { getData: () => question } });
     type(question);
     fireEvent.keyDown(box, { key: 'Enter' });
@@ -283,7 +283,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude under a stu
     queryAnswer = () => reply(200, stuck(null));
     await mount({ mobile });
     await askQuestion();
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('');
     const button = await screen.findByTestId('answer-send-to-claude');
     expect(button).toHaveTextContent('Send to Claude (free)');
     expect(screen.getByText("Bar couldn't do it?")).toBeInTheDocument();
@@ -326,7 +326,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude under a stu
     const NEXT_ANSWER = 'Nothing was changed. The bar found no tool for that request.';
     queryAnswer = () => reply(200, { ...stuck(null), response: NEXT_ANSWER });
     type('Move every Friday visit to Thursday');
-    fireEvent.keyDown(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/), { key: 'Enter' });
+    fireEvent.keyDown(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/), { key: 'Enter' });
     await screen.findByText(NEXT_ANSWER);
     expect(answerButton()).toBeDisabled();
     expect(answerButton()).toHaveTextContent('Send to Claude (free)');
@@ -391,7 +391,7 @@ describe.each([['desktop', false], ['phone', true]])('Send to Claude under a stu
     expect(screen.queryByRole('button', { name: 'Undo' })).not.toBeInTheDocument();
     expect(answerButton()).toBeInTheDocument();
     // The composer is untouched by an answer-level Undo.
-    expect(screen.getByPlaceholderText(/Ask Waves|Ask a follow-up/)).toHaveValue('');
+    expect(screen.getByPlaceholderText(/Waves AI|Ask a follow-up/)).toHaveValue('');
   });
 
   it('answers a duplicate in plain words, and a failure with the button still there to try again', async () => {
@@ -466,7 +466,7 @@ describe('GlobalCommandPalette technician scoping', () => {
       </MemoryRouter>,
     );
     act(() => ref.current.open());
-    await screen.findByPlaceholderText(/Ask Waves|Ask a follow-up/);
+    await screen.findByPlaceholderText(/Waves AI|Ask a follow-up/);
     expect(callsTo('/claude-ideas/status')).toHaveLength(0);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/intelligence-bar/threads/latest'))).toBe(false);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/intelligence-bar/tasks'))).toBe(false);

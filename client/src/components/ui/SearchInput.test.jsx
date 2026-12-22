@@ -26,6 +26,19 @@ describe('SearchInput', () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
+  it('shows a gray "Search" only while the box is tapped, and still tells the screen', () => {
+    const onFocus = vi.fn();
+    const onBlur = vi.fn();
+    render(<SearchInput value="" onChange={() => {}} onFocus={onFocus} onBlur={onBlur} />);
+    const box = screen.getByRole('searchbox');
+    fireEvent.focus(box);
+    expect(box).toHaveAttribute('placeholder', 'Search');
+    fireEvent.blur(box);
+    expect(box).not.toHaveAttribute('placeholder');
+    expect(onFocus).toHaveBeenCalledOnce();
+    expect(onBlur).toHaveBeenCalledOnce();
+  });
+
   it('takes a specific name when a screen has more than one search', () => {
     render(<SearchInput aria-label="Customers search" value="" onChange={() => {}} />);
     expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
