@@ -1413,7 +1413,7 @@ export function ExpensesTab() {
           className="min-w-11"
           disabled={!!pendingAction}
         >
-          + Add Expense
+          + Add expense
         </MobileCreateAction>{" "}
       </div>{" "}
       <div

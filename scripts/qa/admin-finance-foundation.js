@@ -783,7 +783,7 @@ async function views(page, server, state, report, device) {
   }
   for (const [group, label, key] of [
     ["Assets", "+ Add equipment", "equipment"],
-    ["Expenses", "+ Add Expense", "expense"],
+    ["Expenses", "+ Add expense", "expense"],
   ]) {
     await taxSection(page, group);
     await page.getByRole("button", { name: label, exact: true }).click();
@@ -898,7 +898,7 @@ async function workflows(page, server, state, report, device) {
   for (const [group, label, key, fields] of [
     [
       "Expenses",
-      "+ Add Expense",
+      "+ Add expense",
       "expenses",
       {
         "Description *": "Synthetic expense",
