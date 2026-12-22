@@ -1,0 +1,52 @@
+/** The days, clock times, amounts and codes in a spoken command, read by code (services/intelligence-bar/voice-words.js).
+ * "Now" is Monday 2026-12-21, 10:00 AM Eastern. Two readings, or none, become a question in voice-fast.js. */
+const Words = require('../services/intelligence-bar/voice-words');
+
+const NOW = new Date('2026-12-21T15:00:00Z');
+const days = (words) => Words.daysIn(Words.fold(words), NOW).days.map((d) => d.readings);
+const times = (words) => Words.timesIn(Words.daysIn(Words.fold(words), NOW).rest).times.map((t) => t.readings);
+const notRead = (words) => { const d = Words.daysIn(Words.fold(words), NOW); return d.unsupported || Words.timesIn(d.rest).unsupported; };
+
+test.each([
+  ['tomorrow', [['2026-12-22']]],
+  ['Thursday', [['2026-12-24']]],
+  ['Dec. 24th', [['2026-12-24']]],
+  ['January fourth', [['2027-01-04']]],
+  ['the 5th of January', [['2027-01-05']]],
+  ['Tuesday the 29th', [['2026-12-29']]],
+  ['this afternoon', [['2026-12-21']]],
+  ['next Thursday', [['2026-12-24', '2026-12-31']]],
+  ['Monday', [['2026-12-21', '2026-12-28']]],
+  ['Friday the 24th', [[]]],
+  ['from Tuesday to Wednesday', [['2026-12-22'], ['2026-12-23']]],
+])('day: %s', (words, readings) => { expect(days(words)).toEqual(readings); });
+
+test.each([
+  ['at three', [['15:00']]],
+  ['at 9', [['09:00']]],
+  ['at 3:30 p.m.', [['15:30']]],
+  ['twelve thirty on Wednesday', [['12:30']]],
+  ['nine in the morning on Saturday', [['09:00']]],
+  ['at noon', [['12:00']]],
+  ['Thursday morning', [['morning']]],
+  ['at seven', [['07:00', '19:00']]],
+])('time: %s', (words, readings) => { expect(times(words)).toEqual(readings); });
+
+test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4'])('not read, so today\'s path: %s', (words) => {
+  expect(notRead(words)).toBe(true);
+});
+
+test.each([
+  ['forty nine dollars', [49]],
+  ['a hundred and fifteen bucks', [115]],
+  ['one twenty five', [125]],
+  ['from 45 to 52', [45, 52]],
+  ['15, no, 50 dollars', [15, 50]],
+])('amount: %s', (words, amounts) => { expect(Words.amountsIn(words, NOW).amounts).toEqual(amounts); });
+
+test.each([
+  ['the code is four five one two', ['4512']],
+  ['the code is forty five twelve', ['4512']],
+  ['the code is oh five nine two', ['0592']],
+  ['0 0 7 1', ['0071']],
+])('code: %s', (words, runs) => { expect(Words.digitRuns(Words.fold(words))).toEqual(runs); });
