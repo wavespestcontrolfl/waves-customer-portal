@@ -346,6 +346,86 @@ postgres('monthly financial snapshot (live Postgres)', () => {
       });
     });
 
+    describe('the books refresh', () => {
+      const NOW = new Date('2026-12-21T10:35:00Z'); // last three closed months: November, October, September
+      const refresh = () => svc.refreshRecentMonthBooks({ now: NOW, db: trx });
+      const stored = (month) => trx('monthly_financial_snapshots').where({ month }).first();
+      // October as the full run left it, with values only that run may write.
+      const STORED_AS_OF = { prepaid_owed: '1234.00', autopay_renewing_share: '0.5000', recurring_customers: 77, multi_service_customers: 7, paid_stops: 2, owner_field_allowance: '40.00', sde: '0.00' };
+      const storeOctober = async (over = {}) => {
+        await seedMonth();
+        await trx('stripe_sync_state').insert({ sync_type: 'balance_transactions', last_sync_at: '2026-12-02T09:00:00Z' });
+        await svc.upsertMonthSnapshot('2026-10', trx, new Date('2026-12-02T10:35:00Z'));
+        await trx('monthly_financial_snapshots').where({ month: '2026-10-01' }).update({ ...STORED_AS_OF, ...over });
+        await refresh(); // settle the profit columns on the stored field allowance
+        return stored('2026-10-01');
+      };
+
+      it('a late, an edited and a deleted expense each reach the stored month; nothing else in the row moves', async () => {
+        const before = await storeOctober();
+        await expense('Utilities', '100.00', '2026-10-20');
+        expect(await refresh()).toEqual(['2026-10-01']);
+        const late = await stored('2026-10-01');
+        expect(Number(late.net_income)).toBeCloseTo(Number(before.net_income) - 100, 2);
+        expect(Number(late.owner_paid_profit)).toBeCloseTo(Number(before.owner_paid_profit) - 100, 2);
+        expect(Number(late.office_cost)).toBe(400);
+        expect(Number(late.office_cost_per_stop)).toBe(200);
+        const books = ['net_income', 'net_margin_pct', 'sde', 'owner_paid_profit', 'office_cost', 'office_cost_per_stop'];
+        const rest = (row) => Object.fromEntries(Object.entries(row).filter(([column]) => !books.includes(column)));
+        expect(rest(late)).toEqual(rest(before)); // computed_at, the as-of-run columns and the visit columns included
+
+        await trx('expenses').where({ description: 'Sample Utilities' }).update({ amount: '30.00' });
+        await refresh();
+        expect(Number((await stored('2026-10-01')).office_cost)).toBe(330);
+        await trx('expenses').where({ description: 'Sample Utilities' }).del();
+        await refresh();
+        expect(await stored('2026-10-01')).toEqual(before);
+      });
+
+      it('a month whose books did not change is not written, and a missing month is not created', async () => {
+        await storeOctober();
+        expect(await refresh()).toEqual([]);
+        expect(await trx('monthly_financial_snapshots').select('month')).toHaveLength(1);
+      });
+
+      it('stops at three closed months', async () => {
+        for (const month of ['2026-09-01', '2026-08-01']) await trx('monthly_financial_snapshots').insert({ month, office_cost: 5, paid_stops: 1 });
+        await expense('Utilities', '60.00', '2026-09-10');
+        await expense('Utilities', '60.00', '2026-08-10');
+        expect(await refresh()).toEqual(['2026-09-01']);
+        expect(Number((await stored('2026-08-01')).office_cost)).toBe(5);
+      });
+
+      it('final figures are kept when the balance ledger no longer covers the month', async () => {
+        const before = await storeOctober();
+        await trx('stripe_sync_state').update({ last_sync_at: '2026-10-05T12:00:00Z' });
+        await expense('Utilities', '100.00', '2026-10-20');
+        expect(await refresh()).toEqual([]);
+        expect(await stored('2026-10-01')).toEqual(before);
+      });
+
+      it('a row without profit columns gets none; an unknown field allowance stays unknown', async () => {
+        await storeOctober();
+        await trx('monthly_financial_snapshots').where({ month: '2026-10-01' }).update({ sde: null, owner_paid_profit: null, book_gross_profit: null, owner_field_allowance: null });
+        await expense('Utilities', '100.00', '2026-10-20');
+        await refresh();
+        expect(await stored('2026-10-01')).toMatchObject({ office_cost: '400.00', sde: null, owner_paid_profit: null, book_gross_profit: null });
+        await trx('monthly_financial_snapshots').where({ month: '2026-10-01' }).update({ sde: '1.00' });
+        await refresh();
+        const row = await stored('2026-10-01');
+        expect(row.sde).not.toBe('1.00');
+        expect(row).toMatchObject({ owner_paid_profit: null, book_gross_profit: null });
+      });
+
+      it('the re-write of the month before last keeps its prepaid owed and autopay share; last month is replaced whole', async () => {
+        await seedMonth();
+        for (const month of ['2026-11-01', '2026-10-01']) await trx('monthly_financial_snapshots').insert({ month, prepaid_owed: '1234.00', autopay_renewing_share: '0.5000' });
+        await svc.runMonthlyFinancialSnapshots({ now: new Date('2026-12-02T10:35:00Z'), db: trx });
+        expect(await stored('2026-10-01')).toMatchObject({ prepaid_owed: '1234.00', autopay_renewing_share: '0.5000', office_cost: '300.00' });
+        expect(await stored('2026-11-01')).toMatchObject({ prepaid_owed: '0.00', autopay_renewing_share: null });
+      });
+    });
+
     describe('isolation', () => {
       // A wrapper that hands the service the real pool and, inside every top-level transaction the service opens,
       // records the isolation level Postgres is actually running it at and the snapshot rows it has written; then it

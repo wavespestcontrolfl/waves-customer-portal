@@ -261,6 +261,32 @@ function spendTotals(classified, { from, to, skip = new Set() }) {
   return { totals };
 }
 
+// Payments to cards outside the feed. Only what repeats from one month to the next is a weekly cost; a one-time payoff
+// is not. Per payee, counted back from its newest payment: a month's payments (25 days hold one monthly payment, the next
+// 25 hold the one before it) against the month before, and the smaller of the two repeats. A payee with nothing in the
+// last 35 days has stopped. leftOut is the rest: the difference, or a stopped payee's payments since `from`.
+function offFeedCardPayments(classified, { from, to }) {
+  const [minGap, maxGap] = REPEAT_RULES.gapDays;
+  const byPayee = new Map();
+  for (const l of classified) {
+    if (l.spendLine !== 'card_payments_off_feed' || l.day > to) continue;
+    const payee = merchantKey(l.description);
+    byPayee.set(payee, [...(byPayee.get(payee) || []), l]);
+  }
+  let monthly = 0;
+  let leftOut = 0;
+  for (const payments of byPayee.values()) {
+    const last = payments.map((l) => l.day).sort().pop();
+    const paid = (after, through) => sum(payments.filter((l) => l.day > after && l.day <= through), (l) => l.amount);
+    const stopped = dayDiff(last, to) > maxGap;
+    const newest = paid(addDays(last, -minGap), last);
+    const before = paid(addDays(last, -2 * minGap), addDays(last, -minGap));
+    monthly += stopped ? 0 : Math.min(newest, before);
+    leftOut += stopped ? paid(addDays(from, -1), to) : Math.abs(newest - before);
+  }
+  return { weekly: (monthly * 12 * 7) / 365, leftOut };
+}
+
 // ── Repeating bills (step 2c) ───────────────────────────────────────────────────────────────────────
 // Lines a monthly bill can come from: a payment to a card outside the feed stays with the card payoff
 // plan, and payroll funding is never spending.
@@ -464,7 +490,8 @@ function expectedFlows(i, c) {
 // payoff with none covers its own day only; a repeating plan with none has no end.
 const payoffEnd = (it) => it.last_date || (it.cadence === 'once' ? it.first_date : null);
 
-// Spending from the last 8 complete weeks, a seventh of the weekly rate each day. A card payoff plan
+// Spending from the last 8 complete weeks (off-feed card payments: only what repeats month to month), a seventh of
+// the weekly rate each day. A card payoff plan
 // stands in for the off-feed card payments only between its first and last days (its own payments
 // are planned items); before or after it, the trailing line applies (the safe side).
 function spendFlows(i, c) {
@@ -524,6 +551,7 @@ function context(i) {
   // a bill's own debits leave the trailing average: the bill counts on its own days instead
   const skip = new Set(bills.flatMap((b) => b.memberIds));
   const spend = spendTotals(classified, { from: trailingFrom, to: trailingTo, skip }).totals;
+  const cardPayments = offFeedCardPayments(classified, { from: trailingFrom, to: trailingTo });
   const items = i.items.filter((it) => it.active !== false);
   // A payoff plan that has ended stands in for nothing.
   const payoffs = items.filter((it) => it.kind === 'card_payoff' && !(payoffEnd(it) && payoffEnd(it) < i.today));
@@ -546,7 +574,11 @@ function context(i) {
     invoiceCurve: invoice.curve,
     invoiceCohort: invoice.cohort,
     land: lander(),
-    weekly: Object.fromEntries(Object.entries(spend).map(([k, v]) => [k, v / TRAILING_WEEKS])),
+    weekly: {
+      ...Object.fromEntries(Object.entries(spend).map(([k, v]) => [k, v / TRAILING_WEEKS])),
+      card_payments_off_feed: cardPayments.weekly,
+    },
+    cardPaymentsLeftOut: cardPayments.leftOut,
     perVisit: i.trailing.visits > 0 ? spend.products_fuel / i.trailing.visits : 0,
     items,
     payoffs,
@@ -600,6 +632,7 @@ function runFacts(c, i) {
     { when: c.lateBeyond.length > 0, fact: { kind: 'invoices_late_beyond', count: c.lateBeyond.length, usd: round2(sum(c.lateBeyond, (x) => x)) } },
     { when: !c.season.ratioFor, fact: { kind: 'last_year_months', months: c.season.missingMonths } },
     { when: !c.payoffs.length && c.weekly.card_payments_off_feed > 0, fact: { kind: 'card_payoff_plan', weekly_usd: round2(c.weekly.card_payments_off_feed) } },
+    { when: c.cardPaymentsLeftOut >= 0.005, fact: { kind: 'card_payments_left_out', usd: round2(c.cardPaymentsLeftOut) } },
   ];
   return facts.filter((f) => f.when).map((f) => f.fact);
 }

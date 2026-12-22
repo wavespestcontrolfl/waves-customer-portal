@@ -21,7 +21,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { pnlPayRunWagesLive } = require('../config/feature-gates');
 const { buildPnlReport } = require('./pnl-report');
 const { leaveOutPayRunCategory } = require('./pay-run-books');
-const { timeAllowance, buyerColumns } = require('./monthly-snapshot-buyer-columns');
+const { timeAllowance, buyerColumns, profitColumns } = require('./monthly-snapshot-buyer-columns');
 const { crossSellColumns } = require('./cross-sell-rate');
 const logger = require('./logger');
 
@@ -170,6 +170,19 @@ async function financialsEffectiveOn(db, onDate) {
     .first()) || null;
 }
 
+/** The columns read straight off a month's P&L. */
+function pnlColumns(pnl) {
+  const cashRevenue = round2(pnl.revenue.total);
+  return {
+    cash_revenue: cashRevenue,
+    net_income: round2(pnl.netIncome),
+    net_margin_pct: cashRevenue > 0 ? round2(num(pnl.netMargin) * 100) : null,
+    // buildPnlReport's coverage verdict: the balance ledger synced past month end, so the refunds, disputes and
+    // card fees inside cash revenue and net income are final.
+    pnl_complete: !!(pnl.coverage && pnl.coverage.complete),
+  };
+}
+
 /** Everything one month's snapshot row holds. Pure reads; writes nothing. */
 async function computeMonthSnapshot(month, db = require('../models/db'), asOfNow = new Date()) {
   const { month: monthStart, startDate, endDate } = monthWindow(month);
@@ -182,25 +195,20 @@ async function computeMonthSnapshot(month, db = require('../models/db'), asOfNow
   ]);
   const allowance = ownerAllowance(financials);
   const officeCost = round2(ledger + allowance);
-  const cashRevenue = round2(pnl.revenue.total);
-  const buyer = await buyerColumns(db, { startDate, endDate, financials, pnl, officeAllowance: allowance, cashRevenue });
+  const books = pnlColumns(pnl);
+  const buyer = await buyerColumns(db, { startDate, endDate, financials, pnl, officeAllowance: allowance, cashRevenue: books.cash_revenue });
   // The run's own clock decides which month the cross-sell reading belongs to (see crossSellColumns).
   const crossSell = await crossSellColumns(db, endDate, etDateString(asOfNow));
   return {
     month: monthStart,
     completed_job_revenue: jobs.revenue,
-    cash_revenue: cashRevenue,
     gross_margin_pct: jobs.grossMarginPct,
     job_gross_profit: jobs.grossProfit,
     office_cost: officeCost,
     owner_allowance: allowance,
     paid_stops: stops,
     office_cost_per_stop: officeCostPerStop(officeCost, stops),
-    net_income: round2(pnl.netIncome),
-    net_margin_pct: cashRevenue > 0 ? round2(num(pnl.netMargin) * 100) : null,
-    // buildPnlReport's coverage verdict: the balance ledger synced past month end, so the refunds, disputes and
-    // card fees inside cash revenue and net income are final.
-    pnl_complete: !!(pnl.coverage && pnl.coverage.complete),
+    ...books,
     ...buyer,
     ...crossSell,
   };
@@ -211,13 +219,23 @@ async function computeMonthSnapshot(month, db = require('../models/db'), asOfNow
 // buildPnlReport's reads could leave pre-sync amounts stored beside a watermark that says the ledger is complete.
 const SNAPSHOT_ISOLATION = { isolationLevel: 'repeatable read' };
 
-/** Compute and store one month on `trx` (already a snapshot transaction): one row per month, a re-run replaces it. */
+// Read as of the day the job runs, because no history of either is kept: today's autopay state and today's prepay coverage.
+// (The cross-sell counts are the same kind; crossSellColumns leaves them out itself for an older month.)
+const AS_OF_RUN_COLUMNS = ['prepaid_owed', 'autopay_renewing_share'];
+
+/**
+ * Compute and store one month on `trx` (already a snapshot transaction): one row per month. A re-run replaces the
+ * row, except that a month before the one just closed keeps its stored AS_OF_RUN_COLUMNS: they were read near that
+ * month's end, and today's values are not that month's.
+ */
 async function writeMonthSnapshot(month, trx, computedAt) {
-  const snapshot = await computeMonthSnapshot(month, trx, computedAt);
+  const row = { ...(await computeMonthSnapshot(month, trx, computedAt)), computed_at: computedAt };
+  const keep = row.month < monthOffset(computedAt, -1) ? AS_OF_RUN_COLUMNS : [];
   await trx('monthly_financial_snapshots')
-    .insert({ ...snapshot, computed_at: computedAt })
+    .insert(row)
     .onConflict('month')
-    .merge();
+    .merge(Object.keys(row).filter((column) => !keep.includes(column)));
+  const { computed_at: _stamp, ...snapshot } = row;
   return snapshot;
 }
 
@@ -276,6 +294,73 @@ async function runMonthlyFinancialSnapshots({ now = new Date(), catchUp = false,
   });
   logger.info(`[monthly-financial-snapshot] wrote ${written.join(', ')}`);
   return { skipped: null, months: written };
+}
+
+// How far back a late or edited expense still changes a stored month: the last three closed months. Older rows stay as
+// they are (backfill-monthly-financial-snapshots.js re-writes them by hand).
+const BOOKS_REFRESH_MONTHS = 3;
+
+const sameFigure = (a, b) => (a == null || b == null ? a == b : Number(a) === Number(b));
+
+/**
+ * One stored month's book figures as the ledger reads now: { column: value } for the columns that differ, {} when none
+ * do. The visit counts and both owner allowances are the stored ones, so the row stays consistent with itself. A row
+ * with no stored sde (written before the buyer columns, or a paycheck covers the owner) gets no profit columns.
+ */
+async function changedBooks(db, stored) {
+  const { startDate, endDate } = monthWindow(dateOnlyString(stored.month));
+  const [ledger, pnl] = await Promise.all([
+    officeLedgerCost(db, startDate, endDate),
+    buildPnlReport(db, startDate, endDate),
+  ]);
+  const books = pnlColumns(pnl);
+  // Final figures are never replaced by ones the balance ledger does not cover.
+  if (stored.pnl_complete && !books.pnl_complete) return {};
+  const officeAllowance = num(stored.owner_allowance);
+  const officeCost = round2(ledger + officeAllowance);
+  const fresh = {
+    ...books,
+    office_cost: officeCost,
+    office_cost_per_stop: officeCostPerStop(officeCost, stored.paid_stops),
+    ...(stored.sde == null ? {} : profitColumns({
+      pnl, officeAllowance, field: { allowance: decimalOrNull(stored.owner_field_allowance) }, cashRevenue: books.cash_revenue,
+    })),
+  };
+  return Object.fromEntries(Object.entries(fresh).filter(([column, value]) => !sameFigure(stored[column], value)));
+}
+
+/**
+ * Bring the last BOOKS_REFRESH_MONTHS closed months up to date with books that changed after they were stored: an
+ * expense entered late, edited or deleted, a Stripe sync. The figures themselves are compared (a deleted expense leaves
+ * no time stamp), and a month that did not change is not written. Only existing rows; computed_at stays, because
+ * pairNeedsRun reads it as the time of the last FULL run.
+ */
+async function refreshRecentMonthBooks({ now = new Date(), db = require('../models/db') } = {}) {
+  const refreshed = [];
+  for (let offset = -1; offset >= -BOOKS_REFRESH_MONTHS; offset -= 1) {
+    const month = monthOffset(now, offset);
+    const changed = await inSnapshotTransaction(db, async (trx) => {
+      const stored = await trx('monthly_financial_snapshots').where({ month }).first();
+      const books = stored ? await changedBooks(trx, stored) : {};
+      if (Object.keys(books).length) await trx('monthly_financial_snapshots').where({ month }).update(books);
+      return Object.keys(books);
+    });
+    if (changed.length) {
+      refreshed.push(month);
+      logger.info(`[monthly-financial-snapshot] books changed for ${month}: ${changed.join(', ')}`);
+    }
+  }
+  return refreshed;
+}
+
+/**
+ * The daily job body: the pair on the 2nd, its catch-up on days 3 to 7, then the books refresh. A failed pair run
+ * throws before the refresh.
+ */
+async function runDailyFinancialSnapshots({ now = new Date(), db = require('../models/db') } = {}) {
+  const day = Number(etDateString(now).slice(8, 10));
+  if (day >= 2 && day <= 7) await runMonthlyFinancialSnapshots({ now, catchUp: day > 2, db });
+  return refreshRecentMonthBooks({ now, db });
 }
 
 const decimalOrNull = (v) => (v == null ? null : Number(v));
@@ -352,6 +437,8 @@ module.exports = {
   computeMonthSnapshot,
   upsertMonthSnapshot,
   runMonthlyFinancialSnapshots,
+  refreshRecentMonthBooks,
+  runDailyFinancialSnapshots,
   trailingThreeMonths,
   getOfficeCostPerStopSeries,
 };

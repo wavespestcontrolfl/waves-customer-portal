@@ -452,6 +452,39 @@ describe('runMonthlyFinancialSnapshots', () => {
   });
 });
 
+describe('runDailyFinancialSnapshots', () => {
+  const PNL = { revenue: { total: 900 }, netIncome: 100, netMargin: 0.11, coverage: { complete: true } };
+  // Counts the transactions: the pair run is one for both months, the books refresh one per month it looks at.
+  const dailyDb = ({ failFirst = false } = {}) => {
+    const state = { transactions: 0 };
+    const db = makeDb({ monthly_financial_snapshots: [] });
+    db.transaction = async (cb) => {
+      state.transactions += 1;
+      if (failFirst && state.transactions === 1) throw new Error('pair failed');
+      return cb(makeDb({ expenses: { first: { total: '100' } }, service_records: { first: { n: '10', revenue: '1000' } }, company_financials: { first: null } }));
+    };
+    return { db, state };
+  };
+
+  test.each([
+    ['the 1st', '2026-12-01T10:35:00Z', 3],
+    ['the 2nd: the pair, then the refresh', '2026-12-02T10:35:00Z', 4],
+    ['the 7th, pair missing: the catch-up, then the refresh', '2026-12-07T10:35:00Z', 4],
+    ['the 8th', '2026-12-08T10:35:00Z', 3],
+  ])('%s', async (_n, now, transactions) => {
+    mockBuildPnl.mockResolvedValue(PNL);
+    const { db, state } = dailyDb();
+    await svc.runDailyFinancialSnapshots({ now: new Date(now), db });
+    expect(state.transactions).toBe(transactions);
+  });
+
+  test('a failed pair run throws before any refresh', async () => {
+    const { db, state } = dailyDb({ failFirst: true });
+    await expect(svc.runDailyFinancialSnapshots({ now: new Date('2026-12-02T10:35:00Z'), db })).rejects.toThrow('pair failed');
+    expect(state.transactions).toBe(1);
+  });
+});
+
 describe('getOfficeCostPerStopSeries', () => {
   const row = (month, over = {}) => ({
     month, completed_job_revenue: '5000.00', cash_revenue: '4800.00', gross_margin_pct: '51.20', office_cost: '600.00', owner_allowance: '0.00',
