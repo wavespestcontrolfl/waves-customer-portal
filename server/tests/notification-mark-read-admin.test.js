@@ -20,7 +20,7 @@ jest.mock('../services/sms-operational-actions', () => ({ adoptOlderKeyAlerts: j
 const db = require('../models/db');
 const { adoptOlderKeyAlerts, lockOlderKeyAlertCustomers } = require('../services/sms-operational-actions');
 // Done also closes the call request behind a bell (portal-inbox-postgres.test.js covers it on a real database).
-jest.mock('../services/portal-inbox', () => ({ closeCallRequestsOfDoneAlerts: jest.fn(async () => 0) }));
+jest.mock('../services/portal-inbox', () => ({ closeCallRequestsOfDoneAlerts: jest.fn(async () => 0), reopenCallRequestsOfAlerts: jest.fn(async () => 0) }));
 const NotificationService = require('../services/notification-service');
 
 describe('markReadAdmin', () => {

@@ -1845,6 +1845,7 @@ const CLASSES = [
     narrow: (cq) => cq.whereRaw(CALL_REQUEST_BELL_SQL),
     contact: 'customer', contactRule: portalItemAnswered,
     onRetired: (bell) => require('./portal-inbox').closeCallRequestsOfDoneAlerts([bell.id]),
+    onPutBack: (bell) => require('./portal-inbox').reopenCallRequestsOfAlerts([bell.id]),
   },
   { // notification-triggers.js bundle_quote_requested — an add-service request. Closed by
     // an estimate handed to that customer after the bell; its request row is resolved quietly as "Estimate sent".
@@ -2212,7 +2213,9 @@ async function rearmRelevantAgain(now, todayET) {
         if ([CALL_QUOTE_CLASS, LIVE_CALL_NEXT_STEP_CLASS].includes(cls.key) && subject.callQuoteUnknown) continue;
         if (cls.key === SMS_QUOTE_CLASS && subject.smsQuoteUnknown) continue;
         if (judge(cls, subject).reason) continue;
-        rearmed += await putBack(row);
+        const back = await putBack(row);
+        rearmed += back;
+        if (back && cls.onPutBack) await cls.onPutBack(row);
       } catch (err) {
         logger.warn(`[alert-relevance] notification ${row.id} not re-armed: ${errSummary(err)}`);
       }

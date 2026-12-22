@@ -275,6 +275,44 @@ maybeDescribe('portal inbox (live Postgres)', () => {
     expect(AccountMembershipEmail.sendRequestUpdated).not.toHaveBeenCalled();
   });
 
+  test('Reopen on the bell opens its call request again, but not one a person settled since or one with a newer ask', async () => {
+    const NotificationService = require('../services/notification-service');
+    const [staff] = await db('technicians').insert({ name: `Synthetic ${RUN}` }).returning('id');
+    const reopen = async (bellId) => {
+      const { token } = await db('notifications').where({ id: bellId }).first(db.raw('done_at::text AS token'));
+      return NotificationService.reopenAdminDone(bellId, { expectedDoneAt: token });
+    };
+    const done = (bellId) => NotificationService.markAdminDone([bellId], { by: String(staff.id), role: 'admin' });
+    try {
+      const undone = await callRequest();
+      await done(undone.bellId);
+      expect(await reopen(undone.bellId)).toBe('reopened');
+      expect((await statusOf(undone.id)).status).toBe('new');
+      await done(undone.bellId);
+      expect((await statusOf(undone.id)).status).toBe('resolved');
+
+      const settled = await callRequest();
+      await done(settled.bellId);
+      await db('service_requests').where({ id: settled.id }).update({ admin_notes: 'Spoke with them; all set.' });
+      expect(await reopen(settled.bellId)).toBe('reopened');
+      expect((await statusOf(settled.id)).status).toBe('resolved');
+
+      const [estimate] = await db('estimates').insert({ customer_id: customerId, customer_name: `Pat Synthetic${RUN}`, status: 'viewed' }).returning('id');
+      const first = await callRequest();
+      await db('service_requests').where({ id: first.id }).update({ estimate_id: estimate.id });
+      await done(first.bellId);
+      const newer = await callRequest();
+      await db('service_requests').where({ id: newer.id }).update({ estimate_id: estimate.id });
+      expect(await reopen(first.bellId)).toBe('reopened');
+      expect((await statusOf(first.id)).status).toBe('resolved');
+      expect((await statusOf(newer.id)).status).toBe('new');
+      await db('service_requests').whereIn('id', [first.id, newer.id]).update({ estimate_id: null });
+      await db('estimates').where({ id: estimate.id }).del();
+    } finally {
+      await db('technicians').where({ id: staff.id }).del();
+    }
+  });
+
   test('a repeat ask replaces a call request whose bell is gone, and leaves one whose bell is open', async () => {
     const open = await callRequest();
     const silent = await callRequest({ bell: 'fell-off' });

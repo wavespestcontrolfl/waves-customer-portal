@@ -1381,7 +1381,10 @@ const NotificationService = {
           ...DONE_CLEARED,
           metadata: trx.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ [QUIET_HOLD_KEY]: now.toISOString() })]),
         });
-      if (reopened > 0) await require('./sms-operational-actions').adoptOlderKeyAlerts(trx, { notificationIds: [notificationId], now });
+      if (reopened > 0) {
+        await require('./sms-operational-actions').adoptOlderKeyAlerts(trx, { notificationIds: [notificationId], now });
+        await require('./portal-inbox').reopenCallRequestsOfAlerts([notificationId], trx);
+      }
       return reopened;
     });
     if (updated > 0) return 'reopened';

@@ -457,6 +457,8 @@ const callRequestClosed = (conn, note) => ({
   updated_at: new Date(),
 });
 
+const CALL_BELL_CLOSE_NOTE = 'Closed with its admin notification.';
+
 // The call requests behind these admin bells, closed once their bell is done. No customer email. Never throws:
 // the bell's close stands whatever happens here. Returns the number of requests closed.
 async function closeCallRequestsOfDoneAlerts(alertIds, conn = db) {
@@ -468,11 +470,35 @@ async function closeCallRequestsOfDoneAlerts(alertIds, conn = db) {
         SELECT n.metadata->>'requestId' FROM notifications n
         WHERE n.recipient_type = 'admin' AND n.category = 'estimate_change_request'
           AND n.done_at IS NOT NULL AND n.id::text = ANY(?::text[]))`, [alertIds.map(String)])
-      .update(callRequestClosed(conn, 'Closed with its admin notification.'));
+      .update(callRequestClosed(conn, CALL_BELL_CLOSE_NOTE));
   } catch (err) {
     logger.warn(`[portal-inbox] could not close the call requests of done alerts: ${err.message}`);
     return 0;
   }
+}
+
+// The bell came back (a person's Reopen, or the relevance sweep's put-back): the call request its close had
+// settled is open again. Only while that close is still the last thing said about the request, and never beside a
+// newer open call request for the same estimate. Returns the number of requests opened.
+async function reopenCallRequestsOfAlerts(alertIds, conn = db) {
+  return conn('service_requests')
+    .where({ requested_service: CALL_REQUEST_SERVICE, status: 'resolved' })
+    .whereRaw('right(admin_notes, length(?::text)) = ?::text', [CALL_BELL_CLOSE_NOTE, CALL_BELL_CLOSE_NOTE])
+    .whereRaw(`id::text IN (
+      SELECT n.metadata->>'requestId' FROM notifications n
+      WHERE n.recipient_type = 'admin' AND n.category = 'estimate_change_request'
+        AND n.done_at IS NULL AND n.id::text = ANY(?::text[]))`, [alertIds.map(String)])
+    .whereRaw(`NOT EXISTS (
+      SELECT 1 FROM service_requests newer
+      WHERE newer.estimate_id = service_requests.estimate_id AND newer.requested_service = service_requests.requested_service
+        AND newer.id <> service_requests.id AND coalesce(newer.status, 'new') NOT IN (?, ?, ?))`, TERMINAL_REQUEST_STATUSES)
+    .update({
+      status: 'new',
+      resolved_at: null,
+      status_version: conn.raw('status_version + 1'),
+      admin_notes: conn.raw("concat_ws(E'\\n', admin_notes, ?::text)", ['Opened again with its admin notification.']),
+      updated_at: new Date(),
+    });
 }
 
 // The customer asks for a call again while an older request is still open with no open bell: that request is
@@ -638,6 +664,7 @@ module.exports = {
   closeRequestAlertsOnResolve,
   resolveRequestQuietly,
   closeCallRequestsOfDoneAlerts,
+  reopenCallRequestsOfAlerts,
   supersedeSilentCallRequest,
   resolveChatQuietly,
   parseCloseCutoff,
