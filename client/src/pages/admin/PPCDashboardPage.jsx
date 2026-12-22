@@ -3,6 +3,7 @@ import { useState, useEffect, useMemo } from "react";
 import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
+import { SourceLabel } from "../../components/admin/brandMarks";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const PERIOD_METRICS = ["spend", "conversionValue", "conversions", "clicks", "impressions"];
@@ -131,7 +132,7 @@ function CampaignRow({ campaign }) {
     <div className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-ui-body font-medium text-ink-primary">{campaign.campaign_name}</div>
+          <div className="text-ui-body font-medium text-ink-primary"><SourceLabel kind={campaign.platform}>{campaign.campaign_name}</SourceLabel></div>
           {subtitle && <div className="text-ui-body text-ink-secondary">{subtitle}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -208,7 +209,7 @@ function LsaLeadsRow({ summary }) {
 
 function PlatformSplit({ campaigns, lsaSummary }) {
   const cards = ["google_search", "google_lsa"].map((type) => {
-    const label = type === "google_lsa" ? "Local Service Ads" : "Google Search Ads";
+    const label = type === "google_lsa" ? "Google LSA" : "Google Search Ads";
     const typeCamps = campaigns.filter(
       (c) => ranInPeriod(c, "last30d") && (c.campaign_type === type || (type === "google_search" && c.platform === "google_ads" && ["SEARCH", "2"].includes(c.campaign_type))),
     );
@@ -218,7 +219,7 @@ function PlatformSplit({ campaigns, lsaSummary }) {
     const ld = typeCamps.reduce((s, c) => s + (c.last30d?.conversions || 0), 0);
     return (
       <UiCard key={type} data-qa={`platform-${type}`} className="p-4 flex flex-col gap-3">
-        <h2 className="m-0 text-18 font-medium text-ink-primary">{label}</h2>
+        <h2 className="m-0 text-18 font-medium text-ink-primary"><SourceLabel kind={type === "google_lsa" ? type : "google_ads"}>{label}</SourceLabel></h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 u-nums">
           <div>
             <div className="text-22 font-medium text-ink-primary">{fmtMoney(sp)}</div>

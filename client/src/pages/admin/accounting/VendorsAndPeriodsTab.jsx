@@ -15,11 +15,13 @@ import {
   Select,
   useConfirmDialog,
 } from "../../../components/ui";
-import { addETDays, etDateString, formatETDateOnly } from "../../../lib/timezone";
+import { etDateString, formatETDateOnly } from "../../../lib/timezone";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 import ActionSlider from "../../../components/admin/ActionSlider";
 import { getJson, postJson, patchJson, downloadCsv, formatCents } from "./api";
+import ClosePacket from "./ClosePacket";
 import { DisclosureRow, RecordRow } from "./LedgerRows";
+import { previousMonth } from "./statementPeriods";
 
 const ENTITY_OPTIONS = [
   ["unknown", "Unknown"],
@@ -245,10 +247,10 @@ function VendorDialog({ vendor, onClose, onSaved }) {
 function MonthRows({ periods, busy, onStep }) {
   const [open, setOpen] = useState(null);
   if (!periods.length) {
-    return <p className="m-0 border-0 border-t border-solid border-[var(--border-subtle)] px-4 py-6 text-center text-14 text-[var(--text-secondary)]">No accounting periods recorded yet.</p>;
+    return <p className="m-0 px-4 py-6 text-center text-14 text-[var(--text-secondary)]">No accounting periods recorded yet.</p>;
   }
   return (
-    <div className="border-0 border-t border-solid border-[var(--border-subtle)]">
+    <div>
       {periods.map((p) => (
         <DisclosureRow
           key={p.period_month}
@@ -272,6 +274,72 @@ function MonthRows({ periods, busy, onStep }) {
         </DisclosureRow>
       ))}
     </div>
+  );
+}
+
+// Closing a month: which month, whether it is ready, and the steps it can take.
+function CloseMonths({ periods, linkedMonth, syncs, onStepped }) {
+  const today = etDateString(new Date());
+  // Books close for a month that has ended, so the month box starts on last month, or on the month the link names.
+  const [lockMonth, setLockMonth] = useState(linkedMonth || previousMonth(today));
+  useEffect(() => { if (linkedMonth) setLockMonth(linkedMonth); }, [linkedMonth]);
+  const [lockNotes, setLockNotes] = useState("");
+  const [periodBusy, setPeriodBusy] = useState(false);
+  const [periodOutcome, setPeriodOutcome] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
+
+  // A blank note keeps the month's existing note; a reopen sends the reason typed in the question.
+  const handlePeriodAction = async (month, action, notes = "") => {
+    const step = PERIOD_STEPS[action];
+    const answer = await confirm(step.warning, { title: `${step.title} ${monthName(month)}?`, confirmLabel: step.confirmLabel, input: step.input });
+    if (!answer) return;
+    setPeriodBusy(true);
+    setPeriodOutcome(null);
+    try {
+      await postJson(`/periods/${encodeURIComponent(month)}/${action}`, { notes: step.input ? answer : notes });
+      setPeriodOutcome({ text: `${monthName(month)} is ${step.done}.` });
+      if (notes) setLockNotes("");
+      await onStepped();
+    } catch (err) {
+      setPeriodOutcome({ error: true, text: err.message || `Could not ${action} ${monthName(month)}.` });
+    } finally {
+      setPeriodBusy(false);
+    }
+  };
+
+  return (
+    <section>
+      <h2 className={HEADING}>Close and lock months</h2>
+      <div className="space-y-3">
+        <Card>
+          <CardBody className="space-y-3">
+            <PeriodOutcome outcome={periodOutcome} />
+            <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
+              <div>
+                <label className={FIELD_LABEL} htmlFor="lock-month">Month</label>
+                <Input id="lock-month" type="month" placeholder="YYYY-MM" value={lockMonth} onChange={(e) => setLockMonth(e.target.value)} className="w-full sm:w-44" />
+              </div>
+              <div className="min-w-0 sm:flex-1 sm:min-w-[200px]">
+                <label className={FIELD_LABEL} htmlFor="lock-notes">Close or lock note</label>
+                <Input id="lock-notes" placeholder="e.g. Statements reconciled" value={lockNotes} onChange={(e) => setLockNotes(e.target.value)} />
+              </div>
+              <ActionSlider
+                label="Steps for the month in the box"
+                actions={[
+                  { key: "close", label: "Soft close", disabled: periodBusy || !lockMonth, onClick: () => handlePeriodAction(lockMonth, "close", lockNotes) },
+                  { key: "lock", label: "Lock month", disabled: periodBusy || !lockMonth, onClick: () => handlePeriodAction(lockMonth, "lock", lockNotes) },
+                ]}
+              />
+            </div>
+          </CardBody>
+        </Card>
+        <ClosePacket key={syncs} month={lockMonth} />
+        <Card className="overflow-hidden">
+          <MonthRows periods={periods} busy={periodBusy} onStep={handlePeriodAction} />
+        </Card>
+      </div>
+      {confirmDialog}
+    </section>
   );
 }
 
@@ -321,7 +389,7 @@ function Summary1099({ summary }) {
   );
 }
 
-export default function VendorsAndPeriodsTab({ onChanged }) {
+export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) {
   const today = etDateString(new Date());
   const currentYear = today.slice(0, 4);
 
@@ -338,13 +406,8 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
   const [syncRunning, setSyncRunning] = useState(null);
   const [syncResult, setSyncResult] = useState(null);
 
-  // Period lock controls
-  // Books close for a month that has ended, so the month box starts on last month.
-  const [lockMonth, setLockMonth] = useState(() => etDateString(addETDays(new Date(`${today.slice(0, 7)}-01T12:00:00Z`), -1)).slice(0, 7));
-  const [lockNotes, setLockNotes] = useState("");
-  const [periodBusy, setPeriodBusy] = useState(false);
-  const [periodOutcome, setPeriodOutcome] = useState(null);
-  const [confirm, confirmDialog] = useConfirmDialog();
+  // Counts finished syncs. A sync changes the figures, so the packet loads again.
+  const [syncs, setSyncs] = useState(0);
 
   // Vendor popup: null is closed, an empty object is a new vendor.
   const [vendorOpen, setVendorOpen] = useState(null);
@@ -388,6 +451,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       const res = await postJson("/sync", { fromDate: syncFrom, toDate: syncTo, dryRun });
       setSyncResult(res);
       if (!dryRun) {
+        setSyncs((count) => count + 1);
         await loadAll();
         onChanged?.();
         const failed = Object.values(res).reduce((n, bucket) => n + (bucket?.errors?.length || 0), 0);
@@ -398,26 +462,6 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       setError(err.message || "Sync failed.");
     } finally {
       setSyncRunning(null);
-    }
-  };
-
-  // A blank note keeps the month's existing note; a reopen sends the reason typed in the question.
-  const handlePeriodAction = async (month, action, notes = "") => {
-    const step = PERIOD_STEPS[action];
-    const answer = await confirm(step.warning, { title: `${step.title} ${monthName(month)}?`, confirmLabel: step.confirmLabel, input: step.input });
-    if (!answer) return;
-    setPeriodBusy(true);
-    setPeriodOutcome(null);
-    try {
-      await postJson(`/periods/${encodeURIComponent(month)}/${action}`, { notes: step.input ? answer : notes });
-      setPeriodOutcome({ text: `${monthName(month)} is ${step.done}.` });
-      if (notes) setLockNotes("");
-      await loadAll();
-      onChanged?.();
-    } catch (err) {
-      setPeriodOutcome({ error: true, text: err.message || `Could not ${action} ${monthName(month)}.` });
-    } finally {
-      setPeriodBusy(false);
     }
   };
 
@@ -447,6 +491,13 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
       {notice ? <ActionFeedback>{notice}</ActionFeedback> : null}
 
+      <CloseMonths
+        periods={periods}
+        linkedMonth={linkedMonth}
+        syncs={syncs}
+        onStepped={async () => { await loadAll(); onChanged?.(); }}
+      />
+
       <section>
         <h2 className={HEADING}>Sync billing, expenses and payroll</h2>
         <Card>
@@ -475,33 +526,6 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
       </section>
 
       <section>
-        <h2 className={HEADING}>Close and lock months</h2>
-        <Card className="overflow-hidden">
-          <CardBody className="space-y-3">
-            <PeriodOutcome outcome={periodOutcome} />
-            <div className="grid grid-cols-1 gap-3 sm:flex sm:flex-wrap sm:items-end">
-              <div>
-                <label className={FIELD_LABEL} htmlFor="lock-month">Month</label>
-                <Input id="lock-month" type="month" placeholder="YYYY-MM" value={lockMonth} onChange={(e) => setLockMonth(e.target.value)} className="w-full sm:w-44" />
-              </div>
-              <div className="min-w-0 sm:flex-1 sm:min-w-[200px]">
-                <label className={FIELD_LABEL} htmlFor="lock-notes">Close or lock note</label>
-                <Input id="lock-notes" placeholder="e.g. Statements reconciled" value={lockNotes} onChange={(e) => setLockNotes(e.target.value)} />
-              </div>
-              <ActionSlider
-                label="Steps for the month in the box"
-                actions={[
-                  { key: "close", label: "Soft close", disabled: periodBusy || !lockMonth, onClick: () => handlePeriodAction(lockMonth, "close", lockNotes) },
-                  { key: "lock", label: "Lock month", disabled: periodBusy || !lockMonth, onClick: () => handlePeriodAction(lockMonth, "lock", lockNotes) },
-                ]}
-              />
-            </div>
-          </CardBody>
-          <MonthRows periods={periods} busy={periodBusy} onStep={handlePeriodAction} />
-        </Card>
-      </section>
-
-      <section>
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <h2 className="m-0 text-14 font-medium text-[var(--text-secondary)]">Vendors</h2>
           <div className="flex items-center gap-2">
@@ -510,7 +534,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
               {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
             </Select>
             <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export CSV</Button>
-            <MobileCreateAction onClick={() => setVendorOpen({})}>Add Vendor</MobileCreateAction>
+            <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
           </div>
         </div>
         <Summary1099 summary={summary1099} />
@@ -518,7 +542,6 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
         {loading ? <ActionFeedback>Loading vendors...</ActionFeedback> : <VendorList vendors={vendors} reportable={reportable} taxYear={taxYear} onOpen={setVendorOpen} />}
       </section>
 
-      {confirmDialog}
       {vendorOpen && <VendorDialog vendor={vendorOpen} onClose={() => setVendorOpen(null)} onSaved={handleVendorSaved} />}
     </div>
   );

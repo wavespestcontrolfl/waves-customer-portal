@@ -447,9 +447,6 @@
     "client/src/pages/admin/dashboard/RecurringPlansToggleCard.jsx": {
       "raw-hex-color": 4
     },
-    "client/src/pages/admin/email/EmailMailbox.jsx": {
-      "raw-hex-color": 4
-    },
     "client/src/pages/admin/email/emailStyles.js": {
       "raw-hex-color": 13
     },

@@ -19,7 +19,7 @@ const { applyInventoryUnitFix, looksLiquidProduct } = require('../services/inven
 const {
   calcLandedCost,
   convertToOz,
-  costLineFromUsage,
+  costLineWithBlockWeight,
   countUnitsCompatible,
   normalizeQuantityToOz,
   parsePackCount,
@@ -948,7 +948,7 @@ function lawnFactReadiness(product) {
 
 function serviceLineForType(serviceType) {
   const value = String(serviceType || '').toLowerCase();
-  if (value.includes('termite') || value.includes('bora-care') || value.includes('bora care') || value.includes('termidor')) return 'termite';
+  if (/termite|bora[- ]care|termidor|foam drill/.test(value)) return 'termite';
   if (value.includes('mosquito')) return 'mosquito';
   if (value.includes('rodent') || value.includes('rat') || value.includes('mouse') || value.includes('mice')) return 'rodent';
   if (value.includes('lawn')) return 'lawn';
@@ -2710,7 +2710,7 @@ router.get('/protocol-health', async (req, res, next) => {
       .join('products_catalog', 'service_product_usage.product_id', 'products_catalog.id')
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz',
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz',
         'products_catalog.container_size', 'products_catalog.inventory_unit')
       .orderBy('service_type');
 
@@ -2720,7 +2720,7 @@ router.get('/protocol-health', async (req, res, next) => {
       if (!summary[line]) return;
       servicesByLine[line] = servicesByLine[line] || new Set();
       servicesByLine[line].add(row.service_type);
-      const costLine = costLineFromUsage(row);
+      const costLine = costLineWithBlockWeight(row);
       summary[line].cogsRows += 1;
       summary[line].totalCost += costLine.cost || 0;
       if (costLine.warning) {
@@ -2831,14 +2831,14 @@ router.get('/service-usage', async (req, res, next) => {
       .select('service_product_usage.*', 'products_catalog.name as product_name',
         'products_catalog.best_price', 'products_catalog.best_vendor',
         'products_catalog.container_size', 'products_catalog.cost_per_unit',
-        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.inventory_unit')
+        'products_catalog.cost_unit', 'products_catalog.unit_size_oz', 'products_catalog.unit_weight_oz', 'products_catalog.inventory_unit')
       .orderBy('service_type');
 
     // Group by service type
     const grouped = {};
     usage.forEach(u => {
       if (!grouped[u.service_type]) grouped[u.service_type] = { serviceType: u.service_type, products: [], totalCost: 0 };
-      const costLine = costLineFromUsage(u);
+      const costLine = costLineWithBlockWeight(u);
       const cost = costLine.cost || 0;
       grouped[u.service_type].products.push({
         id: u.id, productId: u.product_id, productName: u.product_name,
@@ -3237,6 +3237,19 @@ router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next)
       ...(['receive', 'close_counted'].includes(action) && typeof body.confirmFingerprint === 'string' ? { confirmFingerprint: body.confirmFingerprint } : {}),
     }, { actorId: req.technicianId, source: 'restock_request_receive' });
     res.json({ success: true, request: result.request, ...(result.movement ? { movement: result.movement } : {}) });
+  } catch (err) {
+    if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
+    next(err);
+  }
+});
+
+// POST /restock-requests/:id/count — how many containers an open request asks for (admin-only). Nothing is ordered.
+router.post('/restock-requests/:id/count', requireAdmin, async (req, res, next) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: 'Invalid restock request id' });
+    const { count, sizeKey, expectedQuantity } = req.body || {};
+    const result = await inventoryOperations.changeRestockCount(req.params.id, { count, sizeKey, expectedQuantity }, { actorId: req.technicianId });
+    res.json({ success: true, request: result.request });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
     next(err);

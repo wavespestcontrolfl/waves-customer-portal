@@ -292,6 +292,9 @@ describePg('intake source evidence SQL (PostgreSQL 16–18)', () => {
     ['saved unknown evidence without an answer', {
       extracted_data: { source_evidence: { kind: 'unknown', label: 'Unverified', basis: 'None.' } },
     }],
+    ...['sms', 'form', 'manual', 'lawn_assessment_funnel', 'pest_identifier_funnel'].map((channel) => [
+      `${channel} lead with the customer's own answer`, { first_contact_channel: channel, heard_about: 'nextdoor' }]),
+    ['voicemail with the caller\'s own answer', { lead_type: 'voicemail', heard_about: 'yelp' }],
     ['answer outside the allowed list', { first_contact_channel: 'manual', heard_about: 'radio' }],
     ...[['main', '+19412975749'], ['website-only', '+19412542617'], ['Google profile', '+19413521572'], ['unrecorded', null]].map(([line, number]) => [
       `text to the ${line} line on a website source`, {

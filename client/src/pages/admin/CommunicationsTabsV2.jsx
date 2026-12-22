@@ -40,6 +40,7 @@ import { useState, useEffect, useRef } from "react";
 import { SmsTemplateEditor } from "./SmsTemplateEditor";
 import { SmsTemplateIssues, SmsTemplateList } from "./SmsTemplateList";
 import { variantDraftId } from "./SmsTemplateVariants";
+import { isTextUnsaved, useReportUnsavedSms, variantDraftFrom } from "./unsavedSmsEdits";
 import {
   ActionFeedback,
   Button,
@@ -80,20 +81,20 @@ function canDeleteSmsTemplate(template) {
   return template?.category === "custom";
 }
 
-function variantDraftFrom(variant = {}) {
-  return {
-    variantKey: variant.variant_key || "",
-    name: variant.name || variant.variant_key || "",
-    body: variant.body || "",
-    weight: variant.weight ?? 1,
-    status: variant.status || "active",
-    isControl: !!variant.is_control,
+// ── SMS Templates Tab ───────────────────────────────────────────────
+
+// Scrolls the list to a template's row once the list is back on screen.
+// One pending scroll at a time, and none after the page has closed.
+function useRowScroll() {
+  const timer = useRef();
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  return (key) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
   };
 }
 
-// ── SMS Templates Tab ───────────────────────────────────────────────
-
-export function SmsTemplatesTabV2() {
+export function SmsTemplatesTabV2({ onUnsaved }) {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
   // Unsaved text by template id, so opening another template keeps it.
@@ -121,6 +122,8 @@ export function SmsTemplatesTabV2() {
   const [toggleError, setToggleError] = useState("");
   const [variantLoadErrors, setVariantLoadErrors] = useState({});
   const hashApplied = useRef(false);
+  const showRow = useRowScroll();
+  useReportUnsavedSms({ templates, drafts, variantsByKey, variantDrafts, variantEditing }, onUnsaved);
 
   useEffect(() => {
     adminFetch("/admin/sms-templates")
@@ -347,11 +350,7 @@ export function SmsTemplatesTabV2() {
     } catch (err) {
       setToggleError(`Could not update ${t.name}: ${err.message || "Request failed"}`);
     } finally {
-      setTogglingIds((prev) => {
-        const next = { ...prev };
-        delete next[t.id];
-        return next;
-      });
+      setTogglingIds((prev) => ({ ...prev, [t.id]: false }));
     }
   };
 
@@ -360,9 +359,6 @@ export function SmsTemplatesTabV2() {
     setLoadAttempt((n) => n + 1);
   };
 
-  const showRow = (key) => {
-    window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
-  };
   const openTemplate = (template) => {
     setSelectedId(template.id);
     loadVariants(template.template_key);
@@ -419,7 +415,7 @@ export function SmsTemplatesTabV2() {
             search={search}
             onSearch={setSearch}
             selectedId={selectedId}
-            isUnsaved={(t) => drafts[t.id] !== undefined && drafts[t.id] !== t.body}
+            isUnsaved={(t) => isTextUnsaved(t, drafts)}
             togglingIds={togglingIds}
             onSelect={openTemplate}
             onToggle={toggleActive}

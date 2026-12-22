@@ -65,7 +65,7 @@ async function technicianForLine(number, connection = db) {
   try {
     const tech = await connection('technicians')
       .where({ twilio_number: number })
-      .first('id', 'name', 'phone', 'employment_status', 'field_dispatchable');
+      .first('id', 'name', 'phone', 'employment_status', 'field_dispatchable', 'role');
     return isAssignable(tech) ? tech : null;
   } catch (err) {
     logger.warn(`[tech-line] holder lookup failed for ${maskPhone(number)} (${errorTag(err)})`);
@@ -332,7 +332,8 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
   const tech = await technicianForLine(lineNumber);
   if (!tech) return false;
   const card = await resolveTechLineCardMeta({ tech, matchedCustomer, lineNumber, from, standaloneReply });
-  const text = String(body || '').trim();
+  // The technician's Messages hides money and card texts (owner 2026-11-29); the card and the lock screen do too.
+  const text = require('./tech-visit-texts').textForTechnician(body, tech.role);
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
   try {
@@ -377,6 +378,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
 }
 
 module.exports = {
+  displayPhone,
   GATE,
   TEXT_CARD_TYPE,
   technicianForLine,

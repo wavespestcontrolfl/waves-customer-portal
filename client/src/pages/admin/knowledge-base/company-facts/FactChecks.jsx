@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Badge, Checkbox } from "../../../../components/ui";
 import { WARNING_REASONS, blockReason } from "./factCopy";
 

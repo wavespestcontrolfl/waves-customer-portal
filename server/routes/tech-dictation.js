@@ -35,7 +35,8 @@
  * beside `text`. Amounts are never rewritten: a parser can misread a phrase, so it only suggests
  * (changes) and flags (ambiguous).
  *
- * Nothing is stored: no row, no S3 object. The audit line carries sizes and
+ * Nothing is stored: no row, no S3 object. One exception: the 7-day pilot (GATE_DICTATION_PILOT_CAPTURE)
+ * saves an ADMIN login's clip and words to private S3 (services/dictation-pilot-storage.js). The audit line carries sizes and
  * counts only, never the audio or the words (audio has no ledger: lane-policies
  * marks the transcription lane `unrecordable`).
  * Gate off: availability says { available: false } and POST answers 404, before
@@ -57,6 +58,7 @@ const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 const { formatDictationDeterministic, formatSmsNumbers, normalizeSmsPunctuation } = require('../utils/dictation-format');
 const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
+const { withPilotClip } = require('../services/dictation-pilot-storage');
 
 const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
 const normalizeChannel = (v) => (ALLOWED_CHANNELS.has(String(v || '').trim()) ? String(v).trim() : 'general');
@@ -146,32 +148,36 @@ router.get('/availability', (req, res) => {
   });
 });
 
+// The customer-name section and surname keyword hints. A technician login's names come from its OWN stops
+// only (the word list reads req's scope from the login, never from the client).
+async function wordListFor(req) {
+  const { buildDictationHints } = require('../services/dictation-word-list');
+  const { meta: { bankSize = 0, productsSent = 0 } = {}, ...hints } = await buildDictationHints({
+    customerId: req.dictationContext.customerId,
+    serviceId: req.dictationContext.serviceId,
+    ...(req.dictationChannel !== 'general' ? { channel: req.dictationChannel } : {}),
+    scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
+  });
+  return { ...hints, bankSize, productsSent };
+}
+
 // Gate first, so a gate-off request never costs 15 MB of memory in multer.
 router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(NOT_AVAILABLE)),
   dictationLimiter, fenceContext, dictationAudioUpload(), async (req, res, next) => {
     try {
-      if (!req.file || !req.file.buffer?.length) return res.status(400).json({ error: 'No audio provided' });
+      if (!req.file?.buffer?.length) return res.status(400).json({ error: 'No audio provided' });
       const { baseType, filename } = dictationClipType(req.file);
       if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}` });
 
       // Ids only, already fenced. The prompt is built here from our own records;
       // nothing the client sends other than an id ever reaches the transcriber.
       const totalStart = Date.now();
-      const { buildDictationHints } = require('../services/dictation-word-list');
       const { customerId, serviceId } = req.dictationContext;
-      // The customer-name section and surname keyword hints. A technician login's names come
-      // from its OWN stops only (the word list reads req's scope from the login, never from
-      // the client).
+      const channel = req.dictationChannel; // always set by fenceContext
       const hintsStart = Date.now();
-      const channel = req.dictationChannel || 'general';
-      const { prompt, keywords, recordName, cleanupContext, meta: hintsMeta } = await buildDictationHints({
-        customerId,
-        serviceId,
-        ...(channel !== 'general' ? { channel } : {}),
-        scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
-      });
+      const { prompt, keywords, recordName, cleanupContext, bankSize, productsSent } = await wordListFor(req);
       const hintsMs = Date.now() - hintsStart;
-      const bankMeta = ` bankSize=${hintsMeta?.bankSize ?? 0} productsSent=${hintsMeta?.productsSent ?? 0}`;
+      const bankMeta = ` bankSize=${bankSize} productsSent=${productsSent}`;
 
       const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
       const voiceFill = require('../services/fast-complete-voice-fill');
@@ -179,14 +185,13 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       const result = await transcribeWithOpenAI(req.file.buffer, {
         model: process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL || voiceFill.VOICE_FILL_TRANSCRIBE_MODEL,
         prompt,
-        ...(keywords ? { keywords } : {}),
+        keywords,
         mimeType: baseType,
         filename,
         // silence is an answer ({ text: '' }), not a provider failure
         emptyOk: true,
       });
       const transcribeMs = Date.now() - transcribeStart;
-      const heard = String(result?.text || '').trim();
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
       const durationSeconds = Number(req.body?.duration_seconds) || 0;
       const captureMeta = formatCaptureTelemetry(req);
@@ -194,6 +199,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
         return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
       }
+      const heard = String(result.text || '').trim();
       // Same hallucination guard as call recordings and field dictation: far
       // more characters than the clip's seconds can hold is a fabricated
       // transcript. The client reports the recorded seconds; unknown fails open.
@@ -209,7 +215,10 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       });
       const cleanupMs = Date.now() - finalizeStart;
       logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
-      return res.json(finalPayload);
+      return res.json(withPilotClip(req, finalPayload, {
+        mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'staff_mic', channel, context,
+        captureMeta, promptChars: prompt.length, bankSize, heard, panCount: result.panCount,
+      }));
     } catch (err) { return next(err); }
   });
 
@@ -267,8 +276,15 @@ function suggestionsForChannel(channel, text, recordName, cleanupContext) {
   return buildDictationSuggestions(text, { recordName, customerNames: cleanupContext?.customerNames });
 }
 
+// A transcriber ends a spoken phrase like a sentence. A search matches the words as typed, so
+// "Miramar." would find nothing: the closing punctuation is dropped, the words stay as heard.
+function searchAnswer(heard) {
+  const text = String(heard || '').replace(/[\s.,!?;:\u2026]+$/u, '');
+  return dictationAnswer(text, { rawText: heard, cleaned: text !== heard });
+}
+
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
-  if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
+  if (channel === 'search') return searchAnswer(heard);
   const rawMoney = normalizeSpokenMoney(heard);
   const { text: formatted } = formatDictationDeterministic(heard, { channel });
   const { text: respelled, fixes } = respellRecordName(formatted, recordName || {});

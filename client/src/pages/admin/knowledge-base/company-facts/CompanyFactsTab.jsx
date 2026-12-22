@@ -1,24 +1,23 @@
-import { useCallback, useRef, useState } from "react";
-import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle } from "../../../../components/ui";
+// admin-ui-standard: v1
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActionFeedback, Button, Card, CardBody, CardHeader, CardTitle, useConfirmDialog } from "../../../../components/ui";
+import { useUnsavedLeaveGuard } from "../../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../../utils/admin-fetch";
+import { LEAVE_UNSAVED } from "../config";
 import FactCard from "./FactCard";
+import { FACT_STATES } from "./factCopy";
 import FactForm from "./FactForm";
 import HowItWillRead from "./HowItWillRead";
 import useFactList from "./useFactList";
 
-const STATUSES = [
-  { key: "draft", label: "Drafts", empty: "No drafts waiting." },
-  { key: "approved", label: "Approved", empty: "No approved facts yet." },
-  { key: "retired", label: "Retired", empty: "Nothing retired." },
-];
-
-function AddDraft({ onSaved, onCancel }) {
+function AddDraft({ onSaved, onCancel, onTyped }) {
   return (
     <Card className="mb-4">
       <CardHeader><CardTitle className="text-18">Add a draft</CardTitle></CardHeader>
       <CardBody>
         <FactForm
           mode="new"
+          onTyped={onTyped}
           onCancel={onCancel}
           onSubmit={async (values) => {
             const body = { topic: values.topic, factText: values.factText };
@@ -38,7 +37,7 @@ function FactList({ list, status, onDone, onStale, onEditing, focusId }) {
   if (list.error && !list.facts.length) return <ActionFeedback error onRetry={list.reload}>{list.error}</ActionFeedback>;
   if (!list.facts.length) return <p className="text-ui-body text-ink-secondary">{status.empty}</p>;
   return (
-    <div className="grid gap-3">
+    <div className="grid grid-cols-1 gap-3">
       {list.facts.map((fact) => (
         <FactCard key={fact.id} fact={fact} ownerActions={list.ownerActions} onDone={onDone} onStale={onStale} onEditing={onEditing} highlight={fact.id === focusId} />
       ))}
@@ -48,21 +47,47 @@ function FactList({ list, status, onDone, onStale, onEditing, focusId }) {
   );
 }
 
-export default function CompanyFactsTab({ showFeedback }) {
-  const [statusKey, setStatusKey] = useState("draft");
+// The forms someone has typed in: a card's id, or "new" for Add a draft. Leaving the page asks through the leave guard.
+// A move inside the page asks through askThen, which is told whether that move would drop any of the typing.
+function useTypedForms() {
+  const [typed, setTyped] = useState(() => new Set());
+  const [confirm, confirmDialog] = useConfirmDialog();
+  useUnsavedLeaveGuard(typed.size > 0);
+  const markTyped = useCallback((id, on) => setTyped((prev) => {
+    if (prev.has(id) === on) return prev;
+    const next = new Set(prev);
+    if (on) next.add(id); else next.delete(id);
+    return next;
+  }), []);
+  const askThen = async (loses, move) => {
+    if (!loses || (await confirm(...LEAVE_UNSAVED))) move();
+  };
+  return { typed, markTyped, askThen, confirmDialog };
+}
+
+// The page header shows this tab's state row and its "Add draft" action: the page holds the state on screen
+// (`status`, `onStatus`) and reaches the two moves through `headerRef`. Before the page shows another section it
+// asks through `leaveGuardRef`.
+export default function CompanyFactsTab({ showFeedback, status: statusKey, onStatus, headerRef, leaveGuardRef }) {
   const [adding, setAdding] = useState(false);
   // The draft a change just made (outlined and scrolled to), and the notice offered when an open editor stopped the switch to Drafts.
   const [focusId, setFocusId] = useState(null);
   const [notice, setNotice] = useState(null);
   const editing = useRef(new Set());
+  const { typed, markTyped, askThen, confirmDialog } = useTypedForms();
+  // Another state replaces the cards, so it drops what was typed into one. Add a draft stays open across states.
+  const cardTyped = [...typed].some((id) => id !== "new");
   const list = useFactList(statusKey, (id) => editing.current.has(id));
-  const status = STATUSES.find((item) => item.key === statusKey);
+  const status = FACT_STATES.find((item) => item.key === statusKey);
 
   // An action reports back later, from the render it started in. These refs hold what is true NOW: the status on screen,
   // that status's reload, and the cards with an edit form open.
   const nowRef = useRef({});
   nowRef.current = { statusKey, reload: list.reload };
-  const onEditing = useCallback((id, open) => { if (open) editing.current.add(id); else editing.current.delete(id); }, []);
+  const onEditing = useCallback((id, open, wrote = false) => {
+    if (open) editing.current.add(id); else editing.current.delete(id);
+    markTyped(id, open && wrote);
+  }, [markTyped]);
 
   // A finished action: say so, then refresh the list on screen. It switches to the status the fact moved to only when the admin is still
   // looking at the status the action started in and has no edit form open; otherwise it never moves the admin. A new draft it made
@@ -73,50 +98,39 @@ export default function CompanyFactsTab({ showFeedback }) {
     const sameView = !origin || origin === here;
     const moves = switchTo && switchTo !== here && sameView && editing.current.size === 0;
     if (moves) {
-      setStatusKey(switchTo);
+      onStatus(switchTo);
       setFocusId(newId || null);
     } else {
       nowRef.current.reload(true);
       if (newId && switchTo && sameView) setNotice({ id: newId, status: switchTo });
     }
   };
-  const showNew = () => {
-    setStatusKey(notice.status);
+  const showNew = () => askThen(cardTyped, () => {
+    onStatus(notice.status);
     setFocusId(notice.id);
     setNotice(null);
-  };
-  const chooseStatus = (key) => {
-    setStatusKey(key);
+  });
+  const chooseStatus = (key) => askThen(cardTyped && key !== statusKey, () => {
+    onStatus(key);
     setFocusId(null);
     setNotice(null);
-  };
+  });
+  useEffect(() => {
+    headerRef.current = { add: () => { setAdding(true); chooseStatus("draft"); }, choose: chooseStatus };
+    leaveGuardRef.current = (move) => askThen(typed.size > 0, move);
+    return () => { headerRef.current = null; leaveGuardRef.current = null; };
+  });
 
   return (
     <div className="max-w-[900px]">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="text-18 leading-[1.35] font-medium text-zinc-900">Company facts</h2>
-          <p className="mt-1 text-ui-body text-ink-secondary">
-            Short facts the agents may state to customers. Anyone on the team can draft one. Only the owner account approves it.
-          </p>
-        </div>
-        <Button onClick={() => { setAdding(true); chooseStatus("draft"); }}>Add draft</Button>
-      </div>
-
+      {confirmDialog}
       {adding && (
         <AddDraft
-          onCancel={() => setAdding(false)}
-          onSaved={() => { setAdding(false); showFeedback("Draft saved."); list.reload(true); }}
+          onTyped={() => markTyped("new", true)}
+          onCancel={() => { setAdding(false); markTyped("new", false); }}
+          onSaved={() => { setAdding(false); markTyped("new", false); showFeedback("Draft saved."); list.reload(true); }}
         />
       )}
-
-      <div className="mb-4 flex md:flex-wrap gap-2 u-mobile-slider" role="group" aria-label="Fact state">
-        {STATUSES.map((item) => (
-          <Button key={item.key} aria-pressed={item.key === statusKey} onClick={() => chooseStatus(item.key)}>
-            {item.label}
-          </Button>
-        ))}
-      </div>
 
       {statusKey === "approved" && !list.loading && !list.error && <HowItWillRead facts={list.facts} />}
       {notice && (

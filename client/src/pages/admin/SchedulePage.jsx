@@ -6174,7 +6174,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                     </div>
                   )}
                   <AvailabilityStrip
-                    techPick
+                    techPick visit={service}
                     availability={availability}
                     currentDate={form.scheduledDate}
                     currentStart={form.windowStart}
@@ -7457,10 +7457,8 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
 
   useEffect(() => {
     const term = q.trim();
-    if (term.length < 2) {
-      setResults([]);
-      return undefined;
-    }
+    setResults([]);
+    if (term.length < 2) return undefined;
     let cancelled = false;
     const t = setTimeout(async () => {
       try {
@@ -12058,54 +12056,54 @@ function RecapCapture({ serviceId, onChange }) {
     try { await adminFetch(`/admin/dispatch/${serviceId}/recap-media/${id}`, { method: "DELETE" }); await refresh(); if (onChange) onChange(); } catch { /* ignore */ }
   };
 
-  const wrap = { background: D.card, border: `1px solid ${D.border}`, borderRadius: 12, padding: 14, margin: "0 0 12px" };
-  const chip = { display: "flex", alignItems: "center", gap: 7, padding: "12px 10px", borderRadius: 11, background: D.bg, border: `1px solid ${D.border}`, color: D.text, fontSize: 12.5, fontWeight: 500, cursor: "pointer", textAlign: "left" };
+  const wrap = { background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 12, padding: 14, margin: "0 0 12px" };
+  const chip = { display: "flex", alignItems: "center", gap: 7, padding: "12px 10px", borderRadius: 11, background: CP_M.page, border: `1px solid ${CP_M.hairline}`, color: CP_M.ink, fontSize: 14, fontWeight: 500, cursor: "pointer", textAlign: "left" };
 
   return (
     <div style={wrap}>
-      <div style={{ fontFamily: "'Montserrat', sans-serif", fontWeight: 500, fontSize: 14, color: D.text, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
-        <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: "#111" }} /> Recap clips</span>
-        <span style={{ fontSize: 12, color: D.muted }}>{items.length ? `${items.length} captured` : "optional"}</span>
+      <div style={{ fontFamily: "'Roboto', Arial, sans-serif", fontWeight: 500, fontSize: 14, color: CP_M.ink, display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+        <span style={{ display: "flex", alignItems: "center", gap: 8 }}><span style={{ width: 8, height: 8, borderRadius: "50%", background: CP_M.info }} /> Recap clips</span>
+        <span style={{ fontSize: 14, color: CP_M.ink3 }}>{items.length ? `${items.length} captured` : "optional"}</span>
       </div>
-      <div style={{ fontSize: 12.5, color: D.muted, margin: "6px 0 10px", lineHeight: 1.45 }}>Grab a few 5-sec clips of the work — they play in the customer’s recap. Skip it and the recap still generates.</div>
+      <div style={{ fontSize: 14, color: CP_M.ink3, margin: "6px 0 10px", lineHeight: 1.45 }}>Grab a few 5-sec clips of the work — they play in the customer’s recap. Skip it and the recap still generates.</div>
 
       <input ref={fileRef} type="file" accept="video/*,image/*" capture="environment" onChange={onPick} style={{ display: "none" }} />
 
       {items.length > 0 && (
         <div style={{ display: "grid", gap: 8, marginBottom: 10 }}>
           {items.map((m) => (
-            <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 10, padding: 8 }}>
-              <div style={{ width: 40, height: 40, borderRadius: 7, background: "linear-gradient(135deg,#3f3f46,#18181b)", flexShrink: 0 }} />
+            <div key={m.id} style={{ display: "flex", alignItems: "center", gap: 10, background: CP_M.page, border: `1px solid ${CP_M.hairline}`, borderRadius: 10, padding: 8 }}>
+              <div style={{ width: 40, height: 40, borderRadius: 7, background: CP_M.muted, border: `1px solid ${CP_M.hairline}`, flexShrink: 0 }} />
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 500, color: D.heading, textTransform: "capitalize" }}>{m.role}</div>
-                <div style={{ fontSize: 11.5, color: "#111" }}>“{m.caption}”</div>
+                <div style={{ fontSize: 14, fontWeight: 500, color: CP_M.ink, textTransform: "capitalize" }}>{m.role}</div>
+                <div style={{ fontSize: 14, color: CP_M.ink2 }}>“{m.caption}”</div>
               </div>
-              <span style={{ fontSize: 10.5, color: m.status === "ready" ? "#111" : D.muted, fontWeight: 500 }}>{m.status === "ready" ? "Uploaded" : m.status}</span>
-              <button onClick={() => remove(m.id)} style={{ background: "none", border: "none", color: D.muted, fontSize: 18, cursor: "pointer" }}>×</button>
+              <span style={{ fontSize: 14, color: m.status === "ready" ? CP_M.success : CP_M.ink3, fontWeight: 500 }}>{m.status === "ready" ? "Uploaded" : m.status}</span>
+              <button onClick={() => remove(m.id)} style={{ background: "none", border: "none", color: CP_M.ink3, minWidth: 44, minHeight: 44, fontSize: 18, cursor: "pointer" }}>×</button>
             </div>
           ))}
         </div>
       )}
 
-      {err && <div style={{ fontSize: 12, color: D.red, margin: "0 0 8px", lineHeight: 1.4 }}>{err}</div>}
+      {err && <div style={{ fontSize: 14, color: CP_M.err, margin: "0 0 8px", lineHeight: 1.4 }}>{err}</div>}
       <div style={{ display: "flex", gap: 8 }}>
-        <button onClick={() => fileRef.current && fileRef.current.click()} style={{ flex: 1, padding: "12px", borderRadius: 10, border: "none", background: "#111", color: "#fff", fontWeight: 500, fontSize: 13.5, cursor: "pointer", fontFamily: "'Montserrat', sans-serif" }}>
+        <button onClick={() => fileRef.current && fileRef.current.click()} style={{ flex: 1, minHeight: 44, padding: "12px", borderRadius: 10, border: "none", background: CP_M.actionBg, color: CP_M.actionFg, fontWeight: 500, fontSize: 14, cursor: "pointer", fontFamily: "'Roboto', Arial, sans-serif" }}>
           {uploading ? `Uploading… (${uploading})` : "+ Capture clip"}
         </button>
       </div>
 
       {pendingFile && (
         <div style={{ position: "fixed", inset: 0, background: "rgba(5,8,13,.7)", zIndex: 50, display: "flex", alignItems: "flex-end" }} onClick={() => setPendingFile(null)}>
-          <div ref={rolePickerRef} role="dialog" aria-modal="true" aria-label="What were you doing?" tabIndex={-1} onClick={(e) => e.stopPropagation()} style={{ width: "100%", background: D.card, borderRadius: "18px 18px 0 0", border: `1px solid ${D.border}`, padding: "16px 14px 22px", maxHeight: "82%", overflowY: "auto" }}>
-            <div style={{ width: 40, height: 4, background: D.border, borderRadius: 3, margin: "0 auto 12px" }} />
-            <div style={{ fontWeight: 500, fontSize: 16, color: D.heading, textAlign: "center" }}>What were you doing?</div>
-            <div style={{ fontSize: 12, color: D.muted, textAlign: "center", margin: "4px 0 12px" }}>One tap. We caption it for the customer.</div>
+          <div ref={rolePickerRef} role="dialog" aria-modal="true" aria-label="What were you doing?" tabIndex={-1} onClick={(e) => e.stopPropagation()} style={{ width: "100%", background: CP_M.card, borderRadius: "18px 18px 0 0", border: `1px solid ${CP_M.hairline}`, padding: "16px 14px 22px", maxHeight: "82%", overflowY: "auto" }}>
+            <div style={{ width: 40, height: 4, background: CP_M.hairline, borderRadius: 3, margin: "0 auto 12px" }} />
+            <div style={{ fontWeight: 500, fontSize: 16, color: CP_M.ink, textAlign: "center" }}>What were you doing?</div>
+            <div style={{ fontSize: 14, color: CP_M.ink3, textAlign: "center", margin: "4px 0 12px" }}>One tap. We caption it for the customer.</div>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
               {(showMore ? [...RECAP_CHIPS_TOP, ...RECAP_CHIPS_MORE] : RECAP_CHIPS_TOP).map((c) => (
-                <button key={c.role} onClick={() => tag(c.role)} style={chip}><span style={{ width: 9, height: 9, borderRadius: "50%", background: "#111", flexShrink: 0 }} />{c.label}</button>
+                <button key={c.role} onClick={() => tag(c.role)} style={chip}><span style={{ width: 9, height: 9, borderRadius: "50%", background: CP_M.info, flexShrink: 0 }} />{c.label}</button>
               ))}
             </div>
-            {!showMore && <button onClick={() => setShowMore(true)} style={{ marginTop: 9, width: "100%", padding: 10, borderRadius: 9, background: "none", border: `1px solid ${D.border}`, color: D.muted, fontSize: 12.5, cursor: "pointer" }}>More actions…</button>}
+            {!showMore && <button onClick={() => setShowMore(true)} style={{ marginTop: 9, width: "100%", padding: 10, borderRadius: 9, background: "none", border: `1px solid ${CP_M.hairline}`, color: CP_M.ink3, fontSize: 14, cursor: "pointer" }}>More actions…</button>}
           </div>
         </div>
       )}
@@ -12123,15 +12121,15 @@ function RecapVideoPreview({ videoUrl, videoError, onRetry }) {
   }
   if (videoError) {
     return (
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, fontSize: 12.5, color: D.amber }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, fontSize: 14, color: CP_M.warn }}>
         <span>Couldn’t load video preview.</span>
-        <button type="button" onClick={onRetry} style={{ padding: "6px 10px", borderRadius: 8, border: `1px solid ${D.border}`, background: "transparent", color: D.text, fontSize: 12, cursor: "pointer" }}>
+        <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: "6px 10px", borderRadius: 8, border: `1px solid ${CP_M.hairline}`, background: "transparent", color: CP_M.ink, fontSize: 14, cursor: "pointer" }}>
           Retry preview
         </button>
       </div>
     );
   }
-  return <div style={{ fontSize: 13, color: D.muted, marginBottom: 10 }}>Loading preview…</div>;
+  return <div style={{ fontSize: 14, color: CP_M.ink3, marginBottom: 10 }}>Loading preview…</div>;
 }
 
 export function PestRecapCard({ serviceId }) {
@@ -12246,24 +12244,24 @@ export function PestRecapCard({ serviceId }) {
   };
 
   const s = state.status;
-  const wrap = { background: D.card, border: `1px solid ${D.border}`, borderRadius: 12, padding: 14, margin: "0 0 12px" };
-  const head = { fontFamily: "'Montserrat', sans-serif", fontWeight: 500, fontSize: 14, color: D.text, display: "flex", alignItems: "center", gap: 8, marginBottom: 8 };
-  const btn = (bg, color) => ({ flex: 1, padding: "11px", borderRadius: 10, border: "none", background: bg, color, fontWeight: 500, fontSize: 13, cursor: busy ? "wait" : "pointer", fontFamily: "'Montserrat', sans-serif" });
+  const wrap = { background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 12, padding: 14, margin: "0 0 12px" };
+  const head = { fontFamily: "'Roboto', Arial, sans-serif", fontWeight: 500, fontSize: 14, color: CP_M.ink, display: "flex", alignItems: "center", gap: 8, marginBottom: 8 };
+  const btn = (bg, color) => ({ flex: 1, padding: "11px", minHeight: 44, borderRadius: 10, border: "none", background: bg, color, fontWeight: 500, fontSize: 14, cursor: busy ? "wait" : "pointer", fontFamily: "'Roboto', Arial, sans-serif" });
 
   return (
     <div style={wrap}>
       <style>{`@keyframes spin { to { transform: rotate(360deg) } }`}</style>
-      <div style={head}><span style={{ width: 8, height: 8, borderRadius: "50%", background: "#111" }} /> Visit recap video</div>
-      {s === "loading" && <div style={{ fontSize: 13, color: D.muted }}>Checking recap…</div>}
+      <div style={head}><span style={{ width: 8, height: 8, borderRadius: "50%", background: CP_M.info }} /> Visit recap video</div>
+      {s === "loading" && <div style={{ fontSize: 14, color: CP_M.ink3 }}>Checking recap…</div>}
       {(s === "none") && (
         <>
-          <div style={{ fontSize: 12.5, color: D.muted, marginBottom: 10 }}>Generate a ~30-sec recap from this visit. You’ll preview & approve before it sends.</div>
-          <button style={btn("#111", "#fff")} disabled={busy} onClick={() => act("generate")}>Generate recap</button>
+          <div style={{ fontSize: 14, color: CP_M.ink3, marginBottom: 10 }}>Generate a ~30-sec recap from this visit. You’ll preview & approve before it sends.</div>
+          <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("generate")}>Generate recap</button>
         </>
       )}
       {(s === "pending" || s === "rendering") && (
-        <div style={{ fontSize: 13, color: D.muted, display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ width: 16, height: 16, border: `2px solid ${D.border}`, borderTopColor: "#111", borderRadius: "50%", display: "inline-block", animation: "spin 0.8s linear infinite" }} />
+        <div style={{ fontSize: 14, color: CP_M.ink3, display: "flex", alignItems: "center", gap: 10 }}>
+          <span style={{ width: 16, height: 16, border: `2px solid ${CP_M.hairline}`, borderTopColor: CP_M.info, borderRadius: "50%", display: "inline-block", animation: "spin 0.8s linear infinite" }} />
           Rendering the recap… this takes about a minute.
         </div>
       )}
@@ -12275,41 +12273,41 @@ export function PestRecapCard({ serviceId }) {
             onRetry={() => setVideoAttempt((n) => n + 1)}
           />
           {state.error && (
-            <div role="alert" style={{ fontSize: 12.5, color: D.amber, marginBottom: 8 }}>{state.error}</div>
+            <div role="alert" style={{ fontSize: 14, color: CP_M.warn, marginBottom: 8 }}>{state.error}</div>
           )}
           {s === "approved" ? (
             state.sent ? (
               <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                <span style={{ flex: 1, fontSize: 12.5, color: "#111", fontWeight: 500 }}>Approved &amp; sent to the customer</span>
-                <button style={btn("transparent", D.muted)} disabled={busy} onClick={regenerate}>Regenerate</button>
+                <span style={{ flex: 1, fontSize: 14, color: CP_M.success, fontWeight: 500 }}>Approved &amp; sent to the customer</span>
+                <button style={btn("transparent", CP_M.ink3)} disabled={busy} onClick={regenerate}>Regenerate</button>
               </div>
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-                <span style={{ flex: 1, fontSize: 12, color: D.amber, fontWeight: 500, minWidth: 130 }}>Approved — the text didn’t send</span>
-                <button style={btn("#111", "#fff")} disabled={busy} onClick={() => act("approve")}>Retry send</button>
-                <button style={btn("transparent", D.muted)} disabled={busy} onClick={regenerate}>Regenerate</button>
+                <span style={{ flex: 1, fontSize: 14, color: CP_M.warn, fontWeight: 500, minWidth: 130 }}>Approved — the text didn’t send</span>
+                <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Retry send</button>
+                <button style={btn("transparent", CP_M.ink3)} disabled={busy} onClick={regenerate}>Regenerate</button>
               </div>
             )
           ) : (
             <div style={{ display: "flex", gap: 8 }}>
-              <button style={btn("#111", "#fff")} disabled={busy} onClick={() => act("approve")}>Approve &amp; send</button>
-              <button style={btn("transparent", D.muted)} disabled={busy} onClick={regenerate}>Regenerate</button>
+              <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Approve &amp; send</button>
+              <button style={btn("transparent", CP_M.ink3)} disabled={busy} onClick={regenerate}>Regenerate</button>
             </div>
           )}
         </>
       )}
       {s === "failed" && (
         <>
-          <div style={{ fontSize: 12.5, color: D.amber, marginBottom: 10 }}>Recap render didn’t complete.{state.error ? ` (${state.error})` : ""}</div>
-          <button style={btn("#111", "#fff")} disabled={busy} onClick={regenerate}>Try again</button>
+          <div style={{ fontSize: 14, color: CP_M.warn, marginBottom: 10 }}>Recap render didn’t complete.{state.error ? ` (${state.error})` : ""}</div>
+          <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={regenerate}>Try again</button>
         </>
       )}
       {s === "error" && (
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-          <span style={{ fontSize: 12.5, color: D.muted }}>Couldn’t load recap status.</span>
+          <span style={{ fontSize: 14, color: CP_M.ink3 }}>Couldn’t load recap status.</span>
           <button
             type="button"
-            style={{ ...btn("transparent", D.text), flex: "0 0 auto", padding: "6px 10px", border: `1px solid ${D.border}` }}
+            style={{ ...btn("transparent", CP_M.ink), flex: "0 0 auto", padding: "6px 10px", border: `1px solid ${CP_M.hairline}` }}
             onClick={() => { setState({ status: "loading" }); setPollGen((g) => g + 1); }}
           >
             Retry
@@ -20097,7 +20095,7 @@ export function CompletionPanel({
                   height: 64,
                   borderRadius: "50%",
                   background: M.success,
-                  color: "#fff",
+                  color: "var(--cp-selected-fg, #fff)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
@@ -25672,8 +25670,8 @@ const PRODUCT_DESCRIPTIONS = {
   "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
   "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
   acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds — NOT for Floratam/Bitterblue St. Augustine; 50-85\u00b0F only",
-  speedzone: "kills broadleaf weeds — NOT for Floratam/Bitterblue St. Augustine; 50-85\u00b0F only",
+  "speedzone southern": "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
+  speedzone: "kills broadleaf weeds — NOT for any St. Augustine; 50-85\u00b0F only",
   "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
   celsius: "selective weed killer for warm-season grass (max 3x/year)",
   "k-flow 0-0-25":
@@ -25764,19 +25762,19 @@ const PRODUCT_DESCRIPTIONS = {
 const TRACK_SAFETY_RULES = {
   st_augustine: [
     "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: verify cultivar; apply only 50\u201385\u00b0F; NOT during spring green-up or fall transition",
+    "No SpeedZone on any St. Augustine lawn (Waves rule)",
     "Hold PGR/hot herbicide on stressed turf",
     "N blackout Jun 1 \u2013 Sep 30",
   ],
   A_St_Aug_Sun: [
     "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: verify cultivar; apply only 50\u201385\u00b0F; NOT during spring green-up or fall transition",
+    "No SpeedZone on any St. Augustine lawn (Waves rule)",
     "Hold PGR/hot herbicide on stressed turf",
     "N blackout Jun 1 \u2013 Sep 30",
   ],
   B_St_Aug_Shade: [
     "Celsius WG: MAX 3 apps/year/property",
-    "SpeedZone: verify cultivar; apply only 50\u201385\u00b0F; NOT during spring green-up or fall transition",
+    "No SpeedZone on any St. Augustine lawn (Waves rule)",
     "Hold PGR/hot herbicide on stressed turf",
     "N blackout Jun 1 \u2013 Sep 30",
   ],

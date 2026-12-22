@@ -6,7 +6,7 @@ import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, test, vi } from 'vitest';
 import GlobalCommandPalette from './GlobalCommandPalette';
 import useIsMobile from '../../hooks/useIsMobile';
-import { IntelligenceBarPageDataProvider, usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
+import { IntelligenceBarPageDataProvider, useIntelligenceBarActions, usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
 import { markUsageSource } from '../../lib/adminUsage';
 import { encodeJpegDataUrl } from '../../utils/imageCompression';
@@ -32,11 +32,17 @@ async function mount() {
   const ref = createRef();
   render(<MemoryRouter initialEntries={['/admin/customers?customerId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']}><RouteHarness paletteRef={ref} /></MemoryRouter>);
   act(() => ref.current.open());
-  await screen.findByPlaceholderText(/Ask anything/);
+  await screen.findByLabelText('Ask Waves AI');
   return ref;
 }
+// Leave the box and come back to its folded answer.
+const leave = () => fireEvent.keyDown(screen.getByLabelText('Ask Waves AI'), { key: 'Escape' });
+async function comeBack(ref) {
+  act(() => ref.current.open());
+  fireEvent.click(await screen.findByRole('button', { name: 'Show last answer' }));
+}
 function submit(text) {
-  const input = screen.getByPlaceholderText(/Ask anything/);
+  const input = screen.getByLabelText('Ask Waves AI');
   fireEvent.change(input, { target: { value: text } });
   fireEvent.keyDown(input, { key: 'Enter' });
 }
@@ -62,7 +68,6 @@ it.each([false, true])('mobile History follows task availability when threads ar
   });
   await mount();
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks?'))).toBe(true));
-  fireEvent.click(screen.getByLabelText('Conversation options'));
   if (!tasksEnabled) { expect(screen.queryByRole('button', { name: 'History', exact: true })).not.toBeInTheDocument(); return; }
   fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: /Synthetic saved target/ }));
@@ -100,9 +105,28 @@ it('sends the viewed record and isolates a late A response after query-only navi
   await waitFor(() => expect(queryResolvers).toHaveLength(2));
   await act(async () => queryResolvers[0](ok({ response: 'Late Customer A result', conversationHistory: [] })));
   expect(screen.queryByText('Late Customer A result')).not.toBeInTheDocument();
-  expect(screen.getByPlaceholderText('Ask anything...')).toHaveValue('Read Customer B');
+  expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('Read Customer B');
   await act(async () => queryResolvers[1](ok({ response: 'Current Customer B result', conversationHistory: [] })));
   expect(await screen.findByText('Current Customer B result')).toBeInTheDocument();
+});
+
+it('keeps New chat in reach when the page changes before a follow-up is answered', async () => {
+  await mount();
+  submit('Summarize this customer');
+  await waitFor(() => expect(queryResolvers).toHaveLength(1));
+  await act(async () => queryResolvers[0](ok({ response: 'First reply', threadId: 'thread-1', threadSeq: 2, threadsEnabled: true,
+    conversationHistory: [{ role: 'user', content: 'Summarize this customer' }, { role: 'assistant', content: 'First reply' }] })));
+  await screen.findByText('First reply');
+  submit('And the balance?');
+  await waitFor(() => expect(queryResolvers).toHaveLength(2));
+  act(() => navigate('/admin/customers?customerId=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'));
+  // Nothing is on screen, yet the next question would continue the old conversation.
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
+  submit('Fresh question');
+  await waitFor(() => expect(queryResolvers).toHaveLength(3));
+  const sent = fetchMock.mock.calls.filter(([url]) => url.endsWith('/query')).map(([, request]) => JSON.parse(request.body));
+  expect(sent.map(body => body.thread_id)).toEqual([undefined, 'thread-1', undefined]);
 });
 
 it('keeps the visible reply and its knowledge-gap prompt when a persisted thread survives navigation', async () => {
@@ -124,14 +148,14 @@ it('keeps the visible reply and its knowledge-gap prompt when a persisted thread
   expect(save).toEqual({ question: 'chinch bugs', request_key: expect.stringMatching(/^[0-9a-f-]{36}$/) });
 });
 
-it('close/reopen retains the in-flight request, and double Enter starts only one query', async () => {
+it('leaving the box keeps the in-flight request, and double Enter starts only one query', async () => {
   const ref = await mount();
   submit('Read this customer');
-  fireEvent.keyDown(screen.getByPlaceholderText('Ask anything...'), { key: 'Enter' });
+  fireEvent.keyDown(screen.getByLabelText('Ask Waves AI'), { key: 'Enter' });
   expect(queryResolvers).toHaveLength(1);
-  act(() => ref.current.close());
+  leave();
   await act(async () => queryResolvers[0](ok({ response: 'Saved request result', conversationHistory: [] })));
-  act(() => ref.current.open());
+  await comeBack(ref);
   expect(await screen.findByText('Saved request result')).toBeInTheDocument();
 });
 
@@ -170,7 +194,7 @@ it('hides every server taint marker when it reopens the latest thread', async ()
     }
     return Promise.resolve(ok({ actions: [], tasks: [], threads: [] }));
   });
-  await mount();
+  await comeBack(await mount());
   expect(await screen.findByText('Synthetic reply')).toBeInTheDocument();
   for (const marker of markers) expect(screen.queryByText(marker, { exact: false })).not.toBeInTheDocument();
 });
@@ -205,11 +229,64 @@ it.each(['navigation', 'clear'])('a late confirmation cannot restore its old tas
   fireEvent.click(screen.getByRole('button', { name: 'Confirm', exact: true }));
   if (change === 'navigation') act(() => navigate('/admin/customers?customerId=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'));
   else {
-    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
   }
   await act(async () => confirm(ok({ success: true, outcome: 'completed' })));
   expect(screen.queryByText('Original customer')).not.toBeInTheDocument();
   expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/old-task'))).toBe(false);
+});
+
+it.each(['admin', 'technician'])('lists spoken requests that wait inside the opened box, for an admin login only (%s)', async (role) => {
+  fetchMock.mockImplementation(async (url) => ok(url.endsWith('/waiting')
+    ? { waiting: [{ id: 'w1', taskId: 't1', said: 'Move the sample visit', saidAt: '2026-12-22T19:05:00Z', card: null }] }
+    : { actions: [], tasks: [], threads: [], thread: null }));
+  render(<MemoryRouter initialEntries={['/admin/customers']}><GlobalCommandPalette user={{ id: 'one', role }} /></MemoryRouter>);
+  const asked = () => fetchMock.mock.calls.some(([url]) => url.endsWith('/waiting'));
+  const input = screen.getByLabelText('Ask Waves AI');
+  expect(asked()).toBe(false);
+  await act(async () => input.focus());
+  if (role === 'technician') { expect(asked()).toBe(false); return; }
+  expect(await screen.findByRole('region', { name: 'Waiting for you' })).toHaveTextContent('Move the sample visit');
+  leave();
+  expect(screen.queryByRole('region', { name: 'Waiting for you' })).not.toBeInTheDocument();
+});
+
+it('folding and reopening a saved request does not restart the time left to approve it', async () => {
+  fetchMock.mockImplementation(async (url) => ok(url.endsWith('/query')
+    ? { taskId: 'task-a', taskState: 'awaiting_approval', response: 'Prepared.', pendingActions: [{ id: 'action-a', tool: 'update_customer', summary: 'Save synthetic note', expiresInMs: 60000 }] }
+    : { actions: [], tasks: [], threads: [], thread: null }));
+  const ref = await mount();
+  submit('Update this customer');
+  await screen.findByRole('button', { name: 'Confirm', exact: true });
+  leave();
+  const later = Date.now() + 61000;
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(later);
+  try {
+    await comeBack(ref);
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument());
+    expect(screen.getByText('Save synthetic note')).toBeInTheDocument();
+  } finally { clock.mockRestore(); }
+});
+
+it('an answer link closes the customer record open over the page; a new-tab click leaves it', async () => {
+  const closeRecord = vi.fn();
+  function OpenRecord() {
+    const { closeRecordRef } = useIntelligenceBarActions();
+    React.useEffect(() => { closeRecordRef.current = closeRecord; }, [closeRecordRef]);
+    return null;
+  }
+  fetchMock.mockImplementation(async (url) => ok(url.endsWith('/query')
+    ? { response: 'See [Schedule](/admin/dispatch).' } : { actions: [], tasks: [], threads: [], thread: null }));
+  render(<MemoryRouter initialEntries={['/admin/dispatch']}><IntelligenceBarPageDataProvider>
+    <OpenRecord /><GlobalCommandPalette />
+  </IntelligenceBarPageDataProvider></MemoryRouter>);
+  submit('Where is the schedule?');
+  const link = await screen.findByRole('link', { name: 'Schedule' });
+  link.addEventListener('click', (event) => event.preventDefault());
+  fireEvent.click(link, { metaKey: true });
+  expect(closeRecord).not.toHaveBeenCalled();
+  fireEvent.click(link);
+  expect(closeRecord).toHaveBeenCalledTimes(1);
 });
 
 it('cancellation remains canceled after close and reopen', async () => {
@@ -221,8 +298,8 @@ it('cancellation remains canceled after close and reopen', async () => {
   fetchMock.mockResolvedValue(ok({ success: true, cancelled: true, outcome: 'canceled' }));
   fireEvent.click(screen.getByRole('button', { name: 'Cancel', exact: true }));
   await screen.findByText('Cancelled');
-  act(() => ref.current.close());
-  act(() => ref.current.open());
+  leave();
+  await comeBack(ref);
   expect(await screen.findByText('Cancelled')).toBeInTheDocument();
   expect(screen.queryByText('✓ Done')).not.toBeInTheDocument();
 });
@@ -263,8 +340,8 @@ it('persists a legacy receipt when confirmation finishes after navigation and th
   fireEvent.click(screen.getByRole('button', { name: 'Confirm', exact: true }));
   act(() => navigate('/admin/customers?customerId=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'));
   await act(async () => confirm(ok({ success: true, outcome: 'completed' })));
-  act(() => ref.current.close());
-  act(() => ref.current.open());
+  leave();
+  await comeBack(ref);
   expect(await screen.findByText('✓ Done')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
 });
@@ -360,50 +437,29 @@ describe('local page search', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
-  test.each([false, true])('page finder hands its original opener to Ask Waves (mobile=%s)', async (mobile) => {
-    useIsMobile.mockReturnValue(mobile);
-    fixture();
-    const opener = screen.getByRole('button', { name: 'Open pages' });
-    opener.focus();
-    fireEvent.click(opener);
-    const ask = screen.getByRole('button', { name: 'Ask Waves' });
-    ask.focus();
-    await act(async () => fireEvent.click(ask));
-    expect(screen.getByPlaceholderText(/Ask anything/)).toBeVisible();
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(opener).toHaveFocus();
-  });
-
-  test.each([false, true])('Ask Waves keeps its unsent question and original opener across modes (mobile=%s)', async (mobile) => {
-    useIsMobile.mockReturnValue(mobile);
+  test('Ask Waves in the page finder closes it and puts the cursor in the box, keeping an unsent question', async () => {
     const view = fixture();
-    const opener = screen.getByRole('button', { name: 'Open pages' });
-    opener.focus();
-    await act(async () => view.ref.current.open());
-    fireEvent.change(screen.getByPlaceholderText(/Ask anything/), { target: { value: 'Unsent question' } });
-    const callsBefore = fetch.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'Unsent question' } });
     act(() => view.ref.current.openNavigation());
+    const callsBefore = fetch.mock.calls.length;
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Recovery' } });
     expect(fetch).toHaveBeenCalledTimes(callsBefore);
-    const ask = screen.getByRole('button', { name: 'Ask Waves' });
-    ask.focus();
-    await act(async () => fireEvent.click(ask));
-    expect(screen.getByPlaceholderText(/Ask anything/)).toHaveValue('Unsent question');
-    fireEvent.keyDown(window, { key: 'Escape' });
-    expect(opener).toHaveFocus();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Ask Waves' })));
+    expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveFocus();
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('Unsent question');
   });
 
   test('Cmd/Ctrl K opens the page finder, never the assistant, for a technician login', async () => {
     fixture({ role: 'technician' });
     await act(async () => fireEvent.keyDown(window, { key: 'k', metaKey: true }));
     expect(screen.getByRole('searchbox', { name: 'Search pages' })).toBeVisible();
-    expect(screen.queryByPlaceholderText(/Ask anything/)).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Ask Waves AI')).not.toHaveFocus();
   });
 
   test('before the session is verified Cmd/Ctrl K opens nothing', async () => {
     fixture({ enabled: false });
     await act(async () => fireEvent.keyDown(window, { key: 'k', metaKey: true }));
-    expect(screen.queryByPlaceholderText(/Ask anything/)).not.toBeInTheDocument();
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
   });
 });
@@ -419,7 +475,7 @@ test.each([["admin", "email"], ["technician", "comms"]].flatMap(([role, context]
   const ref = createRef();
   render(<MemoryRouter initialEntries={[`${pathname}#tab=email`]}><GlobalCommandPalette ref={ref} user={{ id: "fixture-user", role }} /></MemoryRouter>);
   act(() => ref.current.open());
-  const input = screen.getByPlaceholderText(/Ask anything/);
+  const input = screen.getByLabelText('Ask Waves AI');
   fireEvent.change(input, { target: { value: "Show the inbox summary" } });
   fireEvent.keyDown(input, { key: "Enter" });
   await screen.findByText("Synthetic context response");
@@ -450,7 +506,7 @@ test.each([[false, 200], [true, 200], [false, 409], [true, 409]])('failure stays
   const ref = createRef();
   render(<MemoryRouter initialEntries={['/admin/customers']}><GlobalCommandPalette ref={ref} /></MemoryRouter>);
   act(() => ref.current.open());
-  const input = screen.getByPlaceholderText(/Ask anything/);
+  const input = screen.getByLabelText('Ask Waves AI');
   fireEvent.change(input, { target: { value: 'Update this customer' } });
   fireEvent.keyDown(input, { key: 'Enter' });
   fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
@@ -467,7 +523,7 @@ describe('auto-growing composer', () => {
   // text longer than the box couldn't be seen or edited past the cut-off.
   it('renders the composer as a growable textarea, not a single-line input', async () => {
     await mount();
-    const box = screen.getByPlaceholderText('Ask anything...');
+    const box = screen.getByLabelText('Ask Waves AI');
     expect(box.tagName).toBe('TEXTAREA');
   });
 
@@ -489,12 +545,12 @@ describe('auto-growing composer', () => {
     const restore = stubLineHeight();
     try {
       await mount();
-      const box = screen.getByPlaceholderText('Ask anything...');
+      const box = screen.getByLabelText('Ask Waves AI');
       fireEvent.change(box, { target: { value: 'a\nb\nc' } });
       expect(box.style.height).toBe('60px');
       expect(box.style.overflowY).toBe('hidden');
       fireEvent.change(box, { target: { value: Array.from({ length: 12 }, (_, i) => `line ${i}`).join('\n') } });
-      expect(box.style.height).toBe('132px');
+      expect(box.style.height).toBe('148px');
       expect(box.style.overflowY).toBe('auto');
       fireEvent.change(box, { target: { value: '' } });
       expect(box.style.height).toBe('20px');
@@ -510,7 +566,7 @@ describe('auto-growing composer', () => {
     });
     try {
       await mount();
-      const box = screen.getByPlaceholderText('Ask anything...');
+      const box = screen.getByLabelText('Ask Waves AI');
       fireEvent.change(box, { target: { value: 'a\nb' } });
       expect(box.style.height).toBe('40px');
       perLine = 40; // narrower box: each line now wraps onto two
@@ -526,11 +582,10 @@ describe('auto-growing composer', () => {
     const restore = stubLineHeight();
     try {
       const ref = await mount();
-      fireEvent.change(screen.getByPlaceholderText('Ask anything...'), { target: { value: 'one\ntwo\nthree\nfour' } });
-      act(() => ref.current.close?.());
-      fireEvent.keyDown(screen.queryByPlaceholderText('Ask anything...') || document.body, { key: 'Escape' });
+      fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'one\ntwo\nthree\nfour' } });
+      leave();
       act(() => ref.current.open());
-      const box = await screen.findByPlaceholderText('Ask anything...');
+      const box = await screen.findByLabelText('Ask Waves AI');
       expect(box).toHaveValue('one\ntwo\nthree\nfour');
       expect(box.style.height).toBe('80px');
     } finally { restore(); }
@@ -538,7 +593,7 @@ describe('auto-growing composer', () => {
 
   it('Enter (no Shift) submits the prompt', async () => {
     await mount();
-    const box = screen.getByPlaceholderText('Ask anything...');
+    const box = screen.getByLabelText('Ask Waves AI');
     fireEvent.change(box, { target: { value: 'Read this customer' } });
     fireEvent.keyDown(box, { key: 'Enter' });
     await waitFor(() => expect(queryResolvers).toHaveLength(1));
@@ -546,7 +601,7 @@ describe('auto-growing composer', () => {
 
   it('Shift+Enter does not submit, leaving the multi-line draft in place', async () => {
     await mount();
-    const box = screen.getByPlaceholderText('Ask anything...');
+    const box = screen.getByLabelText('Ask Waves AI');
     fireEvent.change(box, { target: { value: 'Line one' } });
     fireEvent.keyDown(box, { key: 'Enter', shiftKey: true });
     expect(queryResolvers).toHaveLength(0);
@@ -560,7 +615,7 @@ describe('auto-growing composer', () => {
 
   it('Enter during IME composition does not submit', async () => {
     await mount();
-    const box = screen.getByPlaceholderText('Ask anything...');
+    const box = screen.getByLabelText('Ask Waves AI');
     fireEvent.change(box, { target: { value: '日本語' } });
     // keyCode 229 is the IME-composition signal handleKeyDown checks
     // (nativeEvent.isComposing isn't reliably settable through jsdom's
@@ -570,16 +625,131 @@ describe('auto-growing composer', () => {
     expect(box).toHaveValue('日本語');
   });
 
-  it('Escape still closes the palette from the composer', async () => {
+  it('at rest shows no buttons; a tap shows photo and mic; a press outside hides them; typing swaps the mic for Ask', async () => {
+    const ref = createRef();
+    render(<MemoryRouter><RouteHarness paletteRef={ref} /></MemoryRouter>);
+    const photo = () => screen.queryByRole('button', { name: 'Add a photo' });
+    expect(photo()).not.toBeInTheDocument();
+    const box = screen.getByLabelText('Ask Waves AI');
+    fireEvent.focus(box);
+    expect(photo()).toBeInTheDocument();
+    expect(document.querySelector('.ask-bar__mic')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Ask', exact: true })).not.toBeInTheDocument();
+    fireEvent.pointerDown(photo());
+    expect(photo()).toBeInTheDocument();
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+    await waitFor(() => expect(photo()).not.toBeInTheDocument());
+    fireEvent.change(box, { target: { value: 'Which stops have no tech?' } });
+    expect(photo()).toBeInTheDocument();
+    expect(document.querySelector('.ask-bar__mic')).not.toBeVisible();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
+  });
+
+  it('the box folds only after a press outside is over, so the page does not move under it', () => {
+    vi.useFakeTimers();
+    try {
+      const ref = createRef();
+      render(<MemoryRouter><RouteHarness paletteRef={ref} /><button type="button">Page button</button></MemoryRouter>);
+      const inUse = () => Boolean(document.querySelector('.ask-bar--active'));
+      const wait = ms => act(() => { vi.advanceTimersByTime(ms); });
+      const box = screen.getByLabelText('Ask Waves AI');
+      const page = screen.getByText('Page button');
+      fireEvent.focus(box);
+      fireEvent.pointerDown(page);
+      fireEvent.blur(box, { relatedTarget: page });
+      wait(1000);
+      expect(inUse()).toBe(true);
+      fireEvent.pointerUp(page);
+      expect(inUse()).toBe(true);
+      wait(1000);
+      expect(inUse()).toBe(false);
+      // A scroll is not a press.
+      fireEvent.focus(box);
+      fireEvent.pointerDown(page);
+      fireEvent.pointerCancel(page);
+      wait(1000);
+      expect(inUse()).toBe(true);
+      // Coming back to the box before it folds keeps it open.
+      fireEvent.pointerDown(page);
+      fireEvent.pointerUp(page);
+      act(() => ref.current.open());
+      wait(1000);
+      expect(inUse()).toBe(true);
+      // Tab leaves at once.
+      fireEvent.blur(box, { relatedTarget: page });
+      expect(inUse()).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the plus offers the camera and the photo library on a phone, and closes when the box is left', async () => {
     await mount();
-    const box = screen.getByPlaceholderText('Ask anything...');
-    fireEvent.keyDown(box, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByPlaceholderText('Ask anything...')).not.toBeInTheDocument());
+    const plus = screen.getByRole('button', { name: 'Add a photo' });
+    fireEvent.click(plus);
+    const clicked = [];
+    const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(function click() { clicked.push(this.getAttribute('capture')); });
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Take photo' }));
+      expect(screen.queryByRole('button', { name: 'Photo library' })).not.toBeInTheDocument();
+      fireEvent.click(plus);
+      fireEvent.click(screen.getByRole('button', { name: 'Photo library' }));
+      expect(clicked).toEqual(['environment', null]);
+    } finally { spy.mockRestore(); }
+    fireEvent.change(document.querySelector('input[capture]'), { target: { files: [new File(['x'], 'fixture-camera.png', { type: 'image/png' })] } });
+    expect(await screen.findByRole('button', { name: 'Remove fixture-camera.png' })).toBeInTheDocument();
+    fireEvent.click(plus);
+    leave();
+    expect(screen.queryByRole('button', { name: 'Take photo' })).not.toBeInTheDocument();
+  });
+
+  it('on a computer the plus goes straight to the file picker', async () => {
+    vi.stubGlobal('matchMedia', (query) => ({ matches: query === '(pointer: fine)', addEventListener() {}, removeEventListener() {} }));
+    await mount();
+    const spy = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    fireEvent.click(screen.getByRole('button', { name: 'Add a photo' }));
+    expect(spy).toHaveBeenCalledOnce();
+    expect(screen.queryByRole('button', { name: 'Take photo' })).not.toBeInTheDocument();
+    spy.mockRestore();
+  });
+
+  it('the answer opens in the page, not in a dialog, and folds away without losing the conversation', async () => {
+    const ref = await mount();
+    submit('Which stops have no tech?');
+    await act(async () => queryResolvers[0](ok({ response: 'Two stops.', conversationHistory: [] })));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText('Which stops have no tech?')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Close answer' }));
+    expect(screen.queryByText('Two stops.')).not.toBeInTheDocument();
+    await comeBack(ref);
+    expect(screen.getByText('Two stops.')).toBeInTheDocument();
+  });
+
+  it('a resumed conversation stays folded until asked for, and the box says it is there', async () => {
+    fetchMock.mockImplementation(async url => (url.includes('/threads/latest')
+      ? ok({ thread: { id: 'thread-a', lastSeq: 2, conversationHistory: [{ role: 'user', content: 'Earlier ask' }, { role: 'assistant', content: 'Earlier reply' }] } })
+      : ok({ tasks: [], threads: [] })));
+    await mount();
+    expect(await screen.findByRole('button', { name: 'Show last answer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New chat' })).toBeInTheDocument();
+    expect(screen.queryByText('Earlier reply')).not.toBeInTheDocument();
+  });
+
+  it('moves into a record open over the page and back, keeping the unsent question', async () => {
+    let setSlotOpen;
+    function Slot() { const { setAskSlot } = useIntelligenceBarActions(); return <div data-testid="record" ref={setAskSlot} />; }
+    function Page() { const [on, set] = React.useState(false); setSlotOpen = set; return on ? <Slot /> : null; }
+    render(<MemoryRouter><IntelligenceBarPageDataProvider><Page /><GlobalCommandPalette /></IntelligenceBarPageDataProvider></MemoryRouter>);
+    fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'Unsent' } });
+    act(() => setSlotOpen(true));
+    expect(screen.getByTestId('record')).toContainElement(screen.getByLabelText('Ask Waves AI'));
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('Unsent');
+    act(() => setSlotOpen(false));
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('Unsent');
   });
 
   it('preserves long, multi-line text in the composer value', async () => {
     await mount();
-    const box = screen.getByPlaceholderText('Ask anything...');
+    const box = screen.getByLabelText('Ask Waves AI');
     const long = 'This is a long dictated sentence that would have been cut off by the ' +
       'old single-line input box before this fix landed, and it keeps going well past ' +
       'the width of the box.\nA second line follows after a manual newline.\n' +
@@ -644,7 +814,7 @@ describe('answer choice buttons', () => {
     expect(tapped.request_key).toBeTruthy();
     expect(tapped.request_key).not.toBe(typed.request_key);
     // Shown like typed text while it is in flight; the buttons are not.
-    expect(screen.getByPlaceholderText(/Ask anything/)).toHaveValue('$61.33');
+    expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('$61.33');
     expect(buttons()).not.toBeInTheDocument();
 
     await act(async () => queryResolvers[1](ok({ response: 'Using $61.33.', conversationHistory: [] })));
@@ -726,7 +896,6 @@ describe('answer choice buttons', () => {
     useIsMobile.mockReturnValue(true);
     await mount();
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks?'))).toBe(true));
-    fireEvent.click(screen.getByLabelText('Conversation options'));
     fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
     fireEvent.click(await screen.findByRole('button', { name: /Synthetic saved target/ }));
     expect(await screen.findByText('Which is correct, $60.33 or $61.33?')).toBeInTheDocument();
@@ -818,7 +987,6 @@ describe('the server decides every rollover; the palette obeys', () => {
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/threads/latest'))).toBe(true));
       submit('Synthetic ask that gets abandoned');
       await waitFor(() => expect(pending).toHaveLength(1));
-      fireEvent.click(screen.getByLabelText('Conversation options'));
       fireEvent.click(await screen.findByRole('button', { name: 'New chat' }));
       submit('Synthetic ask after New chat');
       await waitFor(() => expect(pending).toHaveLength(2));
@@ -861,7 +1029,7 @@ describe('the server decides every rollover; the palette obeys', () => {
           threadId: THREAD_B, threadSeq: 2, threadsEnabled: true })));
       expect(confirms()).toHaveLength(0);
       expect(screen.getByText(/Error: Model unavailable/)).toBeInTheDocument();
-      fireEvent.keyDown(screen.getByPlaceholderText(/Ask anything/), { key: 'Enter' });
+      fireEvent.keyDown(screen.getByLabelText('Ask Waves AI'), { key: 'Enter' });
       await screen.findByText('Recovered.');
       const [, failed, retry] = queryCalls();
       expect(retry).toBe(failed);
@@ -872,10 +1040,21 @@ describe('the server decides every rollover; the palette obeys', () => {
       expect(JSON.parse(queryCalls()[3]).thread_id).toBe(THREAD_B);
     });
 
-    it('not flagged: the cards stay as they are today', async () => {
+    it('not flagged: the cards stay under their own question, the error is in plain view and the failed words stay in the box', async () => {
       await withCardThenFailure(() => failure({ error: 'Model unavailable' }));
-      expect(screen.getByText(/Error: Model unavailable/)).toBeInTheDocument();
+      expect(screen.getByText(/Error: Model unavailable/).closest('details')).toBeNull();
       expect(confirms()).toHaveLength(1);
+      expect(document.querySelector('.ask-bar__title')).toHaveTextContent('Synthetic first ask');
+      expect(screen.getByLabelText('Ask Waves AI')).toHaveValue('Synthetic second ask');
+    });
+
+    it('with no earlier card on screen, the error shows under the question that failed', async () => {
+      fetchMock.mockImplementation(async url => (url.endsWith('/query') ? failure({ error: 'Model unavailable' })
+        : ok({ thread: null, actions: [], tasks: [], threads: [] })));
+      await mount();
+      submit('Synthetic first ask');
+      await screen.findByText(/Error: Model unavailable/);
+      expect(document.querySelector('.ask-bar__title')).toHaveTextContent('Synthetic first ask');
     });
 
     it('a flagged error for a request the operator has since left resets nothing', async () => {
@@ -890,7 +1069,6 @@ describe('the server decides every rollover; the palette obeys', () => {
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/threads/latest'))).toBe(true));
       submit('Synthetic ask that gets abandoned');
       await waitFor(() => expect(pending).toHaveLength(1));
-      fireEvent.click(screen.getByLabelText('Conversation options'));
       fireEvent.click(await screen.findByRole('button', { name: 'New chat' }));
       submit('Synthetic ask after New chat');
       await waitFor(() => expect(pending).toHaveLength(2));
@@ -920,9 +1098,9 @@ describe('the server decides every rollover; the palette obeys', () => {
     submit('Synthetic first ask');
     await screen.findByText('Done.');
     skewMs = 6 * 3600000;
-    act(() => ref.current.close());
-    act(() => ref.current.open());
-    await screen.findByPlaceholderText(/Ask anything/);
+    leave();
+    await comeBack(ref);
+    await screen.findByLabelText('Ask Waves AI');
     expect(screen.getByText('Done.')).toBeInTheDocument();
     submit('Synthetic later ask');
     await waitFor(() => expect(queryBodies()).toHaveLength(2));
@@ -951,11 +1129,11 @@ describe('the server decides every rollover; the palette obeys', () => {
       submit('Synthetic ask whose answer is lost');
       await screen.findByText(/Error: /);
       skewMs = 6 * 3600000;
-      act(() => ref.current.close());
-      act(() => ref.current.open());
-      await screen.findByPlaceholderText(/Ask anything/);
+      leave();
+      await comeBack(ref);
+      await screen.findByLabelText('Ask Waves AI');
       mode = 'ok';
-      fireEvent.keyDown(screen.getByPlaceholderText(/Ask anything/), { key: 'Enter' });
+      fireEvent.keyDown(screen.getByLabelText('Ask Waves AI'), { key: 'Enter' });
       expect(await screen.findByText('Recovered answer')).toBeInTheDocument();
       const [, lost, retry] = queryCalls();
       expect(retry).toBe(lost);
@@ -980,7 +1158,6 @@ describe('the server decides every rollover; the palette obeys', () => {
       useIsMobile.mockReturnValue(true);
       await mount();
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/threads/latest'))).toBe(true));
-      fireEvent.click(screen.getByLabelText('Conversation options'));
       fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
       fireEvent.click(await screen.findByRole('button', { name: /Synthetic saved target/ }));
       await screen.findByText('Saved answer');
@@ -1008,7 +1185,6 @@ describe('the server decides every rollover; the palette obeys', () => {
       useIsMobile.mockReturnValue(true);
       await mount();
       await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/threads/latest'))).toBe(true));
-      fireEvent.click(screen.getByLabelText('Conversation options'));
       fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
       fireEvent.click(await screen.findByRole('button', { name: /Synthetic saved target/ }));
       await screen.findByText('Saved answer');
@@ -1068,7 +1244,6 @@ describe('the server decides every rollover; the palette obeys', () => {
     useIsMobile.mockReturnValue(true);
     await mount();
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/threads/latest'))).toBe(true));
-    fireEvent.click(screen.getByLabelText('Conversation options'));
     fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
     fireEvent.click(await screen.findByRole('button', { name: /Old chat/ }));
     await screen.findByText('Old answer');
@@ -1087,7 +1262,6 @@ describe('the server decides every rollover; the palette obeys', () => {
 
 describe('IB UI audit 2026-10-29 fixes', () => {
   const STAFF_A = { id: 'staff-a', role: 'admin', name: 'Fixture A' };
-  const STAFF_B = { id: 'staff-b', role: 'admin', name: 'Fixture B' };
   const THREAD_ROW = { id: 'thread-1', title: 'Fixture saved conversation', context: 'dashboard' };
   const unavailable = status => ({ ok: false, status, json: async () => ({ error: 'Unavailable' }) });
   function Where() { const { pathname, search } = useLocation(); return <div data-testid="where">{pathname + search}</div>; }
@@ -1095,37 +1269,15 @@ describe('IB UI audit 2026-10-29 fixes', () => {
     const ref = createRef();
     const view = render(<MemoryRouter initialEntries={[path]}><Where /><GlobalCommandPalette ref={ref} user={user} /></MemoryRouter>);
     act(() => ref.current.open());
-    await screen.findByPlaceholderText(/Ask anything/);
+    await screen.findByLabelText('Ask Waves AI');
     return { ref, view };
   }
   async function openHistory(mobile) {
-    if (mobile) fireEvent.click(screen.getByLabelText('Conversation options'));
     fireEvent.click(await screen.findByRole('button', { name: 'History', exact: true }));
   }
   function closeHistory(mobile) {
-    fireEvent.click(screen.getByRole('button', { name: mobile ? 'Back to request' : 'Back', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back', exact: true }));
   }
-
-  it('keeps recent prompts per staff account; another login never sees them', async () => {
-    useIsMobile.mockReturnValue(true);
-    fetchMock.mockImplementation(async url => (url.endsWith('/query')
-      ? ok({ response: 'Answered.', conversationHistory: [] })
-      : ok({ actions: [], tasks: [], threads: [], thread: null })));
-    const first = await mountAs(STAFF_A);
-    submit('Fixture private prompt for account A');
-    await screen.findByText('Answered.');
-    expect(JSON.parse(localStorage.getItem('admin_ib_recents:staff-a'))).toEqual(['Fixture private prompt for account A']);
-    first.view.unmount();
-    // The key every login shared before this fix is never read again.
-    localStorage.setItem('admin_ib_recents', JSON.stringify(['Fixture prompt from the shared key']));
-    const second = await mountAs(STAFF_B);
-    expect(screen.queryByText('Recent')).not.toBeInTheDocument();
-    expect(screen.queryByText('Fixture private prompt for account A')).not.toBeInTheDocument();
-    expect(screen.queryByText('Fixture prompt from the shared key')).not.toBeInTheDocument();
-    second.view.unmount();
-    await mountAs(STAFF_A);
-    expect(await screen.findByText('Fixture private prompt for account A')).toBeInTheDocument();
-  });
 
   it.each([false, true])('a History outage says so, keeps the last list and retries (mobile=%s)', async mobile => {
     useIsMobile.mockReturnValue(mobile);
@@ -1225,10 +1377,35 @@ describe('IB UI audit 2026-10-29 fixes', () => {
     expect(screen.getByText(/\[plain\]\(http:\/\/example\.invalid\/x\)/)).toBeInTheDocument();
     fireEvent.click(recordLink);
     expect(screen.getByTestId('where')).toHaveTextContent(record);
-    expect(screen.queryByPlaceholderText(/Ask anything/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'the fixture customer' })).not.toBeInTheDocument();
   });
 
-  it.each([false, true])('controls and History text are at least 14px (mobile=%s)', async mobile => {
+  it('a request waiting on its customer keeps its own question, never the one shown before it', async () => {
+    useIsMobile.mockReturnValue(false);
+    const waiting = { response: 'No final answer yet.', taskState: 'needs_information', receipts: [], pendingActions: [],
+      candidates: [{ customer_id: 'customer-a', label: 'Avery Sample', address: '100 Example Lane' }] };
+    fetchMock.mockImplementation(async url => {
+      if (url.endsWith('/query')) return ok({ ...waiting, taskId: 'task-own', conversationHistory: [{ role: 'user', content: 'Fixture first question' }] });
+      if (url.includes('/threads/latest')) return ok({ thread: null });
+      if (url.includes('/threads?')) return ok({ threads: [] });
+      if (url.includes('/tasks/')) return ok({ ...waiting, taskId: url.includes('/tasks/task-own') ? 'task-own' : 'task-saved' });
+      if (url.includes('/tasks?')) return ok({ tasks: [{ id: 'task-saved', state: 'needs_information', target: { target: { label: 'Fixture saved request' } } }] });
+      return ok({ actions: [] });
+    });
+    await mountAs(STAFF_A);
+    submit('Fixture first question');
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh status' }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/task-own'))).toBe(true));
+    await screen.findByRole('button', { name: /Avery Sample/ });
+    expect(screen.getByText('Fixture first question')).toBeInTheDocument();
+    await openHistory(false);
+    fireEvent.click(await screen.findByRole('button', { name: /Fixture saved request/ }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => url.includes('/tasks/task-saved'))).toBe(true));
+    await screen.findByRole('button', { name: /Avery Sample/ });
+    expect(screen.queryByText('Fixture first question')).not.toBeInTheDocument();
+  });
+
+  it.each([false, true])('History text is at least 14px (mobile=%s)', async mobile => {
     useIsMobile.mockReturnValue(mobile);
     fetchMock.mockImplementation(async url => {
       if (url.endsWith('/query')) return ok({ response: 'Answered.', conversationHistory: [] });
@@ -1239,39 +1416,26 @@ describe('IB UI audit 2026-10-29 fixes', () => {
     });
     await mountAs(STAFF_A);
     const px = el => parseFloat(el.style.fontSize);
-    const quick = await screen.findByText('Fixture quick action');
-    expect(px(quick.closest('button')) || px(quick)).toBeGreaterThanOrEqual(14);
-    if (mobile) {
-      expect(px(screen.getByText('Quick actions'))).toBeGreaterThanOrEqual(14);
-      expect(px(screen.getByText('Dashboard'))).toBeGreaterThanOrEqual(14);
-    }
     submit('Fixture question');
     await screen.findByText('Answered.');
-    if (!mobile) {
-      for (const name of ['Send', 'Clear', 'History']) {
-        expect(px(screen.getByRole('button', { name, exact: true }))).toBeGreaterThanOrEqual(14);
-      }
-      expect(px(screen.getByPlaceholderText('Follow up...'))).toBeGreaterThanOrEqual(14);
-    }
     await openHistory(mobile);
     const row = await screen.findByRole('button', { name: /Fixture saved conversation/ });
     for (const span of row.querySelectorAll('span')) expect(px(span)).toBeGreaterThanOrEqual(14);
     expect(px(screen.getByRole('button', { name: /Fixture saved request/ }))).toBeGreaterThanOrEqual(14);
-    expect(px(screen.getByText('Previous conversations'))).toBeGreaterThanOrEqual(14);
   });
 
-  it('desktop: "Attaching…" shows under the composer while Go waits for the photo', async () => {
+  it('desktop: "Attaching…" shows under the composer while Ask waits for the photo', async () => {
     useIsMobile.mockReturnValue(false);
     let finish;
     encodeJpegDataUrl.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     await mountAs(STAFF_A);
-    fireEvent.change(screen.getByPlaceholderText(/Ask anything/), { target: { value: 'What is in this photo?' } });
+    fireEvent.change(screen.getByLabelText('Ask Waves AI'), { target: { value: 'What is in this photo?' } });
     fireEvent.change(document.querySelector('input[type=file]'), { target: { files: [new File(['x'], 'fixture-slow.png', { type: 'image/png' })] } });
     expect(await screen.findByText('Attaching…')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled();
     await act(async () => finish('data:image/jpeg;base64,QUJD'));
     expect(screen.queryByText('Attaching…')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
   });
 
   it.each([false, true])('says which picked photos did not attach and why (mobile=%s)', async mobile => {
@@ -1294,7 +1458,7 @@ describe('IB UI audit 2026-10-29 fixes', () => {
 
 test('an unsent question holds the Reload bar of an out-of-date tab until it is cleared or the palette unmounts', async () => {
   await mount();
-  const input = screen.getByPlaceholderText(/Ask anything/);
+  const input = screen.getByLabelText('Ask Waves AI');
   expect(reloadHoldNames()).not.toContain('ask-draft');
   fireEvent.change(input, { target: { value: 'Unsent question' } });
   expect(reloadHoldNames()).toContain('ask-draft');
@@ -1384,66 +1548,65 @@ describe('multi-card confirmation race (P1-3) and composer provenance / disabled
     expect(screen.queryByRole('button', { name: 'Confirm', exact: true })).not.toBeInTheDocument();
   });
 
-  it('resets pasted_text when composer prompt is cleared and omits composer provenance flags on quick-action submits', async () => {
+  it('resets pasted_text when composer prompt is cleared and omits composer provenance flags on a tapped answer choice', async () => {
     fetchMock.mockImplementation((url) => {
       if (url.endsWith('/query')) return new Promise((resolve) => queryResolvers.push(resolve));
-      if (url.includes('/quick-actions')) {
-        return Promise.resolve(ok({ actions: [{ id: 'qa1', label: 'Daily summary', prompt: 'Summarize today' }] }));
-      }
       if (url.includes('/threads/latest')) return Promise.resolve(ok({ thread: null }));
       return Promise.resolve(ok({ actions: [], tasks: [], threads: [] }));
     });
     await mount();
-    const input = screen.getByPlaceholderText('Ask anything...');
+    const input = screen.getByLabelText('Ask Waves AI');
 
-    // Paste into composer, then click a Quick Action — quick action must NOT carry pasted_text.
+    submit('Set the price');
+    await act(async () => queryResolvers[0](ok({ response: 'Which?', choices: ['$61.33'], conversationHistory: [] })));
+    // Paste into the box, then tap an answer choice: the tap must NOT carry pasted_text.
     fireEvent.paste(input, { clipboardData: { getData: () => 'pasted email text' } });
     fireEvent.change(input, { target: { value: 'pasted email text' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Daily summary' }));
-    await waitFor(() => expect(queryResolvers).toHaveLength(1));
-    const quickBody = JSON.parse(fetchMock.mock.calls.filter(([u]) => u.endsWith('/query'))[0][1].body);
-    expect(quickBody.prompt).toBe('Summarize today');
-    expect(quickBody.pasted_text).toBeUndefined();
-    expect(quickBody.dictation_used).toBeUndefined();
-    await act(async () => queryResolvers[0](ok({ response: 'Summary ready.', conversationHistory: [] })));
+    fireEvent.click(await screen.findByRole('button', { name: '$61.33' }));
+    await waitFor(() => expect(queryResolvers).toHaveLength(2));
+    const tapBody = JSON.parse(fetchMock.mock.calls.filter(([u]) => u.endsWith('/query'))[1][1].body);
+    expect(tapBody.prompt).toBe('$61.33');
+    expect(tapBody.pasted_text).toBeUndefined();
+    expect(tapBody.dictation_used).toBeUndefined();
+    await act(async () => queryResolvers[1](ok({ response: 'Summary ready.', conversationHistory: [] })));
 
     // Paste again into composer, clear it to empty, then type freshly — pasted_text must be reset.
-    const topInput = screen.getByPlaceholderText('Ask anything...');
+    const topInput = screen.getByLabelText('Ask Waves AI');
     fireEvent.paste(topInput, { clipboardData: { getData: () => 'customer paste' } });
     fireEvent.change(topInput, { target: { value: 'customer paste' } });
     fireEvent.change(topInput, { target: { value: '' } });
     fireEvent.change(topInput, { target: { value: 'Freshly typed question' } });
     fireEvent.keyDown(topInput, { key: 'Enter' });
-    await waitFor(() => expect(queryResolvers).toHaveLength(2));
-    const typedBody = JSON.parse(fetchMock.mock.calls.filter(([u]) => u.endsWith('/query'))[1][1].body);
+    await waitFor(() => expect(queryResolvers).toHaveLength(3));
+    const typedBody = JSON.parse(fetchMock.mock.calls.filter(([u]) => u.endsWith('/query'))[2][1].body);
     expect(typedBody.prompt).toBe('Freshly typed question');
     expect(typedBody.pasted_text).toBeUndefined();
   });
 
-  it('disables desktop Go and follow-up Send while dictation is pending (aligned with mobile Ask)', async () => {
+  it('disables Ask while dictation is pending', async () => {
     await mount();
-    const input = screen.getByPlaceholderText('Ask anything...');
+    const input = screen.getByLabelText('Ask Waves AI');
     fireEvent.change(input, { target: { value: 'First question' } });
-    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
 
     act(() => setDictationPending('test-mic', true));
-    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled();
 
     act(() => setDictationPending('test-mic', false));
-    expect(screen.getByRole('button', { name: 'Go', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Go', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask', exact: true }));
     await waitFor(() => expect(queryResolvers).toHaveLength(1));
     await act(async () => queryResolvers[0](ok({ response: 'Done.', conversationHistory: [] })));
 
-    const followUp = await screen.findByPlaceholderText('Follow up...');
+    const followUp = await screen.findByPlaceholderText('Ask a follow-up');
     fireEvent.change(followUp, { target: { value: 'Second question' } });
-    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
 
     act(() => setDictationPending('test-mic', true));
-    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeDisabled();
 
     act(() => setDictationPending('test-mic', false));
-    expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
   });
 });

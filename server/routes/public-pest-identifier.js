@@ -33,7 +33,7 @@ const { consumeSharedDailyCap, DAILY_LIMIT_MESSAGE, PHOTO_ASSESSMENT_CAP } = req
 const { isHoneypotTripped, resolveSubmitHost } = require('../utils/lead-abuse');
 const { setPublicPrivacyHeaders, sanitizePricingSnapshot } = require('../utils/public-report-egress');
 const { storeFunnelPhotos } = require('../utils/funnel-photos');
-const { sanitizeAttribution, isPlausibleAnalyzeBody } = require('./public-lawn-assessment');
+const { attributionFields, sanitizeAttribution, isPlausibleAnalyzeBody } = require('./public-lawn-assessment');
 const { etDateString } = require('../utils/datetime-et');
 const { inferServiceLine, inferSpecificService, inferServiceBucket } = require('../utils/service-line-infer');
 
@@ -366,7 +366,7 @@ router.post('/:id/claim', requirePestGate, claimLimiter, async (req, res, next) 
             species_slug: row.species_slug,
             category: row.category,
             urgency: row.urgency,
-            ...(attribution ? { attribution } : {}),
+            ...attributionFields(attribution),
           }),
         }).returning(['id']);
 

@@ -244,11 +244,11 @@ describe('buildOpsBuyerMetrics', () => {
     expect(out.hireInputs).toMatchObject({ revenuePerStop: 100, productsPerStop: 8, hourlyCost: 30, truckMonthly: 900 });
   });
 
-  test('every query failing still returns a body with six nulls, never throws', async () => {
+  test('every query failing still returns a body with seven nulls, never throws', async () => {
     const boom = new Error('db down');
     const db = fakeDb({ technicians: boom, service_records: boom, scheduled_services: boom, time_entries: boom, shifts: boom, company_financials: boom });
     const out = await svc.buildOpsBuyerMetrics({ db });
-    expect([out.ownerReliance, out.revenuePerRouteDay, out.routeFill, out.returnVisitRate, out.profitPerPaidHour, out.hireInputs]).toEqual(Array(6).fill(null));
-    expect(Object.keys(out.errors)).toHaveLength(6);
+    expect([out.ownerReliance, out.revenuePerRouteDay, out.routeDays, out.routeFill, out.returnVisitRate, out.profitPerPaidHour, out.hireInputs]).toEqual(Array(7).fill(null));
+    expect(Object.keys(out.errors)).toHaveLength(7);
   });
 });

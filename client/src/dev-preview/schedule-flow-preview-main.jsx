@@ -13,6 +13,7 @@ import '../index.css';
 import '../styles/brand-tokens.css';
 import ScheduleFlowPage from '../pages/ScheduleFlowPage';
 import OpenTimesBox from '../components/schedule/OpenTimesBox';
+import '../styles/admin-waves.css';
 import { addETDays, etDateString, formatETDateOnly } from '../lib/timezone';
 
 const TOKEN = 'a'.repeat(64);
@@ -101,21 +102,38 @@ function OpenTimesPreview() {
     { date: etDateString(addETDays(now, 5)), status: 'open', hours: [{ date: etDateString(addETDays(now, 5)), start: '11:00', end: '12:00', detourMinutes: 11, driveSource: 'google', rainTier: 0, technicianId: 't2', technicianName: 'Alex Tech' }] },
     { date: etDateString(addETDays(now, 6)), status: 'open', hours: [{ date: etDateString(addETDays(now, 6)), start: '13:00', end: '14:00', detourMinutes: 14, driveSource: 'model', rainTier: 1, estimatedArrival: '14:40', technicianId: 't1', technicianName: 'Sam Tech' }] },
   ];
+  // Later days, on estimates, so the calendar shows its four weeks.
+  for (const [offset, start, detourMinutes, estimatedArrival] of [[8, '14:00', 8, '15:40'], [12, '08:00', 17], [15, '13:00', 8, '14:45'], [22, '10:00', 11]]) {
+    const date = etDateString(addETDays(now, offset));
+    const base = { date, driveSource: 'model', rainTier: 0, technicianId: 't1', technicianName: 'Sam Tech' };
+    sampleDays.push({ date, status: 'open', hours: [
+      { ...base, start, end: '15:00', detourMinutes, estimatedArrival },
+      { ...base, start: '16:00', end: '17:00', detourMinutes: detourMinutes + 9 },
+      { ...base, start: '11:00', end: '12:00', detourMinutes: detourMinutes + 5, technicianId: 't2', technicianName: 'Alex Tech' },
+    ] });
+  }
+  // A long day of equal drive times whose first hour is reached late.
+  const longDate = etDateString(addETDays(now, 1));
+  sampleDays.push({ date: longDate, status: 'open', hours: [15, 16, 17, 18, 19].map((h) => ({
+    date: longDate, start: `${h}:00`, end: `${h + 1}:00`, detourMinutes: 34, driveSource: 'google', rainTier: 0,
+    estimatedArrival: h === 15 ? '16:33' : null, technicianId: 't1', technicianName: 'Sam Tech',
+  })) });
   const [picked, setPicked] = React.useState({ date: sampleDays[0].date, start: '09:00', technicianId: 't1' });
   const openTimesAvailability = {
-    openTimes: { from: sampleDays[0].date, to: sampleDays[sampleDays.length - 1].date },
+    openTimes: { from: etDateString(now), to: etDateString(addETDays(now, 27)) },
     days: sampleDays,
   };
   const mowWeekday = formatETDateOnly(sampleDays[2].date, { weekday: 'long' });
   return (
-    <main style={{ maxWidth: 640, margin: '0 auto', padding: '16px 12px 160px', fontFamily: 'Roboto, system-ui, sans-serif' }}>
+    <main className="admin-shell-v2" style={{ maxWidth: 640, margin: '0 auto', padding: '16px 12px 160px', fontFamily: 'Roboto, system-ui, sans-serif' }}>
       <h1 style={{ fontSize: 18, fontWeight: 700, color: '#1b2c5b', margin: '0 0 4px' }}>Open times — Lawn Care Service</h1>
-      <p style={{ fontSize: 13, color: '#475569', margin: '0 0 12px' }}>{`Jordan Sample · Mows ${mowWeekday} (mow day and day before sort after other days in Best)`}</p>
+      <p style={{ fontSize: 13, color: '#475569', margin: '0 0 12px' }}>{`Jordan Sample · Mows ${mowWeekday} (mow day and day before are suggested last)`}</p>
       <OpenTimesBox
         availability={openTimesAvailability}
         currentDate={picked.date}
         currentStart={picked.start}
         currentTechnicianId={picked.technicianId}
+        visit={{ scheduledDate: sampleDays[0].date, windowStart: '09:00' }}
         techPick
         onPick={(slot) => setPicked({ date: slot.date, start: slot.start, technicianId: slot.technicianId })}
       />

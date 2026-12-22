@@ -66,11 +66,10 @@ describe('isNightQuiet', () => {
   });
 });
 
-test('the banner kinds: two reminders and the stuck-booking alert keep the night quiet; Facebook messages, new-lead emails and website quotes do not', () => {
+test('the banner kinds: two reminders and the stuck-booking alert keep the night quiet; new-lead emails and website quotes do not', () => {
   expect(BELL_BANNER_KINDS).toEqual({
     sms_operational_followup: { nightQuiet: true },
     call_commitment_overdue: { nightQuiet: true },
-    messenger_reply: { nightQuiet: false },
     // Owner 2026-11-04.
     new_lead_email: { nightQuiet: false },
     // A website quote, like a web form lead (owner 2026-11-19).
@@ -94,13 +93,13 @@ test('the banner kinds: two reminders and the stuck-booking alert keep the night
 });
 
 describe('bannerAfterWrite: which writes send a banner', () => {
-  test.each(['sms_operational_followup', 'call_commitment_overdue', 'messenger_reply', 'estimate_stuck', 'call_phone_yes', 'live_call_next_step', 'sandy_transfer_no_context', 'lead_callback_reminder'])('a fresh unread %s row sends one pushOnly banner with the row\'s own words', async (kind) => {
-    const written = row({ id: 'n-77', title: 'Pat S. wrote on Facebook', body: 'Can you call me?', link: '/admin/communications#tab=messenger&thread=t-1' });
+  test.each(['sms_operational_followup', 'call_commitment_overdue', 'new_lead_email', 'estimate_stuck', 'call_phone_yes', 'live_call_next_step', 'sandy_transfer_no_context', 'lead_callback_reminder'])('a fresh unread %s row sends one pushOnly banner with the row\'s own words', async (kind) => {
+    const written = row({ id: 'n-77', title: 'Pat S. sent a new lead email', body: 'Can you call me?', link: '/admin/leads?leadId=t-1' });
     await bannerAfterWrite(written, { metadata: meta(kind) });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     const [key, payload, opts] = triggerNotification.mock.calls[0];
     expect(key).toBe(kind);
-    expect(payload).toEqual({ alertRowId: 'n-77', alertTitle: 'Pat S. wrote on Facebook', alertBody: 'Can you call me?', alertLink: '/admin/communications#tab=messenger&thread=t-1' });
+    expect(payload).toEqual({ alertRowId: 'n-77', alertTitle: 'Pat S. sent a new lead email', alertBody: 'Can you call me?', alertLink: '/admin/leads?leadId=t-1' });
     expect(opts).toEqual(expect.objectContaining({ pushOnly: true, adminOnly: true, bellAuthorized: true, beforePush: expect.any(Function) }));
   });
 
@@ -112,9 +111,9 @@ describe('bannerAfterWrite: which writes send a banner', () => {
   });
 
   test('a refreshed standing row that rang again sends one; a quiet refresh sends none', async () => {
-    await bannerAfterWrite(rang(), { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(rang(), { metadata: meta('new_lead_email') });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
-    await bannerAfterWrite(row({ deduped: true, refreshed: true, rung: false, metadata: { rungAt: 'T' } }), { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(row({ deduped: true, refreshed: true, rung: false, metadata: { rungAt: 'T' } }), { metadata: meta('new_lead_email') });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
   });
 
@@ -129,14 +128,14 @@ describe('bannerAfterWrite: which writes send a banner', () => {
     ['an inherited object key', () => {}, row(), meta('toString')],
     ['no trigger key', () => {}, row(), {}],
     ['no metadata at all', () => {}, row(), undefined],
-    ['an identical repeat', () => {}, row({ deduped: true }), meta('messenger_reply')],
-    ['a refresh that did not ring', () => {}, row({ deduped: true, refreshed: true, rung: false, metadata: { rungAt: 'T' } }), meta('messenger_reply')],
-    ['a refresh that rang but carries no ring stamp', () => {}, row({ deduped: true, refreshed: true, rung: true }), meta('messenger_reply')],
-    ['a withheld bell', () => {}, { id: null, suppressed: true }, meta('messenger_reply')],
-    ['a withheld bell with a reason', () => {}, { id: null, suppressed: true, reason: 'bell_policy' }, meta('messenger_reply')],
-    ['a relay suppression', () => {}, { suppressed: true, deduped: true }, meta('messenger_reply')],
-    ['a failed write (null)', () => {}, null, meta('messenger_reply')],
-    ['a row that is already read', () => {}, row({ read_at: new Date() }), meta('messenger_reply')],
+    ['an identical repeat', () => {}, row({ deduped: true }), meta('new_lead_email')],
+    ['a refresh that did not ring', () => {}, row({ deduped: true, refreshed: true, rung: false, metadata: { rungAt: 'T' } }), meta('new_lead_email')],
+    ['a refresh that rang but carries no ring stamp', () => {}, row({ deduped: true, refreshed: true, rung: true }), meta('new_lead_email')],
+    ['a withheld bell', () => {}, { id: null, suppressed: true }, meta('new_lead_email')],
+    ['a withheld bell with a reason', () => {}, { id: null, suppressed: true, reason: 'bell_policy' }, meta('new_lead_email')],
+    ['a relay suppression', () => {}, { suppressed: true, deduped: true }, meta('new_lead_email')],
+    ['a failed write (null)', () => {}, null, meta('new_lead_email')],
+    ['a row that is already read', () => {}, row({ read_at: new Date() }), meta('new_lead_email')],
     ['the backlog summary (Activity-only)', () => {}, row({ metadata: { feed: 'activity' } }), meta('call_commitment_overdue', { feed: 'activity', overdue_count: 12 })],
     ['a row written quiet by a ring gate', () => {}, row({ metadata: { quiet: true, feed: 'activity' } }), meta('sms_operational_followup')],
     ['a row routed to Claude\'s queue', () => {}, row({ metadata: { claudeQueue: 'ops-job' } }), meta('sms_operational_followup')],
@@ -148,7 +147,7 @@ describe('bannerAfterWrite: which writes send a banner', () => {
   });
 
   test('the row\'s own metadata can veto a row the caller\'s metadata did not (a ring gate rewrote it)', async () => {
-    const sent = bannerAfterWrite(row({ metadata: JSON.stringify({ feed: 'activity', quiet: true }) }), { metadata: meta('messenger_reply') });
+    const sent = bannerAfterWrite(row({ metadata: JSON.stringify({ feed: 'activity', quiet: true }) }), { metadata: meta('new_lead_email') });
     expect(sent).toBeNull();
     expect(triggerNotification).not.toHaveBeenCalled();
   });
@@ -180,7 +179,7 @@ describe('bannerAfterWrite: the night', () => {
   test('a Facebook message pushes at any hour, like a text', async () => {
     for (const iso of ['2026-07-15T07:30:00Z', '2026-07-15T10:59:00Z', '2026-07-16T01:00:00Z', '2026-07-16T03:30:00Z']) {
       at(iso);
-      await bannerAfterWrite(row(), { metadata: meta('messenger_reply') });
+      await bannerAfterWrite(row(), { metadata: meta('new_lead_email') });
     }
     expect(triggerNotification).toHaveBeenCalledTimes(4);
   });
@@ -198,7 +197,7 @@ describe('bannerAfterWrite: after the commit', () => {
 
   test('a write on the caller\'s transaction waits for the commit, then sends', async () => {
     const { trx, commit } = fakeTrx();
-    const pending = bannerAfterWrite(row(), { metadata: meta('messenger_reply'), trx });
+    const pending = bannerAfterWrite(row(), { metadata: meta('new_lead_email'), trx });
     await flush();
     expect(triggerNotification).not.toHaveBeenCalled();
     commit();
@@ -208,7 +207,7 @@ describe('bannerAfterWrite: after the commit', () => {
 
   test('a rollback sends nothing', async () => {
     const { trx, rollback } = fakeTrx();
-    const pending = bannerAfterWrite(row(), { metadata: meta('messenger_reply'), trx });
+    const pending = bannerAfterWrite(row(), { metadata: meta('new_lead_email'), trx });
     rollback(new Error('boom'));
     await expect(pending).resolves.toBeNull();
     expect(triggerNotification).not.toHaveBeenCalled();
@@ -249,13 +248,13 @@ describe('bannerAfterWrite: after the commit', () => {
   });
 
   test('a transaction with no commit hook sends no banner and says so', () => {
-    expect(bannerAfterWrite(row(), { metadata: meta('messenger_reply'), trx: {} })).toBeNull();
+    expect(bannerAfterWrite(row(), { metadata: meta('new_lead_email'), trx: {} })).toBeNull();
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('no commit hook'));
   });
 
   test('the global pool (no transaction) sends at once', async () => {
-    await bannerAfterWrite(row(), { metadata: meta('messenger_reply'), trx: db });
+    await bannerAfterWrite(row(), { metadata: meta('new_lead_email'), trx: db });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
   });
 });
@@ -263,7 +262,7 @@ describe('bannerAfterWrite: after the commit', () => {
 describe('bannerAfterWrite: failures stay out of the caller', () => {
   test('a push failure only logs, with no row text', async () => {
     triggerNotification.mockRejectedValueOnce(Object.assign(new Error('Pat S. 941-555-0100 failed'), { code: 'ECONNRESET' }));
-    await expect(bannerAfterWrite(row({ body: 'Pat S. 941-555-0100' }), { metadata: meta('messenger_reply') })).resolves.toBeNull();
+    await expect(bannerAfterWrite(row({ body: 'Pat S. 941-555-0100' }), { metadata: meta('new_lead_email') })).resolves.toBeNull();
     expect(logger.warn).toHaveBeenCalledTimes(1);
     expect(logger.warn.mock.calls[0][0]).toContain('ECONNRESET');
     expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/Pat S|941/);
@@ -271,7 +270,7 @@ describe('bannerAfterWrite: failures stay out of the caller', () => {
 
   test('a throw while deciding never reaches the caller', () => {
     const hostile = { get id() { throw new Error('hostile'); } };
-    expect(() => bannerAfterWrite(hostile, { metadata: meta('messenger_reply') })).not.toThrow();
+    expect(() => bannerAfterWrite(hostile, { metadata: meta('new_lead_email') })).not.toThrow();
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 });
@@ -283,7 +282,7 @@ describe('the committed row decides', () => {
   test('the banner carries the COMMITTED words, not the ones the write scheduled', async () => {
     const written = rang(T2, { title: 'Scheduled title', body: 'Scheduled body' });
     stored.set('n-1', { ...stored.get('n-1'), title: 'Committed title', body: 'Committed body' });
-    await bannerAfterWrite(written, { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(written, { metadata: meta('new_lead_email') });
     expect(triggerNotification.mock.calls[0][1]).toMatchObject({ alertRowId: 'n-1', alertTitle: 'Committed title', alertBody: 'Committed body' });
   });
 
@@ -297,47 +296,47 @@ describe('the committed row decides', () => {
   ])('no banner when %s', async (_label, arrange) => {
     const written = rang(T2);
     arrange();
-    await bannerAfterWrite(written, { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(written, { metadata: meta('new_lead_email') });
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 
   test('a stamp stored as JSON text still matches', async () => {
     const written = rang(T2);
     stored.set('n-1', { ...stored.get('n-1'), metadata: JSON.stringify({ rungAt: T2 }) });
-    await bannerAfterWrite(written, { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(written, { metadata: meta('new_lead_email') });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
   });
 
   test('a fresh insert is matched by its row: it goes when the row is there, not when it is gone', async () => {
-    await bannerAfterWrite(row({ id: 'n-8' }), { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(row({ id: 'n-8' }), { metadata: meta('new_lead_email') });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     triggerNotification.mockClear();
     const rolledBack = row({ id: 'n-9' });
     stored.delete('n-9');
-    await bannerAfterWrite(rolledBack, { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(rolledBack, { metadata: meta('new_lead_email') });
     expect(triggerNotification).not.toHaveBeenCalled();
   });
 
   test('a fresh insert that a refresh rang again before the send sends no banner of its own (the refresh sends one)', async () => {
     const insert = row({ id: 'n-1' });
     stored.set('n-1', { ...stored.get('n-1'), title: 'Refreshed title', metadata: { rungAt: T2 } });
-    await bannerAfterWrite(insert, { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(insert, { metadata: meta('new_lead_email') });
     expect(triggerNotification).not.toHaveBeenCalled();
-    await bannerAfterWrite(rang(T2, { title: 'Refreshed title' }), { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(rang(T2, { title: 'Refreshed title' }), { metadata: meta('new_lead_email') });
     expect(triggerNotification).toHaveBeenCalledTimes(1);
     expect(triggerNotification.mock.calls[0][1]).toMatchObject({ alertRowId: 'n-1', alertTitle: 'Refreshed title' });
   });
 
   test('a failed lookup is unverified: no banner, and the log carries no row text', async () => {
     db.mockImplementation(() => { throw new Error('lookup down for Pat S.'); });
-    await bannerAfterWrite(row({ body: 'Pat S. 941-555-0100' }), { metadata: meta('messenger_reply') });
+    await bannerAfterWrite(row({ body: 'Pat S. 941-555-0100' }), { metadata: meta('new_lead_email') });
     expect(triggerNotification).not.toHaveBeenCalled();
     expect(JSON.stringify(logger.warn.mock.calls)).not.toMatch(/Pat S|941/);
   });
 
   describe('the look just before the send', () => {
     const lastLook = async (written) => {
-      await bannerAfterWrite(written, { metadata: meta('messenger_reply') });
+      await bannerAfterWrite(written, { metadata: meta('new_lead_email') });
       return triggerNotification.mock.calls[0][2].beforePush;
     };
 

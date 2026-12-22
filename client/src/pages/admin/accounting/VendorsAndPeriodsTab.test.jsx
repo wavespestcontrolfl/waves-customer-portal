@@ -13,6 +13,7 @@ const PERIODS = [
   { period_month: "2026-10", status: "soft_closed", entry_count: 9, notes: "Statements reconciled" },
   { period_month: "2026-09", status: "locked", entry_count: 7, notes: null },
 ];
+const PACKET = { exceptions: [], pnlAccrual: { totals: { net_income_cents: 100 } }, unreviewedBankCount: 0 };
 const VENDOR = {
   id: "vendor-1", display_name: "Sample Fumigation Co", legal_name: "Sample Fumigation LLC", entity_type: "single_member_llc",
   is_1099_eligible: true, w9_received_at: null, tin_last4: "4321", email: "ap@example.test",
@@ -28,7 +29,7 @@ const answer = (body, status = 200) => Promise.resolve({ ok: status < 300, statu
 
 // Reads answer from the fixtures (`report` can hold one year's summary back).
 // Each write is recorded and takes the next queued answer, or a plain ok.
-function serve({ writes = [], report = (year) => answer(summaryFor(year)), vendors = [VENDOR] } = {}) {
+function serve({ writes = [], report = (year) => answer(summaryFor(year)), vendors = [VENDOR], packet = () => answer(PACKET) } = {}) {
   const sent = [];
   const read = [];
   global.fetch = vi.fn((url, options = {}) => {
@@ -39,6 +40,7 @@ function serve({ writes = [], report = (year) => answer(summaryFor(year)), vendo
     }
     read.push(path);
     if (path.startsWith("/vendors")) return answer({ vendors });
+    if (path.startsWith("/reports/monthly-packet")) return packet();
     if (path.startsWith("/periods")) return answer({ periods: PERIODS });
     return report(new URLSearchParams(path.split("?")[1]).get("year"));
   });
@@ -97,6 +99,26 @@ describe("VendorsAndPeriodsTab", () => {
     expect(sent[0]).toEqual({ method: "POST", path: "/periods/2026-11/close", body: { notes: "Bank and card reconciled" } });
     expect(await screen.findByText("November 2026 is soft closed.")).toBeInTheDocument();
     expect(screen.getByLabelText("Close or lock note")).toHaveValue("");
+  });
+
+  it("shows what blocks the month in the box, and checks again after a sync", async () => {
+    let exceptions = ["Stripe clearing is not zero"];
+    const { read } = serve({ packet: () => answer({ ...PACKET, exceptions }) });
+    render(<VendorsAndPeriodsTab linkedMonth="2026-10" />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Stripe clearing is not zero");
+    expect(screen.queryByText("Ready to close")).toBeNull();
+    expect(read).toContain("/reports/monthly-packet?month=2026-10");
+
+    exceptions = [];
+    fireEvent.click(screen.getByRole("button", { name: "Sync to ledger" }));
+    expect(await screen.findByText("Ready to close")).toBeInTheDocument();
+
+    const asked = read.length;
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "" } });
+    expect(screen.queryByText("Ready to close")).toBeNull();
+    fireEvent.change(screen.getByLabelText("Month"), { target: { value: "2026-11" } });
+    await screen.findByText("Ready to close");
+    expect(read.slice(asked)).toEqual(["/reports/monthly-packet?month=2026-11"]);
   });
 
   it("locks from a row without replacing the month's note", async () => {
@@ -247,7 +269,7 @@ describe("VendorsAndPeriodsTab", () => {
     let finish;
     const { sent } = serve({ writes: [() => new Promise((resolve) => { finish = resolve; })] });
     render(<VendorsAndPeriodsTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add Vendor" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add vendor" }));
     const popup = await screen.findByRole("dialog");
     fireEvent.change(within(popup).getByLabelText("Display name"), { target: { value: "Sample Fumigation Co" } });
     fireEvent.click(within(popup).getByRole("button", { name: "Save vendor" }));

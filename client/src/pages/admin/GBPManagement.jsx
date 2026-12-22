@@ -22,6 +22,22 @@ import {
   Textarea,
 } from "../../components/ui";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
+// Photos and hours are saved as raw data. Show a photo count and plain hours; anything else as it came.
+const gbpClock = (time) => {
+  const [hours, minutes] = time.split(":").map(Number);
+  return `${hours % 12 || 12}:${String(minutes).padStart(2, "0")} ${hours % 24 >= 12 ? "PM" : "AM"}`;
+};
+const gbpDayHours = (day) => (/^\d\d:\d\d$/.test(day?.open) && /^\d\d:\d\d$/.test(day?.close) ? `${gbpClock(day.open)} to ${gbpClock(day.close)}` : null);
+export function plainGbpValue(field, raw) {
+  if (field !== "photos" && field !== "regular_hours") return raw;
+  let data;
+  try { data = JSON.parse(raw); } catch { return raw; }
+  if (field === "photos") return Array.isArray(data) ? `${data.length} photo${data.length === 1 ? "" : "s"}` : raw;
+  const days = Object.entries(data || {}).map(([day, value]) => [day, gbpDayHours(value)]);
+  if (!days.length || days.some(([, hours]) => !hours)) return raw;
+  return days.map(([day, hours]) => `${day.charAt(0).toUpperCase()}${day.slice(1, 3)} ${hours}`).join(", ");
+}
+
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
     headers: {
@@ -589,10 +605,10 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
         ].map((f, i) => (
           <div
             key={i}
-            className="flex justify-between items-start py-2 border-b border-hairline border-zinc-200"
+            className="flex justify-between items-start gap-3 py-2 border-b border-hairline border-zinc-200"
           >
             {" "}
-            <span className="text-ui-body text-ink-secondary font-medium min-w-[120px]">
+            <span className="text-ui-body text-ink-secondary font-medium shrink-0">
               {f.label}
             </span>
             {f.link && f.value ? (
@@ -600,12 +616,12 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 href={f.value}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="text-ui-body text-zinc-900 text-right max-w-[280px] overflow-hidden whitespace-nowrap"
+                className="text-ui-body text-zinc-900 text-right min-w-0 max-w-[280px] [overflow-wrap:anywhere]"
               >
                 {f.value}
               </a>
             ) : (
-              <span className="text-ui-body text-zinc-900 text-right max-w-[280px]">
+              <span className="text-ui-body text-zinc-900 text-right min-w-0 max-w-[280px] [overflow-wrap:anywhere]">
                 {f.value || "—"}
               </span>
             )}
@@ -1407,7 +1423,7 @@ function UpdateQueueTab({
                       OLD VALUE
                     </div>{" "}
                     <div className="text-ink-secondary max-h-[60px] overflow-hidden break-all">
-                      {u.old_value || "(empty)"}
+                      {plainGbpValue(u.field_name, u.old_value) || "(empty)"}
                     </div>{" "}
                   </div>{" "}
                   <div className="p-[10px] rounded-md border-hairline border-zinc-200">
@@ -1416,7 +1432,7 @@ function UpdateQueueTab({
                       NEW VALUE
                     </div>{" "}
                     <div className="text-zinc-900 max-h-[60px] overflow-hidden break-all">
-                      {u.new_value || "(empty)"}
+                      {plainGbpValue(u.field_name, u.new_value) || "(empty)"}
                     </div>{" "}
                   </div>{" "}
                 </div>{" "}

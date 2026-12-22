@@ -8,7 +8,7 @@ const { classifyEmail } = require('../services/email/email-classifier');
 const { executeAutoAction } = require('../services/email/email-actions');
 const { mergePreservedDigestMeta } = require('../services/email/regulatory-email-rules');
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
-const { sendEmailMessage } = require('../services/email/send-message');
+const { sendEmailMessage, hasVisibleSignatureContent } = require('../services/email/send-message');
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
@@ -704,6 +704,18 @@ router.post('/message/:id/ai-draft', async (req, res) => {
 // ============================================
 // AI Classification & Auto-Actions (Session 2)
 // ============================================
+
+// GET /signature — the Gmail signature every send appends, for the composer's
+// preview. Empty when none is saved, which is also when a send is refused.
+router.get('/signature', async (req, res) => {
+  try {
+    const signature = await gmailClient.getSendAsSignature({ fresh: req.query.fresh === '1' });
+    res.json({ signature: hasVisibleSignatureContent(signature) ? signature : '' });
+  } catch (err) {
+    logger.error(`[email] Signature preview failed: ${err?.code || 'error'}`);
+    res.status(502).json({ error: 'The Gmail signature could not be loaded.' });
+  }
+});
 
 // GET /reclassify-options — the labels staff may pick on Reclassify.
 router.get('/reclassify-options', (req, res) => {

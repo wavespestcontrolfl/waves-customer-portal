@@ -55,8 +55,11 @@ Give the exact category name from the list above, its IRS line number, the deduc
 Rules:
 - Business meals are 50% deductible
 - Vehicle expenses: use "Vehicle Expenses" category
-- Software, SaaS, hosting: use "Software & Technology"
-- Chemicals, PPE, equipment supplies: use "Supplies"
+- AI subscriptions and API usage (Claude, ChatGPT): use "AI Tools"
+- Other software, SaaS, hosting: use "Software & Technology"
+- Chemicals, fertilizer, bait, PPE and other products used up on jobs: use "Supplies"
+- Small tools, sprayer parts, hardware and field gear: use "Tools & Equipment"
+- Branded shirts, hats and patches: use "Uniforms"
 - If truly unclear, use "Office Expenses" as default`;
 
   // FLAGSHIP first, Sol on a miss. Not the ROUTINE tier: in the 2026-10-04

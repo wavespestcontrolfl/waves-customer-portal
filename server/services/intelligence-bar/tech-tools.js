@@ -20,6 +20,7 @@ const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
+const { searchApprovedSpecies } = require('../species-staff-search');
 
 const TECH_TOOLS = [
   {
@@ -100,7 +101,7 @@ Use for: "is this customer current on payments?", "what tier is Henderson?", "an
   },
   {
     name: 'search_knowledge_base',
-    description: `Search the pest/lawn knowledge base for treatment advice, pest identification, or SWFL-specific guidance.
+    description: `Search the approved Pest ID entries and the pest/lawn knowledge base for treatment advice, pest identification, or SWFL-specific guidance. A pest_id result wins when another result disagrees about a species.
 Use for: "how do I treat chinch bugs in St. Augustine?", "what causes brown patch in Bermuda?", "fire ant mound treatment protocol"`,
     input_schema: {
       type: 'object',
@@ -922,6 +923,9 @@ function searchLiveProtocols(query, { forTech, technician }) {
 }
 
 async function searchKnowledgeBase(query, { forTech = false, technician = false } = {}) {
+  // Vendor price lines and dollar tokens never reach a technician's title or snippet.
+  const clean = (text) => (technician ? technicianText(text) : text);
+  const species = searchApprovedSpecies(query).map((r) => ({ ...r, title: clean(r.title), snippet: clean(r.snippet) }));
   try {
     const KnowledgeBridge = require('../knowledge-bridge');
     // A technician's search reads explicitly tech-visible articles only (owner ruling 2026-11-29).
@@ -929,9 +933,6 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
       limit: 5, trustedOnly: true,
       ...(technician ? { visibleToTechsOnly: true } : {}),
     });
-    // Vendor price lines and dollar tokens never reach a technician's title or snippet.
-    const clean = (text) => (technician ? technicianText(text) : text);
-
     const kbIds = (claudeopedia || []).map((r) => r.id).filter(Boolean);
     const kbCategoryById = Object.fromEntries((claudeopedia || []).map((r) => [r.id, r.category]));
     const kbRows = kbIds.length
@@ -961,10 +962,10 @@ async function searchKnowledgeBase(query, { forTech = false, technician = false 
       ].filter((r) => !seenTitles.has(String(r.title || '').toLowerCase()))
       : [];
 
-    const results = [...kbResults, ...liveExtras].slice(0, 5);
+    const results = [...species, ...[...kbResults, ...liveExtras].slice(0, 5)];
     return { results };
   } catch {
-    return { results: [], note: 'Knowledge base search unavailable' };
+    return { results: species, note: 'Knowledge base search unavailable' };
   }
 }
 

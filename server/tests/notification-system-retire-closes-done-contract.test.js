@@ -34,9 +34,6 @@ const PERSON_OR_OTHER_TABLE = {
     { includes: 'read_by_admin_user_id', reason: 'writes the messages table (a person opened the thread), not notifications' },
     { includes: 'retargetOrClearUnknownSenderBell', reason: 'a person opened the thread in Communications; the unknown-sender bell is read, not done' },
   ],
-  'services/messenger-inbox.js': [
-    { includes: "db('messages')", reason: 'marks Messenger messages read in the messages table (opening a thread), not notifications' },
-  ],
   'services/notification-service.js': [
     { includes: 'async markRead(', reason: 'a customer (or a person) marking one notification read' },
     { includes: 'async markReadAdmin(', reason: 'a person marking one admin bell read' },
@@ -50,6 +47,9 @@ const PERSON_OR_OTHER_TABLE = {
   ],
   'services/sms-operational-actions.js': [
     { includes: 'Any other staff update', reason: 'a staff edit or snooze leaves the promise open, so its bell is only read (dismiss and fulfill close it done)' },
+  ],
+  'services/staff-chat.js': [
+    { includes: "db('staff_chat_messages')", reason: 'marks a technician question read in the staff_chat_messages table (the owner opened the thread), not notifications' },
   ],
 };
 

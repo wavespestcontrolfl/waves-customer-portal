@@ -42,7 +42,7 @@ it('shows the total, pages to the end, and starts over when the year changes', a
   expect(screen.queryByRole('button', { name: /^Show/ })).not.toBeInTheDocument();
   expect(reads.map((r) => r.page)).toEqual([1, 2, 3]);
 
-  const year = screen.getByLabelText('Business Expenses');
+  const year = screen.getByLabelText('Tax year');
   const earlier = String(Number(year.value) - 1);
   fireEvent.change(year, { target: { value: earlier } });
   await waitFor(() => expect(reads.at(-1)).toEqual({ year: earlier, page: 1 }));

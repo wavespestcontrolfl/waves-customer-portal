@@ -38,6 +38,7 @@ jest.setTimeout(30000);
     database = knex({ client: 'pg', connection: process.env.DATABASE_URL, searchPath: [schema], pool: { min: 0, max: 4 } });
     await database.raw('CREATE SCHEMA ??', [schema]);
     await database.raw('CREATE TABLE ??.?? AS SELECT * FROM public.?? WITH NO DATA', [schema, TABLE, TABLE]);
+    await database.raw('CREATE TABLE ??.walkup_link_texts AS SELECT * FROM public.walkup_link_texts WITH NO DATA', [schema]); // read before each send
     // CREATE TABLE ... AS copies columns only: restore the defaults the claim relies on.
     await database.raw(`ALTER TABLE "${schema}".${TABLE} ALTER COLUMN id SET DEFAULT gen_random_uuid(), ALTER COLUMN claimed_at SET DEFAULT now()`);
     mockConn = database;

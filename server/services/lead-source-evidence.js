@@ -365,7 +365,7 @@ const UNKNOWN = () => evidence('unknown', 'Source unknown', null, 'No verified s
 
 const GOOGLE_SOURCE_TYPES = new Map([
   ['google_ads', { label: 'Google Ads', fallback: 'Paid search', basis: 'The recorded lead source is a Google Ads source.' }],
-  ['google_lsa', { label: 'Google Local Services Ads', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
+  ['google_lsa', { label: 'Google LSA', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
 ]);
 
 const DIRECT_SOURCE_TYPES = new Map([
@@ -380,12 +380,15 @@ const WEBSITE_INTAKE = evidence('website', 'Website', 'Website intake', 'The lea
 const INTAKE_CHANNEL_EVIDENCE = new Map([
   ['form', WEBSITE_INTAKE],
   ['website_quote', WEBSITE_INTAKE],
+  ['lawn_assessment_funnel', WEBSITE_INTAKE],
+  ['pest_identifier_funnel', WEBSITE_INTAKE],
   ['email', evidence('email', 'Email inquiry', null, 'The lead was received through email.')],
   ['manual', unprovenIntake('Manual intake')],
   ...['phone', 'call', 'inbound_call', 'sms'].map((channel) => [channel, unprovenIntake('Shared phone line')]),
 ]);
 
-const callerSaidLabel = (answer) => `${HEARD_ABOUT_LABELS[answer]} (caller said)`;
+const whoSaid = (lead) => (isCallOriginLead(lead) ? 'caller' : 'customer');
+const saidLabel = (answer, who) => `${HEARD_ABOUT_LABELS[answer]} (${who} said)`;
 
 /** Present persisted evidence, with conservative historical fallbacks. */
 function sourceEvidenceForLead(lead = {}) {
@@ -465,16 +468,39 @@ function shownSourceForLead(lead = {}) {
   const proof = sourceEvidenceForLead(lead);
   const answer = sanitizeHeardAbout(lead.heard_about);
   if (proof.kind !== 'unknown' || !answer) return proof;
-  return evidence('self_reported', callerSaidLabel(answer), 'Not verified', 'The caller’s own answer to “How did you hear about us?”. Nothing recorded proves it.');
+  const who = whoSaid(lead);
+  return evidence('self_reported', saidLabel(answer, who), 'Not verified', `The ${who}’s own answer to “How did you find us?”. Nothing recorded proves it.`);
+}
+
+// These say how a lead reached Waves, not how they found us: someone who types
+// the address in, fills a form or writes an email may have heard of us anywhere.
+const REACHED_US_KINDS = new Set(['unknown', 'direct', 'website', 'email']);
+
+/**
+ * How sure we are of how a lead found us: `proven` by something recorded,
+ * `said` by the customer, or `unknown`. `answer` is kept beside proof, so an
+ * answer that disagrees with it stays visible.
+ */
+function sourceStrengthForLead(lead = {}) {
+  const { kind } = sourceEvidenceForLead(lead);
+  // On a call, "Referral" is recorded from what the caller told us, until staff clear the box.
+  const toldReferral = kind === 'referral' && isCallOriginLead(lead);
+  const answer = sanitizeHeardAbout(lead.heard_about)
+    || (toldReferral && lead.heard_about !== '' ? 'friend_neighbor' : null);
+  const said = answer && { who: whoSaid(lead), answer: HEARD_ABOUT_LABELS[answer] };
+  // An email's saved evidence is the tag on the address it went to: a hint anyone can type.
+  const hint = normalized(lead.first_contact_channel) === 'email' && hasPersistedSourceEvidence(lead.extracted_data);
+  if (!hint && !toldReferral && !REACHED_US_KINDS.has(kind)) return { strength: 'proven', said };
+  return { strength: said ? 'said' : 'unknown', said };
 }
 
 // `dialed_phone` only feeds the website-only-line check; it is not part
 // of the response shape, so it never leaves this function.
 function withSourceEvidence(rows) {
-  return rows.map(({ dialed_phone: dialedPhone, ...row }) => ({
-    ...row,
-    source_evidence: shownSourceForLead({ ...row, dialed_phone: dialedPhone }),
-  }));
+  return rows.map(({ dialed_phone: dialedPhone, ...row }) => {
+    const lead = { ...row, dialed_phone: dialedPhone };
+    return { ...row, source_evidence: { ...shownSourceForLead(lead), ...sourceStrengthForLead(lead) } };
+  });
 }
 
 /**
@@ -522,8 +548,9 @@ function sourceEvidenceLabelSql(db) {
   const noRecordedSourceSql = `(${sourceTypeSql} = '' AND ${sourceChannelSql} = '')`;
   // SQL twin of the self-report step in shownSourceForLead: it takes the
   // place of an unproven label only.
-  const callerSaidSql = `(CASE LOWER(BTRIM(leads.heard_about))
-    ${Object.keys(HEARD_ABOUT_LABELS).map((answer) => `WHEN '${answer}' THEN '${callerSaidLabel(answer)}'`).join('\n    ')} END)`;
+  const saidSql = (who) => `CASE LOWER(BTRIM(leads.heard_about))
+    ${Object.keys(HEARD_ABOUT_LABELS).map((answer) => `WHEN '${answer}' THEN '${saidLabel(answer, who)}'`).join('\n    ')} END`;
+  const callerSaidSql = `(CASE WHEN ${callOriginSql} THEN ${saidSql('caller')} ELSE ${saidSql('customer')} END)`;
   const unknownSql = `COALESCE(${callerSaidSql}, 'Source unknown')`;
   return db.raw(`LOWER(CASE
     WHEN (leads.extracted_data->'source_evidence'->>'kind') = 'unknown'
@@ -539,7 +566,7 @@ function sourceEvidenceLabelSql(db) {
     WHEN NOT ${phoneOriginSql}
       AND COALESCE(NULLIF(BTRIM(leads.fbclid), ''), NULLIF(BTRIM(leads.fbc), '')) IS NOT NULL THEN 'Meta Ads'
     WHEN ${sourceTypeSql} = 'google_ads' THEN 'Google Ads'
-    WHEN ${sourceTypeSql} = 'google_lsa' THEN 'Google Local Services Ads'
+    WHEN ${sourceTypeSql} = 'google_lsa' THEN 'Google LSA'
     WHEN ${sourceTypeSql} = 'gbp'
       OR (${sourceTypeSql} = 'website_organic' AND lead_sources.name ILIKE '%Google Business%') THEN 'Google Business Profile'
     WHEN ${textedGbpSql}
@@ -554,7 +581,7 @@ function sourceEvidenceLabelSql(db) {
     WHEN ${sourceTypeSql} = 'ai_assistant' THEN 'AI assistant referral'
     WHEN ${metaCallPlacementSql} THEN 'Meta Ads'
     WHEN ${sourceTypeSql} = 'facebook' THEN ${unknownSql}
-    WHEN ${contactChannelSql} IN ('form', 'website_quote') THEN 'Website'
+    WHEN ${contactChannelSql} IN ('form', 'website_quote', 'lawn_assessment_funnel', 'pest_identifier_funnel') THEN 'Website'
     WHEN ${contactChannelSql} = 'email' THEN 'Email inquiry'
     ELSE ${unknownSql}
   END)`, [...EVIDENCE_KINDS, ...gbpNumbers, ...websiteOnlyNumbers]);
@@ -576,6 +603,7 @@ module.exports = {
   sourceEvidenceFromAttribution,
   sourceEvidenceForLead,
   shownSourceForLead,
+  sourceStrengthForLead,
   sourceEvidenceLabelSql,
   withSourceEvidence,
   attributionWithSourceEvidence,

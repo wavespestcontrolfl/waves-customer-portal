@@ -50,7 +50,7 @@ function composerUrl(item) {
   return `/admin/communications?${params.toString()}#tab=sms`;
 }
 
-// Lazy-loaded on expand so /admin/dashboard page-load requests never change.
+// Lazy-loaded on expand so opening the Schedule never waits for it.
 export default function FillOpenHoursPanel() {
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);

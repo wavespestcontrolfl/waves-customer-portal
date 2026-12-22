@@ -74,6 +74,13 @@ describe('Link customer on a visit booked by address', () => {
     await waitFor(() => expect(showScheduleSaveNotice).toHaveBeenCalledWith(expect.stringMatching(/did not go out/)));
   });
 
+  it('drops the last search as soon as the text changes, so an old match cannot be picked', async () => {
+    render(<MobileAppointmentDetailSheet service={VISIT} onClose={() => {}} newCallerBooking onCustomerLinked={vi.fn()} />);
+    await pickPat();
+    fireEvent.change(screen.getByLabelText('Search customers'), { target: { value: 'Sam' } });
+    expect(screen.queryByRole('button', { name: /Pat Example/ })).toBeNull();
+  });
+
   it('a refused link shows the server message and keeps the sheet open', async () => {
     linkResponse = json({ error: 'This visit already has a customer, or it was cancelled.' }, { ok: false, status: 409 });
     const onCustomerLinked = vi.fn();
