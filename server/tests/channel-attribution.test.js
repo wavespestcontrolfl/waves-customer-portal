@@ -34,6 +34,18 @@ describe('buildChannelAttribution', () => {
     expect(g.ltvCac).toBe(3.6); // 720 / 200, not 60/200
   });
 
+  test('planCustomers counts each customer on a plan once, beside every customer won', () => {
+    const completed = [
+      { lead_source: 'google_ads', gross_profit: 60, is_recurring: true, customer_id: 'c1' },
+      { lead_source: 'google_ads', gross_profit: 60, is_recurring: true, customer_id: 'c1' },
+      { lead_source: 'google_ads', gross_profit: 40, is_recurring: false, customer_id: 'c2' },
+      { lead_source: 'google_ads', gross_profit: 10, is_recurring: true, customer_id: null },
+    ];
+    const g = buildChannelAttribution(completed, { google_ads: 100 }).sources.find((s) => s.sourceKey === 'google_ads');
+    expect(g.customers).toBe(2);
+    expect(g.planCustomers).toBe(1);
+  });
+
   test('recurring row with no projection falls back to realized GP', () => {
     const completed = [
       { lead_source: 'facebook', completed_revenue: 100, gross_profit: 60, projected_ltv_12mo: null, is_recurring: true, customer_id: 'c1' },

@@ -1,165 +1,84 @@
 /**
- * Capital allocation — band channels by LTV:CAC into a "where to dump cash"
- * decision surface.
+ * Lead sources ranked for the dashboard's Growth tab (dashboard plan step 3,
+ * owner 2026-12-20): each source's first-year profit after the cost to win, its
+ * cost per new plan customer and its close rate, over one window (the card asks
+ * for 90 days).
  *
- * Basis (keep the UI label in sync — charts.jsx CapitalAllocationCard): the
- * numerator is GROSS-PROFIT LTV (12-mo projected GP for recurring + realized GP
- * for one-time — channel-attribution.js), never revenue. The denominator is
- * ALL-IN marketing cost (platform ad spend + channel_fixed_costs retainers +
- * referral rewards), not raw ad spend. There is no separate sales payroll to
- * include (the owner sells); if one ever exists it belongs in the denominator.
+ * Basis (channel-attribution.js rows):
+ *   first-year profit  12-month projected gross profit for plan customers +
+ *                      realized gross profit for one-time customers
+ *                      (lifetimeValue), never revenue
+ *   cost               all-in marketing cost: platform ad spend +
+ *                      channel_fixed_costs + referral rewards (allInSpend)
+ *   close rate         new plan customers over leads (every attribution row of
+ *                      the source in the window, any stage)
+ * A source with no platform ad spend counts only the costs recorded for it
+ * (websites, Google Business, the van wrap), so its cost is partial
+ * (partialCost) and reads cheaper than it is. Referral is not partial: its cost
+ * is the reward paid for each customer it won.
  *
- * Rule of thumb (gross-profit LTV:CAC): 3:1 is the floor; the real money is in
- * outlier channels (30:1–200:1) where you pour in as much cash as the channel
- * can absorb. Bands:
- *   losing       <1    — spending more than lifetime gross profit returns
- *   below_target 1–3   — under the 3:1 minimum
- *   healthy      3–10   — profitable
- *   scale        10–30  — strong, increase budget
- *   pour_in      ≥30    — outlier, pour cash in
- *   no_spend     null   — free/organic or untracked (no paid spend to measure)
+ * Small-N guard: a source below MIN_CONFIDENT_CUSTOMERS customers is flagged
+ * confidence='low'.
  *
- * Small-N guard: a ratio off a handful of customers is noise — a channel below
- * MIN_CONFIDENT_CUSTOMERS is flagged confidence='low' and is NOT eligible to be
- * the headline "scale this" opportunity (a 200:1 off 2 customers must not trigger
- * "pour cash in"). Pure / unit-testable.
+ * The headline is the one cost to win a customer (dashboard plan step 2): all
+ * paid marketing in the window over the customers it won. Pure / unit-testable.
  */
+const { formatSourceName } = require('./source-names');
 
 const MIN_CONFIDENT_CUSTOMERS = 5;
 
 function round1(n) { return Math.round((Number(n) || 0) * 10) / 10; }
 
-// CAC payback in months. lifetimeValue is a 12-MONTH gross-profit figure
-// (channel-attribution's projectedLtv12moGP + realized GP), so monthly gross
-// profit ≈ lifetimeValue / 12 and payback = spend ÷ (lifetimeValue / 12) =
-// 12 ÷ (lifetimeValue / spend) — i.e. 12 over the exact LTV:CAC ratio. Null
-// when there's no spend to pay back or no gross profit coming in (a losing
-// channel with zero GP never pays back — that's the band's job to flag).
-function paybackMonthsFor(exactRatio) {
-  if (exactRatio == null || !(exactRatio > 0)) return null;
-  return round1(12 / exactRatio);
-}
-
-const BAND_META = {
-  no_spend:     { label: 'No paid spend', tone: 'neutral', verdict: 'Free or untracked — no ad spend to measure.' },
-  losing:       { label: 'Losing money',  tone: 'bad',     verdict: 'Returns less gross profit than it costs — cut or fix.' },
-  below_target: { label: 'Below 3:1',     tone: 'warn',    verdict: 'Under the 3:1 floor — improve close rate / targeting, or cut.' },
-  healthy:      { label: 'Healthy',       tone: 'good',    verdict: 'Profitable — hold and optimize.' },
-  scale:        { label: 'Scale up',      tone: 'good',    verdict: 'Strong returns — increase budget.' },
-  pour_in:      { label: 'Pour cash in',  tone: 'great',   verdict: 'Outlier returns — pour in as much as it can absorb.' },
-};
-
-function bandFor(ltvCac) {
-  if (ltvCac == null) return 'no_spend';
-  if (ltvCac < 1) return 'losing';
-  if (ltvCac < 3) return 'below_target';
-  if (ltvCac < 10) return 'healthy';
-  if (ltvCac < 30) return 'scale';
-  return 'pour_in';
-}
-
 /**
  * rankCapitalAllocation(attribution, opts)
- * @param {Object} attribution  output of buildChannelAttribution + display `source`
- *   names ({ sources:[{ source, sourceKey, ltvCac, cac, adSpend, customers, ... }], blendedLtvCac })
- * @returns { channels (ranked, +band/tone/verdict/confidence), headline, minConfidentCustomers }
+ * @param {Object} attribution  fetchChannelAttribution output
+ *   ({ sources:[{ source, sourceKey, lifetimeValue, adSpend, allInSpend, customers, planCustomers, ... }] })
+ * @param {Object} opts.leadsBySource  { '<sourceKey>': leads in the same window }
+ * @returns { channels (ranked by profitAfterCost), headline, minConfidentCustomers }
  */
-function rankCapitalAllocation(attribution = {}, { minConfidentCustomers = MIN_CONFIDENT_CUSTOMERS } = {}) {
-  // All-in spend (ad spend + fixed costs) is the CAC denominator; fall back to
-  // adSpend for older callers that don't supply allInSpend.
+function rankCapitalAllocation(attribution = {}, { leadsBySource = {}, minConfidentCustomers = MIN_CONFIDENT_CUSTOMERS } = {}) {
+  // All-in spend (ad spend + fixed costs) is the cost; fall back to adSpend for
+  // older callers that don't supply allInSpend.
   const spendOf = (c) => Number(c.allInSpend != null ? c.allInSpend : c.adSpend) || 0;
-  const channels = (attribution.sources || []).map((s) => {
-    // Band off the EXACT ratio (lifetimeValue / all-in spend), not the display-
-    // rounded ltvCac — otherwise a 2.96:1 rounds to 3.0 and crosses the 3:1 floor
-    // into "Healthy". The rounded ltvCac is still carried through (spread) for display.
+  const sources = [...(attribution.sources || [])];
+  // A source whose leads won nobody and cost nothing still ranks: its close rate is the news.
+  for (const [sourceKey, leads] of Object.entries(leadsBySource)) {
+    if (leads > 0 && !sources.some((s) => s.sourceKey === sourceKey)) {
+      sources.push({ sourceKey, source: formatSourceName(sourceKey), lifetimeValue: 0, adSpend: 0, allInSpend: 0, customers: 0, planCustomers: 0 });
+    }
+  }
+  const channels = sources.map((s) => {
     const spend = spendOf(s);
-    const exactRatio = spend > 0 ? (Number(s.lifetimeValue) || 0) / spend : null;
-    const band = bandFor(exactRatio);
-    const meta = BAND_META[band];
+    const leads = Number(leadsBySource[s.sourceKey]) || 0;
+    const plan = Number(s.planCustomers) || 0;
     return {
       ...s,
-      band,
-      bandLabel: meta.label,
-      tone: meta.tone,
-      verdict: meta.verdict,
-      paybackMonths: paybackMonthsFor(exactRatio),
-      // small-N guard: too few customers to trust the ratio
+      leads,
+      profitAfterCost: Math.round((Number(s.lifetimeValue) || 0) - spend),
+      // null when the spend won no plan customer; a source with no cost recorded reads from its spend.
+      costPerPlanCustomer: spend > 0 && plan > 0 ? Math.round(spend / plan) : null,
+      closeRate: leads > 0 ? round1((plan / leads) * 100) : null,
+      partialCost: !(Number(s.adSpend) > 0) && s.sourceKey !== 'referral',
       confidence: (s.customers || 0) >= minConfidentCustomers ? 'ok' : 'low',
     };
   });
+  channels.sort((a, b) => b.profitAfterCost - a.profitAfterCost || b.leads - a.leads);
 
-  // Rank: paid channels (have a ratio) first, by LTV:CAC desc; free/no-spend last.
-  channels.sort((a, b) => {
-    const aHas = a.ltvCac != null;
-    const bHas = b.ltvCac != null;
-    if (aHas !== bHas) return aHas ? -1 : 1;
-    return (b.ltvCac || 0) - (a.ltvCac || 0);
-  });
-
-  // Blend from PAID channels only. attribution.blendedLtvCac divides ALL sources'
-  // lifetime value (incl. free organic/referral) by paid spend — for a "where to
-  // put ad dollars" card that would let strong organic mask losing paid spend.
-  const paid = channels.filter((c) => c.ltvCac != null); // ltvCac null ⇒ no spend (ad or fixed)
+  // The cost to win a customer counts the sources with any recorded cost, so a
+  // free source never lowers it.
+  const paid = channels.filter((c) => spendOf(c) > 0);
   const paidLifetime = paid.reduce((t, c) => t + (Number(c.lifetimeValue) || 0), 0);
   const paidSpend = paid.reduce((t, c) => t + spendOf(c), 0);
-  // Band off the EXACT blended ratio (round only for display) — same threshold-drift
-  // guard as the per-channel bands, so a 2.96 blend isn't promoted to "Healthy".
-  const blendedExact = paidSpend > 0 ? paidLifetime / paidSpend : null;
-  const blendedLtvCac = blendedExact == null ? null : round1(blendedExact);
-  const blendedBand = bandFor(blendedExact);
-  // Small-N guard for the HEADLINE too — the blended ratio is only as trustworthy
-  // as the paid customers underneath it. A 22:1 blend off 1 customer must not read
-  // as a confident "scale up"; carry the paid-customer count + a confidence flag so
-  // the card can fade the headline exactly as it fades the per-channel rows.
   const blendedCustomers = paid.reduce((t, c) => t + (Number(c.customers) || 0), 0);
-  const blendedConfidence = blendedCustomers >= minConfidentCustomers ? 'ok' : 'low';
-  // Blended CAC (all-in paid spend ÷ paid customers) + payback so the headline
-  // can say what a customer costs and how fast the spend comes back, not just
-  // the ratio. Both null-safe: no paid customers ⇒ no CAC to state.
-  const blendedCac = blendedCustomers > 0 ? Math.round(paidSpend / blendedCustomers) : null;
-  // Lifetime value per paid customer (12-month gross profit), the other half of the blended ratio.
-  const blendedLtv = blendedCustomers > 0 ? Math.round(paidLifetime / blendedCustomers) : null;
-  const blendedPaybackMonths = paybackMonthsFor(blendedExact);
-
-  // Opportunity (the optimistic "pour cash in" call) requires CONFIDENCE — don't
-  // bet on a sky-high ratio off a handful of customers. Highest-ratio scale/
-  // pour-in channel (channels already sorted by LTV:CAC desc).
-  const opp = channels.find(
-    (c) => c.confidence === 'ok' && (c.band === 'scale' || c.band === 'pour_in'),
-  );
-  // Leak (the warning "cut or fix" call). CUTTABLE ad spend (adSpend > 0) flags
-  // regardless of confidence — a paid channel that spent real money and returned
-  // almost nothing is the clearest waste, even off few customers. But a FIXED-cost-
-  // only channel (adSpend === 0: a domain / SEO retainer / vehicle wrap / GBP-mgmt
-  // fee) is sunk overhead you can't "cut" on one quarter's ratio, so don't headline
-  // it as a leak until it has enough customers to actually judge — otherwise a
-  // brand-new channel with one pending lead, or a wrap you already bought for 5
-  // years, wrongly becomes the card's top warning. It still shows as its own faded
-  // row; it just isn't the "cut or fix" headline. Pick the one wasting the MOST cash.
-  const wasted = (c) => spendOf(c) - (Number(c.lifetimeValue) || 0);
-  const leakEligible = (c) => c.band === 'losing' && spendOf(c) > 0
-    && (c.adSpend > 0 || (c.customers || 0) >= minConfidentCustomers);
-  const [leak] = channels.filter(leakEligible).sort((a, b) => wasted(b) - wasted(a));
-
   return {
     channels,
     headline: {
-      blendedLtvCac,
-      blendedBand,
-      blendedBandLabel: BAND_META[blendedBand].label,
-      blendedTone: BAND_META[blendedBand].tone,
+      blendedLtvCac: paidSpend > 0 ? round1(paidLifetime / paidSpend) : null,
       blendedCustomers,
-      blendedConfidence,
-      blendedCac,
-      blendedLtv,
-      blendedPaybackMonths,
+      blendedCac: blendedCustomers > 0 ? Math.round(paidSpend / blendedCustomers) : null,
+      // First-year profit per paid customer, the scorecard's LTV.
+      blendedLtv: blendedCustomers > 0 ? Math.round(paidLifetime / blendedCustomers) : null,
       paidSpend: round1(paidSpend),
-      topOpportunity: opp
-        ? { source: opp.source, sourceKey: opp.sourceKey, ltvCac: opp.ltvCac, band: opp.band }
-        : null,
-      biggestLeak: leak
-        ? { source: leak.source, sourceKey: leak.sourceKey, ltvCac: leak.ltvCac }
-        : null,
     },
     minConfidentCustomers,
   };
@@ -167,8 +86,5 @@ function rankCapitalAllocation(attribution = {}, { minConfidentCustomers = MIN_C
 
 module.exports = {
   rankCapitalAllocation,
-  bandFor,
-  paybackMonthsFor,
-  BAND_META,
   MIN_CONFIDENT_CUSTOMERS,
 };

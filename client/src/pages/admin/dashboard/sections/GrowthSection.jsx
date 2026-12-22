@@ -23,7 +23,6 @@ import Verdict from "../Verdict";
 import FunnelBySource from "../FunnelBySource";
 import ServiceLineTiles from "../ServiceLineTiles";
 import {
-  capitalVerdict,
   captureVerdict,
   funnelVerdict,
 } from "../scorecard-metrics";
@@ -226,10 +225,9 @@ export default function GrowthSection({
       </FoldCard>
 
       {/* Last 90 days whatever the period: server/services/capital-allocation.js. */}
-      <FoldCard title="Where to put ad dollars" sub="gross-profit LTV : all-in CAC · last 90 days">
-        <DashboardFeed {...feed("capAlloc", capAlloc, "ad spend")}>
+      <FoldCard title="Lead sources" sub="Last 90 days">
+        <DashboardFeed {...feed("capAlloc", capAlloc, "lead sources")}>
           <CapitalAllocationCard data={capAlloc} />
-          <Verdict verdict={capitalVerdict(capAlloc)} />
         </DashboardFeed>
       </FoldCard>
 
