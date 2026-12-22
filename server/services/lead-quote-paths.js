@@ -190,7 +190,8 @@ function personOutcome(person, linked, now) {
   const askedAt = Math.min(...own.map((lead) => ms(lead.asked_at)));
   const booked = person.visits.filter((visit) => within(visit.created_at, askedAt, BOOKED_DAYS));
   const sales = person.visits.filter((visit) => !isAssessmentVisit(visit));
-  const quotes = person.estimates.filter((estimate) => ms(estimate.delivered_at || estimate.price_viewed_at) >= askedAt);
+  // Each fact by its own time: an estimate sent before the request can be opened after it.
+  const since = (key) => person.estimates.filter((estimate) => ms(estimate[key]) >= askedAt);
   return {
     path: classifyQuotePath(own),
     askedAt,
@@ -200,9 +201,9 @@ function personOutcome(person, linked, now) {
     })),
     // Already a customer: a real visit or a payment from before the first request.
     existing: sales.some((visit) => ms(visit.created_at) < askedAt) || person.payments.some((row) => ms(row.at) < askedAt),
-    priceSeen: own.some((lead) => lead.price_shown || linked.has(lead.id)) || quotes.some((estimate) => estimate.price_viewed_at)
-      || person.estimates.some((estimate) => estimate.wizard_priced && ms(estimate.created_at) >= askedAt),
-    linkSent: own.some((lead) => linked.has(lead.id)) || quotes.some((estimate) => estimate.delivered_at),
+    priceSeen: own.some((lead) => lead.price_shown || linked.has(lead.id)) || since('price_viewed_at').length > 0
+      || since('created_at').some((estimate) => estimate.wizard_priced),
+    linkSent: own.some((lead) => linked.has(lead.id)) || since('delivered_at').length > 0,
     booked: booked.some((visit) => !isAssessmentVisit(visit)),
     assessment: booked.some(isAssessmentVisit),
     paid: person.payments.some((row) => within(row.at, askedAt, PAID_DAYS)),

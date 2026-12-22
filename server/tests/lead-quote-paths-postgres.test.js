@@ -166,6 +166,21 @@ describeOrSkip('lead quote paths', () => {
     })).toEqual({ people: 3, priceSeen: 1 });
   });
 
+  test('an estimate sent before the request counts as a price seen only when it was opened after, and never as a link sent', async () => {
+    const sentEarlier = async (viewedAt) => {
+      const [estimate] = await trx('estimates').insert({
+        source: 'manual', status: 'sent', annual_total: 432, created_at: daysAgo(30), sent_at: daysAgo(30), viewed_at: viewedAt,
+        estimate_data: JSON.stringify({ deliveryState: { firstDeliveredAt: daysAgo(30).toISOString() } }),
+      }).returning('id');
+      await addLead('form_submission', daysAgo(20), contact(), { estimate_id: estimate.id });
+    };
+    expect(await changeIn('form', async () => {
+      await sentEarlier(daysAgo(19));
+      await sentEarlier(daysAgo(29));
+      await sentEarlier(null);
+    })).toEqual({ people: 3, priceSeen: 1 });
+  });
+
   test('a link counts when the wizard text was sent, not when it was blocked', async () => {
     const text = (leadId, sentAt) => trx('messaging_audit_log').insert({
       to_hash: 'synthetic', to_last4: '0000', lead_id: leadId, audience: 'lead', purpose: 'conversational', channel: 'sms',
