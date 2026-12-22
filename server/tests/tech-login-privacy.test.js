@@ -20,11 +20,16 @@ jest.mock('../services/push-notifications', () => ({
 jest.mock('../services/admin-unread', () => ({
   getUnreadCountForAdmin: jest.fn(async () => ({ count: 0, at: Date.now() })),
 }));
-jest.mock('../services/technician-visit-scope', () => ({
-  ...jest.requireActual('../services/technician-visit-scope'),
-  technicianServicesCustomer: jest.fn(),
-  technicianCustomerIdsSubquery: jest.fn(() => 'own-customers-subquery'),
-}));
+jest.mock('../services/technician-visit-scope', () => {
+  const technicianServicesCustomer = jest.fn();
+  return {
+    ...jest.requireActual('../services/technician-visit-scope'),
+    technicianServicesCustomer,
+    // For a text the real one also needs a visit today or tomorrow: tech-alerts-postgres.test.js, on real rows.
+    technicianHearsCustomerAlert: (_triggerKey, req, customerId) => technicianServicesCustomer(req, customerId),
+    technicianCustomerIdsSubquery: jest.fn(() => 'own-customers-subquery'),
+  };
+});
 
 const fs = require('fs');
 const path = require('path');
