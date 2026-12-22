@@ -315,6 +315,8 @@ async function hasRecentVoicemailText(phoneFormatted, dbc = db, now = new Date()
       .whereIn('outcome', ACTIVE_VOICEMAIL_CLAIM_OUTCOMES)
       .first('phone');
     if (claimHit) return true;
+    // The quote link they asked for on a staff phone (owner 2026-12-21): the form must not add a second first text.
+    if (await require('./walkup-link-text').hasRecentLinkText(phoneFormatted, dbc)) return true;
 
     const hit = await excludeUnresolvedSendReservations(
       dbc('sms_log')
