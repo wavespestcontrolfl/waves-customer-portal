@@ -38,9 +38,14 @@ async function reportStep({ visitId, technicianId, revision, step, note }) {
   if (!stepsOf(sop).includes(step)) return refuse(400, 'Choose a step');
   // Both or neither: a report the office was never told about would look sent.
   return db.transaction(async (trx) => {
+    // Sent again after a lost reply: the same open report, not a second one.
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`sop-step-report:${visitId}`]);
+    const same = { technician_id: technicianId, scheduled_service_id: visitId, revision, step, note: words };
+    const sent = await trx('sop_step_reports').where(same).whereNull('closed_at').first('id');
+    if (sent) return { statusCode: 200, id: sent.id };
     await keepRevision(trx, sop);
     const [report] = await trx('sop_step_reports')
-      .insert({ technician_id: technicianId, scheduled_service_id: visitId, revision, step, note: words })
+      .insert(same)
       .returning(['id', 'scheduled_service_id']);
     const technician = technicianId && await trx('technicians').where({ id: technicianId }).first('name');
     await ring(trx, report, sop.service.name, technician?.name);

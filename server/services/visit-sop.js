@@ -18,6 +18,8 @@ const NO_CATALOG = 'This visit is not linked to a service in the catalog.';
 const OTHER_ADDRESS = 'The grass on file is for the main home, not this address.';
 const NO_STAGE_SOP = 'There is no separate SOP for this stage of the service. Use the job card.';
 const OTHER_PROGRAM = 'This visit is booked on another lawn program. Use the job card.';
+const UNSURE_GRASS = 'The grass on file is mixed or unknown. Check the grass first, then use the job card.';
+const NOT_SAVED = 'No SOP was saved when this visit was finished.';
 const NO_GRASS = 'No grass type with a lawn program is on file.';
 
 async function catalogService(conn, visit, facts) {
@@ -25,22 +27,26 @@ async function catalogService(conn, visit, facts) {
   return where ? conn('services').where(where).first('id', 'service_key', 'name', 'category') : null;
 }
 
-// The lawn step is the planner's: its month (the window the visit is pinned to, else its round's, else its own) and its variant
-// (the nine-round plan takes another bag in some rounds). A visit the planner blocks gets no SOP.
+// The lawn step is the planner's: its month (the window the visit is pinned to, else its round's, else its own), its variant (the
+// nine-round plan takes another bag in some rounds) and this lawn's own amounts (reclaimed water, large patch, chinch bugs). A visit
+// the planner blocks, or a grass it holds weed killers for, gets no SOP.
 async function lawnSelection(conn, visit, facts, ownMonth) {
   if (facts.facts?.alternateAddress) return { reason: OTHER_ADDRESS };
   const profile = await conn('customer_turf_profiles').where({ customer_id: visit.customer_id, active: true }).first();
   const customer = await conn('customers').where({ id: visit.customer_id }).first('lawn_type');
   // requireKnownGrass: a lawn with no grass on file gets no SOP, never a guessed St. Augustine one.
   const stepFor = (month) => planEngine().selectProtocolVisit(profile, visit.scheduled_date, customer?.lawn_type, { month, requireKnownGrass: true });
-  const { trackKey } = stepFor(ownMonth);
+  const { trackKey, herbicideTurfHold } = stepFor(ownMonth);
   if (!trackKey) return { reason: NO_GRASS };
+  if (herbicideTurfHold) return { reason: UNSURE_GRASS };
   const { onV13, windowMonth } = await planEngine().visitOnV13Protocol(conn, visit, { trackKey });
   if (!onV13) return { reason: OTHER_PROGRAM };
-  const month = windowMonth || planEngine().roundRouting(visit, trackKey)?.month || ownMonth;
-  const { track, visit: recipe } = stepFor(month);
-  const { visit: lawnStep } = await planEngine().visitForPlan(conn, recipe, visit, null, { track, trackKey });
-  return { grass: trackKey, month: String(month), lawnStep };
+  const stepMonth = windowMonth || planEngine().roundRouting(visit, trackKey)?.month || ownMonth;
+  const { track, month, visit: recipe } = stepFor(stepMonth);
+  const { visit: planStep } = await planEngine().visitForPlan(conn, recipe, visit, null, { track, trackKey });
+  const v13Active = await planEngine().sheetReadsPlansStep(conn, visit, { trackKey, month });
+  const { visit: step } = await planEngine().visitNutrientTargets(conn, visit, { visit: planStep, month, v13Active, strict: true });
+  return { grass: trackKey, month: String(stepMonth), planned: { program: track, step } };
 }
 
 // The booked name states the stage ("Flea Treatment 2"), as on the job card. The catalog name gives only the first one.
@@ -68,12 +74,14 @@ async function currentSop(visitId, conn) {
   return detail;
 }
 
-// What was saved when the visit was finished: the wording of that day, or why there was none.
+// What was saved when the visit was finished: the wording of that day, or why there was none. Null for a visit still to do.
 async function savedSop(visitId, conn) {
-  const saved = await conn('visit_sops as v').leftJoin('sop_revisions as s', 's.revision', 'v.revision')
-    .where('v.scheduled_service_id', visitId).first('v.reason', 's.content');
-  if (!saved) return null;
-  return saved.content ? { ...saved.content, generatedDate: etDateString() } : none(saved.reason);
+  const saved = await conn('scheduled_services as v').leftJoin('visit_sops as s', 's.scheduled_service_id', 'v.id')
+    .leftJoin('sop_revisions as r', 'r.revision', 's.revision')
+    .where('v.id', visitId).first('v.track_state', 's.reason', 'r.content');
+  if (saved?.content) return { ...saved.content, generatedDate: etDateString() };
+  if (saved?.reason) return none(saved.reason);
+  return saved?.track_state === 'complete' ? none(NOT_SAVED) : null;
 }
 
 /** { available: true, revision, ... } as the library returns it, or { available: false, unavailableReason }. Null: no such visit. */

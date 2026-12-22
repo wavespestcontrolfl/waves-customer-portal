@@ -1604,8 +1604,9 @@ async function markComplete(serviceId, opts = {}) {
       logger.error(`[track-transitions] tech_status complete clear failed: ${err.message}`);
     }
   }
-  // Every completion route ends here, once: record which SOP revision applied (never throws).
-  await require('./visit-sop').saveVisitSop(serviceId);
+  // Every completion route ends here, once: record which SOP revision applied. Never throws, and not awaited: it can
+  // wait on EPA's label check, and a technician must not.
+  void require('./visit-sop').saveVisitSop(serviceId);
   emitCustomerTrackRefresh(svc, 'complete', completedAtStamp || now);
   return {
     ok: true,
