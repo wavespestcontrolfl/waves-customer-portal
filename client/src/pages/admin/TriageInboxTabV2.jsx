@@ -20,6 +20,7 @@ import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudi
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import HeldLinesPanel, { HeldLinesChip, useHeldLines } from "./HeldLinesPanel";
 import { fmtMoney } from "../../lib/money";
+import { formatPhone } from "../../lib/formatPhone";
 
 const STATUS_TABS = [
   { key: "open", label: "Open" },
@@ -77,6 +78,8 @@ const REASON_LABELS = {
   missing_first_name: "First name missing — get it",
   family_account_candidates: "Caller may match an account — confirm, then link",
   name_spelling_differs: "Caller spelled their name — check it",
+  new_number_booking: "Booked from a new number — confirm it",
+  pending_crm_address_link: "Not booked — number not confirmed",
   call_prepay_choice: "Caller chose annual prepay — accept the estimate",
   call_phone_yes: "Call booked a visit on an open estimate",
   property_role_confirm: "Property roles",
@@ -593,6 +596,40 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
   );
 }
 
+// new_number_booking: the visit a caller booked from a number not on file. Confirm saves the number on the account;
+// Remove takes it off and keeps the visit. The server refuses Resolve and Dismiss until one of them is done.
+export function NewNumberEvidence({ payload, tapFor, openCustomerIds = null, isOpenView, isAdmin, onChanged }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const p = parsePayload(payload);
+  if (!p?.card_text) return null;
+  const id = [...(openCustomerIds || p.customer_ids || [])].map(String).find((v) => UUID_PATTERN.test(v));
+  const settle = (action) => {
+    setBusy(true);
+    setError(null);
+    adminFetch(`/admin/triage/${tapFor.id}/settle-number`, { method: "POST", body: JSON.stringify({ action, expected_updated_at: tapFor.updated_at }) })
+      .then(() => onChanged())
+      .catch((err) => setError(err?.message || "That did not save. Try again."))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
+      <div className="text-14 text-zinc-900 mb-1">{p.card_text}</div>
+      <div className="text-14 text-ink-secondary"><span className="text-ink-tertiary">New number:</span> {formatPhone(p.caller_phone)}</div>
+      {id && (
+        <a href={`/admin/customers?customerId=${id}`} className="mt-1 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">Open customer</a>
+      )}
+      {id && isOpenView && isAdmin && !p.unlinked && (
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Button size="sm" variant="primary" disabled={busy} onClick={() => settle("confirm")}>Confirm number</Button>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => settle("unlink")}>Remove number</Button>
+        </div>
+      )}
+      {error && <div className="mt-1 text-14 text-alert-fg">{error}</div>}
+    </div>
+  );
+}
+
 // The shared evidence panel plus the one-tap "Save to notes" (admin, open cards only). The SERVER decides
 // which cards qualify (can_save_contact_note on the list item: one person, not a message recipient or
 // payer, a usable phone or email), so this screen holds no second copy of that rule.
@@ -611,7 +648,7 @@ function SecondContactEvidence({ payload, reasonCode, isOpenView, isAdmin, canSa
 }
 
 // Reason -> evidence component for the cards that do not use the shared ConfirmEvidence panel.
-const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence };
+const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence };
 
 // Cards settled by their own Resolve / Dismiss, never by an Accept / Deny call verdict (the server 400s
 // /verdict on each). The verdict badge is not shown on them.
@@ -619,10 +656,10 @@ const NO_VERDICT_REASONS = new Set([
   "property_role_confirm", "reschedule_link_promise", "attached_booking_followup_unbooked",
   "missing_first_name", "family_account_candidates", "on_file_house_number_conflict",
   "auto_booking_skipped_after_approval", "text_number_differs", "name_spelling_differs", "call_prepay_choice", "call_phone_yes",
-  "unresolved_billing_party",
+  "unresolved_billing_party", "new_number_booking",
 ]);
 // …of which these are an owed capture on the customer record or the office's link: Resolve is admin-only.
-const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_candidates", "name_spelling_differs", "call_prepay_choice", "call_phone_yes", "unresolved_billing_party"]);
+const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_candidates", "name_spelling_differs", "call_prepay_choice", "call_phone_yes", "unresolved_billing_party", "new_number_booking"]);
 
 // A Resolve the server refused with an instruction (the first name is still missing, the visit is still held)
 // says what to do. Only a moved version means the card changed.
@@ -1810,7 +1847,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
 
                     <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6">{synopsis}</p>
 
-                    {isTriage && React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
+                    {isTriage && React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(mode, status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
                     {isTriage && <ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
                     {isPropertyRoleCard && (
                       <PropertyRoleEvidence

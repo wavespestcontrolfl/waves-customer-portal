@@ -5,7 +5,7 @@ import { cleanup, fireEvent, render as renderPlain, screen, waitFor, within } fr
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../utils/admin-fetch';
-import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, NameSpellingEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
+import TriageInboxTabV2, { CallPrepayEvidence, ConfirmEvidence, FamilyEvidence, NameSpellingEvidence, NewNumberEvidence, PhoneYesEvidence } from './TriageInboxTabV2';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
@@ -526,6 +526,33 @@ describe('missing first-name card', () => {
       method: 'PUT', body: JSON.stringify({ expected_updated_at: card.updated_at }),
     }));
     expect(adminFetch.mock.calls.some(([url]) => String(url).includes('/verdict'))).toBe(false);
+  });
+});
+
+describe('NewNumberEvidence', () => {
+  const customer = '10000000-0000-4000-8000-000000000001';
+  const payload = { card_text: 'This visit was booked from a number we did not have.', caller_phone: '+19415550188', customer_ids: [customer] };
+  const item = { id: '20000000-0000-4000-8000-000000000002', updated_at: '2026-12-22T14:00:00.000Z' };
+  it.each([['Confirm number', 'confirm'], ['Remove number', 'unlink']])('%s acts on the card and version shown', async (name, action) => {
+    const onChanged = vi.fn();
+    render(<NewNumberEvidence payload={JSON.stringify(payload)} tapFor={item} openCustomerIds={[customer]} isOpenView isAdmin onChanged={onChanged} />);
+    expect(screen.getByText('(941) 555-0188')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open customer' })).toHaveAttribute('href', `/admin/customers?customerId=${customer}`);
+    fireEvent.click(screen.getByRole('button', { name }));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+    expect(adminFetch).toHaveBeenCalledWith(`/admin/triage/${item.id}/settle-number`, { method: 'POST', body: JSON.stringify({ action, expected_updated_at: item.updated_at }) });
+  });
+  it('shows why a confirm was refused', async () => {
+    adminFetch.mockRejectedValueOnce(new Error('All 3 service-contact slots are full on this account'));
+    render(<NewNumberEvidence payload={payload} tapFor={item} isOpenView isAdmin onChanged={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm number' }));
+    expect(await screen.findByText(/slots are full/)).toBeInTheDocument();
+  });
+  it('offers neither once the number is removed, nor to a technician', () => {
+    const { rerender } = render(<NewNumberEvidence payload={{ ...payload, unlinked: true }} isOpenView isAdmin />);
+    expect(screen.queryByRole('button')).toBeNull();
+    rerender(<NewNumberEvidence payload={payload} isOpenView isAdmin={false} />);
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });
 

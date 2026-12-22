@@ -1,0 +1,149 @@
+'use strict';
+
+// GATE_CALL_NEW_NUMBER_BOOKING: a caller from a number we did not have, matched by exact full name and address to one
+// account, may book. The link itself stays unconfirmed (call-crm-address-link.js): the number gets no text, no login,
+// no pay link, and changes nothing that exists. The visit carries one office card, and while that card is open nothing
+// is charged automatically for it (call-billing-payer-guard.js reads it with its own billing hold).
+
+const { phoneIdentityKey, toE164 } = require('../utils/phone');
+const { normalizeNamePart } = require('../utils/name-match');
+const { lockTriageCall, syncCallReviewStatus } = require('../utils/triage-locks');
+const { lockSmsPhone } = require('../utils/customer-comms-lock');
+const { owedCustomerOpenTargets } = require('../utils/missing-first-name-card');
+const crmLink = require('./call-crm-address-link');
+const { buildTriageItem } = require('./call-routing-gates');
+
+const NEW_NUMBER_BOOKING_FLAG = 'new_number_booking';
+const LIVE = ['open', 'in_progress'];
+const parse = (v) => { try { return typeof v === 'string' ? JSON.parse(v) : v || {}; } catch { return {}; } };
+
+// May this call book? Its own words are matched again, now, exactly as the link itself is (call-crm-address-link.js):
+// the strongest tier, to this one account, with the number still held here, unconfirmed, and by nobody else. An earlier
+// match earns nothing. The name must also be the account's exactly (no nickname). `address`, when given, is judged in
+// place of the addresses the caller stated. The approved extraction must itself say the visit was confirmed (it is null
+// when the call was held, or when V2 is only watching).
+async function strongLinkMayBook(conn, { customerId, link, crmArgs, address = null }) {
+  if (require('../config/feature-gates').callNewNumberBookingLive?.() !== true || !customerId || !crmArgs.callerAni) return false;
+  if (crmArgs.v2ApprovedExtraction?.scheduling?.status !== 'confirmed' || !crmLink.isCallLinkedByCrmAddress(crmArgs.call, customerId, link?.linked)) return false;
+  const now = await crmLink.currentCrmLinkDecision(conn, crmArgs, address);
+  if (now.action !== 'link' || now.tier !== 'strong_full_name' || !now.alreadyHeldOnTarget || now.customerId !== String(customerId)) return false;
+  const account = await conn('customers').where({ id: customerId }).first('first_name', 'last_name');
+  return ['first_name', 'last_name'].every((k) => normalizeNamePart(crmArgs.extracted?.[k]) && normalizeNamePart(crmArgs.extracted[k]) === normalizeNamePart(account?.[k]));
+}
+
+const hold = (reason, visit = {}) => Object.assign(new Error(`${reason}: booking held for office review`), {
+  newNumberHold: { reason, existingId: visit.id || null, existingStatus: visit.status || null, existingService: visit.service_type || null },
+});
+
+// The address on the visit, when it has one of its own (none means the account's home).
+const visitAddress = (visit) => (visit.service_address_line1 ? {
+  street_line_1: visit.service_address_line1, street_line_2: visit.service_address_line2, city: visit.service_address_city, postal_code: visit.service_address_zip,
+} : null);
+
+// What an unconfirmed caller's booking does inside the booking transaction; nothing for anyone else. A refusal throws,
+// so the transaction leaves nothing behind, and heldResult turns it into the booking path's own office hold.
+function newNumberBooking({ pending, customerId, link, crmArgs }) {
+  if (!pending) return { recheck: async () => {}, reuse: async (_trx, visit) => visit, booked: async () => {} };
+  const { call, callerAni } = crmArgs;
+  const recheck = async (trx, address = null) => {
+    if (!await strongLinkMayBook(trx, { customerId, link, crmArgs, address })) throw hold('pending_crm_address_link');
+  };
+  // Is the call still this pass's, and still linked here? A newer pass, a relink or an unlink wins. The card lock comes
+  // first: every card writer takes it before the call's row.
+  const lockCall = async (trx) => {
+    await lockTriageCall(trx, call.id);
+    if (!await crmLink.lockCallStillLinked(trx, crmArgs, customerId)) throw hold('pending_crm_address_link');
+  };
+  return {
+    // Processing takes minutes: ask again under the number's own lock, so an unlink or a new owner since then wins.
+    recheck: async (trx) => { await lockSmsPhone(trx, callerAni); await recheck(trx); },
+    // A visit found instead of made, handed back when it may be used. The card written with the visit proves this call
+    // made it; any other visit, even one staff tied to this call, is not theirs to touch or add to.
+    reuse: async (trx, visit) => {
+      const own = visit && await trx('triage_items').where({ call_log_id: call.id, reason_code: NEW_NUMBER_BOOKING_FLAG }).whereIn('status', LIVE)
+        .whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]).first('id');
+      if (visit && !own) throw hold('ambiguous_existing_appointment', visit);
+      if (own) await lockCall(trx);
+      return visit;
+    },
+    // The visit and its hold are written together (a card left by this call's earlier, cancelled visit moves to this one),
+    // and only at an address that matches this one account by itself: a
+    // match on some other address the caller mentioned does not vouch for this one.
+    booked: async (trx, visit) => {
+      await recheck(trx, visitAddress(visit));
+      await lockCall(trx);
+      await trx('triage_items').insert(buildTriageItem({
+        callLogId: call.id,
+        flag: NEW_NUMBER_BOOKING_FLAG,
+        extraction: crmArgs.v2CanonicalExtraction || undefined,
+        severity: 'advisory',
+        extraPayload: {
+          card_text: 'A caller booked a visit from a number we did not have. The name and address match this account. Until you confirm the number, it gets no texts and the visit is not charged automatically. Choose Confirm number or Remove number first; Resolve and Dismiss are refused until you do.',
+          customer_ids: [String(customerId)], scheduled_service_id: String(visit.id), caller_phone: toE164(callerAni), phone_key: phoneIdentityKey(callerAni),
+        },
+      })).onConflict(trx.raw("(call_log_id, reason_code) WHERE status IN ('open', 'in_progress')")).merge(['payload', 'updated_at']);
+      await syncCallReviewStatus(trx, call.id);
+    },
+  };
+}
+const heldResult = (err) => { if (err?.newNumberHold) return { __held: err.newNumberHold }; throw err; };
+
+// The office confirmed or unlinked a customer's number, in this transaction: confirming settles that customer's cards;
+// unlinking leaves them open, so the visit is still not charged automatically until someone settles the card. A card
+// whose number was removed earlier, or another customer's, is never released by it.
+async function settleNewNumberCards(trx, { phone, customerId, action, actorId }) {
+  const stillWaiting = (q) => q.where({ reason_code: NEW_NUMBER_BOOKING_FLAG }).whereIn('status', LIVE).whereRaw("COALESCE(payload->>'unlinked', '') <> 'true'");
+  const cards = await stillWaiting(trx('triage_items')).whereRaw("payload->>'phone_key' = ?", [phoneIdentityKey(phone)]).orderBy('call_log_id').select('id', 'call_log_id', 'payload');
+  for (const card of cards) {
+    if (await cardCustomerId(trx, card) !== String(customerId)) continue;
+    await lockTriageCall(trx, card.call_log_id);
+    const now = new Date();
+    const patch = action === 'unlink'
+      ? { payload: trx.raw("payload || ?::jsonb", [JSON.stringify({ unlinked: true, card_text: 'The number was removed from this account. The visit it booked is still on the schedule, and is not charged automatically while this card is open. Cancel the visit, or keep it and use Resolve.' })]) }
+      : { status: 'resolved', resolution_source: 'human', resolution_note: `Number confirmed by ${actorId}`, resolved_at: now };
+    await stillWaiting(trx('triage_items').where({ id: card.id })).update({ ...patch, updated_at: now });
+    await syncCallReviewStatus(trx, card.call_log_id);
+  }
+}
+
+// The live customer a card is about: a merged one's survivor.
+const cardCustomerId = async (conn, card) => String((await owedCustomerOpenTargets(conn, card.payload))[0]?.open_id || '');
+
+// The card's own Confirm / Remove. It acts on the card the admin is looking at or on nothing: the number must still be
+// waiting on that customer, and the card open and unchanged, or the whole transaction is undone.
+async function settleNumberFromCard(conn, { cardId, action, expectedUpdatedAt, actorId }) {
+  const refusal = (status, error) => ({ ok: false, status, error });
+  const card = await conn('triage_items').where({ id: cardId, reason_code: NEW_NUMBER_BOOKING_FLAG }).first();
+  if (!card) return refusal(404, 'Card not found');
+  const phone = parse(card.payload).caller_phone;
+  const customerId = await cardCustomerId(conn, card);
+  const admin = require('./sms-household-link-admin');
+  try {
+    return await conn.transaction(async (trx) => {
+      await lockSmsPhone(trx, phone);
+      // Held to the end: a contact staff save meanwhile waits, or is seen here.
+      if (customerId) await trx('customers').where({ id: customerId }).forUpdate().first('id');
+      if (!await crmLink.numberPendingOn(trx, customerId, phone)) return refusal(409, 'This number is no longer waiting to be confirmed. Reload the page.');
+      const result = await (action === 'confirm' ? admin.operatorLinkHouseholdContact : admin.operatorUnlinkHouseholdContact)(trx, { action, phone, customerId, actorId });
+      if (!result.ok) return result;
+      await lockTriageCall(trx, card.call_log_id);
+      const live = await trx('triage_items').where({ id: cardId }).whereIn('status', LIVE).first('updated_at', 'payload');
+      // A card whose number was removed decides nothing about a later link of the same number.
+      if (parse(live?.payload).unlinked === true || new Date(live?.updated_at || 0).getTime() !== new Date(expectedUpdatedAt).getTime()) throw Object.assign(new Error('stale card'), { staleCard: true });
+      await settleNewNumberCards(trx, { phone, customerId, action, actorId });
+      return result;
+    });
+  } catch (err) {
+    if (err.staleCard) return refusal(409, 'This card changed since it was shown. Reload the page.');
+    throw err;
+  }
+}
+
+// Resolve and Dismiss wait for that decision: it was not removed through this card, and this card's customer still holds it
+// unconfirmed. Who else has the number since does not matter.
+async function cardNumberStillPending(conn, rawPayload) {
+  const payload = parse(rawPayload);
+  return payload.unlinked !== true && crmLink.numberPendingOn(conn, await cardCustomerId(conn, { payload }), payload.caller_phone);
+}
+
+module.exports = { NEW_NUMBER_BOOKING_FLAG, strongLinkMayBook, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending };
