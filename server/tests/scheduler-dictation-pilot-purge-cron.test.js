@@ -2,6 +2,9 @@
  * Dictation pilot deletion: clips outlive the capture gate, so the purge must run with that gate off (like
  * every retention job it still needs GATE_CRON_JOBS). Mock baseline shared by the scheduler cron tests.
  */
+process.env.GATE_CRON_JOBS = 'true';
+delete process.env.GATE_DICTATION_PILOT_CAPTURE;
+
 jest.mock('../utils/scheduled-cron', () => ({
   schedule: jest.fn(), scheduleTimeout: jest.fn(), scheduleInterval: jest.fn(),
 }));
@@ -13,10 +16,6 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/twilio', () => ({}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../config/feature-gates', () => ({
-  isEnabled: jest.fn(), gateEnvValue: jest.fn(() => false), logGateStatus: jest.fn(),
-  recurringSeriesTopUpLive: jest.fn(() => false),
-}));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn(async (_key, task) => task()), settleDeadRunningJobs: jest.fn(async () => []) }));
 jest.mock('../services/auto-dispatch', () => ({ runAutoDispatch: jest.fn() }));
 jest.mock('../services/auto-dispatch/audit', () => ({ flagUnplacedVisits: jest.fn() }));
@@ -34,14 +33,12 @@ jest.mock('../services/dictation-pilot-storage', () => ({ deleteExpiredPilotClip
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
-const { isEnabled } = require('../config/feature-gates');
 const { runBookingFunnelCanary } = require('../services/booking-funnel-canary');
 const { deleteExpiredPilotClips } = require('../services/dictation-pilot-storage');
 const logger = require('../services/logger');
 const { initScheduledJobs } = require('../services/scheduler');
 
 function sixHourTick() {
-  isEnabled.mockImplementation((name) => name === 'cronJobs');
   initScheduledJobs();
   const jobs = cron.schedule.mock.calls.filter(([expression]) => expression === '37 */6 * * *');
   expect(jobs).toHaveLength(1);
