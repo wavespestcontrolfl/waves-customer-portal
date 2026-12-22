@@ -18,7 +18,7 @@ const logger = require('./logger');
 const { scrubPansDetailed, CARD_CONTEXT_RE, CVV_KEYWORD } = require('../utils/pan-scrub');
 const { redactContact } = require('../utils/redact-contact');
 const { redactString, newState } = require('../utils/signed-link-redaction');
-const { etDateString, addETDays } = require('../utils/datetime-et');
+const { etDateString, addETDays, validCalendarDate } = require('../utils/datetime-et');
 const { DICTATION_AUDIO_TYPES } = require('./dictation-upload');
 const {
   defaultS3, resolveBucket, storageError, listKeysUnder, deleteKeyList, streamToBuffer,
@@ -32,7 +32,6 @@ const MAX_TEXT_CHARS = 20000;
 const MAX_EDIT_PAIRS = 20;
 const MAX_CLIPS_PER_EDIT = 50;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const ET_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const PILOT_KEY_RE = /^dictation-pilot\/(\d{4}-\d{2}-\d{2})\/[a-z0-9-]+\.[a-z0-9]+$/;
 const ALLOWED_EXTS = new Set([...DICTATION_AUDIO_TYPES.values()].map((name) => name.split('.').pop()));
 const EDIT_SURFACES = new Set(['sms', 'visit_note']);
@@ -113,7 +112,7 @@ function audioWithheldFor(panCount, texts) {
 const countOrZero = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_TEXT_CHARS ? v : 0);
 
 function requireEtDate(value) {
-  if (!ET_DATE_RE.test(String(value || ''))) throw storageError(400, 'Invalid pilot date');
+  if (!validCalendarDate(value)) throw storageError(400, 'Invalid pilot date');
   return value;
 }
 

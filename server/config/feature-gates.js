@@ -10230,10 +10230,8 @@ module.exports.rescheduleRequestBoxLive = rescheduleRequestBoxLive;
 // Kill = unset.
 function dictationPilotCaptureLive(env = process.env, now = new Date()) {
   const raw = String(env.GATE_DICTATION_PILOT_CAPTURE || '');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
-  const day = new Date(`${raw}T00:00:00Z`);
-  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== raw) return false;
-  return require('../utils/datetime-et').etDateString(now) <= raw;
+  const { etDateString, validCalendarDate } = require('../utils/datetime-et');
+  return validCalendarDate(raw) !== null && etDateString(now) <= raw;
 }
 // GATE_DICTATION_PILOT_CAPTURE reader, on its own line so gate PRs never conflict.
 module.exports.dictationPilotCaptureLive = dictationPilotCaptureLive;
