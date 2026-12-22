@@ -15,6 +15,12 @@ import { captureNativeBadgeUpdate } from '../native/nativeBadge';
 import { UNREAD_CHANGED_EVENT } from '../hooks/useUnreadConversations';
 import { CUSTOMER_SURFACE } from '../theme-customer';
 import AdminBellPanel from './admin/AdminBellPanel';
+import useRecentlyDone from '../hooks/useRecentlyDone';
+import {
+  ACTIVITY_FEED_LINK_RE, CHANGED_NOTE, actionsFor, areaChipLabel, canMarkDone, customerNameFor, displayTitle,
+  draftQuoteLinkFor, fullTextFor, linkFor, parsedMetadata, replyLinkFor, staffRoleFromToken,
+  voicemailRecordingFor,
+} from '../lib/adminAlertRow';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const PUSH_RECEIVED_MESSAGE = 'waves:push-received';
@@ -27,22 +33,6 @@ function openBellLink(href, type, navigate, setOpen) {
   if (type === 'admin' && !confirmLeaveIfGuarded()) return;
   setOpen(false);
   navigateSpaOrFallback(navigate, href, redirectDocumentHref);
-}
-
-// Local, unverified role hint from the staff JWT — gates nothing
-// security-sensitive (same pattern as push-subscribe.js): the server
-// already scopes counts and push badge fields to admin-role users; this
-// only keeps a technician's portal session from painting a badge onto
-// their home-screen icon, matching the push side's admin-only scope.
-function staffRoleFromToken() {
-  try {
-    const raw = localStorage.getItem('waves_admin_token');
-    if (!raw) return null;
-    const payload = JSON.parse(atob(raw.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
-    return payload.role || null;
-  } catch {
-    return null;
-  }
 }
 
 // Today → More mounts PushSettingsV2 for both staff roles. The server
@@ -91,25 +81,6 @@ async function syncAppBadge(count, at) {
   } catch { /* badge sync must never surface to the bell */ }
 }
 
-// ops_digest legacy prefix (pre admin-alerts-brevity scope, 2026-09-28): a
-// row written before that scope still carries ACT:/FIX:/FIRST:/FYI:/OK:/
-// [Review] on its title. A new row never does — the same grammar rides in
-// metadata.kind instead (digestKindChip below), so this is display-only
-// cleanup for old rows, never something a new row needs stripped.
-const LEGACY_DIGEST_PREFIX = /^(ACT:|FIX:|FIRST:|FYI:|OK:|\[Review\])\s*/i;
-function displayTitle(n) {
-  return n && n.category === 'ops_digest' && n.title ? n.title.replace(LEGACY_DIGEST_PREFIX, '') : (n && n.title) || '';
-}
-
-function parsedMetadata(n) {
-  if (!n) return null;
-  if (n.metadata && typeof n.metadata === 'object') return n.metadata;
-  if (typeof n.metadata === 'string') {
-    try { return JSON.parse(n.metadata); } catch { return null; }
-  }
-  return null;
-}
-
 // Small chip for an ops_digest row's action grammar — 'Needs you' for
 // ACT/REVIEW, 'Broken' for FIX. No chip for FYI or a non-digest row (the
 // title carried the same grammar as a prefix before this scope; the chip
@@ -123,29 +94,6 @@ function digestKindChip(n) {
   return null;
 }
 
-// The server names a row's Area (`areaChip`, one of the nine Areas) only on the admin list, which it ranks.
-// One small neutral chip, so it never competes with the Needs you / Broken chip beside it.
-function areaChipLabel(n) {
-  return n && typeof n.areaChip === 'string' && n.areaChip ? n.areaChip : null;
-}
-
-// An ops_digest row whose link is the shared Activity feed gets `&focus=<id>`
-// appended on click, so AgentActivityTab can expand and scroll straight to
-// this row's item instead of landing on the top of a long feed.
-const ACTIVITY_FEED_LINK_RE = /^\/admin\/agents\?tab=activity\b/;
-function linkFor(n) {
-  const link = n && n.link;
-  if (!link) return link;
-  // Older daily bells still point at the day board.
-  if (n.category === 'billing' && parsedMetadata(n)?.subject?.id === 'forgotten-money-daily') {
-    return '/admin/dispatch?tab=schedule&view=follow-ups';
-  }
-  if (n.category === 'ops_digest' && ACTIVITY_FEED_LINK_RE.test(link)) {
-    return `${link}${link.includes('?') ? '&' : '?'}focus=${encodeURIComponent(n.id)}`;
-  }
-  return link;
-}
-
 // An ops_digest row's full report lives only in the Agents → Activity feed
 // (`detail`). When the row's own tap goes somewhere else — a mapped work page
 // like /admin/communications, or nowhere — a secondary "Full report" link
@@ -156,75 +104,6 @@ function reportLinkFor(n) {
   if (n.link && ACTIVITY_FEED_LINK_RE.test(n.link)) return null;
   return `/admin/agents?tab=activity&focus=${encodeURIComponent(n.id)}`;
 }
-
-// A positive-WDO finding bell carries metadata.draftQuoteLink (relative /admin/
-// URL to open the estimate builder prefilled for a termite treatment quote).
-const ADMIN_DRAFT_QUOTE_LINK_RE = /^\/admin\/(?:estimates|pipeline)(?:[/?#]|$)/;
-function draftQuoteLinkFor(n, type) {
-  if (type !== 'admin' || !n) return null;
-  const meta = parsedMetadata(n);
-  const raw = typeof meta?.draftQuoteLink === 'string' ? meta.draftQuoteLink.trim() : '';
-  return ADMIN_DRAFT_QUOTE_LINK_RE.test(raw) ? raw : null;
-}
-
-// An admin row's body is cut to one sentence (notification-service's brevity
-// guard) and the full original text is stored in `detail`. Every admin row
-// but an ops_digest one (its full report is the Activity feed's "Full report"
-// link above) reads that text back inline from the bell.
-function fullTextFor(n, type) {
-  if (type !== 'admin' || !n || n.category === 'ops_digest') return null;
-  return typeof n.detail === 'string' && n.detail.trim() ? n.detail : null;
-}
-
-// "Show full text" / "Hide full text": its own click and key handling, never
-// the row's — the row still navigates to its link and marks itself read only
-// on its own tap. `pre-wrap` keeps a list body's line breaks.
-function isPersistedAdminRow(n, type) {
-  return type === 'admin' && n?.id != null && !String(n.id).startsWith('live:');
-}
-
-// A persisted admin row can be marked done by an admin (docs/admin-notifications.md
-// section 4.3: read is not done; PUT /:id/done is requireAdmin). The `live:`
-// dashboard overlay rows have no persisted id and customer/technician bells
-// cannot close shared admin alerts, so none of them offer Done.
-function canMarkDone(n, type) {
-  return isPersistedAdminRow(n, type) && staffRoleFromToken() === 'admin';
-}
-
-// A voicemail bell's recording (owner 2026-11-04: "a button where we can click on the voicemail and listen to it
-// within the admin section"): the call the row names (call-recording-processor.js puts its call_log id in the
-// payload), played through the admin-only audio proxy that the Calls tab uses. Shown to the admin role by the local
-// role hint (the proxy enforces it). Not on the AI-call callback (reason sandy_provider_failure): that bell is
-// raised during the call, before there is a recording.
-const CALL_LOG_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-function voicemailRecordingFor(n, type) {
-  if (!canMarkDone(n, type) || n.category !== 'voicemail_callback' || staffRoleFromToken() !== 'admin') return null;
-  const meta = parsedMetadata(n);
-  const payload = meta?.triggerKey === 'customer_voicemail_callback' ? meta.payload : null;
-  if (!payload || typeof payload !== 'object' || payload.reason === 'sandy_provider_failure') return null;
-  const id = String(payload.callLogId || '');
-  return CALL_LOG_ID_RE.test(id) ? id : null;
-}
-
-// Admin SMS bell rows get a primary "Reply →" jump straight to that thread with
-// focus=reply so CommunicationsPageV2 focuses the reply composer on load (owner 2026-12-04 "fast path").
-const SMS_THREAD_LINK_RE = /^\/admin\/communications\?(?:.*&)?(?:thread|message)=/;
-function replyLinkFor(n, type) {
-  if (!canMarkDone(n, type) || n.category !== 'inbound_sms') return null;
-  const href = linkFor(n);
-  if (typeof href !== 'string' || !SMS_THREAD_LINK_RE.test(href)) return null;
-  try {
-    const u = new URL(href, 'https://waves.local');
-    u.searchParams.set('focus', 'reply');
-    return `${u.pathname}${u.search}${u.hash}`;
-  } catch {
-    return null;
-  }
-}
-
-// The note shown when a stale alert is refused (409 'changed'), shared by the
-// Reopen and row-button paths.
-const CHANGED_NOTE = 'That alert changed \u2014 the list was refreshed.';
 
 // The Waves Admin push's Call (server alert-call-button.js pushCallAction), as "<row id>.<version>". While a staff
 // page is open, the app sends it as a cancelable 'wavesadmin:alertcall' window event (detail = { value }); the bell
@@ -279,101 +158,8 @@ function linkOpensBell(url) {
   try { return new URL(url, window.location.origin).searchParams.get('bell') === 'open'; } catch { return false; }
 }
 
-// Buttons the server set on an open persisted admin row (`actions`: an array of
-// { id, label, prompt? }). Never on a `live:` row or a customer bell.
-function actionsFor(n, type) {
-  if (!isPersistedAdminRow(n, type) || staffRoleFromToken() === 'technician' || !Array.isArray(n.actions)) return [];
-  return n.actions.filter((a) => a && typeof a.id === 'string' && a.id && typeof a.label === 'string' && a.label);
-}
-
-// The customer an admin row is about (the server reads it from the record behind the alert).
-// Shown under the title unless the title already carries the whole name.
-function customerNameFor(n, type) {
-  const name = type === 'admin' && typeof n?.customer?.name === 'string' ? n.customer.name.trim() : '';
-  if (!name) return null;
-  return String(n.title || '').toLowerCase().includes(name.toLowerCase()) ? null : name;
-}
-
 const SENT_NOTE = 'Sent to Claude.';
 const COPY_SENT_NOTE = 'Copy sent to Claude.';
-
-function useRecentlyDone({ open, basePath, requestJson, loadNotifications, fetchCount }) {
-  // "Recently done" (admin role only): done rows from the last 7 days, so an
-  // accidental Done can be reopened. doneError is 'load' | 'reopen' | null.
-  const [doneOpen, setDoneOpen] = useState(false);
-  const [doneRows, setDoneRows] = useState([]);
-  const [doneLoading, setDoneLoading] = useState(false);
-  const [doneError, setDoneError] = useState(null);
-  const [doneNext, setDoneNext] = useState(null); // the server's cursor for older done rows
-  const [doneNote, setDoneNote] = useState(null); // short inline note after a stale Reopen
-  // A request can finish after the user expands or hides Recently done.
-  const doneVisible = useRef(false);
-  useEffect(() => { doneVisible.current = open && doneOpen; }, [open, doneOpen]);
-  const doneSeqRef = useRef(0);
-  // more: append the page after the last one read (keyset cursor), so every
-  // done row in the window is reachable however many closed after it.
-  const loadDone = async ({ more = false } = {}) => {
-    const seq = ++doneSeqRef.current;
-    setDoneLoading(true);
-    setDoneError(null);
-    if (!more) {
-      setDoneRows([]);
-      setDoneNext(null);
-    }
-    try {
-      const d = await requestJson(`${basePath}/done${more && doneNext ? `?before=${encodeURIComponent(doneNext)}` : ''}`);
-      if (seq !== doneSeqRef.current) return;
-      setDoneRows(prev => {
-        if (!more) return d.notifications || [];
-        const ids = new Set(prev.map(n => n.id));
-        return [...prev, ...(d.notifications || []).filter(n => !ids.has(n.id))];
-      });
-      setDoneNext(d.next || null);
-    } catch {
-      if (seq !== doneSeqRef.current) return;
-      setDoneError('load');
-    }
-    setDoneLoading(false);
-  };
-
-  const toggleDone = () => {
-    const next = !doneOpen;
-    setDoneOpen(next);
-    setDoneNote(null);
-    if (next) loadDone();
-  };
-
-  // Reopen puts the row back in the bell: it leaves this list once the server
-  // accepts it, then the main list and the badge are re-read. `doneAt` is the
-  // full-precision done_at token the list served for this row: the server
-  // reopens only while the row is still done by that close, so a stale list
-  // can never clear a NEWER completion. A 409 means the row changed (or is no
-  // longer reopenable): the list is re-read and a short note says so.
-  const reopenDone = async (n) => {
-    setDoneError(null);
-    setDoneNote(null);
-    try {
-      await requestJson(`${basePath}/${n.id}/reopen`, { method: 'PUT', body: JSON.stringify({ doneAt: n.done_at_token }) });
-    } catch (err) {
-      if (err?.status === 409) {
-        loadDone();
-        setDoneNote(CHANGED_NOTE);
-        return;
-      }
-      setDoneError('reopen');
-      return;
-    }
-    setDoneRows(prev => prev.filter(x => x.id !== n.id));
-    loadNotifications();
-    fetchCount();
-  };
-
-  const refreshDone = () => { if (doneVisible.current) loadDone(); };
-  return {
-    setDoneOpen, refreshDone,
-    doneProps: { doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext, loadDone, reopenDone },
-  };
-}
 
 // sessionReady (admin layout): false while the staff session is still being verified.
 export default function NotificationBell({ type = 'admin', customerId, sessionReady = true }) {

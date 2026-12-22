@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
-import CommunicationsPageV2 from "./CommunicationsPageV2";
+import CommunicationsPageV2, { customerLinkRows } from "./CommunicationsPageV2";
+import { codeTitle } from "../../lib/quickLinkCodes";
 
 const line = "+19415550199";
 const MESSAGES = [
@@ -49,26 +50,28 @@ const sections = () => within(screen.getByRole("navigation", { name: "Messages s
   .getAllByRole("button").map((button) => button.textContent.trim());
 
 describe("Communications tabs by role", () => {
-  it("gives a technician four direct tabs: SMS, Emergency, Messenger and Promises", async () => {
+  it("gives a technician three direct tabs: SMS, Messenger and Promises", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Emergency", "Messenger", "Promises"]);
+    expect(sections()).toEqual(["SMS", "Messenger", "Promises"]);
   });
 
-  it("opens #tab=emergency directly without loading or marking SMS read, and keeps an SMS draft across tab switches", async () => {
+  it("opens an old #tab=emergency link without loading or marking SMS read, and keeps an SMS draft across tab switches", async () => {
     mount("technician", "/admin/communications?phone=%2B19415550123&thread=conv1#tab=emergency");
     expect(await screen.findByRole("link", { name: "Call 911" })).toBeInTheDocument();
     const urls = fetch.mock.calls.map(([url]) => String(url));
     expect(urls.some((url) => url.includes("/admin/communications/log"))).toBe(false);
     expect(urls.some((url) => url.includes("/messages/read"))).toBe(false);
 
-    // Switch to SMS, type a draft, switch to Emergency and back — draft stays intact and unsent.
+    // Switch to SMS, type a draft, open the emergency numbers from Quick Links and close them: the draft stays, unsent.
     fireEvent.click(screen.getByRole("button", { name: /^SMS/ }));
     const box = await screen.findByRole("textbox", { name: "Text message" });
     fireEvent.change(box, { target: { value: "Draft stays safe" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Emergency/ }));
-    expect(await screen.findByRole("link", { name: /Poison Control/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^SMS/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Open emergency numbers" }));
+    const sheet = within(screen.getByRole("dialog", { name: "Quick Links" }));
+    expect(sheet.getByRole("link", { name: /Poison Control/i })).toBeInTheDocument();
+    fireEvent.click(sheet.getByRole("button", { name: "Close" }));
     expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Draft stays safe");
     const postSms = fetch.mock.calls.some(([url, opts]) => String(url).endsWith("/communications/sms") && opts?.method === "POST");
     expect(postSms).toBe(false);
@@ -88,8 +91,36 @@ describe("Communications tabs by role", () => {
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Messenger", "Queue", "Promises", "Text templates", "Email templates", "Automations", "Routing", "Emergency"]);
+    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Messenger", "Queue", "Promises", "Templates", "Routing"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });
 
+describe("customer rows in Quick Links by role", () => {
+  const all = { recipient: "+15557654321", customerId: "c1", techTexts: true, receiptLinks: true, consultationLinks: true };
+  const made = (more) => customerLinkRows({ ...all, ...more }).filter((row) => row.dynamic);
+  const PRICE = ["estimate", "receipt", "statement", "contract", "card_request"];
+
+  it("a technician never sees a link whose page shows prices; the office keeps them, with no code", () => {
+    const tech = made({ isAdmin: false }).map((row) => row.key);
+    expect(tech).toEqual(expect.arrayContaining(["review_request", "pay_balance", "service_report", "reschedule", "moving"]));
+    for (const key of PRICE) expect(tech).not.toContain(key);
+    expect(made({ isAdmin: true }).filter((row) => row.noCode).map((row) => row.key).sort()).toEqual([...PRICE].sort());
+  });
+
+  it("every row with a code has words for the customer to read above it", () => {
+    for (const row of made({ isAdmin: true }).filter((r) => !r.noCode)) expect(codeTitle(row)).not.toBe(row.name);
+  });
+
+  it("texting off: a technician's rows are codes only; the office's never are", () => {
+    expect(made({ isAdmin: false, techTexts: false }).every((row) => row.codeOnly)).toBe(true);
+    expect(made({ isAdmin: false }).some((row) => row.codeOnly)).toBe(false);
+    expect(made({ isAdmin: true, techTexts: false }).some((row) => row.codeOnly)).toBe(false);
+  });
+
+  it("a technician needs the customer's record, the office only a recipient", () => {
+    expect(made({ isAdmin: false, customerId: null })).toEqual([]);
+    expect(made({ isAdmin: true, customerId: null }).length).toBeGreaterThan(10);
+    expect(made({ isAdmin: true, recipient: "" })).toEqual([]);
+  });
+});

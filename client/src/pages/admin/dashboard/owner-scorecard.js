@@ -58,13 +58,22 @@ function customersKept({ kpis }, errors) {
   return { ...item, value: pct(kpis.retention.pct), sub: (kpis.periodLabel || "this period").toLowerCase(), series: null };
 }
 
+// Every plan customer has one address, so a plan customer is a household.
+function planHousehold({ recurringPlansBridge: bridge }, errors) {
+  const item = { id: "planHousehold", label: "Plan revenue per household", format: "money" };
+  const { customers, monthly } = bridge?.summary || {};
+  if (!customers) return missing(item, bridge, errors.recurringPlansBridge);
+  return { ...item, value: fmtMoney((monthly * 12) / customers), sub: "a year", series: null };
+}
+
+// Industry recurring share: NPMA 2025, 246 firms.
 function recurringShare({ buyerView }, errors) {
   const item = { id: "recurringShare", label: "Recurring share", format: "pct" };
   if (buyerView?.recurring?.share == null) return missing(item, buyerView, errors.buyerView);
   return {
     ...item,
     value: pct(buyerView.recurring.share),
-    sub: window12(buyerView.recurring.monthsCounted, "of revenue"),
+    sub: `${window12(buyerView.recurring.monthsCounted, "of revenue")} · industry 74%`,
     series: monthSeries(buyerView.series, (m) => m.recurringSharePct),
   };
 }
@@ -133,6 +142,7 @@ export function buildOwnerScorecard(feeds, errors = {}) {
     routeFill(feeds, errors),
     netCustomers(feeds, errors),
     customersKept(feeds, errors),
+    planHousehold(feeds, errors),
     recurringShare(feeds, errors),
     grossMargin(feeds, errors),
     ownerProfit(feeds, errors),

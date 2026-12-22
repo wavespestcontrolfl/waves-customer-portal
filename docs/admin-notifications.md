@@ -100,7 +100,7 @@ How: `buttons: { kind, items: [{ id, label, prompt?, args? }] }` in the spec, ke
 `id` is a slug; `label` is at most 32 characters; `prompt` is one sentence of at most 110 characters
 that the bell asks before it sends (give one to any step the bell cannot undo); `args` holds up to
 four short strings or numbers that the handler checks again at the tap. `composeAdminAlert` checks
-the shape and the section 3 tokens in labels and prompts. The bell list serves a row's buttons as
+the shape and the section 3 tokens in labels and prompts. The Alerts page Feed shows the same buttons as the bell. The bell list serves a row's buttons as
 `actions` (`{ id, label, prompt }`) to the admin role only, on open rows, while the kind's gate is
 on. A kind whose buttons depend on the record as it stands now gives its handler `visibleItems(rows)`:
 one read for that kind's rows on the page, answering which stored buttons each row serves (a row it
@@ -427,7 +427,10 @@ customer's message by this rule.
    customer texts and emails (`KEEP_OPEN_CONTACT_CATEGORIES`: `inbound_sms`, `inbound_email`; owner ruling
    2026-12-04 `"fast path"`) are also excluded from `quiet-72h` so they stay open until answered, closed by a
    person, or hit the 30-day `age30` safety ceiling; any left unanswered >72 hours also appear in the Monday review
-   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). Also kept:
+   bell (`monday-review-fell-off.js` `loadStaleOpenContacts`, linking to `/admin/communications?needsResponse=true`). A customer's call
+   request on an estimate (category `estimate_change_request` with a `call_back` button; owner 2026-12-22) stays the
+   same way: it closes when a person calls, texts or emails the customer, on Done, or at 30 days. Done or an answer
+   also closes its request row (`portal-inbox.js` `closeCallRequestsOfDoneAlerts`). Also kept:
    Activity-only rows, non-ops Claude-queue rows (`claudeQueue` other than `'ops-job'`, plus `sentToClaude`; owner 2026-12-15 `"OPS 72"`: main-bell `ops-job` dev/ops reminders expire after 72 quiet hours), and the rows of an emitter that raises a fresh row by itself while its
    condition holds (the row's first `RERING` match is `periodic`: held, never closed). Recently done offers Reopen for a
    `quiet-72h` row; the Reopen stamps `metadata.quietHoldFrom`, so the row gets 72 more hours (a relevance re-arm

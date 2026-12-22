@@ -187,12 +187,13 @@ export function GlassReviewMarquee({ reviews }) {
  * Hidden entirely off-mobile and without glass (display:none default; the
  * media query only flips it on under html[data-glass-theme]).
  */
-export function GlassStickyBookBar({ show = false, slotMeta, onApprove }) {
+export function GlassStickyBookBar({ show = false, slotMeta, onApprove, oneTime = false }) {
   if (!show) return null;
+  const fallbackLabel = oneTime ? 'Approve and schedule →' : 'Approve my plan →';
   return (
     <div className="gc-mbb">
       <button type="button" className="gc-mbb-btn" data-glass-pill="" style={{ flex: 1, width: '100%' }} onClick={onApprove}>
-        {slotMeta ? `Approve ${approveSlotWhen(slotMeta)} →` : 'Approve my plan →'}
+        {slotMeta ? `Approve ${approveSlotWhen(slotMeta)} →` : fallbackLabel}
       </button>
     </div>
   );

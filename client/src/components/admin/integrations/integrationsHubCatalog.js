@@ -5,19 +5,38 @@ export const INTEGRATION_CATEGORIES = [
   { key: "all", label: "All" },
   { key: "needs_attention", label: "Needs attention" },
   { key: "messaging", label: "Messaging" },
-  { key: "payments", label: "Payments" },
-  { key: "ads", label: "Ads" },
-  { key: "social", label: "Social" },
-  { key: "ai", label: "AI" },
-  { key: "data", label: "Data" },
-  { key: "infra", label: "Infra" },
-  { key: "mobile", label: "Mobile" },
-  { key: "fleet", label: "Fleet" },
+  { key: "marketing", label: "Marketing" },
+  { key: "operations", label: "Operations" },
+  { key: "systems", label: "Systems" },
 ];
 
-const CATEGORY_LABELS = Object.fromEntries(
-  INTEGRATION_CATEGORIES.map((entry) => [entry.key, entry.label]),
-);
+const TAB_KEYS = new Set(INTEGRATION_CATEGORIES.map((entry) => entry.key));
+
+// The finer category each card shows, and the tab that holds it. Links saved
+// with an older ?category= value (ads, social, data...) open that tab.
+const CATEGORY_LABELS = {
+  messaging: "Messaging",
+  mobile: "Mobile",
+  ads: "Ads",
+  social: "Social",
+  payments: "Payments",
+  fleet: "Fleet",
+  ai: "AI",
+  data: "Data",
+  infra: "Infra",
+};
+
+const CATEGORY_TAB = {
+  messaging: "messaging",
+  mobile: "messaging",
+  ads: "marketing",
+  social: "marketing",
+  payments: "operations",
+  fleet: "operations",
+  ai: "systems",
+  data: "systems",
+  infra: "systems",
+};
 
 const META_ADS_IDS = new Set(["meta_ads", "meta_capi", "meta_audiences"]);
 
@@ -434,8 +453,7 @@ const HUB_META = {
 export function normalizeCategoryKey(raw) {
   if (!raw) return "all";
   const value = String(raw).trim().toLowerCase();
-  if (CATEGORY_LABELS[value]) return value;
-  return "all";
+  return TAB_KEYS.has(value) ? value : CATEGORY_TAB[value] || "all";
 }
 
 function inferCategoryKey(rawCategory) {
@@ -1031,7 +1049,7 @@ export function filterHubItems(items, categoryKey, query) {
   return items.filter((item) => {
     if (categoryKey === "needs_attention") {
       if (item.state !== "needs_attention" && item.state !== "expiring") return false;
-    } else if (categoryKey !== "all" && item.category !== categoryKey) {
+    } else if (categoryKey !== "all" && CATEGORY_TAB[item.category] !== categoryKey) {
       return false;
     }
     return matchesSearch(item, needle);

@@ -5,7 +5,8 @@ const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
 const { loadAdvisorAlerts, formatAdvisorReport } = require('../services/tax-advisor-records');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, diffDateOnlyDays } = require('../utils/date-only');
+const { AGING_KEYS, agingBucketFor } = require('../utils/aging-buckets');
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const { taxPeriodFor } = require('../utils/tax-period');
 const featureGates = require('../config/feature-gates');
@@ -1477,20 +1478,18 @@ router.get('/accounts-receivable', async (req, res, next) => {
       )
       .orderBy('invoices.due_date', 'asc');
 
-    const now = new Date();
-    let totalOutstanding = 0, current = 0, over30 = 0, over60 = 0, over90 = 0;
+    const today = etDateString();
+    let totalOutstanding = 0;
+    const aging = Object.fromEntries(AGING_KEYS.map((key) => [key, 0]));
     const items = invoices.map(inv => {
       // Net applied account/deposit credit, so A/R totals (and the SMS
       // reminder) ask for the COLLECTIBLE amount, matching every other
       // receivable query.
       const amount = inv.total != null ? invoiceAmountDue(inv) : 0;
-      const dueDate = inv.due_date || inv.created_at;
-      const daysOverdue = dueDate ? Math.max(0, Math.floor((now - new Date(dueDate)) / 86400000)) : 0;
-      let bucket = 'current';
-      if (daysOverdue >= 90) { bucket = '90+'; over90 += amount; }
-      else if (daysOverdue >= 60) { bucket = '60'; over60 += amount; }
-      else if (daysOverdue >= 30) { bucket = '30'; over30 += amount; }
-      else { current += amount; }
+      // Whole ET days past the due date; a bill with no due date is current, as on every other screen.
+      const daysOverdue = Math.max(0, inv.due_date ? diffDateOnlyDays(inv.due_date, today) : 0);
+      const bucket = agingBucketFor(daysOverdue);
+      aging[bucket] += amount;
       totalOutstanding += amount;
 
       return {
@@ -1501,7 +1500,7 @@ router.get('/accounts-receivable', async (req, res, next) => {
         phone: inv.phone,
         invoiceNumber: inv.invoice_number || inv.id,
         amount,
-        dueDate,
+        dueDate: inv.due_date || inv.created_at,
         daysOverdue,
         bucket,
         status: inv.status,
@@ -1510,7 +1509,7 @@ router.get('/accounts-receivable', async (req, res, next) => {
     });
 
     res.json({
-      summary: { total: totalOutstanding, current, over30, over60, over90, count: items.length },
+      summary: { total: totalOutstanding, ...aging, count: items.length },
       invoices: items.sort((a, b) => b.daysOverdue - a.daysOverdue),
     });
   } catch (err) { next(err); }

@@ -94,6 +94,7 @@ import CompletionPricingCard from "../../components/schedule/CompletionPricingCa
 import PromiseCheck, { currentMark, promiseMarksPayload, promiseMarksSignature } from "../../components/schedule/PromiseCheck";
 import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
+import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
@@ -13357,6 +13358,11 @@ export function CompletionPanel({
   // captions attach to the photo entries. Not draft-persisted — photos
   // themselves aren't, and a summary without its photos would be stale.
   const [typedPhotoSummary, setTypedPhotoSummary] = useState("");
+  const addPhotoSummaryToNotes = () => {
+    const summary = typedPhotoSummary.trim();
+    if (!summary) return;
+    setNotes((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${summary}` : summary));
+  };
   const [photoAnalyzing, setPhotoAnalyzing] = useState(false);
   const [photoAiError, setPhotoAiError] = useState("");
   // Mirror of servicePhotos for the post-await staleness check — reading
@@ -20702,16 +20708,13 @@ export function CompletionPanel({
                     summary={typedPhotoSummary}
                     summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary — review, then add to notes if useful"}
                     onSummary={setTypedPhotoSummary}
-                    onAddSummaryToNotes={isTypedFindings ? null : () => {
-                      const summary = typedPhotoSummary.trim();
-                      if (!summary) return;
-                      setNotes((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${summary}` : summary));
-                    }}
+                    onAddSummaryToNotes={isTypedFindings ? null : addPhotoSummaryToNotes}
                   />
                 </>
               )}
               </div>
             </Field></details>
+            <VisitPhotoReview visit={service} completed={Boolean(completionResult)} locked={generating} />
             {/* Post-AI-draft structured selections — the tagged lines no
                 longer ride in the report text, so the pills are the deselect
                 handle (tap × to remove an item before completing). */}
@@ -23162,16 +23165,13 @@ export function CompletionPanel({
                 summary={typedPhotoSummary}
                 summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary — review, then add to notes if useful"}
                 onSummary={setTypedPhotoSummary}
-                onAddSummaryToNotes={isTypedFindings ? null : () => {
-                  const summary = typedPhotoSummary.trim();
-                  if (!summary) return;
-                  setNotes((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${summary}` : summary));
-                }}
+                onAddSummaryToNotes={isTypedFindings ? null : addPhotoSummaryToNotes}
               />
             </>
           )}
           </div>
           </details>
+          <VisitPhotoReview visit={service} completed={Boolean(completionResult)} locked={generating} />
           {/* Post-AI-draft structured selections — the tagged lines no longer
               ride in the report text, so the pills are the deselect handle
               (click × to remove an item before completing). */}

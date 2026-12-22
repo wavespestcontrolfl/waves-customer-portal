@@ -166,7 +166,7 @@ async function main() {
   async function checkMessages(width, theme) {
     const { page, state } = await openPage(width, { coarse: width === 390, theme });
     const label = `${width}-${theme}`;
-    const view = (name) => page.getByRole('navigation', { name: 'Email template views' }).getByRole('button', { name, exact: true });
+    const view = (name) => page.getByRole('navigation', { name: 'Template views' }).getByRole('button', { name, exact: true });
     const retry = page.getByRole('button', { name: 'Try again', exact: true });
     const error = page.getByText('Synthetic service unavailable', { exact: true });
     await page.goto(`${server.baseUrl}/admin/communications#tab=email_templates`);
@@ -183,7 +183,10 @@ async function main() {
     assert.equal(await error.count(), 0);
     await shot(page, `issues-${label}`);
     await issue.press('Enter');
-    await page.locator('#email-template-row-sample_template').waitFor();
+    // The template opens beside the list on a wide screen, and in its place on a narrow one.
+    await page.getByRole('button', { name: 'Reload', exact: true }).waitFor();
+    assert.equal(await page.locator('#email-template-row-sample_template').isVisible(), width >= 1280);
+    assert.equal(await page.getByRole('button', { name: 'Back to email templates' }).isVisible(), width < 1280);
 
     await view('Suppressions').click();
     const customer = page.getByRole('link', { name: 'Jo Li', exact: true });
@@ -571,7 +574,7 @@ async function main() {
             const { page } = await openPage(390, { role });
             await page.goto(`${server.baseUrl}/admin/communications?id=${a.id}#tab=${tab}`);
             await channel(page, 'SMS').waitFor();
-            for (const name of ['Email', 'Email templates', 'Queue']) assert.equal(await channel(page, name).count(), 0);
+            for (const name of ['Email', 'Templates', 'Queue']) assert.equal(await channel(page, name).count(), 0);
             await page.close();
           }
           const requests = report.requests.filter((r) => r.stage === stage);

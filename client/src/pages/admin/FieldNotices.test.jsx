@@ -69,6 +69,16 @@ it("keeps the page while a reply is sending: no notice button or link leaves it"
   expect(screen.getByRole("button", { name: "Open stop" })).toBeInTheDocument();
 });
 
+it("lists the technician's open visits from earlier days, each with a way to finish it", async () => {
+  answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ id: "visit-7", status: "on_site",
+    scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" }] };
+  show();
+  expect(await screen.findByText("Unfinished visits (1)")).toBeInTheDocument();
+  expect(screen.getByText(/Sun, Dec 20 · 9:00 AM/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Finish" })).toHaveAttribute("href",
+    "/admin/dispatch?tab=schedule&date=2026-12-20&completeService=visit-7&completeSheet=1");
+});
+
 it("takes no space when nothing waits", async () => {
   const { container } = show();
   await waitFor(() => expect(fetch).toHaveBeenCalled());

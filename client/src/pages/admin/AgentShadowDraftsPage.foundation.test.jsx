@@ -81,7 +81,7 @@ it('cancels the live voice approval without a write and restores the original tr
   const nativeConfirm = vi.spyOn(window, 'confirm');
   render(<AgentShadowDraftsPage />);
 
-  const approve = await screen.findByRole('button', { name: 'Approve — make this the live voice' });
+  const approve = await screen.findByRole('button', { name: 'Approve' });
   fireEvent.click(approve);
   const dialog = screen.getByRole('dialog');
   expect(within(dialog).getByText('It becomes the live voice guidance for the phone agent (and any future consumer). The previous approved version is superseded.')).toBeInTheDocument();
@@ -98,12 +98,12 @@ it('preserves every confirmed endpoint and payload behind the shared dialog', as
   render(<AgentShadowDraftsPage />);
 
   await openAndConfirm(
-    'Approve — make this the live voice',
+    'Approve',
     'Approve voice profile v2?',
     'Approve — make this the live voice',
   );
   await openAndConfirm(
-    'Revoke — back to base voice',
+    'Revoke',
     'Revoke voice profile v1?',
     'Revoke — back to base voice',
   );
@@ -118,7 +118,7 @@ it('preserves every confirmed endpoint and payload behind the shared dialog', as
     'Run exam — Claude leg',
   );
   await openAndConfirm(
-    'Accept — worth building (ships as a new prompt version)',
+    'Accept',
     'Accept this patch proposal (scheduling · invented fact)?',
     'Accept — worth building',
   );
@@ -219,7 +219,7 @@ it('demotes fixed-copy gratitude to shadow and describes blocked readiness witho
 
   expect(await screen.findByText('Gratitude replies remain shadow-only until qualification passes again.')).toBeInTheDocument();
   expect(screen.queryByText(/review cards/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Back to shadow' }));
+  await openAndConfirm('Back to shadow', 'Back to shadow for "gratitude reply"?', 'Back to shadow');
   await waitFor(() => expect(mutationCalls()).toContainEqual([
     '/admin/agents/intent-modes/gratitude_reply',
     { method: 'PUT', body: JSON.stringify({ mode: 'shadow' }) },
@@ -239,7 +239,7 @@ it('guards a pending confirmation from duplicate writes and keeps a failed actio
   });
   render(<AgentShadowDraftsPage />);
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Approve — make this the live voice' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Approve' }));
   const dialog = screen.getByRole('dialog');
   const confirm = within(dialog).getByRole('button', { name: 'Approve — make this the live voice' });
   fireEvent.click(confirm);
@@ -260,12 +260,15 @@ it('guards a pending confirmation from duplicate writes and keeps a failed actio
 });
 
 it.each([
-  ['Approve — make this the live voice', 'Approve — make this the live voice', '/voice-profiles', 'Voice profile updated'],
-  ['Revoke — back to base voice', 'Revoke — back to base voice', '/voice-profiles', 'Voice profile updated'],
+  ['Approve', 'Approve — make this the live voice', '/voice-profiles', 'Voice profile updated'],
+  ['Revoke', 'Revoke — back to base voice', '/voice-profiles', 'Voice profile updated'],
   ['Top up sealed items', 'Top up sealed items', '/sealed-eval', 'Sealed items were updated'],
   ['Run exam — Claude leg', 'Run exam — Claude leg', '/sealed-eval', 'The exam run started'],
-  ['Accept — worth building (ships as a new prompt version)', 'Accept — worth building', '/pathology', 'Patch proposal updated'],
+  ['Accept', 'Accept — worth building', '/pathology', 'Patch proposal updated'],
   ['Enable auto-send', 'Enable auto-send', '/intent-modes', 'Auto-send mode was enabled'],
+  ['Reject', 'Reject profile', '/voice-profiles', 'Voice profile updated'],
+  ['Dismiss', 'Dismiss proposal', '/pathology', 'Patch proposal updated'],
+  ['Back to shadow', 'Back to shadow', '/intent-modes', 'The mode was changed'],
 ])('retries only the read after %s succeeds but its refresh fails', async (triggerName, confirmName, readPath, message) => {
   let writeCompleted = false;
   let failedRefresh = false;
@@ -382,8 +385,7 @@ it('offers Resume for failed current-channel Gemini runs and hides it for stale 
   } : undefined));
   render(<AgentShadowDraftsPage />);
 
-  const resumeBtn = await screen.findByRole('button', { name: 'Resume failed run (Gemini (measure))' });
-  fireEvent.click(resumeBtn);
+  await openAndConfirm('Resume failed run (Gemini (measure))', 'Resume the Gemini (measure) exam run?', 'Resume run');
   await waitFor(() => expect(mutationCalls()).toContainEqual([
     '/admin/agents/sealed-eval/runs',
     { method: 'POST', body: JSON.stringify({ resumeRunId: 'gem-current' }) },
@@ -451,4 +453,77 @@ it('renders Handed to staff for draft_abstained and shows safe-reply accuracy se
   expect(await screen.findByText('Handed to staff')).toBeInTheDocument();
   expect(screen.getByText(/safe reply \(7\/7\)/)).toBeInTheDocument();
   expect(screen.getByText(/handled \(3 staff\)/)).toBeInTheDocument();
+});
+
+it('searches the loaded drafts without another request and says when none match', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/shadow-drafts')
+    ? { drafts: [draftFor('scheduling', 'Scheduling Caller'), draftFor('general_question', 'General Caller')] }
+    : undefined));
+  render(<AgentShadowDraftsPage />);
+  await screen.findByText('General Caller');
+  await screen.findByRole('heading', { name: 'Sealed exam' });
+  const reads = adminFetch.mock.calls.length;
+
+  const search = screen.getByRole('searchbox', { name: 'Search drafts' });
+  fireEvent.change(search, { target: { value: 'general text' } });
+  expect(screen.getByText('General Caller')).toBeInTheDocument();
+  expect(screen.queryByText('Scheduling Caller')).not.toBeInTheDocument();
+  fireEvent.change(search, { target: { value: 'nobody' } });
+  expect(screen.getByText('No loaded drafts match your search.')).toBeInTheDocument();
+  expect(adminFetch.mock.calls).toHaveLength(reads);
+});
+
+it('shows a locked intent as a plain fact, not an alert, with no action', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/intent-modes')
+    ? { gateEnabled: true, autoSendGateEnabled: true, intents: [{ intent: 'complaint', mode: 'shadow', locked: true, suggest: {} }] }
+    : undefined));
+  render(<AgentShadowDraftsPage />);
+  expect(await screen.findByText('Escalation: always shadow')).not.toHaveClass('text-alert-fg');
+  expect(screen.queryByRole('group', { name: 'complaint actions' })).not.toBeInTheDocument();
+});
+
+it('shows zero counts for accepted, corrected and ignored but hides empty pending and expired', async () => {
+  mockShadowData(undefined, async (url) => (url.endsWith('/intent-modes')
+    ? { gateEnabled: true, autoSendGateEnabled: true, intents: [{ intent: 'gratitude', mode: 'suggest', suggest: { suggested: 3, accepted: 2, pending: 0 } }] }
+    : undefined));
+  render(<AgentShadowDraftsPage />);
+  const counts = (await screen.findByText('suggested')).parentElement;
+  expect(counts).toHaveTextContent('3 suggested2 accepted0 corrected0 ignored');
+  expect(counts).not.toHaveTextContent(/pending|expired/);
+});
+
+const stalledRun = { id: 'run-1', status: 'running', providerLeg: 'anthropic', promptVersion: 'draft-v4', itemsJudged: 1, itemsTotal: 3 };
+const modeRow = (mode) => ({ gateEnabled: true, autoSendGateEnabled: true, intents: [{ intent: 'general_question', mode, suggest: {} }] });
+
+it.each([
+  ['Reject', 'Reject voice profile v2?', /cannot be approved later/, 'Reject profile', {},
+    ['/admin/agents/voice-profiles/pending-profile/review', 'POST', { action: 'reject' }]],
+  ['Dismiss', 'Dismiss this patch proposal (scheduling · invented fact)?', /cannot be accepted later/, 'Dismiss proposal', {},
+    ['/admin/agents/pathology/proposals/proposal-1/review', 'POST', { action: 'dismiss' }]],
+  ['Resume stalled run', 'Resume the Claude leg exam run?', /not judged yet/, 'Resume run',
+    { '/sealed-eval': { ...fixtures.exam, runs: [stalledRun] } },
+    ['/admin/agents/sealed-eval/runs', 'POST', { resumeRunId: 'run-1' }]],
+  ['Enable suggest', 'Enable suggest for "general question"?', /Nothing is sent until a person sends it/, 'Enable suggest',
+    { '/intent-modes': modeRow('shadow') },
+    ['/admin/agents/intent-modes/general_question', 'PUT', { mode: 'suggest' }]],
+  ['Back to shadow', 'Back to shadow for "general question"?', /recorded for scoring only/, 'Back to shadow',
+    { '/intent-modes': modeRow('suggest') },
+    ['/admin/agents/intent-modes/general_question', 'PUT', { mode: 'shadow' }]],
+  ['Back to suggest', 'Back to suggest for "general question"?', /Automatic sends stop/, 'Back to suggest',
+    { '/intent-modes': modeRow('auto_send') },
+    ['/admin/agents/intent-modes/general_question', 'PUT', { mode: 'suggest' }]],
+])('%s writes nothing until it is confirmed', async (triggerName, heading, effect, confirmLabel, reads, [url, method, body]) => {
+  mockShadowData(undefined, async (path) => reads[Object.keys(reads).find((key) => path.endsWith(key))]);
+  render(<AgentShadowDraftsPage />);
+
+  const trigger = await screen.findByRole('button', { name: triggerName });
+  fireEvent.click(trigger);
+  expect(within(screen.getByRole('dialog')).getByText(effect)).toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(mutationCalls()).toHaveLength(0);
+  expect(trigger).toHaveFocus();
+
+  await openAndConfirm(triggerName, heading, confirmLabel);
+  expect(mutationCalls()).toEqual([[url, { method, body: JSON.stringify(body) }]]);
 });

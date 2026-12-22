@@ -95,6 +95,14 @@
     "approval": "ui_confirm",
     "scope": "record"
   },
+  "quick_move": {
+    "module": "quick-move-tools.js",
+    "domain": "schedule",
+    "kind": "external_action",
+    "role": "admin",
+    "approval": "ui_confirm",
+    "scope": "record"
+  },
   "bulk_update_customers": {
     "module": "tools.js",
     "domain": "customers",

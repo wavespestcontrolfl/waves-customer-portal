@@ -8,6 +8,8 @@ import {
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
 import FoldCard from "../FoldCard";
+import RouteCalculators from "../RouteCalculators";
+import ProfitByZipCard from "../ProfitByZipCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import EbitdaBridgeCard from "../EbitdaBridgeCard";
 import OfficeCostPerStopCard from "../OfficeCostPerStopCard";
@@ -15,7 +17,14 @@ import CrossSellCard from "../CrossSellCard";
 import OwnerRelianceCard from "../OwnerRelianceCard";
 import MarginByLineBars from "../MarginByLineBars";
 
-function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
+// Hidden until the time clock has shifts.
+function PaidHourTile({ data }) {
+  const paid = data?.profitPerPaidHour;
+  if (paid?.value == null) return null;
+  return <KpiTile label="Job Profit / Paid Hour" value={fmtMoney(paid.value)} sub={`${paid.paidHours}h paid · last 12 months`} />;
+}
+
+function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
   const f = kpis.financial || {};
   return (
     <>
@@ -64,6 +73,7 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
         value={f.stopsPerHour != null ? String(f.stopsPerHour) : "—"}
         sub={f.laborHours != null ? `${f.jobsDone} stops · ${f.laborHours}h` : "completed stops per hour"}
       />
+      <PaidHourTile data={opsMetrics} />
     </>
   );
 }
@@ -83,14 +93,12 @@ export default function ProfitSection({
   kpis,
   kpisLoading,
   kpisError,
-  kpiTargets,
-  kpiHistory,
+  kpiTargets, kpiHistory,
   mix,
   ebitda,
   officeCost,
   crossSell,
-  opsMetrics,
-  revenueOverview,
+  opsMetrics, profitByZip, revenueOverview,
   pending = {},
   onRetry,
 }) {
@@ -102,7 +110,7 @@ export default function ProfitSection({
     <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
-          <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />
+          <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} opsMetrics={opsMetrics} />
         </KpiStrip>
       </div>
 
@@ -143,6 +151,18 @@ export default function ProfitSection({
       <FoldCard title="Job margin by service line" sub={`${revenueOverview?.period?.label || "this month"} · target ${targetPct}%`}>
         <DashboardFeed {...feed("revenueOverview", revenueOverview, "job margin by service line")}>
           <MarginByLineBars byServiceLine={revenueOverview?.byServiceLine} targetPct={targetPct} />
+        </DashboardFeed>
+      </FoldCard>
+
+      <FoldCard title="By ZIP" sub="last 12 months">
+        <DashboardFeed {...feed("profitByZip", profitByZip, "numbers by ZIP")}>
+          <ProfitByZipCard data={profitByZip} />
+        </DashboardFeed>
+      </FoldCard>
+
+      <FoldCard title="Route and hire calculators">
+        <DashboardFeed {...feed("opsMetrics", opsMetrics, "calculator numbers")}>
+          <RouteCalculators data={opsMetrics} />
         </DashboardFeed>
       </FoldCard>
 
