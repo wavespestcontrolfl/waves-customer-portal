@@ -20,6 +20,7 @@
  */
 const crypto = require('node:crypto');
 const db = require('../models/db');
+const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const onsite = require('./onsite-contact');
 const { mapSecondaryContactsToLegacy, mapSecondaryContactToLegacy } = require('../utils/extraction-compat');
 const { homesDiffer } = require('./customer-address-fanout');
@@ -99,10 +100,9 @@ function bookedBy(call, visits) {
 function openAtCall(call, ctx) {
   if (!callerIsCustomer(call, ctx)) return [];
   const callDay = dayOf(call.created_at);
-  const lastDay = etDateString(addETDays(new Date(call.created_at), FRESH_DAYS));
-  const open = ctx.visits.filter((v) => new Date(v.created_at) <= new Date(call.created_at) && dayOf(v.scheduled_date) >= callDay);
-  return open.some((v) => dayOf(v.scheduled_date) <= lastDay) ? open : [];
+  return ctx.visits.filter((v) => new Date(v.created_at) <= new Date(call.created_at) && dayOf(v.scheduled_date) >= callDay);
 }
+const isFresh = (call, visit) => dayOf(visit.scheduled_date) <= etDateString(addETDays(new Date(call.created_at), FRESH_DAYS));
 
 // The one visit a call's lines belong to, or null. Finished visits still count, so a line never slides to the next visit of a
 // series when the first one is done. Two services at one house on one day are one stop: the first booked carries the lines.
@@ -115,7 +115,8 @@ function visitForCall(call, ctx) {
     .map((visit) => ({ visit, at: visitHouse(visit, ctx.homes) }))
     .filter(({ at }) => !at.elsewhere && (!at.id || same(at.id, house.id)));
   const oneStop = possible.length && possible.every(({ visit, at }) => at.id && dayOf(visit.scheduled_date) === dayOf(possible[0].visit.scheduled_date));
-  if (!oneStop) return null;
+  // Judged on the one stop left, after the house: a visit soon at another house never makes this one fresh.
+  if (!oneStop || (!booked.length && !isFresh(call, possible[0].visit))) return null;
   return possible.map(({ visit }) => visit).sort((x, y) => new Date(x.created_at) - new Date(y.created_at) || String(x.id).localeCompare(String(y.id)))[0].id;
 }
 
@@ -148,7 +149,7 @@ function namedPeople(call) {
   const own = new Set([call.from_phone, call.to_phone, x.caller?.phone_e164, x.caller?.text_phone_e164].map(onsite.phoneKeyOf));
   return people.filter((p) => !NEVER_OFFER_ROLES.has(p.role) && p.is_billing_party !== true)
     .map((p) => ({ ...p, name: clean([p.first_name, p.last_name].filter(Boolean).join(' '), 120), phoneKey: onsite.phoneKeyOf(p.phone) }))
-    .filter((p) => p.name && p.phoneKey && !own.has(p.phoneKey));
+    .filter((p) => p.name && p.phoneKey && !own.has(p.phoneKey) && !TWILIO_NUMBERS.isInternalNumber(onsite.toE164(p.phone)));
 }
 
 function saidBy(call) {
@@ -160,11 +161,10 @@ function saidBy(call) {
 }
 const origin = (call) => ({ callId: call.id, saidBy: saidBy(call), saidOn: dayOf(call.created_at) });
 
-// Staff numbers, by key: a caller who names one of us is not naming a way in.
+// Staff numbers on file, by key (the ones in the settings are isInternalNumber): a caller who names one of us is not naming a way in.
 async function staffPhoneKeys(conn) {
   const rows = await conn('technicians').whereNotNull('phone').select('phone');
-  const { parseForwardNumbers } = require('./staff-call-ring');
-  return new Set([...rows.map((r) => r.phone), ...parseForwardNumbers(process.env.WAVES_FALLBACK_FORWARD_NUMBERS)].map(onsite.phoneKeyOf));
+  return new Set(rows.map((r) => onsite.phoneKeyOf(r.phone)));
 }
 
 // ---- one read of everything the box needs ------------------------------------------------------------------------------------
@@ -292,12 +292,19 @@ async function markOtherCustomers(conn, visit, offers) {
   return offers.map((o) => (o.person && taken.has(onsite.phoneKeyOf(o.person.phone)) ? { ...o, otherCustomer: true } : o));
 }
 
+// Lines marked wrong never use up a place a live line needs: a technician does not get them, the office gets them last.
+function shortList(lines, tech) {
+  const live = lines.filter((line) => line.state !== 'wrong');
+  if (!tech && lines.length <= MAX_LINES) return lines;
+  return [...live, ...(tech ? [] : lines.filter((line) => line.state === 'wrong'))].slice(0, MAX_LINES);
+}
+
 /** The box for one visit row the caller may already read. A technician's answer holds no offer, phone, price or code. */
 async function boxForVisit(conn, visit, req) {
   const tech = isTechnicianRequest(req);
   if (!visit.customer_id || (tech && isEnded(visit.status))) return { lines: [], contact: null, offers: [] };
   const ctx = await loadContext(conn, visit);
-  const lines = linesFor(visit, ctx).slice(0, MAX_LINES);
+  const lines = shortList(linesFor(visit, ctx), tech);
   const contact = contactOrigin(visit, ctx);
   if (tech) {
     const shown = await technicianLines(conn, visit, contact ? [...lines, { ...contact, isContact: true }] : lines);

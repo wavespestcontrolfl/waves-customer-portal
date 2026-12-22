@@ -179,6 +179,30 @@ describePg('visit call notes', () => {
       expect((await api(booked)).body.lines).toMatchObject([{ callId }]);
     });
 
+    test('a visit soon at another house does not make an old note fresh at this one', async () => {
+      const callAt = { property: { service_address: { street_line_1: HOME_2.address_line1, city: HOME_2.city, postal_code: HOME_2.zip, raw_text: HOME_2.address_line1 }, access_notes: 'Key is under the pot' } };
+      const other = await property(HOME_2);
+      await visit({ created_at: ago(5), scheduled_date: day(2) });
+      const later = await visit({ created_at: ago(5), scheduled_date: day(40), property_id: other });
+      await call(callAt);
+      expect((await api(later)).body).toMatchObject({ lines: [], offers: [{ key: 'access' }] });
+    });
+
+    test('notes marked wrong never push a live one off the list', async () => {
+      const five = { property: { access_notes: 'Key is under the pot', household_children_or_elderly: 'Baby naps at noon', no_spray_areas: 'Herb bed by the lanai',
+        chemical_sensitivity_note: 'Asthma', pets_on_property: { present: true, species_notes: 'Brown dog' } } };
+      const older = await call(five, { created_at: ago(2) });
+      const newer = await call(five);
+      const id = await visit({ created_at: ago(5) });
+      const keys = ['access', 'pets', 'people', 'no_spray', 'sensitivity'];
+      for (const key of keys) await api(id, { callId: newer, key, action: 'wrong' });
+      const office = (await api(id)).body.lines;
+      expect(office).toHaveLength(8);
+      expect(office.slice(0, 5).map((l) => [l.callId, l.key])).toEqual(keys.map((key) => [older, key]));
+      asTech();
+      expect((await api(id)).body.lines.map((l) => l.key)).toEqual(keys);
+    });
+
     test('a call from another number is never shown on its own, only offered', async () => {
       const id = await visit({ created_at: ago(5) });
       await call({}, { from_phone: phone(77) });
@@ -272,6 +296,15 @@ describePg('visit call notes', () => {
       const callId = await call(person(fields));
       const { body } = await api(await visit({ source_call_log_id: callId }));
       expect(body.offers).toEqual([]);
+    });
+
+    test('is never offered for a staff number that is only in the settings', async () => {
+      const before = process.env.OWNER_PHONE;
+      process.env.OWNER_PHONE = PERSON;
+      try {
+        const callId = await call(person());
+        expect((await api(await visit({ source_call_log_id: callId }))).body.offers).toEqual([]);
+      } finally { if (before === undefined) delete process.env.OWNER_PHONE; else process.env.OWNER_PHONE = before; }
     });
 
     test('two people named: the office picks one, and the other is no longer offered', async () => {
