@@ -1268,17 +1268,17 @@ function alertScope(meta) {
 // When the text behind a promise was sent. A scheduled text reads as its actual delivery, the rule of
 // scheduledSourceMessage, but without its row lock: the alert's lock is held here, and a lock on another text's
 // rows after it could deadlock with that text's own check.
-const SOURCE_SENT_AT_SQL = `COALESCE((SELECT d.created_at FROM sms_log d
+const sourceSentSql = (column) => `COALESCE((SELECT d.${column} FROM sms_log d
     WHERE s.direction = 'outbound' AND d.direction = 'outbound' AND d.customer_id = s.customer_id
       AND d.metadata->>'scheduled_sms_log_id' = s.id::text
-    ORDER BY d.created_at DESC, d.id DESC LIMIT 1), s.created_at)`;
+    ORDER BY d.created_at DESC, d.id DESC LIMIT 1), s.${column})`;
 // Open text promises that can sit on an alert (Waves', untouched by a person), by id, oldest
 // first. owner_id is the customer the text belongs to now (it follows a merge); source_created_at is the text's time.
 const alertPromises = (conn, { ids = [] }) => conn('call_commitments as cc').join('sms_log as s', 's.id', 'cc.sms_log_id')
   .where({ 'cc.status': 'open', 'cc.party': 'waves' }).whereNull('cc.human_state')
   .whereRaw('cc.id::text = ANY(?::text[])', [ids])
   .orderBy('cc.created_at').orderBy('cc.id')
-  .select('cc.*', 's.customer_id as owner_id', conn.raw(`${SOURCE_SENT_AT_SQL} AS source_created_at`));
+  .select('cc.*', 's.customer_id as owner_id', conn.raw(`${sourceSentSql('created_at')} AS source_created_at, ${sourceSentSql('message_body')} AS source_body`));
 const customerCommsLink = (customerId) => `/admin/customers?customerId=${encodeURIComponent(customerId)}&tab=comms`;
 
 // One lock per customer's alert, taken before its promise list is read, so a ring and a close for one customer
@@ -1497,6 +1497,14 @@ async function restoreSmsCommitmentAlerts(trx, ids, reopenClosed, { now = new Da
   return reopened;
 }
 
+// The technician's copy of a reminder about a billing text leaves out its words (notification-triggers.js). The quote can
+// leave out what makes the text one, so the whole text it came from is read too.
+function aboutBilling(item, message) {
+  const { isBillingBody } = require('./tech-visit-texts');
+  const ownText = !item.sms_log_id || item.sms_log_id === message.id ? message.message_body : '';
+  return [obligationWords(item, message), item.source_body, ownText].some((words) => isBillingBody(words));
+}
+
 // The bell's words (owner audit 2026-10-01): the customer's name and what is owed in the
 // headline, their quoted words in the why, the whole story in `detail`.
 // The parts of the bell that differ between one promise, several from one text and
@@ -1505,11 +1513,9 @@ async function restoreSmsCommitmentAlerts(trx, ids, reopenClosed, { now = new Da
 function bellParts({ row, message, group, names, closing, state }) {
   const rawQuote = obligationWords(row, message);
   const quote = names.redactedWords(rawQuote);
-  // The technician's copy of a reminder about a billing text leaves out its words (notification-triggers.js).
-  const { isBillingBody } = require('./tech-visit-texts');
   if (!group) {
     const alert = KIND_ALERT[row.kind] || KIND_ALERT.other;
-    return { alert, billing: isBillingBody(rawQuote), promised: row.sms_context?.basis === 'promise', quoteLine: quote ? `“${quote.slice(0, 600)}”` : null,
+    return { alert, billing: aboutBilling(row, message), promised: row.sms_context?.basis === 'promise', quoteLine: quote ? `“${quote.slice(0, 600)}”` : null,
       closingLine: closing, openStatus: alert.open, headline: quote && headlineWords(quote, rawQuote, row.description, names.redactedWords) };
   }
   // The words each promise is quoted by. A promise from another source never falls back to this message's body.
@@ -1520,7 +1526,7 @@ function bellParts({ row, message, group, names, closing, state }) {
   };
   const kinds = new Set(group.map((item) => item.kind));
   const shared = { alert: KIND_ALERT[kinds.size === 1 ? row.kind : 'other'] || KIND_ALERT.other,
-    billing: group.some((item) => isBillingBody(obligationWords(item, message))), promised: group.every((item) => item.sms_context?.basis === 'promise'), openStatus: 'nothing on record shows them done' };
+    billing: group.some((item) => aboutBilling(item, message)), promised: group.every((item) => item.sms_context?.basis === 'promise'), openStatus: 'nothing on record shows them done' };
   if (state.texts > 1) {
     // Each line names the day of its own text; the why quotes the lead promise and counts the rest.
     const lines = [...new Set(group.map((item) => {

@@ -72,6 +72,20 @@ describe('follow-up bell (SMS and email share ringOverdueBell)', () => {
     expect(lastCall()[3].metadata.billing).toBe(true);
   });
 
+  test('a quote that leaves out the money part does not hide that its text is about money, alone or in a group', async () => {
+    const plain = { evidence: [{ quote: 'Please call me tomorrow', matched: true }] };
+    const said = (message_body) => ({ id: 'sms-1', customer_id: CUSTOMER_ID, created_at: '2026-09-27T14:43:20Z', message_body });
+    await ring({ row: plain, args: { message: said('Please call me tomorrow about the gate') } });
+    expect(lastCall()[3].metadata.billing).toBe(false);
+    await ring({ row: plain, args: { message: said('Please call me tomorrow, I mailed a check') } });
+    expect(lastCall()[3].metadata.billing).toBe(true);
+    const other = (source_body) => row({ ...plain, id: 'commit-2', sms_log_id: 'sms-2', source_body });
+    await ring({ row: plain, args: { message: said('Hi'), promises: [row(plain), other('Please call me tomorrow about the gate')] } });
+    expect(lastCall()[3].metadata.billing).toBe(false);
+    await ring({ row: plain, args: { message: said('Hi'), promises: [row(plain), other('Please call me tomorrow, my card was declined')] } });
+    expect(lastCall()[3].metadata.billing).toBe(true);
+  });
+
   test('dedupe, bell, link and metadata are unchanged; the rule stamps are added', async () => {
     await ring();
     const [, , , opts] = lastCall();

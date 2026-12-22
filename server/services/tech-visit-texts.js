@@ -131,13 +131,13 @@ function hasCardCredentials(body) {
 }
 
 // Payment talk the two checks above miss: a check, PayPal, past due, a transfer, and Spanish, French or Portuguese words.
-const PAYMENT_PHRASES = /\b(?:auto[- ]?pay|pay\s?pal|cash\s?app|money\s+orders?|(?:my|our)\s+che(?:ck|que)s?(?![- ]?(?:in(?!\s+(?:the|your|an?)\b)|up|ups|list|lists)\b)|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+const PAYMENT_PHRASES = /\b(?:auto[- ]?pay|pay\s?pal|cash\s?app|money\s+orders?|(?:my|our)\s+che(?:ck|que)s?(?![- ]?(?:in(?!\s+(?:the|your|an?)\b)|up|ups|list|lists)\b)|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:take|accept)\s+(?:(?:a|the|my|our|your)\s+)?che(?:ck|que)s?\s+for|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
 // A check given, taken or received ("do you take checks", "did you receive the check"), and not one to do on the visit ("get the
 // check done", "swing by, check the trap", "give it a check for ants").
 const CHECK_TENDERED = new RegExp([
   /\b(?:take|accept|giv(?:e|en|ing)|gave|put|bring|brought|hand(?:ed)?|receiv(?:e|ed|ing)|g[eo]t|gotten|by|with|via)\s+/,
   /(?:(?:you|u|him|her|them)\s+)?(?:(?:a|the|my|our|your|another|that)\s+)?che(?:ck|que)s?\b/,
-  /(?![-\s]*(?:in\b(?!\s+(?:the|your|my|an?)\b)|ups?\b|lists?\b|valves?\b|marks?\b|done\b|finished\b|scheduled\b|engine\b|out\b|of\b|around\b|inside\b|outside\b|behind\b|the\b|my\b|our\b|it\b|if\b|on\s+(?!the\s+(?:door|porch|counter|table)\b)|for\s+(?!\$|the\s+(?:service|visit|bill|balance|month|quarter)\b|your\b|this\b|last\b)))/,
+  /(?![-\s]*(?:in\b(?!\s+(?:the|your|my|an?)\b)|ups?\b|lists?\b|valves?\b|marks?\b|done\b|finished\b|scheduled\b|engine\b|out\b|of\b|around\b|inside\b|outside\b|behind\b|the\b|my\b|our\b|it\b|if\b|on\s+(?!the\s+(?:door|porch|counter|table)\b)|for\s+(?!\$|\d{2,}|the\s+(?:service|visit|bill|balance|month|quarter)\b|your\b|this\b|last\b)))/,
 ].map((part) => part.source).join(''), 'i');
 const FOREIGN_MONEY_WORDS = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
 
@@ -220,10 +220,10 @@ function mentionsStoredCode(body, codes) {
 }
 
 // The one body screen for any free text a technician may read (the texts here, and the Visit Brief's "Customer asked" items):
-// money words, card / bank / credential / sign-in / secret cues, a run of 3+ digits (times and dates exempt), a link, payment-scoped
+// a billing text (isBillingBody), card / bank / credential / sign-in / secret cues, a run of 3+ digits (times and dates exempt), a link, payment-scoped
 // text, and the customer's stored access codes. 'held' = never shown; 'ok' = passed every screen. `codes` is readStoredCodes' matcher.
 function screenBodyForTechnician(body, { codes = null } = {}) {
-  const held = hasMoneyWords(body) || hasCardCredentials(body) || hasNumberRun(body) || hasLink(body) || isPaymentScopedText(body) || mentionsStoredCode(body, codes);
+  const held = isBillingBody(body) || hasNumberRun(body) || hasLink(body) || isPaymentScopedText(body) || mentionsStoredCode(body, codes);
   return held ? 'held' : 'ok';
 }
 
