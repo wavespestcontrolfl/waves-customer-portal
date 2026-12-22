@@ -176,8 +176,9 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   const [limit, setLimit] = useState(THREAD_PAGE);
   const { data, failed, load, addSent } = useStaffChatRead(limit > THREAD_PAGE ? `${base}?limit=${limit}` : base);
   useVisiblePoll(load, THREAD_MS, active);
-  const newest = data?.messages.at(-1);
-  const asks = (data?.messages || []).filter((message) => message.sender === "technician");
+  const messages = data?.messages || [];
+  const newest = messages.at(-1);
+  const asks = messages.filter((message) => message.sender === "technician");
   const askIds = asks.map((ask) => ask.id).join();
   const answering = useAnswering(asks);
   const [sending, setSending] = useState(false);
@@ -202,7 +203,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
       </div>
       {failed && !data && <ActionFeedback error onRetry={load}>Could not open this thread.</ActionFeedback>}
       <div ref={listRef} className="flex flex-col gap-2 md:max-h-[500px] md:overflow-y-auto">
-        <ThreadMessages messages={data?.messages || []} limit={limit} onEarlier={() => setLimit(limit + THREAD_PAGE)} />
+        <ThreadMessages messages={messages} limit={limit} onEarlier={() => setLimit(limit + THREAD_PAGE)} />
       </div>
       {data && (
         <div ref={endRef} className="mt-4 scroll-mb-36">
