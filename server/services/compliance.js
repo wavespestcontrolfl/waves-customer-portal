@@ -222,6 +222,7 @@ async function applyV13ToRows(rows) {
 // applications grouped by customer + effective property (the property frozen on the ledger row, a
 // legacy row's visit property), unplaced rows (no property at all) added to the customer's busiest
 // property, the maximum over customers. Same reading as worstPropertyCount, without pulling rows.
+// Each product answers with that count, one customer who holds it and how many customers share it.
 async function busiestLawnByProduct(productIds, yearStart) {
   if (!productIds.length) return new Map();
   const result = await db.raw(`
@@ -240,9 +241,11 @@ async function busiestLawnByProduct(productIds, yearStart) {
              COALESCE(SUM(n) FILTER (WHERE lawn IS NULL), 0) + COALESCE(MAX(n) FILTER (WHERE lawn IS NOT NULL), 0) AS worst
         FROM per_lawn GROUP BY product_id, customer_id
     )
-    SELECT product_id, MAX(worst)::int AS busiest FROM per_customer GROUP BY product_id`,
+    SELECT DISTINCT ON (product_id) product_id, worst::int AS busiest, customer_id,
+           (COUNT(*) OVER (PARTITION BY product_id, worst))::int AS customers
+      FROM per_customer ORDER BY product_id, worst DESC, customer_id`,
   [productIds.map(String), yearStart]);
-  return new Map(result.rows.map((row) => [String(row.product_id), Number(row.busiest)]));
+  return new Map(result.rows.map((row) => [String(row.product_id), { count: Number(row.busiest), customerId: row.customer_id || null, customers: Number(row.customers) || 0 }]));
 }
 
 // The applications a limit counts: its product's (or shared EPA family for a v13_amount cap), its MOA group's, or every nitrogen one.
@@ -261,9 +264,10 @@ function matchingApplications(limit, apps) {
 
 // Is a seasonal blackout in force today for this customer's county? Incomplete windows (nullable
 // endpoints) are skipped, as application-limits does. Compared as ET calendar MM-DD, not UTC dates
-// (blackouts are legal dates); pg `date` columns arrive as JS Date objects, so normalize first. A
-// county ordinance applies only to that county's customers (county, 'all' or unset).
-function blackoutInForce(limit, today, customerCounty) {
+// (blackouts are legal dates); pg `date` columns arrive as JS Date objects, so normalize first. An
+// ordinance applies to the customers of the place it names ('all' or unset: everyone). `jurisdictions`
+// is every place whose ban covers the customer: North Port ahead of its county, both counties of a shared ZIP.
+function blackoutInForce(limit, today, jurisdictions) {
   if (limit.limit_type !== 'seasonal_blackout' || !limit.season_start || !limit.season_end) return false;
   const mmdd = (s) => etCalendarDayOf(s).slice(5, 10);
   const startMMDD = mmdd(limit.season_start);
@@ -273,18 +277,23 @@ function blackoutInForce(limit, today, customerCounty) {
     ? todayMMDD >= startMMDD && todayMMDD <= endMMDD
     : todayMMDD >= startMMDD || todayMMDD <= endMMDD; // window wraps year boundary
   const j = limit.jurisdiction;
-  return inRange && (!j || j === 'all' || j === customerCounty);
+  return inRange && (!j || j === 'all' || jurisdictions.includes(j));
 }
 
 // One limit's status and current usage. A yearly count is per lawn (the treated property), the way
 // application-limits enforces it: the busiest property, plus any application that cannot be placed at one.
-function limitStatus(limit, matchingApps, { today, customerCounty }) {
+function limitStatus(limit, matchingApps, { today, jurisdictions }) {
   if (limit.limit_type === 'annual_max_apps') {
     const current = worstPropertyCount(matchingApps);
     if (current >= limit.limit_value) return { status: 'exceeded', current };
     return { status: current >= limit.limit_value - 1 ? 'warning' : 'ok', current };
   }
-  return { status: blackoutInForce(limit, today, customerCounty) ? 'blackout_active' : 'ok', current: matchingApps.length };
+  if (limit.limit_type === 'seasonal_blackout') {
+    return { status: blackoutInForce(limit, today, jurisdictions) ? 'blackout_active' : 'ok', current: matchingApps.length };
+  }
+  // A rule this page has no evaluator for (rotation, consecutive use, a yearly rate that is not a v13 or
+  // ingredient cap): the planning and closeout checks judge it. Here it reads "not evaluated", never "ok".
+  return { status: 'not_evaluated', current: null };
 }
 
 function isNitrogenApplication(app = {}) {
@@ -369,7 +378,7 @@ const isIngredientCapRow = (limit) => limit.limit_type === 'annual_max_rate' && 
 //             lawn (see lawnScopesFor; the worst lawn decides: violated before approaching before ok, then the larger usage;
 //             one lawn or none known reads the customer's whole ledger), current = the share used in this row's unit,
 //             exceeded at the cap, warning from 75% of it.
-async function limitStatusFor(limit, matchingApps, { today, customerCounty, customerId, yearStart, lastBefore, propertyIds }) {
+async function limitStatusFor(limit, matchingApps, { today, jurisdictions, customerId, yearStart, lastBefore, propertyIds }) {
   const product = { id: limit.product_id, name: limit.product_name };
   if (isIntervalRow(limit)) {
     const latest = matchingApps.map((app) => etCalendarDayOf(app.application_date)).sort().pop()
@@ -392,7 +401,7 @@ async function limitStatusFor(limit, matchingApps, { today, customerCounty, cust
     const used = Math.round((Number(worst.current) / 100) * Number(limit.limit_value) * 10000) / 10000;
     return { status: worst.violated ? 'exceeded' : (worst.approaching ? 'warning' : 'ok'), current: used };
   }
-  return limitStatus(limit, matchingApps, { today, customerCounty });
+  return limitStatus(limit, matchingApps, { today, jurisdictions });
 }
 
 const ComplianceService = {
@@ -584,7 +593,8 @@ const ComplianceService = {
     const countQuery = query.clone().clearSelect().clearOrder().count('* as count').first();
     const { count } = await countQuery;
 
-    const rows = await query.orderBy('pah.application_date', 'desc').limit(limit).offset(offset);
+    // The id breaks ties: a day holds many applications, and pages must not repeat or skip rows.
+    const rows = await query.orderBy('pah.application_date', 'desc').orderBy('pah.id', 'desc').limit(limit).offset(offset);
 
     return {
       applications: rows.map(r => ({
@@ -746,6 +756,9 @@ const ComplianceService = {
     // ZIP is nullable — fall back to the same city classification
     // application-limits uses so the two surfaces never disagree.
     const customerCounty = inferCountyFromZipInternal(customer.zip) || applicationLimits.getCounty(customer);
+    // Plus every place the planning check and the nitrogen list read for this customer: without them a
+    // North Port ban (April 1, before the county's) or a shared ZIP's second county read "ok" here.
+    const jurisdictions = [...new Set([customerCounty, ...applicationLimits.getJurisdictions(customer)])];
 
     // Get all applications since a day for the customer
     // treated_property_id: the property the application's visit was booked at, by the same
@@ -775,14 +788,18 @@ const ComplianceService = {
 
     const results = [];
     for (const limit of limits) {
-      const { status, current } = await limitStatusFor(limit, matchingApplications(limit, limit.year_window ? rollingApps : apps), { today, customerCounty, customerId, yearStart, lastBefore, propertyIds });
+      const { status, current } = await limitStatusFor(limit, matchingApplications(limit, limit.year_window ? rollingApps : apps), { today, jurisdictions, customerId, yearStart, lastBefore, propertyIds });
 
       results.push({
         limitId: limit.id,
         productId: limit.product_id,
+        productName: limit.product_name || null,
         matchType: limit.match_type,
+        matchValue: limit.match_value || null,
         limitType: limit.limit_type,
         limitValue: limit.limit_value,
+        limitUnit: limit.limit_unit || null,
+        rollingYear: Boolean(limit.year_window),
         currentUsage: current,
         status,
         severity: limit.severity,
@@ -904,7 +921,21 @@ const ComplianceService = {
       ...await busiestLawnByProduct(idsOf(false), yearStart),
       ...await busiestLawnByProduct(idsOf(true), applicationLimits.windowFor(today, 'rolling365').start),
     ]);
-    const warningCount = capped.filter((limit) => (busiest.get(String(limit.product_id)) ?? 0) >= Number(limit.limit_value) - 1).length;
+    // A product needs a look when some lawn has used it and stands at its cap or one short of it. One never
+    // applied is left out: with a cap of one, "0 of 1" would hold the number above zero all year.
+    const warnings = capped
+      .map((limit) => ({ limit, worst: busiest.get(String(limit.product_id)) }))
+      .filter(({ limit, worst }) => worst && worst.count >= 1 && worst.count >= Number(limit.limit_value) - 1)
+      .map(({ limit, worst }) => ({
+        productId: limit.product_id, productName: limit.product_name || null, applied: worst.count, cap: Number(limit.limit_value),
+        rollingYear: Boolean(limit.year_window), customerId: worst.customerId, customerName: null, customerCount: worst.customers,
+      }))
+      .sort((a, b) => (b.applied - b.cap) - (a.applied - a.cap) || String(a.productName).localeCompare(String(b.productName)));
+    // Who it is: the name of one customer at that count (the others are a number), so the row can be acted on.
+    const warnedIds = [...new Set(warnings.map((row) => row.customerId).filter(Boolean))];
+    const warnedCustomers = warnedIds.length ? await db('customers').whereIn('id', warnedIds).select('id', 'first_name', 'last_name') : [];
+    const nameOf = new Map(warnedCustomers.map((c) => [String(c.id), [c.first_name, c.last_name].filter(Boolean).join(' ')]));
+    for (const row of warnings) row.customerName = nameOf.get(String(row.customerId)) || null;
 
     // Tech license status
     const techs = await db('technicians')
@@ -921,25 +952,29 @@ const ComplianceService = {
     // Recent applications
     const recentApps = await db('property_application_history as pah')
       .leftJoin('products_catalog as pc', 'pah.product_id', 'pc.id')
+      .leftJoin('service_products as sp', 'pah.service_product_id', 'sp.id')
       .leftJoin('customers as c', 'pah.customer_id', 'c.id')
       .leftJoin('technicians as t', 'pah.technician_id', 't.id')
       .whereNull('pah.retracted_at')
-      .select('pah.id', 'pah.application_date', 'pc.name as product_name',
+      // The name as the Applications tab reads it: the one frozen on the row, so a custom product is not blank.
+      .select('pah.id', 'pah.application_date', 'pah.product_name_snapshot', 'pc.name as product_name', 'sp.product_name as sp_product_name',
         'c.first_name', 'c.last_name', 't.name as tech_name')
       .orderBy('pah.application_date', 'desc')
+      .orderBy('pah.id', 'desc')
       .limit(10);
 
     return {
       ytdApplications: parseInt(appCount.count),
       uniqueProducts: parseInt(productCount.count),
-      warningCount,
+      warningCount: warnings.length,
+      warnings,
       restrictedUseApps: parseInt(restrictedCount.count),
       licensedTechs: techs.length,
       expiringLicenses: expiringLicenses.length,
       recentApplications: recentApps.map(r => ({
         id: r.id,
         date: r.application_date,
-        product: r.product_name,
+        product: resolveSnapshotProductName(r) || null,
         customer: r.first_name ? `${r.first_name} ${r.last_name}` : null,
         tech: r.tech_name,
       })),

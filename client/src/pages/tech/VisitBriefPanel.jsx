@@ -57,7 +57,7 @@ import PropertyFertilizerMap from '../../components/tech/PropertyFertilizerMap';
 import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
-import HomeNoteSection from './HomeNoteSection';
+import HomeNoteSection, { GOLD_FILL } from './HomeNoteSection';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
 
@@ -258,8 +258,8 @@ const alertRowStyle = (a, split) => {
 const FLAG_AMBER = { border: '#fcd34d', title: '#854d0e', badge: '#fef3c7' };
 const flagButtonStyle = (filled, busy) => ({
   minHeight: 44, flex: 1, padding: '8px 12px', borderRadius: 8, fontSize: 14, fontWeight: 500, cursor: busy ? 'default' : 'pointer',
-  border: `1px solid ${filled ? DARK.teal : DARK.border}`, background: filled ? DARK.teal : 'transparent',
-  color: filled ? DARK.onAccent : DARK.text, opacity: busy ? 0.6 : 1,
+  opacity: busy ? 0.6 : 1,
+  ...(filled ? GOLD_FILL : { border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.text }),
 });
 
 function flagLine(status, saved) {
@@ -1323,16 +1323,16 @@ export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }
       <textarea
         value={body}
         onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
-        placeholder="On my way — about 15 minutes out."
+        placeholder="Type your message"
         rows={3}
         aria-label="Message"
         style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${DARK.border}`, background: DARK.card, color: DARK.text, fontSize: 16, resize: 'vertical' }}
       />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: DARK.teal, color: DARK.onAccent, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
+        <button type="button" onClick={send} disabled={state.busy || !body.trim()} className="tf-button tf-primary" style={{ width: 'auto', minWidth: 88 }}>
           {state.busy ? 'Sending…' : 'Send'}
         </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>Close</button>
+        <button type="button" onClick={onClose} disabled={state.busy} className="tf-button tf-ghost" style={{ width: 'auto' }}>Close</button>
         <span style={{ ...factMutedStyle, margin: 0, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
       </div>
       {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent.</p>}

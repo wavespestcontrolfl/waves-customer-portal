@@ -129,7 +129,7 @@ import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
-import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
+import SmsTemplatesScreen from "./SmsTemplatesScreen";
 import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
@@ -142,11 +142,10 @@ const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
-const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
 // These panels draw the Messages header themselves, with their sections as its second row.
-const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed"]);
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates", "owed", "templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -432,8 +431,6 @@ const TABS = [
   { key: "email", label: "Email" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
-  // The Facebook page's Messenger threads; the server scopes a technician to their own customers.
-  { key: "messenger", label: "Messenger", Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered" },
   { key: "queue", label: "Queue" },
   { key: "owed", label: "Promises" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
@@ -446,7 +443,7 @@ const TABS = [
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
-const TECH_TABS = ["sms", "emergency", "messenger", "owed"].map((key) => TABS.find((tab) => tab.key === key));
+const TECH_TABS = ["sms", "emergency", "owed"].map((key) => TABS.find((tab) => tab.key === key));
 const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
 function parseCommunicationsHashTab(hashValue, tabs) {
@@ -4835,7 +4832,7 @@ export default function CommunicationsPageV2() {
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
-        {activeTab === "templates" && <SmsTemplatesTabV2 />}
+        {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>

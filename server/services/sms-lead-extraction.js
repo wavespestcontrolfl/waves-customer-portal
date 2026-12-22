@@ -57,7 +57,7 @@ const EXTRACTION_SCHEMA = {
   type: 'object',
   additionalProperties: false,
   required: ['kind', 'service_offered', 'first_name', 'last_name', 'email', 'address_line', 'city', 'zip',
-    'requested_service', 'problem_summary', 'wants_quote', 'confidence'],
+    'requested_service', 'problem_summary', 'wants_quote', 'referral_source', 'confidence'],
   properties: {
     kind: { type: 'string', enum: KINDS },
     service_offered: { type: 'boolean' },
@@ -70,6 +70,7 @@ const EXTRACTION_SCHEMA = {
     requested_service: NULLABLE_STRING,
     problem_summary: NULLABLE_STRING,
     wants_quote: { type: 'boolean' },
+    referral_source: NULLABLE_STRING,
     confidence: { type: 'number', description: 'Confidence that kind is right, from 0 to 1' },
   },
 };
@@ -85,7 +86,7 @@ kind:
 
 service_offered: true only when the texter asks for general pest control, ants, roaches, spiders, bed bugs, fleas, wasps or bees, rodents, termites or WDO inspections, mosquitoes, lawn care, or tree and shrub care. False for power washing, snakes or other wildlife, trash cans, mold, roofing, or when no service is asked for.
 
-Fields: names, email and address only when the texter typed them (or signed a text). Never guess, never copy Waves' own details. address_line = house number and street. Lowercase the email. requested_service = a few words. problem_summary = one sentence in plain English.`;
+Fields: names, email and address only when the texter typed them (or signed a text). Never guess, never copy Waves' own details. address_line = house number and street. Lowercase the email. requested_service = a few words. problem_summary = one sentence in plain English. referral_source = how the texter says they found or heard about Waves, in their own words (Google, a neighbor, a truck); null when they do not say, never a guess.`;
 
 function phoneLast10(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -267,6 +268,7 @@ function toExtracted(x) {
     zip: cleanZip(x.zip),
     requested_service: clean(x.requested_service, 120),
     call_summary: clean(x.problem_summary, 400),
+    referral_source: clean(x.referral_source, 200),
     ...(x.wants_quote === true ? { quote_requested: true } : {}),
   };
 }

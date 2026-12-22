@@ -407,14 +407,16 @@ describe('Inbound tech-line on-site routing & /api/tech/notifications phone-leak
     // Overwrite limit() to return rows directly (routes/tech-notifications awaits .limit(20))
     db.mockImplementation(() => {
       const chain = {};
-      for (const m of ['where', 'whereNull', 'whereNot', 'whereRaw', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
+      for (const m of ['where', 'whereIn', 'whereNotIn', 'whereNull', 'whereNot', 'whereRaw', 'leftJoin', 'orderByRaw', 'orderBy']) chain[m] = jest.fn(() => chain);
       chain.limit = jest.fn(async () => [dbRow]);
+      chain.select = jest.fn(async () => [{ id: VISIT, status: 'confirmed', customer_id: 'c-1', first_name: 'Avery', phone: '+15555550100' }]);
       return chain;
     });
 
     const techRes = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'technician' });
     expect(techRes.statusCode).toBe(200);
     expect(techRes.body.notifications[0].payload.from).toBeUndefined();
+    expect(techRes.body.notifications[0].visits).toEqual([expect.objectContaining({ id: VISIT, customerPhone: '+15555550100' })]);
     expect(JSON.stringify(techRes.body)).not.toContain('8391');
 
     const adminRes = await invoke(techNotificationsRouter, 'get', '/', { techRole: 'admin' });

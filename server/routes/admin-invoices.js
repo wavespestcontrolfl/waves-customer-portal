@@ -22,16 +22,19 @@ const { getInvoiceEmailRecipients, getPrimaryContact } = require('../services/cu
 const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
+const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
-// 2026-08-25 role lockdown: the invoice workspace is owner-only, with two
+// 2026-08-25 role lockdown: the invoice workspace is owner-only, with three
 // staff exemptions. (1) The single-invoice GET (/:id exactly). The technician
 // tap-to-pay checkout on the Dispatch surface reads it after tender to
 // confirm settlement (PrepaySwitchSheet/AnnualPrepayLauncher); without it
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
-// on; each handler pins a technician to its own visit today. Named GET
+// on; each handler pins a technician to its own visit today. (3) Record a
+// payment and void, for a technician who handles billing (tech-billing.js),
+// on an invoice of a customer on their route. Named GET
 // siblings (/stats, list, search, recipients, attachments, credit-context,
 // followup) and every other mutation require the admin role.
 // The id must be a UUID, in any letter case: Express matches routes without
@@ -40,9 +43,12 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 const INVOICE_ID_SEGMENT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
+const TECH_BILLING_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(record-payment|void)$`, 'i');
 function staffInvoiceExemption(req) {
   if (req.method === 'GET') return SINGLE_INVOICE_GET_RE.test(req.path);
-  return req.method === 'POST' && CARD_ON_FILE_POST_RE.test(req.path) && techCardOnFileLive();
+  if (req.method !== 'POST') return false;
+  if (CARD_ON_FILE_POST_RE.test(req.path)) return techCardOnFileLive();
+  return TECH_BILLING_POST_RE.test(req.path) && techHandlesBilling(req);
 }
 router.use((req, res, next) => (staffInvoiceExemption(req) ? next() : requireAdmin(req, res, next)));
 
@@ -2187,7 +2193,7 @@ router.post('/:id/schedule-send', requireAdmin, invoiceScheduleSendHandler);
 async function technicianCardOnFileInvoice(req) {
   if (!isTechnicianRequest(req)) return { ok: true, invoice: null };
   const invoice = await db('invoices').where({ id: req.params.id })
-    .first('id', 'customer_id', 'scheduled_service_id', 'line_items');
+    .first('id', 'customer_id', 'invoice_number', 'scheduled_service_id', 'line_items');
   return { ok: !!invoice && techCardOnFileLive() && await technicianMayChargeCardOnFile(req, invoice), invoice };
 }
 
@@ -2230,6 +2236,19 @@ router.post('/:id/charge-card-quote', async (req, res) => {
 // Body: { paymentMethodId } (our internal payment_methods.id).
 // The card must belong to the invoice customer. Succeeds by calling
 // Stripe off-session with confirm:true; webhook marks the invoice paid.
+// What the charge really did: account credit can cover the invoice, and then no card is charged.
+const savedCardBell = (result) => (result.covered_by_credit
+  ? { what: 'invoice paid by account credit', did: 'covered it with account credit' }
+  : { what: `${money(result.amount)} saved-card charge`, did: 'charged the saved card', paymentId: result.paymentIntentId });
+
+// Stripe took the charge but it was not recorded here, or its outcome is unknown: the admins hear about that one too.
+async function bellForUnsettledCharge(req, invoice, err) {
+  if (['STRIPE_CHARGED_DB_FAILED', 'STRIPE_AMBIGUOUS_OUTCOME'].includes(err.code)) {
+    await alertTechBilling(req, { invoice, what: 'unconfirmed card charge', did: 'charged the saved card and the result needs checking in Stripe' });
+  }
+  throw err;
+}
+
 router.post('/:id/charge-card', async (req, res, next) => {
   try {
     const { paymentMethodId, expectedTotal } = req.body || {};
@@ -2285,7 +2304,8 @@ router.post('/:id/charge-card', async (req, res, next) => {
             route: 'admin_invoice_charge_card', invoiceId: req.params.id,
           },
         },
-    );
+    ).catch((err) => bellForUnsettledCharge(req, techCharge.invoice, err));
+    await alertTechBilling(req, { invoice: techCharge.invoice, ...savedCardBell(result) });
     res.json({ success: true, ...result });
   } catch (err) {
     logger.error(`[admin-invoices] charge-card failed: ${err.message}`);
@@ -2330,8 +2350,10 @@ const invoiceVoidHandler = async (req, res, next) => {
     // showed, enforced inside voidInvoice. The page's call is unchanged.
     const invoice = req.ibExpectedVoid
       ? await InvoiceService.voidInvoice(req.params.id, { expected: req.ibExpectedVoid })
-      : await InvoiceService.voidInvoice(req.params.id);
-    res.json(invoice);
+      : await (isTechnicianRequest(req)
+        ? bellForCommitted(req, (tech) => InvoiceService.voidInvoice(req.params.id, { billingTech: tech }), ({ total }) => ({ what: `voided ${money(total)} invoice`, did: 'voided it' }))
+        : InvoiceService.voidInvoice(req.params.id));
+    res.json(invoiceForCaller(req, invoice));
   } catch (err) {
     if (/Invoice not found/i.test(err.message)) {
       return res.status(404).json({ error: err.message });
@@ -2347,7 +2369,7 @@ const invoiceVoidHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/void', requireAdmin, invoiceVoidHandler);
+router.post('/:id/void', billingAccess(customerOfInvoice), invoiceVoidHandler);
 
 // POST /:id/unvoid — restore an accidentally-voided invoice to an editable,
 // collectible draft. InvoiceService.unvoidInvoice fails closed on any void
@@ -3067,14 +3089,15 @@ function assertPaymentPlanDates(planStartDate, nextPaymentDate, today) {
 // the customer's own (re-proved under the row lock, like the Zelle paths). The Invoices page never sets it, so its call is unchanged.
 // A part payment (GATE_IB_RECORD_PAYMENT_PARTIAL, owner 2026-10-29) adds `part: { amountCents, owedCentsSeen }` to the approval, built from the
 // card's own pin and never from the request body; the writer then gets the internal barApprovedPart marker (and re-checks both gates).
-const cardPinsOf = (req) => (req.ibApprovedPayment
+const cardPinsOf = (req, tech) => (req.ibApprovedPayment
   ? {
     expectedAmountCents: req.ibApprovedPayment.expectedAmountCents,
     settlementFence: req.ibApprovedPayment.settlementFence,
     requireSelfPay: true,
     ...(req.ibApprovedPayment.part ? { barApprovedPart: true } : {}),
   }
-  : {});
+  // A technician never settles a payer-billed invoice, and records the whole balance only, at the amount their sheet showed.
+  : isTechnicianRequest(req) && { requireSelfPay: true, billingTech: tech, expectedAmountCents: seenCentsOf(req.body) });
 
 // The card is told what the post-payment closeout did (the Invoices page's answer is unchanged).
 const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: closeout || null } : {});
@@ -3088,13 +3111,20 @@ const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: clo
 // open is refused (409) before anything is written. Returns null (not a checkout tender: the body stands, as before), { totalSeenCents },
 // or { invalid: true } (a marked tender with no usable amount, or one that is not a JSON number: refused, nothing recorded).
 const CHECKOUT_TENDER_METHODS = ['cash', 'check'];
+// The amount owed the sheet showed, in whole cents; null when it is missing, not a JSON number or not a usable amount.
+function seenCentsOf(body) {
+  const totalSeen = body?.totalSeen;
+  if (typeof totalSeen !== 'number') return null;
+  const cents = Math.round(totalSeen * 100);
+  return Number.isFinite(totalSeen) && cents > 0 && Math.abs(totalSeen * 100 - cents) < 1e-6 ? cents : null;
+}
 function checkoutTenderOf(req) {
-  const { checkoutTender, method, totalSeen } = req.body || {};
+  const { checkoutTender, method } = req.body || {};
+  const totalSeenCents = seenCentsOf(req.body);
+  // A technician takes cash or a check only, and always says what the sheet showed, whatever the receipt gate says.
+  if (isTechnicianRequest(req) && !(totalSeenCents && CHECKOUT_TENDER_METHODS.includes(method))) return { invalid: true };
   if (checkoutTender !== true || !CHECKOUT_TENDER_METHODS.includes(method) || req.ibApprovedPayment || !checkoutTenderReceiptLive()) return null;
-  if (typeof totalSeen !== 'number') return { invalid: true };
-  const totalSeenCents = Math.round(totalSeen * 100);
-  const usable = Number.isFinite(totalSeen) && totalSeenCents > 0 && Math.abs(totalSeen * 100 - totalSeenCents) < 1e-6;
-  return usable ? { totalSeenCents } : { invalid: true };
+  return totalSeenCents ? { totalSeenCents } : { invalid: true };
 }
 
 const recordPaymentHandler = async (req, res, next) => {
@@ -3153,15 +3183,15 @@ const recordPaymentHandler = async (req, res, next) => {
     // effects and the receipt all live in services/invoice-manual-payment.js
     // — the one manual-settlement path (shared with the Zelle notice
     // reconciler). Refusals arrive as statusCode-shaped errors.
-    const { invoice, receipt, closeout, partial } = await recordManualPayment(id, {
+    const { invoice, receipt, closeout, partial } = await bellForCommitted(req, (tech) => recordManualPayment(id, {
       method, reference, note, recordedBy, sendReceipt: Boolean(checkout) || sendReceipt, via, recordedByTechnicianId: req.technicianId || null,
       // requireSelfPay: the checkout refuses in-person collection for a payer-billed visit when it opens, but a Bill-To change
       // while the sheet is open can keep the same balance. The existing self-pay fence (pre-lock and on the locked row) refuses it.
       ...(checkout ? { checkoutTender: true, requireSelfPay: true } : {}),
       ...(amountCents != null ? { amountCents, owedCentsSeen } : {}),
-      ...cardPinsOf(req),
-    });
-    res.json({ ok: true, invoice, receipt, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
+      ...cardPinsOf(req, tech),
+    }), ({ settledAmount, settledPaymentId }) => ({ what: `${money(settledAmount)} ${method} payment`, did: 'recorded it', paymentId: settledPaymentId }));
+    res.json({ ok: true, invoice: invoiceForCaller(req, invoice), receipt, ...(partial ? { partial } : {}), ...cardResultOf(req, closeout) });
   } catch (err) {
     // 400 / 404 refusals and the 409-shaped conflicts (combined-session
     // reservation, PI in flight, lost race — the latter carries the
@@ -3178,7 +3208,7 @@ const recordPaymentHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/record-payment', requireAdmin, recordPaymentHandler);
+router.post('/:id/record-payment', billingAccess(customerOfInvoice), recordPaymentHandler);
 
 // GET /:id/undo-payment — can the manual payment on this invoice be undone? The Invoices page asks before it opens the confirm, so the
 // rules live in one place (services/invoice-manual-payment-undo.js). 404 while GATE_UNDO_MANUAL_PAYMENT is off.

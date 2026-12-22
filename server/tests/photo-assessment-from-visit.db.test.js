@@ -187,6 +187,8 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       expect(answer.body).toEqual({
         enabled: true,
         max_photos: 5,
+        on_site: false,
+        built: [],
         photos: [
           { id: photoId(first), caption: null, url: `https://signed.example/${first.s3_key}` },
           { id: photoId(second), caption: 'Thin turf by the driveway', url: `https://signed.example/${second.s3_key}` },
@@ -219,7 +221,7 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
 
     test('a visit with no photos offers an empty list', async () => {
       const visit = await addVisit(await addCustomer());
-      expect((await visitPhotos(visit.id)).body).toEqual({ enabled: true, photos: [], max_photos: 5 });
+      expect((await visitPhotos(visit.id)).body).toEqual({ enabled: true, photos: [], max_photos: 5, on_site: false, built: [] });
     });
 
     test('only a Waves Assessment visit answers: by its name, or by its catalog service', async () => {
@@ -235,6 +237,26 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
       expect(await visitPhotos(lawnVisit.id)).toEqual({ status: 404, body: { error: 'Visit not found' } });
       expect(await visitPhotos(randomUUID())).toEqual({ status: 404, body: { error: 'Visit not found' } });
       expect(await visitPhotos('not-a-visit-id')).toEqual({ status: 404, body: { error: 'Visit not found' } });
+    });
+
+    test('says whether the technician is on site, and lists what this visit already built so nothing is paid for twice', async () => {
+      const { customer, visit, photos } = await addVisitWithPhotos(1, { status: 'on_site' });
+      const read = async () => { const { on_site: onSite, built } = (await visitPhotos(visit.id)).body; return { onSite, built }; };
+      expect(await read()).toEqual({ onSite: true, built: [] });
+
+      // Not this visit's: a later assessment visit to the same home, and one staff uploaded.
+      const later = await addVisit(customer, { status: 'on_site' });
+      expect((await build('lawn', later.id, ids([await addStagedPhoto(later)]))).status).toBe(201);
+      await mockPg('lawn_diagnostics').insert({ mode: 'prospect', status: 'analyzed', source: 'admin', customer_id: customer.id, report_contract: '{}' });
+      expect((await read()).built).toEqual([]);
+
+      const built = await build('lawn', visit.id, ids(photos));
+      expect((await read()).built).toEqual([{ type: 'lawn', id: built.body.id }]);
+      await mockPg('scheduled_services').where({ id: visit.id }).update({ status: 'completed' });
+      expect(await read()).toEqual({ onSite: false, built: [{ type: 'lawn', id: built.body.id }] });
+      // Archived: staff threw it away, so another can be built.
+      await mockPg('lawn_diagnostics').where({ id: built.body.id }).update({ status: 'archived' });
+      expect((await read()).built).toEqual([]);
     });
 
     test('with the switch off the read says so and offers nothing', async () => {

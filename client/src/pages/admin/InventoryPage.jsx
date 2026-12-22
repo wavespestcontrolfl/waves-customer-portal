@@ -3696,7 +3696,7 @@ function protocolLineForService(serviceType) {
   return "pest";
 }
 const DEFAULT_PROTOCOL_SERVICE = {
-  pest: "General Pest Perimeter",
+  pest: "Quarterly Pest Control",
   termite: "Termite Bait Station",
   lawn: "Lawn Care",
   mosquito: "Mosquito Treatment",

@@ -12080,7 +12080,7 @@ const InvoiceService = {
     return edited;
   },
 
-  async voidInvoice(id, { requireUnsettled = false, expected } = {}) {
+  async voidInvoice(id, { requireUnsettled = false, expected, billingTech } = {}) {
     // Refuse to void a paid invoice. A paid invoice has a payments-ledger
     // row + (usually) a Stripe charge; flipping it to "void" silently
     // hides the revenue from dashboards but leaves the money collected
@@ -12202,9 +12202,7 @@ const InvoiceService = {
       const [updated] = await applyVoidExpected(trx("invoices").where({ id, status: current.status }), expected)
         .update({ status: "void", send_claim_token: null, updated_at: new Date() })
         .returning("*");
-      if (!updated) {
-        throw new Error("Invoice status changed while voiding — re-check and retry");
-      }
+      if (!updated) throw new Error("Invoice status changed while voiding — re-check and retry");
       assertDuesOwnerUnmoved(lockedDues, updated);
       // A voided standard invoice that billed the rodent bait-station setup
       // puts the obligation back on the living series (codex #3591 r44 P1).
@@ -12267,8 +12265,10 @@ const InvoiceService = {
       if (updated.payer_statement_id) {
         await require("./payer-statements").rollupStatement(updated.payer_statement_id, trx);
       }
+      await require("./tech-billing").fenceTechRoute(trx, billingTech, updated.customer_id);
       invoice = updated;
     });
+    require("./tech-billing").noteCommitted(billingTech, invoice);
     await require("./project-report-hold").closeClearedHoldBells(clearedWdoHoldProjectIds);
     await alertIfMembershipDuesCoverageReleased(invoice, { releasedBy: "voided" });
     await stopInvoiceFollowupSequence(id, "invoice_voided");

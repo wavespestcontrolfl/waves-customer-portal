@@ -599,6 +599,7 @@ const LANES = [
 
   // ── High-stakes reasoner ──
   L('ib_admin', 'Intelligence Bar · admin', 'routes/admin-intelligence-bar.js', 'reason', E('INTELLIGENCE_BAR_MODEL', T('FLAGSHIP'))),
+  L('ib_voice_fast', 'Intelligence Bar · spoken commands, short path', 'intelligence-bar/voice-fast.js', 'fastText', T('VOICE_COMMAND')),
   L('ib_tech', 'Intelligence Bar · tech context', 'routes/admin-intelligence-bar.js', 'reason', E('INTELLIGENCE_BAR_TECH_MODEL', T('FLAGSHIP'), { live: true }), null, { note: 'read-only tools, low max_tokens' }),
   L('ib_tools', 'IB email / SMS / procurement tools', 'intelligence-bar/email-tools.js, intelligence-bar/comms-tools.js, intelligence-bar/procurement-tools.js', 'reason', T('FLAGSHIP')),
   L('commercial_proposal', 'Commercial proposal brief', 'estimator-engine/commercial-proposal.js', 'reason', P('highStakes', 'primary'), P('highStakes', 'fallback')),
@@ -847,6 +848,7 @@ const LANE_AREA = {
   events_curation: 'content',
   ads_advisor: 'content',
   ib_admin: 'ib',
+  ib_voice_fast: 'ib',
   ib_tech: 'ib',
   ib_tools: 'ib',
   chart_builder_image: 'ib',
@@ -1024,6 +1026,7 @@ const LANE_DESCRIBE = {
   events_curation: 'Scores and auto-approves community events for the newsletter',
   ads_advisor: 'Daily Google Ads advice',
   ib_admin: 'The admin command bar',
+  ib_voice_fast: 'Reads one spoken command for the admin command bar; code checks it and makes the card (dark: GATE_IB_VOICE_FAST)',
   ib_tech: 'The tech command bar',
   ib_tools: 'Command-bar email, SMS and procurement tools',
   chart_builder_image: 'Chart builder: reads a chart image',

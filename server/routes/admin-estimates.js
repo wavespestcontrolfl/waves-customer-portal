@@ -42,7 +42,7 @@ const { freezeRoofPointsForEstimate } = require('../services/estimate-roof-point
 const { freezeExclusionStudioForEstimate } = require('../services/exclusion-studio-snapshot');
 const { freezeWalkthroughPhotosForEstimate, walkthroughFreezeField } = require('../services/estimate-walkthrough-snapshot');
 const fieldFindingPub = require('../services/field-finding-publication');
-const { freezePhotoAssessmentForEstimate } = require('../services/estimate-photo-assessment');
+const { freezePhotoAssessmentForEstimate, sendPreviewOffer: photoAssessmentPreviewOffer, sendChoice: photoAssessmentSendChoice, assertSendChoiceReady: assertPhotoAssessmentReady, sendResultField: photoAssessmentResultField } = require('../services/estimate-photo-assessment');
 const { soldByLive, setEstimateSoldBy, listSellerCandidates, loadSoldByForList, soldByRowFields } = require('../services/estimate-sold-by');
 const {
   buildEstimatePricingAudit,
@@ -685,7 +685,7 @@ function scheduledSendReceipt(row) {
   return (Array.isArray(attempts) ? attempts : []).findLast((entry) => entry.scheduleReview?.scheduledAt === scheduledAt) || null;
 }
 
-function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf = false, attachServiceGuideKey = '', productDocs = [], customSmsText = null, priorAttempts, scheduledAtIso }) {
+function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, photoAssessment, priorAttempts, scheduledAtIso }) {
   if (idempotencyKey) return idempotencyKey;
   const hadPriorSlotCc = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.ccEmails?.length > 0);
   const hadPriorSlotPdf = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso
@@ -693,7 +693,8 @@ function scheduledAttemptKeyFor(idempotencyKey, { acknowledgedUncertainAttemptKe
   const hadPriorSlotGuide = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.attachServiceGuideKey);
   const hadPriorSlotDocs = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.productDocs?.length > 0);
   const hadPriorSlotCustomSms = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && !!entry.scheduleReview?.customSmsText);
-  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs || !!customSmsText || hadPriorSlotCustomSms) {
+  const hadPriorSlotPhotoAssessment = priorAttempts.some((entry) => entry.scheduleReview?.scheduledAt === scheduledAtIso && entry.scheduleReview?.photoAssessment !== undefined);
+  if (acknowledgedUncertainAttemptKeys.length > 0 || pinnedPalmCount != null || ccList.length > 0 || hadPriorSlotCc || attachPdf === true || hadPriorSlotPdf || !!attachServiceGuideKey || hadPriorSlotGuide || productDocs.length > 0 || hadPriorSlotDocs || !!customSmsText || hadPriorSlotCustomSms || photoAssessment.binding.length > 0 || hadPriorSlotPhotoAssessment) {
     return crypto.randomUUID();
   }
   return null;
@@ -2239,6 +2240,7 @@ async function sendPreviewHandler(req, res, next) {
     if (satellitePalmCount != null) preview.satellitePalmCount = satellitePalmCount;
     const onsiteOffer = await require('../services/onsite-assessment-treat-today').buildSendPreviewOffer(db, estimate);
     if (onsiteOffer) preview.onsiteAssessmentOffer = onsiteOffer;
+    Object.assign(preview, await photoAssessmentPreviewOffer(estimate));
     const yardFinding = await fieldFindingPub.buildYardFindingSendPreview(db, estimate);
     if (yardFinding) {
       preview.fieldFinding = yardFinding;
@@ -2341,6 +2343,8 @@ async function sendEstimateHandler(req, res, next) {
     const attachServiceGuideKey = typeof rawGuideKey === 'string' ? rawGuideKey.trim() : '';
     const onsiteOfferBinding = require('../services/onsite-assessment-treat-today').offerSendBinding(req.body);
     const offerTreatToday = onsiteOfferBinding.length > 0;
+    // The photo assessment box: applied at the freeze after a real handoff, never before (estimate-photo-assessment.js).
+    const photoAssessment = photoAssessmentSendChoice(req.body, req.technicianId);
 
     const basicErr = validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey);
     if (basicErr) return res.status(basicErr.status).json(basicErr.body);
@@ -2353,7 +2357,7 @@ async function sendEstimateHandler(req, res, next) {
     }
     const bindingDocs = parsedDocsBinding.items;
     const { customSmsText, customSmsField, binding: customSmsBinding } = assertValidCustomEstimateSms(req.body, sendMethod, estimate);
-    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...onsiteOfferBinding, ...customSmsBinding, ...ccBinding]);
+    const attemptBinding = JSON.stringify([sendMethod, scheduledAt, req.body?.expectedEditVersion || null, req.body?.messageVersion || null, req.body?.groupVersions || null, ...(attachPdf ? [{ attachPdf: true }] : []), ...(attachServiceGuideKey ? [{ attachServiceGuideKey }] : []), ...(bindingDocs.length ? [{ productDocs: bindingDocs }] : []), ...onsiteOfferBinding, ...customSmsBinding, ...ccBinding, ...photoAssessment.binding]);
     const attempts = parseEstimateData(estimate.estimate_data)?.manualSendAttempts;
     const previousAttempt = (Array.isArray(attempts) ? attempts : []).find((entry) => entry.key === idempotencyKey);
     if (previousAttempt) {
@@ -2390,10 +2394,9 @@ async function sendEstimateHandler(req, res, next) {
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
-    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(dbConn, {
-      offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data),
-    });
+    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(dbConn, { offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data) });
     if (onsiteOfferErr) return res.status(onsiteOfferErr.status).json(onsiteOfferErr.body);
+    await assertPhotoAssessmentReady(photoAssessment.field, estimate);
     assertEstimateSendable(estimate, { engineReviewAcknowledged, confirmedPalmCount });
     await assertMoveEstimateSendable(dbConn, estimate);
     // A typed satellite palm count passed on this pre-read row (it equals
@@ -2486,7 +2489,7 @@ async function sendEstimateHandler(req, res, next) {
         const lockedData = parseEstimateData(lockedRow?.estimate_data) || {};
         const priorAttempts = Array.isArray(lockedData.manualSendAttempts) ? lockedData.manualSendAttempts : [];
         const effectiveAttemptKey = scheduledAttemptKeyFor(idempotencyKey, {
-          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
+          acknowledgedUncertainAttemptKeys, pinnedPalmCount, ccList, attachPdf, attachServiceGuideKey, productDocs, customSmsText, photoAssessment, priorAttempts, scheduledAtIso: scheduledTime.toISOString(),
         });
         const receipt = effectiveAttemptKey ? {
           key: effectiveAttemptKey, binding: attemptBinding, scheduleResult, channels: {},
@@ -2501,7 +2504,7 @@ async function sendEstimateHandler(req, res, next) {
             ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
             ...(productDocs.length ? { productDocs } : {}),
             ...customSmsField,
-            ...ccField,
+            ...ccField, ...photoAssessment.field,
           },
         } : null;
         const nextScheduleEstimateData = await fieldFindingPub.prepareYardFindingScheduleData(trx, lockedRow, { lockedData, priorAttempts, receipt, reviewedMessages, ccEmails: ccList, historyMax: DELIVERY_HISTORY_MAX, scheduledAtIso: scheduledTime.toISOString() });
@@ -2673,7 +2676,7 @@ async function sendEstimateHandler(req, res, next) {
           ...(attachPdf ? { attachPdf: true } : {}),
           ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
           ...(productDocs.length ? { productDocs } : {}),
-          ...customSmsField, ...ccField, ...extraOpts,
+          ...customSmsField, ...ccField, ...photoAssessment.field, ...extraOpts,
         },
       );
     } catch (e) {
@@ -4393,7 +4396,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
   // only while the estimate has no later handoff: if this write fails, the older copy is not shown. Each group sibling
   // takes its copy below, once this send has published it. A re-send replaces the copy; no confirmed points now deletes
   // it. Never throws, so it cannot fail the send.
-  const walkthroughFreeze = stampChannels.length > 0 ? (await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: lastDeliveredAt, capturedRef: options.leadShapeRef }), fieldFindingPub.freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezePhotoAssessmentForEstimate(estimate, { deliveredAt: lastDeliveredAt })]))[2] : null;
+  const [, , walkthroughFreeze, , photoAssessmentFreeze] = stampChannels.length > 0 ? await Promise.all([freezeRoofPointsForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeExclusionStudioForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezeWalkthroughPhotosForEstimate(estimate, { deliveredAt: lastDeliveredAt, capturedRef: options.leadShapeRef }), fieldFindingPub.freezeFieldFindingPhotoForEstimate(estimate, { deliveredAt: lastDeliveredAt }), freezePhotoAssessmentForEstimate(estimate, { deliveredAt: lastDeliveredAt, choice: options.photoAssessment })]) : [];
   // Use one handoff-anchored ordinary expiry for the navigation promise and
   // every ordinary sibling publication/reconciliation below. Recomputing
   // seven days later in the publication loop could leave the sibling's offer
@@ -4860,7 +4863,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
     ...(groupPublicationFailures > 0 ? { groupPublicationFailures } : {}),
     channels,
     sentChannels,
-    failedChannels, ...walkthroughFreezeField(walkthroughFreeze),
+    failedChannels, ...walkthroughFreezeField(walkthroughFreeze), ...photoAssessmentResultField(options.photoAssessment, photoAssessmentFreeze),
   };
 }
 

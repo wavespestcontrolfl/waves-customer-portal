@@ -30,6 +30,12 @@ Verification uses only the managed local frontend and synthetic intercepted APIs
 - The IB census keeps its existing baseline. One reviewed exception records the connection-status hook's removed disconnected-on-error fallback; its authenticated GET and admin-only server contract are unchanged, and no Intelligence Bar parity is claimed.
 - Older email date labels use the Eastern calendar date even in a UTC browser. This behavior change is covered separately from the visual refresh by a browser fixture at a UTC/Eastern date boundary.
 
+## Reply screen, signature and dictation (December 22, 2026)
+
+- Below 768px the reply is its own full-screen dialog, opened by the fixed Reply (or Resume reply) button. A sent or queued reply closes it; a refused or unconfirmed one stays open with its text. Closing keeps the draft.
+- The reply and New email each own a mic (`DictationButton`, `data-own-mic`). Words join the text as it is when they arrive. Send, Close, Discard and AI draft wait for them.
+- `GET /signature` returns the signature a send appends, or an empty string when a send would be refused. `?fresh=1` skips the 60-minute cache, and the next send uses what it read.
+
 ## Local verification results
 
 Verified with Node 20.20.2 on September 9, 2026:

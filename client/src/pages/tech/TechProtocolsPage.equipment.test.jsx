@@ -47,6 +47,17 @@ describe('TechProtocolsPage equipment tab', () => {
     expect(screen.queryByText(/"category"/)).not.toBeInTheDocument();
   });
 
+  it('goes from a filled Equipment list back to the ID guide without drawing one as the other', async () => {
+    const photo = { id: 'p1', subject: 'chinch-bug', name: 'Fixture Bug', caption: null, looksLike: [], confusedWith: [], handCheck: null, protocolTerm: null, photoUrl: 'https://photos.example/p1.jpg' };
+    global.fetch.mockImplementation(async (url) => ok(String(url).includes('/equipment') ? { checklists: [CHECKLIST] } : { photos: [photo] }));
+    render(<MemoryRouter><TechProtocolsPage /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /Equipment/ }));
+    await screen.findByText('Moisture meter');
+    fireEvent.click(screen.getByRole('button', { name: 'ID Guide' }));
+    expect(await screen.findAllByText('Fixture Bug')).not.toHaveLength(0);
+    expect(screen.queryByText('Moisture meter')).not.toBeInTheDocument();
+  });
+
   it('includes a Rodent filter chip that requests the rodent equipment checklist', async () => {
     render(<MemoryRouter><TechProtocolsPage /></MemoryRouter>);
     fireEvent.click(screen.getByRole('button', { name: /Equipment/ }));

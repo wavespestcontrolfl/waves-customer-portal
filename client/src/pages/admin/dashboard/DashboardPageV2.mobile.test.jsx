@@ -135,7 +135,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     let fail;
     const held = new Promise((_, reject) => { fail = reject; });
     adminFetch.mockImplementation((url) => String(url).split("?")[0] === path ? held : fetchFixture(url));
-    render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}><DashboardPageV2 /></MemoryRouter>);
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton(tab));
     if (label === "lead sources") fireEvent.click(await screen.findByText("Lead sources", {}, { timeout: 20000 }));
@@ -158,7 +158,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
 
   it("mounts ONLY the active tab's section (Today first)", async () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
@@ -174,7 +174,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
   it("keeps the chart builder's unfinished work across a section switch", async () => {
     aiCharts.on = true;
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
@@ -194,7 +194,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
 
   it("switches sections on pill tap and marks the pill current", async () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
@@ -213,7 +213,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
 
   it("keeps the period row in every tab, in plain words", async () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
         <DashboardPageV2 />
       </MemoryRouter>,
     );
@@ -227,18 +227,22 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(row.getByRole("button", { name: "This quarter" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("opens the section a ?tab= link names, and Today for a name it does not know", async () => {
+  it("opens the section a ?tab= link names, and Key numbers without one", async () => {
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=cash"]}><DashboardPageV2 /></MemoryRouter>);
     await waitFor(() => expect(document.getElementById("cash")).toBeInTheDocument(), { timeout: 20000 });
     expect(document.getElementById("today")).not.toBeInTheDocument();
     cleanup();
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
+    expect(await screen.findByRole("list", { name: "Key numbers" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All reports" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Key numbers" }));
+    expect(document.getElementById("today")).not.toBeInTheDocument();
   });
 
   it("omits header description copy on Today and links directly to Alerts", async () => {
     render(
-      <MemoryRouter>
+      <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
         <DashboardPageV2 />
       </MemoryRouter>,
     );

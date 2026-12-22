@@ -607,6 +607,68 @@ describe('saved estimate send confirmation',()=>{
   expect(body.offerTreatToday).toBe(true);
  });
 
+ describe('the photo assessment box',()=>{
+  const offer={type:'lawn',id:'11111111-2222-4333-8444-555555555555',label:'Lawn assessment, Dec 21, 2026: chinch bug activity'};
+  const BOX=/Show the photo assessment on the estimate page/;
+  const posted=(fetcher)=>fetcher.mock.calls.filter(([,o])=>o?.method==='POST').map(([,o])=>JSON.parse(o.body));
+  const open=async(fetcher)=>{
+   vi.stubGlobal('fetch',fetcher);
+   render(<EstimateSendDialog request={{id:preview.id}} onClose={vi.fn()}/>);
+   fireEvent.click(await screen.findByRole('radio',{name:'Text message',exact:true}));
+  };
+  const confirm=()=>fireEvent.click(screen.getByRole('button',{name:'Confirm send'}));
+  const answering=(shown,sent)=>vi.fn((url,opts)=>opts?.method==='POST'?json({sent:true,channels:{sms:{ok:true,real:true}},...sent}):json({...preview,...shown}));
+
+  it('starts ticked with the assessment named, and the send carries it and says it is on the page',async()=>{
+   const fetcher=answering({photoAssessmentOffer:offer},{photoAssessment:'frozen'});
+   await open(fetcher);
+   expect(screen.getByRole('checkbox',{name:BOX})).toBeChecked();
+   expect(screen.getByText(/Lawn assessment, Dec 21, 2026: chinch bug activity/)).toBeInTheDocument();
+   expect(screen.getByRole('link',{name:'Review assessment'})).toHaveAttribute('href',`/admin/lawn-assessments?open=lawn:${offer.id}`);
+   confirm();
+   expect(await screen.findByText('The photo assessment is on the estimate page.')).toBeInTheDocument();
+   expect(posted(fetcher)[0].photoAssessment).toEqual({type:'lawn',id:offer.id});
+  });
+  it('unticked, the send says to leave it off',async()=>{
+   const fetcher=answering({photoAssessmentOffer:offer});
+   await open(fetcher);
+   fireEvent.click(screen.getByRole('checkbox',{name:BOX}));
+   confirm();
+   await waitFor(()=>expect(posted(fetcher)).toHaveLength(1));
+   expect(posted(fetcher)[0].photoAssessment).toBe(false);
+  });
+  it('with no assessment to show there is no box and the send names none',async()=>{
+   const fetcher=answering({});
+   await open(fetcher);
+   expect(screen.queryByRole('checkbox',{name:BOX})).not.toBeInTheDocument();
+   confirm();
+   await waitFor(()=>expect(posted(fetcher)).toHaveLength(1));
+   expect(posted(fetcher)[0]).not.toHaveProperty('photoAssessment');
+  });
+  it('says so when the estimate went out and the assessment did not reach the page',async()=>{
+   await open(answering({photoAssessmentOffer:offer},{photoAssessment:'skipped'}));
+   confirm();
+   expect(await screen.findByText(/The estimate went out without the photo assessment/)).toBeInTheDocument();
+  });
+  it('an assessment that is no longer ready stops the send, reads the box again and lets staff send without it',async()=>{
+   let posts=0;
+   const refusal='That photo assessment can no longer go on this estimate. Nothing was sent. Check the box again, then send.';
+   const fetcher=vi.fn((url,opts)=>{
+    if(opts?.method!=='POST') return json(posts?preview:{...preview,photoAssessmentOffer:offer});
+    posts++;
+    return posts===1?json({error:refusal,code:'PHOTO_ASSESSMENT_NOT_READY'},409):json({sent:true,channels:{sms:{ok:true,real:true}}});
+   });
+   await open(fetcher);
+   confirm();
+   expect(await screen.findByText(refusal)).toBeInTheDocument();
+   await waitFor(()=>expect(screen.queryByRole('checkbox',{name:BOX})).not.toBeInTheDocument());
+   confirm();
+   await waitFor(()=>expect(posted(fetcher)).toHaveLength(2));
+   const [first,second]=posted(fetcher);
+   expect(second).not.toHaveProperty('photoAssessment');
+   expect(second.idempotencyKey).not.toBe(first.idempotencyKey);
+  });
+ });
  it('defaults draft yard-finding estimates to next 9:00 AM ET and supports 1-tap Send now instead',async()=>{
   const futureIso=new Date(Date.now()+30*86400000).toISOString();
   const previewYard={

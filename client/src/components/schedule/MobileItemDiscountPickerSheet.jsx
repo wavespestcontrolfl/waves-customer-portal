@@ -14,7 +14,7 @@ import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import VisitSheet from './VisitSheet';
 import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
-import { SearchInput } from '../ui';
+import { ActionFeedback, SearchInput } from '../ui';
 import { rankDiscounts } from '../../lib/catalog-search';
 import { useStaffRole } from '../../hooks/useStaffRole';
 import { Tag, Gift, Star, DollarSign } from 'lucide-react';
@@ -61,21 +61,26 @@ const QuickRow = ({ icon, label, onClick, disabled }) => (
   </button>
 );
 
+function useSavedDiscounts(enabled) {
+  const [discounts, setDiscounts] = useState([]);
+  const [loading, setLoading] = useState(enabled);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!enabled) return;
+    adminFetch('/admin/discounts')
+      .then((d) => setDiscounts(Array.isArray(d) ? d : (d.discounts || [])))
+      .catch(() => setFailed(true))
+      .finally(() => setLoading(false));
+  }, [enabled]);
+  return { discounts, loading, failed };
+}
+
 export default function MobileItemDiscountPickerSheet({
   desktopVisible = false, onClose, onSelect, chosenDiscounts = [] }) {
   const { ask, dialog } = useAdminDialogs();
   const isStaffAdmin = useStaffRole() === 'admin';
-  const isTechnician = !isStaffAdmin;
-  const [discounts, setDiscounts] = useState([]);
-  const [loading, setLoading] = useState(isStaffAdmin);
+  const { discounts, loading, failed } = useSavedDiscounts(isStaffAdmin);
   const [query, setQuery] = useState('');
-
-  useEffect(() => {
-    if (isTechnician) return;
-    adminFetch('/admin/discounts')
-      .then((d) => { setDiscounts(Array.isArray(d) ? d : (d.discounts || [])); setLoading(false); })
-      .catch(() => setLoading(false));
-  }, [isTechnician]);
 
   const handleCustomAmount = async () => {
     const input = await ask(isStaffAdmin ? 'Enter a negative amount for a discount.' : 'Enter the item amount.', {
@@ -185,6 +190,7 @@ export default function MobileItemDiscountPickerSheet({
           )}
 
           {/* Library discounts (office-only — server rejects technician discounts during field checkout) */}
+          {failed && <ActionFeedback error className="p-4">Saved discounts could not be loaded. Close and reopen to try again.</ActionFeedback>}
           {isStaffAdmin && (loading ? (
             <div className="p-10 text-center visit-sheet-muted" style={{ fontSize: 14 }}>Loading…</div>
           ) : activeDiscounts.map((d) => (

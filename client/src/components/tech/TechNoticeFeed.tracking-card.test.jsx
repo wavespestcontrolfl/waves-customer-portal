@@ -5,6 +5,7 @@
 // and, like a visit card, must never auto-dismiss.
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
 
@@ -54,9 +55,9 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     vi.useRealTimers();
   });
 
-  it('renders a stage-1 tracking card with the server message, service subline, and a Got it dismiss', async () => {
+  it('renders a stage-1 tracking card with the server message, service subline, and an X', async () => {
     stubFeed([STAGE1]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     const card = await screen.findByTestId('tracking-notice');
@@ -66,41 +67,13 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     // which one a bare stage message is about (codex P1).
     expect(card).toHaveTextContent('Customer One');
     expect(card).toHaveTextContent('Quarterly Pest Control · Thu Sep 10, 9–11 AM');
-    expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument();
-    expect(screen.queryByTestId('tracking-notice-actions')).not.toBeInTheDocument();
-  });
-
-  it('renders 1-tap actions when resolveTrackingActions returns them, and hides them on stale/unmatched cards', async () => {
-    const onQuickMove = vi.fn();
-    const onMessage = vi.fn();
-    const onEnRoute = vi.fn();
-    const onOpenStop = vi.fn();
-    stubFeed([STAGE1, STAGE2]);
-    const resolveTrackingActions = vi.fn((n) => (
-      n.id === STAGE1.id ? { onQuickMove, onMessage, onEnRoute, onOpenStop } : null
-    ));
-    render(<TechNoticeFeed resolveTrackingActions={resolveTrackingActions} />);
-    await act(async () => { await Promise.resolve(); });
-
-    const cards = await screen.findAllByTestId('tracking-notice');
-    expect(cards).toHaveLength(2);
-    // Stage 2 ranks ahead of Stage 1 inside the cap; Stage 2 resolver returned null -> only Got it.
-    expect(cards[0]).toHaveTextContent('No arrival marked');
-    expect(cards[0].querySelector('[data-testid="tracking-notice-actions"]')).toBeNull();
-    // Stage 1 has all 4 action buttons.
-    fireEvent.click(screen.getByRole('button', { name: 'Quick Move' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
-    fireEvent.click(screen.getByRole('button', { name: 'En Route' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open stop' }));
-    expect(onQuickMove).toHaveBeenCalledTimes(1);
-    expect(onMessage).toHaveBeenCalledTimes(1);
-    expect(onEnRoute).toHaveBeenCalledTimes(1);
-    expect(onOpenStop).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
+    expect(screen.queryByRole('group')).not.toBeInTheDocument();
   });
 
   it('does not auto-dismiss a stage-2 card after the 5-minute reminder timer', async () => {
     stubFeed([STAGE2]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     await screen.findByTestId('tracking-notice');
 
@@ -108,13 +81,13 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     expect(screen.getByTestId('tracking-notice')).toBeInTheDocument();
   });
 
-  it('"Got it" dismisses it and posts the dismiss endpoint', async () => {
+  it('an X to dismisses it and posts the dismiss endpoint', async () => {
     const calls = stubFeed([STAGE1], { failPosts: false });
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     await screen.findByTestId('tracking-notice');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('tracking-notice')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.includes(`${STAGE1.id}/dismiss`))).toBe(true);
@@ -137,7 +110,7 @@ describe('TechNoticeFeed — missing-tracking cards', () => {
     newerVisitB.created_at = '2026-09-08T18:40:00Z';
 
     stubFeed([trackingStage2, newerVisitA, newerVisitB]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     const card = await screen.findByTestId('tracking-notice');

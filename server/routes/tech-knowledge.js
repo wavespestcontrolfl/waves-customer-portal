@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WikiQA = require('../services/knowledge/wiki-qa');
 const {
@@ -17,6 +18,8 @@ const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/invent
 const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile, photosForSpecies } = require('../services/species-library-photos');
+const { fieldChecksForSpecies } = require('../services/species-field-checks');
+const { approvedPhotos } = require('../services/pest-id-photos');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -270,7 +273,9 @@ async function loadReferenceProducts(query, { isAdmin = false, serviceLine = nul
     ], query));
 }
 
-function loadReferenceSpecies(query) {
+async function loadReferenceSpecies(query) {
+  // Pictures are extra: the list still answers when they cannot be read.
+  const photos = await approvedPhotos().catch((err) => { logger.warn(`[tech-knowledge] Pest ID pictures not read: ${err.message}`); return []; });
   const catalog = require('../services/species-catalog');
   const { isApproved } = require('../services/species-catalog-approval');
   return catalog.listEntries()
@@ -286,10 +291,12 @@ function loadReferenceSpecies(query) {
       traits: Array.isArray(e.traits) ? e.traits : [],
       techNotes: e.tech_notes ? technicianText(e.tech_notes) : null,
       aliases: [...new Set([...(e.aliases || []), ...(e.aka || [])].map(clean).filter(Boolean))],
+      photos: photos.filter((photo) => photo.subject === e.slug).map(({ id, caption, photoUrl }) => ({ id, caption, photoUrl })),
+      fieldChecks: fieldChecksForSpecies(e.slug),
       libraryPhotos: photosForSpecies(e.slug),
     }))
     .filter((item) => matchesQuery([
-      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '),
+      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '), ...item.fieldChecks,
     ], query));
 }
 
@@ -312,7 +319,7 @@ router.get('/reference', async (req, res, next) => {
       want('products') ? loadReferenceProducts(query, { isAdmin, serviceLine }) : Promise.resolve([]),
     ]);
     const protocols = want('protocols') ? loadReferenceProtocols(query) : [];
-    const species = want('species') ? loadReferenceSpecies(query) : [];
+    const species = want('species') ? await loadReferenceSpecies(query) : [];
 
     res.json({
       articles,

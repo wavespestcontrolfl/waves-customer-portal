@@ -106,7 +106,9 @@ These exceptions do not grant coverage to any customer, estimate, inventory,
 financial, communications, or other domain operation.
 
 `npm run check:ib-coverage` compares AST request fingerprints with the reviewed
-manifest. New or changed calls need a concrete tool + outcome evidence, a genuine
+manifest. Rows for new calls go in one new file per PR,
+`docs/intelligence-bar-capabilities/YYYY-MM-DD-short-title.json` (a JSON array);
+edit an existing row where it is. New or changed calls need a concrete tool + outcome evidence, a genuine
 capability exception, or a `reviewed_unmapped` acknowledgment for that exact
 request fingerprint. The acknowledgment uses the same review-metadata checks but
 remains in the unsupported/unverified count; formatting or UI retry work does

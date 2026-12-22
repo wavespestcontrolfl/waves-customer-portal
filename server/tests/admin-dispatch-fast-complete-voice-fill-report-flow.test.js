@@ -130,6 +130,15 @@ describe('report flow voice fill', () => {
     jest.clearAllMocks();
   });
 
+  test('the note mic says when the transcriber masked a card number, so the pilot can drop the audio', async () => {
+    const { transcribeVisitClip } = require('../services/fast-complete-voice-fill');
+    const hear = () => transcribeVisitClip({ serviceId: 'visit-1', audio: Buffer.from('a'), mimeType: 'audio/webm', filename: 'c.webm', techRole: 'admin' });
+    transcribeWithOpenAI.mockResolvedValue({ text: 'card [card ending 1111]', panCount: 1 });
+    expect(await hear()).toMatchObject({ ok: true, panCount: 1 });
+    transcribeWithOpenAI.mockResolvedValue({ text: 'no card', panCount: 0 });
+    expect(await hear()).not.toHaveProperty('panCount');
+  });
+
   test.each([
     [PRODUCTS_PATH, 3],
     [DICTATION_PATH, 5],
