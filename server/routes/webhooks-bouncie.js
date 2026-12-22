@@ -386,6 +386,14 @@ async function handleTrackedPoint({ tech, eventType, payload, point, logId, veri
 
 // `verified`: the receiver matched the webhook secret under the enforce verification mode (log and
 // disabled modes accept unmatched requests). Passed to truck clock-in only; nothing else reads it.
+// What Waves would say in the glasses now that the engine is off (services/spoken-alerts.js, dry run: only written
+// down). Runs with or without a usable position. Never waited for, and a failure never reaches the event.
+function noteEngineOffForSpeech(tech, payload) {
+  void Promise.resolve()
+    .then(() => require('../services/spoken-alerts').noteEngineOff({ tech, payload }))
+    .catch((err) => logger.warn(`[webhooks-bouncie] spoken alert note failed (${err.code || err.name || 'error'})`));
+}
+
 async function processTrackingEvent({ logId, eventType, payload, verified = false }) {
   try {
     const normalizedEventType = normalizeEventType(eventType);
@@ -417,6 +425,7 @@ async function processTrackingEvent({ logId, eventType, payload, verified = fals
     if (point) {
       await handleTrackedPoint({ tech, eventType: normalizedEventType, payload, point, logId, verified });
     }
+    if (isEngineOffArrivalEvent(normalizedEventType)) noteEngineOffForSpeech(tech, payload);
 
     if (logId) {
       await db('bouncie_webhook_log')

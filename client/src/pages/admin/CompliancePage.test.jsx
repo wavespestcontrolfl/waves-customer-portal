@@ -427,6 +427,25 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     expect(screen.queryByText('No lawn customers found')).not.toBeInTheDocument();
   });
 
+  it('runs the limits check for the customer tapped in the list', async () => {
+    const urls = [];
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      urls.push(String(url));
+      if (String(url).includes('/nitrogen-status')) {
+        return ok({ activeBlackoutCount: 1, blackoutPeriods: [], customers: [{
+          customerId: 'cust-np', customerName: 'Pat Example', city: 'North Port', jurisdictions: ['north_port', 'sarasota_county'],
+          lawnType: 'St. Augustine', nitrogenAppsYTD: 1, blackoutActive: true,
+        }] });
+      }
+      return ok({ customerName: 'Pat Example', limits: [{ limitType: 'annual_max_apps', limitValue: 3, currentUsage: 1, status: 'ok', severity: 'info', description: 'Example' }] });
+    }));
+    renderCompliance('/admin/compliance?tab=limits');
+    expect(await screen.findByText('North Port, Sarasota County')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check limits for Pat Example' }));
+    expect(await screen.findByText('annual max apps')).toBeInTheDocument();
+    expect(urls.some((url) => url.endsWith('/product-limits?customer_id=cust-np'))).toBe(true);
+  });
+
   it('shows a failed Check Limits for the submitted customer and clears the old result', async () => {
     let limitsFail = false;
     vi.stubGlobal('fetch', vi.fn(async (url) => {

@@ -64,6 +64,12 @@ export default function IntegrationCard({ item, onOpen }) {
         </p>
       )}
 
+      {item.activityText && (
+        <p className="truncate text-ui-caption font-medium text-ink-secondary u-nums">
+          {item.activityText}
+        </p>
+      )}
+
       <div className="mt-auto flex w-full items-center justify-between gap-2 border-t border-hairline border-zinc-200 pt-2.5 text-ui-caption">
         <span className="truncate text-ink-tertiary u-nums">{item.footerText}</span>
         <span className="shrink-0 font-medium text-[var(--waves-ocean)]">

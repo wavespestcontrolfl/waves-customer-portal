@@ -923,6 +923,26 @@ async function classifyOwned(email) {
  * than a rare unwanted bell. An archived row (auto-trashed / bulk) never
  * rings. Fail-soft: the bell can never fail the sync.
  */
+async function dispatchCustomerEmailBell(email, parsed, customerId, dedupeKey) {
+  const { triggerNotification } = require('../notification-triggers');
+  const { detectEstimateEmailAcceptance, buildEstimateEmailAcceptedPayload } = require('../estimate-email-acceptance');
+  const acceptedMatch = await detectEstimateEmailAcceptance(db, { ...email, ...parsed }, { customerId }).catch(() => null);
+  const opts = dedupeKey ? { dedupeKey } : undefined;
+  if (acceptedMatch) {
+    const payload = buildEstimateEmailAcceptedPayload({
+      email, fromName: parsed.from_name || parsed.from_address, subject: parsed.subject, customerId, match: acceptedMatch,
+    });
+    return triggerNotification('estimate_email_accepted', payload, opts);
+  }
+  return triggerNotification('customer_email_received', {
+    fromName: parsed.from_name || parsed.from_address,
+    subject: parsed.subject,
+    emailId: email.id,
+    ...(email.gmail_id ? { gmailId: email.gmail_id } : {}),
+    customerId,
+  }, opts);
+}
+
 async function ringCustomerEmailBell(email, { customerId, parsed, classified, lease, reclaimed = false }) {
   try {
     if (!lease) return; // callers always ring under their own lease
@@ -933,30 +953,14 @@ async function ringCustomerEmailBell(email, { customerId, parsed, classified, le
       await settleCustomerEmailBell(email.id, lease);
       return;
     }
-    // Reclaimed a stale lease: the previous owner may have died between
-    // writing the bell and settling. A bell row carrying this emailId means
-    // it delivered — settle, don't ring twice. A push-only delivery leaves
-    // no row; re-sending it is harmless because the push tag is
-    // deterministic per email (pushTagFor) and the browser REPLACES a
-    // notification with the same tag rather than stacking a second one —
-    // settling before dispatch would instead turn that crash into a
-    // permanent loss (hook P1).
     const { hasPriorBellForEmail, isBellDelivered, emailBellDedupeKey } = require('./unlinked-email-bell');
     if (await hasPriorBellForEmail({ emailId: email.id, gmailId: email.gmail_id })) {
       await settleCustomerEmailBell(email.id, lease);
       return;
     }
-    const { triggerNotification } = require('../notification-triggers');
-    const dedupeKey = emailBellDedupeKey(email);
     let stats = null;
     try {
-      stats = await triggerNotification('customer_email_received', {
-        fromName: parsed.from_name || parsed.from_address,
-        subject: parsed.subject,
-        emailId: email.id,
-        ...(email.gmail_id ? { gmailId: email.gmail_id } : {}),
-        customerId,
-      }, dedupeKey ? { dedupeKey } : undefined);
+      stats = await dispatchCustomerEmailBell(email, parsed, customerId, emailBellDedupeKey(email));
     } finally {
       if (isBellDelivered(stats)) {
         await settleCustomerEmailBell(email.id, lease).catch(() => {});

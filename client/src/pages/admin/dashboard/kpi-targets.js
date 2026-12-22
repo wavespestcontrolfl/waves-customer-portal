@@ -18,7 +18,7 @@ export const KPI_METRIC_LABELS = {
   callback_rate: "Callback rate (%)",
   revenue_per_job: "Revenue per job ($)",
   revenue_per_man_hour: "Revenue per man-hour ($)",
-  gross_margin: "Gross margin (%)",
+  gross_margin: "Job margin (%)",
   tech_utilization: "Tech utilization (%)",
   stops_per_hour: "Stops per hour",
   ar_days: "AR days",

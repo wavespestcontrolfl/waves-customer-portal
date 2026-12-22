@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
   Badge,
@@ -48,10 +48,10 @@ function JournalPaginationBar({ offset, pageSize, count, total, loading, onPrev,
   );
 }
 
-function JournalEntriesTableBody({ entries, onStartReverse }) {
+function JournalEntriesTableBody({ entries, emptyText, onStartReverse }) {
   if (entries.length === 0) {
     return (
-      <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-8">No journal entries posted yet.</TD></TR>
+      <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-8">{emptyText}</TD></TR>
     );
   }
   return entries.map((e) => (
@@ -60,12 +60,13 @@ function JournalEntriesTableBody({ entries, onStartReverse }) {
       <TD data-label="Journal" className="font-mono text-[var(--text-secondary)] align-top whitespace-nowrap">#{e.entry_number}</TD>
       <TD className="align-top">
         <div className="font-medium text-[var(--text-primary)]">{e.memo}</div>
+        {e.reference ? <div className="text-14 text-[var(--text-secondary)]">Ref {e.reference}</div> : null}
         <div className="mt-1 space-y-0.5 text-14 text-[var(--text-secondary)]">
           {(e.lines || []).map((l) => (
             <div key={l.id} className="flex items-start justify-between gap-4">
               <span className="min-w-0">
                 <span className="font-mono text-[var(--text-tertiary)] mr-1.5">{l.account_code}</span>
-                {l.account_name}
+                {l.account_name}{l.vendor_name ? ` · ${l.vendor_name}` : ""}
               </span>
               <span className="font-mono u-nums whitespace-nowrap">
                 {l.debit_cents ? `DR ${formatCents(l.debit_cents)}` : `CR ${formatCents(l.credit_cents)}`}
@@ -94,7 +95,51 @@ function JournalEntriesTableBody({ entries, onStartReverse }) {
 }
 
 function blankLine() {
-  return { accountId: "", debit: "", credit: "", memo: "" };
+  return { accountId: "", debit: "", credit: "" };
+}
+
+// A typed side must be a number above zero. A blank row is ignored; a started row must be complete.
+function entrySide(text) {
+  if (!text.trim()) return { cents: 0, bad: false };
+  const cents = parseDollarsToCents(text);
+  return cents > 0 ? { cents, bad: false } : { cents: 0, bad: true };
+}
+
+function lineProblem(line) {
+  if (line.badAmount) return `Line ${line.idx + 1}: enter the amount as a number above zero.`;
+  if (!line.accountId) return `Line ${line.idx + 1} has an amount but no selected account.`;
+  if (!line.hasAmount) return `Line ${line.idx + 1} has an account selected but no debit or credit amount.`;
+  return "";
+}
+
+function analyzeEntryLines(lines) {
+  const started = lines.map((l, idx) => {
+    const debit = entrySide(l.debit);
+    const credit = entrySide(l.credit);
+    return {
+      idx,
+      accountId: l.accountId,
+      debitCents: debit.cents,
+      creditCents: credit.cents,
+      badAmount: debit.bad || credit.bad,
+      hasAmount: debit.cents > 0 || credit.cents > 0,
+    };
+  }).filter((l) => l.accountId || l.hasAmount || l.badAmount);
+  const problem = started.map(lineProblem).find(Boolean) || "";
+  const totalDebitCents = started.reduce((sum, l) => sum + l.debitCents, 0);
+  const totalCreditCents = started.reduce((sum, l) => sum + l.creditCents, 0);
+  const diffCents = totalDebitCents - totalCreditCents;
+  const balanced = started.length >= 2 && !problem && totalDebitCents > 0 && diffCents === 0;
+  return {
+    problem,
+    totalDebitCents,
+    totalCreditCents,
+    balanced,
+    // Nothing typed yet is not an error, so it does not read as one.
+    tone: balanced ? "strong" : problem || diffCents !== 0 ? "alert" : "neutral",
+    label: balanced ? "Balanced ($0.00)" : `Difference: ${formatCents(diffCents)}`,
+    payload: started.map(({ accountId, debitCents, creditCents }) => ({ accountId, debitCents, creditCents })),
+  };
 }
 
 function mintSubmissionKey(prefix) {
@@ -102,6 +147,66 @@ function mintSubmissionKey(prefix) {
     return `${prefix}:${crypto.randomUUID()}`;
   }
   return `${prefix}:${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+// The period guard answers these two with a 409. A manual entry or a reversal may still post once the
+// request carries a reason; a transfer may not.
+const CLOSED_PERIOD = {
+  PERIOD_SOFT_CLOSED: "This date is in a soft-closed month.",
+  PERIOD_RECONCILED: "This date is on or before a finished reconciliation of one of these accounts.",
+};
+
+function postFailure(err, closedHint) {
+  if (CLOSED_PERIOD[err.code]) return { closed: true, message: `${CLOSED_PERIOD[err.code]} ${closedHint}` };
+  if (err.code === "IDEMPOTENCY_CONFLICT") {
+    return { conflict: true, message: "This form already posted once, and what it posted differs from what is here now. Check the list before posting again." };
+  }
+  // No status means no answer: the post may have gone through. The form keeps its key, so it cannot post twice.
+  if (!err.status) return { message: "No answer from the server. Post again: this form cannot post the same thing twice." };
+  return { message: err.message || "Could not post." };
+}
+
+// One post at a time. The error stays in the popup with the draft. A closed-period refusal turns on the
+// reason step, and the next post carries the override.
+function useLedgerPost({ send, onPosted, onRefused, closedHint, takesReason = true }) {
+  const [saving, setSaving] = useState(false);
+  const [failure, setFailure] = useState(null);
+  const [reason, setReason] = useState(null);
+  const submit = async (event) => {
+    event.preventDefault();
+    if (saving) return;
+    setSaving(true);
+    setFailure(null);
+    try {
+      const result = await send(reason === null ? {} : { allowSoftClosed: true, softClosedReason: reason.trim() });
+      setReason(null);
+      onPosted(result);
+    } catch (err) {
+      const next = postFailure(err, closedHint);
+      setFailure(next);
+      if (next.closed && takesReason) setReason((prev) => prev ?? "");
+      // Any other refusal may have changed what is posted: show what is there.
+      if (!next.closed) onRefused();
+    } finally {
+      setSaving(false);
+    }
+  };
+  return { saving, failure, reason, setReason, submit, clear: () => { setFailure(null); setReason(null); } };
+}
+
+// The post button sits under a long form on a phone, so a refusal is brought into view.
+function PostFeedback({ post, startNewLabel, onStartNew }) {
+  const box = useRef(null);
+  useEffect(() => {
+    if (post.failure) box.current?.scrollIntoView?.({ block: "nearest" });
+  }, [post.failure]);
+  if (!post.failure) return null;
+  return (
+    <div ref={box} className="space-y-3">
+      <ActionFeedback error>{post.failure.message}</ActionFeedback>
+      {post.failure.conflict && onStartNew ? <Button onClick={onStartNew}>{startNewLabel}</Button> : null}
+    </div>
+  );
 }
 
 function JournalFilterBar({
@@ -178,8 +283,12 @@ export default function JournalEntriesTab({ onChanged }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
+  // The term the list was asked for. It trails the typing, so one request goes out per pause.
+  const [term, setTerm] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
+  const [notice, setNotice] = useState("");
+  const loadSeq = useRef(0);
 
   // New JE dialog
   const [jeOpen, setJeOpen] = useState(false);
@@ -189,8 +298,6 @@ export default function JournalEntriesTab({ onChanged }) {
   const [memo, setMemo] = useState("");
   const [reference, setReference] = useState("");
   const [lines, setLines] = useState([blankLine(), blankLine()]);
-  const [saving, setSaving] = useState(false);
-  const [formError, setFormError] = useState("");
 
   // Quick Transfer dialog
   const [xferOpen, setXferOpen] = useState(false);
@@ -207,6 +314,7 @@ export default function JournalEntriesTab({ onChanged }) {
   const [reverseReason, setReverseReason] = useState("");
 
   const loadData = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setLoading(true);
     setError("");
     try {
@@ -214,159 +322,120 @@ export default function JournalEntriesTab({ onChanged }) {
         limit: String(JOURNAL_PAGE_SIZE),
         offset: String(offset),
       });
-      if (search.trim()) params.set("search", search.trim());
+      if (term) params.set("search", term);
       if (fromDate) params.set("from", fromDate);
       if (toDate) params.set("to", toDate);
-      const [jeRes, acctRes] = await Promise.all([
-        getJson(`/journal-entries?${params.toString()}`),
-        getJson("/accounts"),
-      ]);
+      const jeRes = await getJson(`/journal-entries?${params.toString()}`);
+      // A slower answer to an older question must not replace a newer one.
+      if (seq !== loadSeq.current) return;
       const list = jeRes.entries || [];
       setEntries(list);
       setTotalEntries(Number(jeRes.total ?? list.length));
-      setAccounts(acctRes.accounts || []);
     } catch (err) {
-      setError(err.message || "Could not load journal entries.");
+      if (seq === loadSeq.current) setError(err.message || "Could not load journal entries.");
     } finally {
-      setLoading(false);
+      if (seq === loadSeq.current) setLoading(false);
     }
-  }, [search, fromDate, toDate, offset]);
+  }, [term, fromDate, toDate, offset]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
-  const analyzedLines = lines.map((l, idx) => {
-    const debitCents = parseDollarsToCents(l.debit) || 0;
-    const creditCents = parseDollarsToCents(l.credit) || 0;
-    const hasAmount = debitCents > 0 || creditCents > 0;
-    const hasMemo = Boolean(l.memo && l.memo.trim());
-    const hasAnyValue = Boolean(l.accountId) || hasAmount || hasMemo;
-    return {
-      idx,
-      accountId: l.accountId,
-      debitCents,
-      creditCents,
-      memo: l.memo.trim() || null,
-      hasAmount,
-      hasAnyValue,
-      missingAccount: (hasAmount || hasMemo) && !l.accountId,
-      missingAmount: Boolean(l.accountId) && !hasAmount,
-      dualSided: debitCents > 0 && creditCents > 0,
-    };
-  });
-  const populatedLines = analyzedLines.filter((l) => l.hasAnyValue);
-  const invalidLine = populatedLines.find((l) => l.missingAccount || l.missingAmount || l.dualSided) || null;
-  const totalDebitCents = populatedLines.reduce((sum, l) => sum + l.debitCents, 0);
-  const totalCreditCents = populatedLines.reduce((sum, l) => sum + l.creditCents, 0);
-  const diffCents = totalDebitCents - totalCreditCents;
-  const balanced = populatedLines.length >= 2 && !invalidLine && totalDebitCents > 0 && diffCents === 0;
+  const loadAccounts = useCallback(async () => {
+    try {
+      setAccounts((await getJson("/accounts")).accounts || []);
+    } catch (err) {
+      setError(err.message || "Could not load accounts.");
+    }
+  }, []);
+
+  useEffect(() => {
+    loadAccounts();
+  }, [loadAccounts]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const check = analyzeEntryLines(lines);
 
   const updateLine = (idx, patch) => {
     setLines((prev) => prev.map((row, i) => (i === idx ? { ...row, ...patch } : row)));
   };
 
-  const handlePostJe = async (e) => {
-    e.preventDefault();
-    setFormError("");
-    if (invalidLine) {
-      if (invalidLine.missingAccount) {
-        setFormError(`Line ${invalidLine.idx + 1} has an amount or memo but no selected account.`);
-      } else if (invalidLine.dualSided) {
-        setFormError(`Line ${invalidLine.idx + 1} cannot have both a debit and a credit.`);
-      } else {
-        setFormError(`Line ${invalidLine.idx + 1} has an account selected but no debit or credit amount.`);
-      }
-      return;
-    }
-    if (populatedLines.length < 2 || !balanced) {
-      setFormError("A journal entry requires at least 2 balanced lines where debits equal credits.");
-      return;
-    }
-    setSaving(true);
-    try {
-      const payloadLines = populatedLines.map((l) => ({
-        accountId: l.accountId,
-        debitCents: l.debitCents,
-        creditCents: l.creditCents,
-        memo: l.memo,
-      }));
-      await postJson("/journal-entries", {
-        idempotencyKey: jeKey,
-        entryDate,
-        entryType,
-        memo: memo.trim(),
-        reference: reference.trim() || null,
-        lines: payloadLines,
-      });
-      setJeOpen(false);
-      setJeKey(mintSubmissionKey("manual-je"));
-      setMemo("");
-      setReference("");
-      setLines([blankLine(), blankLine()]);
-      await loadData();
-      onChanged?.();
-    } catch (err) {
-      setFormError(err.message || "Could not post journal entry.");
-      if (err.status === 409) {
-        loadData();
-      }
-    } finally {
-      setSaving(false);
-    }
+  const afterPost = async (result) => {
+    // The same form posted again returns the first entry: say so, since later edits were not saved.
+    setNotice(result.created === false ? `Entry #${result.entry.entry_number} was already posted from this form. Nothing new was added.` : "");
+    await loadData();
+    onChanged?.();
   };
 
-  const handleQuickTransfer = async (e) => {
-    e.preventDefault();
-    setSaving(true);
-    setFormError("");
-    try {
-      const amountCents = parseDollarsToCents(xferAmount);
-      await postJson("/quick-transfer", {
-        idempotencyKey: xferKey,
-        entryDate: xferDate,
-        fromAccountId: xferFrom,
-        toAccountId: xferTo,
-        amountCents,
-        memo: xferMemo.trim(),
-      });
-      setXferOpen(false);
-      setXferKey(mintSubmissionKey("manual-xfer"));
-      setXferAmount("");
-      await loadData();
-      onChanged?.();
-    } catch (err) {
-      setFormError(err.message || "Could not post transfer.");
-      if (err.status === 409) {
-        loadData();
-      }
-    } finally {
-      setSaving(false);
-    }
+  const entryPost = useLedgerPost({
+    closedHint: "Give a reason to post anyway, or change the date.",
+    onRefused: loadData,
+    send: (override) => postJson("/journal-entries", {
+      idempotencyKey: jeKey,
+      entryDate,
+      entryType,
+      memo: memo.trim(),
+      reference: reference.trim() || null,
+      lines: check.payload,
+      ...override,
+    }),
+    onPosted: (result) => { setJeOpen(false); startNewEntry(); afterPost(result); },
+  });
+  const startNewEntry = () => {
+    setJeKey(mintSubmissionKey("manual-je"));
+    setMemo("");
+    setReference("");
+    setLines([blankLine(), blankLine()]);
+    entryPost.clear();
   };
 
-  const handleReverse = async (e) => {
-    e.preventDefault();
-    if (!reversing) return;
-    setSaving(true);
-    setFormError("");
-    try {
-      await postJson(`/journal-entries/${reversing.id}/reverse`, {
-        reversalDate: reverseDate,
-        reason: reverseReason.trim(),
-      });
-      setReversing(null);
-      setReverseReason("");
-      await loadData();
-      onChanged?.();
-    } catch (err) {
-      setFormError(err.message || "Could not reverse entry.");
-    } finally {
-      setSaving(false);
-    }
+  const xferPost = useLedgerPost({
+    takesReason: false,
+    closedHint: "Change the date, or post it as a journal entry with a reason.",
+    onRefused: loadData,
+    send: () => postJson("/quick-transfer", {
+      idempotencyKey: xferKey,
+      entryDate: xferDate,
+      fromAccountId: xferFrom,
+      toAccountId: xferTo,
+      amountCents: parseDollarsToCents(xferAmount),
+      memo: xferMemo.trim(),
+    }),
+    onPosted: (result) => { setXferOpen(false); startNewTransfer(); afterPost(result); },
+  });
+  const startNewTransfer = () => {
+    setXferKey(mintSubmissionKey("manual-xfer"));
+    setXferAmount("");
+    xferPost.clear();
+  };
+
+  // The reversal's own reason is recorded as the closed-period reason, so a second post is the override.
+  const reversePost = useLedgerPost({
+    closedHint: "Post again to reverse on this date for the reason given, or change the date.",
+    onRefused: loadData,
+    send: (override) => postJson(`/journal-entries/${reversing.id}/reverse`, {
+      reversalDate: reverseDate,
+      reason: reverseReason.trim(),
+      ...(override.allowSoftClosed ? { allowSoftClosed: true } : {}),
+    }),
+    onPosted: (result) => { setReversing(null); afterPost(result); },
+  });
+
+  const openPopup = (post, open) => {
+    post.clear();
+    setNotice("");
+    if (!accounts.length) loadAccounts();
+    open();
   };
 
   const bsAccounts = accounts.filter((a) => a.account_type === "asset" || a.account_type === "liability");
+  const filtered = Boolean(term || fromDate || toDate);
+  const emptyText = error ? "Journal entries did not load." : filtered ? "No entries match." : "No journal entries posted yet.";
 
   return (
     <div className="space-y-4">
@@ -377,24 +446,25 @@ export default function JournalEntriesTab({ onChanged }) {
             search={search}
             fromDate={fromDate}
             toDate={toDate}
-            onSearchChange={(value) => { setOffset(0); setSearch(value); }}
-            onFromDateChange={(value) => { setOffset(0); setFromDate(value); }}
-            onToDateChange={(value) => { setOffset(0); setToDate(value); }}
-            onClearDates={() => { setOffset(0); setFromDate(""); setToDate(""); }}
-            onClearAll={() => { setOffset(0); setSearch(""); setFromDate(""); setToDate(""); }}
+            onSearchChange={setSearch}
+            onFromDateChange={(value) => { setOffset(0); setTerm(search.trim()); setFromDate(value); }}
+            onToDateChange={(value) => { setOffset(0); setTerm(search.trim()); setToDate(value); }}
+            onClearDates={() => { setOffset(0); setTerm(search.trim()); setFromDate(""); setToDate(""); }}
+            onClearAll={() => { setOffset(0); setSearch(""); setTerm(""); setFromDate(""); setToDate(""); }}
           />
           <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => { setFormError(""); setXferOpen(true); }} className="flex-1 sm:flex-none">
+            <Button onClick={() => openPopup(xferPost, () => setXferOpen(true))} className="flex-1 sm:flex-none">
               Record Transfer / Card Payment
             </Button>
-            <MobileCreateAction variant="primary" onClick={() => { setFormError(""); setJeOpen(true); }} className="flex-1 sm:flex-none">
+            <MobileCreateAction variant="primary" onClick={() => openPopup(entryPost, () => setJeOpen(true))} className="flex-1 sm:flex-none">
               New Journal Entry
             </MobileCreateAction>
           </div>
         </CardBody>
       </Card>
 
-      {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
+      {error ? <ActionFeedback error onRetry={() => { loadAccounts(); loadData(); }}>{error}</ActionFeedback> : null}
+      {notice ? <ActionFeedback>{notice}</ActionFeedback> : null}
 
       <Card>
         <CardHeader>
@@ -418,7 +488,8 @@ export default function JournalEntriesTab({ onChanged }) {
               <TBody>
                 <JournalEntriesTableBody
                   entries={entries}
-                  onStartReverse={(e) => { setFormError(""); setReversing(e); setReverseDate(today); }}
+                  emptyText={emptyText}
+                  onStartReverse={(e) => openPopup(reversePost, () => { setReversing(e); setReverseDate(today); setReverseReason(""); })}
                 />
               </TBody>
             </Table>
@@ -436,17 +507,23 @@ export default function JournalEntriesTab({ onChanged }) {
       </Card>
 
       {/* New Balanced Journal Entry Dialog */}
-      <Dialog open={jeOpen} onClose={() => setJeOpen(false)} size="lg" className="admin-shell-v2">
-        <form onSubmit={handlePostJe}>
+      <Dialog open={jeOpen} onClose={() => { if (!entryPost.saving) setJeOpen(false); }} size="lg" className="admin-shell-v2">
+        <form onSubmit={entryPost.submit}>
           <DialogHeader>
             <DialogTitle>New Double-Entry Journal Entry</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-4">
-            {formError ? <ActionFeedback error>{formError}</ActionFeedback> : null}
+            <PostFeedback post={entryPost} startNewLabel="Start a new entry" onStartNew={startNewEntry} />
+            {entryPost.reason !== null ? (
+              <div>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-closed-reason">Reason for posting into a closed period</label>
+                <Input id="je-closed-reason" required autoFocus maxLength={300} value={entryPost.reason} onChange={(e) => entryPost.setReason(e.target.value)} />
+              </div>
+            ) : null}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-date">Entry Date (ET)</label>
-                <Input id="je-date" type="date" required value={entryDate} onChange={(e) => setEntryDate(e.target.value)} />
+                <Input id="je-date" type="date" required value={entryDate} onChange={(e) => { entryPost.clear(); setEntryDate(e.target.value); }} />
               </div>
               <div>
                 <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-type">Entry Type</label>
@@ -492,6 +569,7 @@ export default function JournalEntriesTab({ onChanged }) {
                   <div className="sm:col-span-3">
                     <Input
                       aria-label={`Debit line ${idx + 1}`}
+                      inputMode="decimal"
                       placeholder="Debit $"
                       value={line.debit}
                       onChange={(e) => updateLine(idx, { debit: e.target.value, credit: e.target.value ? "" : line.credit })}
@@ -500,6 +578,7 @@ export default function JournalEntriesTab({ onChanged }) {
                   <div className="sm:col-span-3">
                     <Input
                       aria-label={`Credit line ${idx + 1}`}
+                      inputMode="decimal"
                       placeholder="Credit $"
                       value={line.credit}
                       onChange={(e) => updateLine(idx, { credit: e.target.value, debit: e.target.value ? "" : line.debit })}
@@ -517,41 +596,38 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[var(--border-default)] text-14 text-[var(--text-secondary)]">
-              <span>Debits: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(totalDebitCents)}</strong></span>
-              <span>Credits: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(totalCreditCents)}</strong></span>
-              <Badge tone={balanced ? "strong" : "alert"}>
-                {invalidLine
-                  ? `Line ${invalidLine.idx + 1} incomplete`
-                  : (balanced ? "Balanced ($0.00)" : `Difference: ${formatCents(diffCents)}`)}
-              </Badge>
+              <span>Debits: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(check.totalDebitCents)}</strong></span>
+              <span>Credits: <strong className="font-mono u-nums text-[var(--waves-navy)]">{formatCents(check.totalCreditCents)}</strong></span>
+              <Badge tone={check.tone}>{check.label}</Badge>
             </div>
+            {check.problem ? <p role="status" className="text-14 text-alert-fg">{check.problem}</p> : null}
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setJeOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit" disabled={!balanced} loading={saving}>Post Journal Entry</Button>
+            <Button variant="ghost" disabled={entryPost.saving} onClick={() => setJeOpen(false)}>Cancel</Button>
+            <Button variant="primary" type="submit" disabled={!check.balanced} loading={entryPost.saving}>Post Journal Entry</Button>
           </DialogFooter>
         </form>
       </Dialog>
 
       {/* Quick Transfer / Card Payment Dialog */}
-      <Dialog open={xferOpen} onClose={() => setXferOpen(false)} size="md" className="admin-shell-v2">
-        <form onSubmit={handleQuickTransfer}>
+      <Dialog open={xferOpen} onClose={() => { if (!xferPost.saving) setXferOpen(false); }} size="md" className="admin-shell-v2">
+        <form onSubmit={xferPost.submit}>
           <DialogHeader>
             <DialogTitle>Record Internal Transfer or Credit Card Payment</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
-            {formError ? <ActionFeedback error>{formError}</ActionFeedback> : null}
+            <PostFeedback post={xferPost} startNewLabel="Start a new transfer" onStartNew={startNewTransfer} />
             <p className="text-14 text-[var(--text-secondary)]">
-              Moves cash between balance-sheet accounts (e.g., Capital One to Mercury or Credit Card payoff) with zero P&amp;L impact.
+              A card payment the bank feed has already imported posts on its own. Record one here only when the feed missed it.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-date">Date</label>
-                <Input id="xf-date" type="date" required value={xferDate} onChange={(e) => setXferDate(e.target.value)} />
+                <Input id="xf-date" type="date" required value={xferDate} onChange={(e) => { xferPost.clear(); setXferDate(e.target.value); }} />
               </div>
               <div>
                 <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-amt">Amount ($)</label>
-                <Input id="xf-amt" required placeholder="0.00" value={xferAmount} onChange={(e) => setXferAmount(e.target.value)} />
+                <Input id="xf-amt" required inputMode="decimal" placeholder="0.00" value={xferAmount} onChange={(e) => setXferAmount(e.target.value)} />
               </div>
             </div>
             <div>
@@ -574,26 +650,26 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setXferOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit" loading={saving}>Post Transfer</Button>
+            <Button variant="ghost" disabled={xferPost.saving} onClick={() => setXferOpen(false)}>Cancel</Button>
+            <Button variant="primary" type="submit" loading={xferPost.saving}>Post Transfer</Button>
           </DialogFooter>
         </form>
       </Dialog>
 
       {/* Reversal Confirmation Dialog */}
-      <Dialog open={Boolean(reversing)} onClose={() => setReversing(null)} size="sm" className="admin-shell-v2">
-        <form onSubmit={handleReverse}>
+      <Dialog open={Boolean(reversing)} onClose={() => { if (!reversePost.saving) setReversing(null); }} size="sm" className="admin-shell-v2">
+        <form onSubmit={reversePost.submit}>
           <DialogHeader>
             <DialogTitle>Reverse Journal Entry #{reversing?.entry_number}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
-            {formError ? <ActionFeedback error>{formError}</ActionFeedback> : null}
+            <PostFeedback post={reversePost} />
             <p className="text-14 text-[var(--text-secondary)]">
               Original entries are never deleted. This posts an exact mirror entry swapping debits and credits.
             </p>
             <div>
               <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-date">Reversal Date</label>
-              <Input id="rev-date" type="date" required value={reverseDate} onChange={(e) => setReverseDate(e.target.value)} />
+              <Input id="rev-date" type="date" required value={reverseDate} onChange={(e) => { reversePost.clear(); setReverseDate(e.target.value); }} />
             </div>
             <div>
               <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-reason">Reason</label>
@@ -601,8 +677,8 @@ export default function JournalEntriesTab({ onChanged }) {
             </div>
           </DialogBody>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setReversing(null)}>Cancel</Button>
-            <Button type="submit" loading={saving}>Post Reversal</Button>
+            <Button variant="ghost" disabled={reversePost.saving} onClick={() => setReversing(null)}>Cancel</Button>
+            <Button type="submit" loading={reversePost.saving}>Post Reversal</Button>
           </DialogFooter>
         </form>
       </Dialog>

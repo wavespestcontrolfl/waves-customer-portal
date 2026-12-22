@@ -6,6 +6,7 @@
 // one_tap_purchase) and estimates with received acceptance deposits.
 
 const logger = require('./logger');
+const { endOfETDayAfterDays } = require('../utils/datetime-et');
 const { firstDeliveryEvidenceMs, SELF_SERVE_ESTIMATE_SOURCES } = require('./self-serve-estimates');
 const { planOfferOf } = require('./plan-offer-estimate');
 const { hasFixedBidValidity, FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
@@ -91,8 +92,8 @@ async function hasReceivedEstimateDeposit(conn, estimateId) {
 
 function replyExtensionDeadline(est, now = new Date()) {
   const expMs = validMs(est?.expires_at);
-  const baseMs = expMs !== null ? expMs : now.getTime();
-  return new Date(baseMs + REPLY_GRACE_DAYS * DAY_MS);
+  const base = expMs !== null ? new Date(expMs) : now;
+  return endOfETDayAfterDays(base, REPLY_GRACE_DAYS);
 }
 
 function canExtendExplicitExpiry(est, now) {

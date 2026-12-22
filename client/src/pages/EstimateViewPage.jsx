@@ -48,6 +48,7 @@ import { flushSync } from 'react-dom';
 import { useParams } from 'react-router-dom';
 import PriceCard, { RowInclusions } from '../components/estimate/PriceCard';
 import PromoCodeSection from '../components/estimate/PromoCodeSection';
+import BundleTopSummary, { hasEstimateModeChoice, modeChoiceDepKeyFor, useStickyBlockedByModeChoice } from '../components/estimate/BundleTopSummary';
 import { CONTEXT_LINE as MONTHLY_AVERAGE_CONTEXT, monthlyText, planLabel as monthlyAveragePlanLabel } from '@estimate-monthly-average';
 import { applicationMonthsBreakdown, oneTimeBesidePlan, resolvePageMonthlyAverage, sectionAverageLine, selectedPlanCreditDeclared, singleServiceAverageContext } from '../lib/estimateMonthlyAverage';
 import { approveSlotLabel, firstVisitDayAndWindow } from '../lib/estimate-glass-slots';
@@ -326,12 +327,13 @@ function scrollToPaymentSection() {
 // Primary booking CTA — same navy treatment as the add-service button;
 // jumps the customer straight to the scheduling section. onPickTime is the
 // page's no-time-yet handler (scroll + "pick a visit time" banner).
-function GetServiceTodayCta({ showGuaranteeMicro = false, slotMeta = null, microText = null, onPickTime = scrollToBookingSection }) {
+function GetServiceTodayCta({ showGuaranteeMicro = false, slotMeta = null, microText = null, onPickTime = scrollToBookingSection, oneTime = false }) {
   const glass = glassCopyActive();
   // Slot-aware label (PR C): once a slot is picked the CTA names it, so the
   // action reads as confirming THAT visit rather than restarting the flow.
+  const idleGlassLabel = oneTime ? 'Approve and schedule' : GLASS_COPY.ctaMain;
   const label = glass
-    ? (slotMeta ? approveSlotLabel(slotMeta) : GLASS_COPY.ctaMain)
+    ? (slotMeta ? approveSlotLabel(slotMeta) : idleGlassLabel)
     : 'Get service today!';
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', margin: '16px 0 24px' }}>
@@ -982,6 +984,19 @@ const HEADER_EYEBROW_STYLE = {
   fontWeight: 700,
 };
 
+function headerLayoutStyles(phone) {
+  return phone
+    ? { wrap: '0 0 10px', eyebrowMb: 4, h1Size: 'clamp(26px, 7vw, 34px)', subMargin: '8px 0 0', contactMt: 8, contactGap: 1, contactSize: 14, metaMt: 6, metaLh: 1.35 }
+    : { wrap: '8px 0 20px', eyebrowMb: 8, h1Size: 'clamp(34px, 5vw, 48px)', subMargin: '14px 0 0', contactMt: 12, contactGap: 2, contactSize: 16, metaMt: 10, metaLh: 1.5 };
+}
+
+function headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail, phone }) {
+  const clean = (v) => String(v || '').trim();
+  if (!phone) return [nameLine, clean(customerEmail), clean(phoneDisplay), clean(address)].filter(Boolean);
+  const contactPair = [clean(phoneDisplay), clean(customerEmail)].filter(Boolean).join(' · ');
+  return [nameLine, clean(address), contactPair].filter(Boolean);
+}
+
 // `headingAs` lets a state that already owns the page's h1 keep this framing
 // without a second one. It is presentation-identical -- only the element
 // changes -- and exists because the load-error state below renders its own h1
@@ -990,20 +1005,7 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
   const firstName = customerFirstName || 'there';
   const headlineText = String(headline || UNIVERSAL_HEADLINE).replace('{first}', firstName);
   const phoneDisplay = formatCustomerPhone(customerPhone);
-  // Name leads the contact block in the headline's own color (owner ask
-  // 2026-07-09, live review screen); email/phone/address follow in the same
-  // face at body size — no more uppercase caption treatment.
   const nameLine = String(customerName || '').trim();
-  const contactLines = [
-    customerEmail,
-    phoneDisplay,
-    address,
-  ].map((line) => String(line || '').trim()).filter(Boolean);
-  // Estimate issue + expiration dates (owner ask 2026-07-06). Invalid or
-  // absent timestamps render nothing rather than "Invalid Date". ET-pinned:
-  // SMS/email/PDF and the server-rendered page all stamp these dates in
-  // Eastern time, so a browser in another timezone must not show a
-  // different calendar day (codex P1, PR #2439).
   const fmtDate = (value) => {
     if (!value) return null;
     const d = new Date(value);
@@ -1014,15 +1016,17 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
   const issuedDisplay = fmtDate(createdAt);
   const expiresDisplay = fmtDate(expiresAt);
   const phone = useIsMobile(560);
+  const s = headerLayoutStyles(phone);
+  const displayedContactLines = headerContactLinesFor(nameLine, { address, phoneDisplay, customerEmail, phone });
   return (
-    <div style={{ padding: '8px 0 24px' }}>
-      <div style={{ ...HEADER_EYEBROW_STYLE, marginBottom: 8 }}>
+    <div style={{ padding: s.wrap }}>
+      <div style={{ ...HEADER_EYEBROW_STYLE, marginBottom: s.eyebrowMb }}>
         {/* The glass eyebrow carries the plan framing itself, so it drops the
             "· {service}" suffix instead of stacking both. */}
         {eyebrowOverride || `Your estimate${serviceLabel ? ` · ${serviceLabel}` : ''}`}
       </div>
       <HeadingTag style={{
-                fontSize: 'clamp(34px, 5vw, 48px)',
+        fontSize: s.h1Size,
         fontWeight: 500,
         letterSpacing: '-0.01em',
         lineHeight: 1.1,
@@ -1032,31 +1036,19 @@ function Header({ customerFirstName, customerName, customerEmail, customerPhone,
         {headlineText}
       </HeadingTag>
       {subline ? (
-        <p style={{ margin: '16px 0 0', fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.5, maxWidth: '62ch' }}>
+        <p style={{ margin: s.subMargin, fontSize: 16, color: ESTIMATE_BODY, lineHeight: 1.45, maxWidth: '62ch' }}>
           {subline}
         </p>
       ) : null}
-      {(nameLine || contactLines.length) ? (
-        /* One uniform block (owner 2026-07-09): email/phone/address align
-           with the name — same face, size, weight, and color. data-gt="" on
-           every line: the glass auto-tier tags small text as caption/fine
-           and uppercases short names as eyebrows, which split this block
-           across different faces — the block styles itself. */
-        /* Slightly tighter + smaller than the 07-09 pass (owner ask
-           2026-07-10): 17px/gap-4 read too heavy against the new
-           per-application price cards. */
-        <div style={{ marginTop: 14, display: 'grid', gap: 2 }}>
-          {[nameLine, ...contactLines].filter(Boolean).map((line) => (
-            <div key={line} data-gt="" style={{ fontSize: 16, fontWeight: 600, color: ESTIMATE_TEXT, lineHeight: 1.35 }}>{line}</div>
+      {displayedContactLines.length ? (
+        <div style={{ marginTop: s.contactMt, display: 'grid', gap: s.contactGap }}>
+          {displayedContactLines.map((line) => (
+            <div key={line} data-gt="" style={{ fontSize: s.contactSize, fontWeight: 600, color: ESTIMATE_TEXT, lineHeight: 1.35 }}>{line}</div>
           ))}
         </div>
       ) : null}
       {(slug || issuedDisplay || expiresDisplay) ? (
-        /* Estimate # + expiration directly under the contact block on every
-           estimate (owner ask 2026-07-09; supersedes the 07-07 "Estimate
-           {slug} · dates" line format). Body size — the expiry is
-           action-relevant and must not carry the page's lowest emphasis. */
-        <div style={{ marginTop: 12, fontSize: 14, lineHeight: 1.5 }}>
+        <div style={{ marginTop: s.metaMt, fontSize: 14, lineHeight: s.metaLh }}>
           {slug ? (
             <strong data-gt="" style={{ display: 'block', color: ESTIMATE_TEXT, fontWeight: 600 }}>Estimate #: {slug}</strong>
           ) : null}
@@ -2549,6 +2541,8 @@ export function CombinedRecurringPriceCard({ combined, selectedFrequency, waveGu
     </section>
   );
 }
+
+export { BundleTopSummary };
 
 // Monthly average (owner 2026-10-20, option A): the per-service
 // "$X a month" lines and the plan average for a multi-service plan, so the
@@ -6559,6 +6553,47 @@ function useRefusedSlotKeys(serviceMode, selectedFrequency, serviceCadences, fir
   return [excludedSlotKeys, recordRefusedSlot];
 }
 
+function EstimateModeChoice({
+  modeChoiceRef, show, tiered, offerTiers, serviceMode, onSelectOfferTier, disabled,
+  estimate, pricing, tierCurrentRows, tierCadenceIsDefault, pendingTier, tierCommitting,
+  optOut, tierCompanionKey, confirmTierMove, cancelTierMove, onModeChange,
+}) {
+  if (!show) return null;
+  const pendingChange = pendingTier ? {
+    phase: tierCommitting || (optOut.sectionKey === tierCompanionKey && optOut.phase === 'submitting')
+      ? 'committing'
+      : (optOut.sectionKey === tierCompanionKey ? optOut.phase : 'idle'),
+    targetKey: pendingTier,
+    quote: optOut.sectionKey === tierCompanionKey ? optOut.quote : null,
+    onConfirm: confirmTierMove,
+    onCancel: cancelTierMove,
+  } : null;
+  return (
+    <div ref={modeChoiceRef} data-mode-choice="">
+      {tiered ? (
+        <OfferTierPicker
+          tiers={offerTiers}
+          selectedKey={selectedOfferTierKey(offerTiers, serviceMode)}
+          onSelect={onSelectOfferTier}
+          disabled={disabled}
+          estimate={estimate}
+          currentRows={tierCurrentRows}
+          cadenceIsDefault={tierCadenceIsDefault}
+          change={pendingChange}
+        />
+      ) : (
+        <OneTimeModeToggle
+          mode={serviceMode}
+          oneTimePrice={pricing.anchorOneTimePrice}
+          serviceCategory={estimate.serviceCategory}
+          disabled={disabled}
+          onChange={onModeChange}
+        />
+      )}
+    </div>
+  );
+}
+
 export default function EstimateViewPage() {
   const { token } = useParams();
   const { setFooterNoGuarantee } = useWavesShell();
@@ -6743,6 +6778,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   const [softExitOpen, setSoftExitOpen] = useState(false);
   // A promo or referral code applied in this session (the served promoCode block is older).
   const [codeAppliedHere, setCodeAppliedHere] = useState(false);
+  const modeChoiceRef = useRef(null);
+  const modeChoiceInStickyZone = useStickyBlockedByModeChoice(modeChoiceRef, modeChoiceDepKeyFor(data, ctaPhase, serviceMode));
   // Mirrors ctaPhase SYNCHRONOUSLY. ctaPhase is React state, so async work
   // started before a phase change — e.g. a SlotPicker AI slot search —
   // captures the OLD phase in its closure: when it resolved mid-submission
@@ -7456,6 +7493,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     // /data may serve an expired group anchor for navigation, while /pdf
     // still withholds its expired offer. Keep the other document tools.
     <DocumentActionBar
+      compact
       pdfUrl={data?.cta?.terminalState === 'expired' ? null : `${API_BASE}/estimates/${token}/pdf`}
       printFallbackDownload={data?.cta?.terminalState !== 'expired'}
       pdfFileName="Waves_Estimate.pdf"
@@ -10322,12 +10360,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     if (mode === 'recurring') {
       return (
         <>
-          {/* The plan-level WaveGuard badge is gone (owner directive
-              2026-07-10) — the membership shows on each eligible service's
-              own card (recurring pest / mosquito) instead. */}
-
-          {/* Multi-service plans stack vertically (owner directive) —
-              each service keeps its own boxed price section. */}
+          <BundleTopSummary monthlyAverage={monthlyAverage} services={services} hasOneTime={hasOneTimeBesidePlan} />
           <div>
           {services.map((section) => {
             // section.setupFee is strictly the WaveGuard membership row, but
@@ -10700,7 +10733,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               noGuarantee={pageGuaranteeScope !== 'all'}
             />
           )}
-        {!readOnly && canShowSlotPicker ? <GetServiceTodayCta slotMeta={glassContent ? selectedSlotMeta : null} onPickTime={promptPickTime} /> : null}
+        {!readOnly && canShowSlotPicker ? <GetServiceTodayCta oneTime slotMeta={glassContent ? selectedSlotMeta : null} onPickTime={promptPickTime} /> : null}
         {!readOnly && !glassContent && renderFlags.showOneTimePestAddOns === true ? (
           services
             .filter((section) => section.isPest)
@@ -11518,6 +11551,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     />
   ) : null;
 
+  const showModeChoice = hasEstimateModeChoice({ estimate, pricing, tiered, commercialManualScheduleAccept, restartQuote });
+  const stickyBlockedByModeChoice = showModeChoice && modeChoiceInStickyZone;
+
   if (websiteMode) {
     return (
       <WebsiteEstimateFlow
@@ -11609,43 +11645,13 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               ranged price is a recurring concept, and a one-time accept there
               dead-ends — no slots exist, and the one-time card-hold/deposit
               gates require a booked appointment the customer can't pick. */}
-          {tiered ? (
-            !estimate.isOneTimeOnly && !commercialManualScheduleAccept && !restartQuote ? (
-              <OfferTierPicker
-                tiers={offerTiers}
-                selectedKey={selectedOfferTierKey(offerTiers, serviceMode)}
-                onSelect={onSelectOfferTier}
-                // Same lock as the one-time toggle: a tile change mid-submit
-                // would clear the slot the request is committing.
-                disabled={ctaPhase === 'submitting'}
-                estimate={estimate}
-                // The selected tile quotes the cadence chosen below, like the
-                // price card; the other tiles stay at the standard schedule.
-                currentRows={tierCurrentRows}
-                cadenceIsDefault={tierCadenceIsDefault}
-                change={pendingTier ? {
-                  phase: tierCommitting || (optOut.sectionKey === tierCompanionKey && optOut.phase === 'submitting')
-                    ? 'committing'
-                    : (optOut.sectionKey === tierCompanionKey ? optOut.phase : 'idle'),
-                  targetKey: pendingTier,
-                  quote: optOut.sectionKey === tierCompanionKey ? optOut.quote : null,
-                  onConfirm: confirmTierMove,
-                  onCancel: cancelTierMove,
-                } : null}
-              />
-            ) : null
-          ) : !estimate.isOneTimeOnly && !commercialManualScheduleAccept && !restartQuote && estimate.showOneTimeOption && (pricing.anchorOneTimePrice || 0) > 0 ? (
-            <OneTimeModeToggle
-              mode={serviceMode}
-              oneTimePrice={pricing.anchorOneTimePrice}
-              serviceCategory={estimate.serviceCategory}
-              // The configure layout is what renders while ctaPhase is
-              // 'submitting' (reserve/accept in flight) — a mode flip
-              // mid-submit would clear the slot the request is committing.
-              disabled={ctaPhase === 'submitting'}
-              onChange={resetForServiceModeChange}
-            />
-          ) : null}
+          <EstimateModeChoice
+            modeChoiceRef={modeChoiceRef} show={showModeChoice} tiered={tiered} offerTiers={offerTiers}
+            serviceMode={serviceMode} onSelectOfferTier={onSelectOfferTier} disabled={ctaPhase === 'submitting'}
+            estimate={estimate} pricing={pricing} tierCurrentRows={tierCurrentRows} tierCadenceIsDefault={tierCadenceIsDefault}
+            pendingTier={pendingTier} tierCommitting={tierCommitting} optOut={optOut} tierCompanionKey={tierCompanionKey}
+            confirmTierMove={confirmTierMove} cancelTierMove={cancelTierMove} onModeChange={resetForServiceModeChange}
+          />
 
           {/* Glass (PR C): proof before price — continuous five-star ticker. */}
           {glassContent ? <GlassProofStrip reviews={featuredReviews} /> : null}
@@ -11673,20 +11679,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
 
           {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
           {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
-          <EstimatePromoCode
-            promoCode={data.promoCode}
-            token={token}
-            staffView={readOnlyPreview}
-            onApplied={() => setCodeAppliedHere(true)}
-            nextStep={promoCodeNextStep({
-              readOnlyPreview,
-              ctaPhase,
-              consumerNoticeBlocked,
-              canShowSlotPicker,
-              selectedSlotId,
-              hasPaymentSection: Boolean(paymentContent),
-            })}
-          />
 
           {slotIssueInBooking ? (
             <div id={SLOT_ISSUE_SECTION_ID} style={{ scrollMarginTop: 76 }}>{slotIssueBanner}</div>
@@ -11726,6 +11718,24 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
               />
           ) : null}
+
+          <EstimatePromoCode
+            promoCode={data.promoCode}
+            token={token}
+            staffView={readOnlyPreview}
+            onApplied={() => {
+              setCodeAppliedHere(true);
+              loadEstimate({ preserveSelection: true }).catch(() => {});
+            }}
+            nextStep={promoCodeNextStep({
+              readOnlyPreview,
+              ctaPhase,
+              consumerNoticeBlocked,
+              canShowSlotPicker,
+              selectedSlotId,
+              hasPaymentSection: Boolean(paymentContent),
+            })}
+          />
 
           {paymentContent}
 
@@ -11799,9 +11809,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
           would cover the confirm/cancel buttons. */}
       {glassContent && canShowSlotPicker && serviceMode === 'recurring' && !(ctaPhase === 'review' && reservation) ? (
         <GlassStickyBookBar
-          // Hidden while a remove/restore confirm is open: the bar would sit on
-          // its "Keep it" button, and a tap there would approve the plan.
-          show={stickyBarPriced && !((optOut.phase === 'preview' || optOut.phase === 'submitting') && optOut.quote)}
+          // Hidden while a remove/restore confirm is open or while the Recurring /
+          // One-Time choice is on screen so the bar never covers those controls.
+          show={stickyBarPriced && !stickyBlockedByModeChoice && !((optOut.phase === 'preview' || optOut.phase === 'submitting') && optOut.quote)}
           slotMeta={selectedSlotMeta}
           onApprove={selectedSlotMeta ? scrollToPaymentSection : promptPickTime}
         />

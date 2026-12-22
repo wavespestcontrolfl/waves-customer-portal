@@ -683,6 +683,8 @@ app.use(['/api/estimates', '/api/pay', '/api/public/secure-card', '/api/public/c
 
 // Invoice pay page promo code (GATE_PAY_PROMO_CODE) and plan choice (GATE_PAY_PLAN_CHOICE): the dark 404 lands before the global limiter.
 app.use('/api/pay', require('./routes/pay-v2').darkRoutePreGuard);
+// The reschedule page's request box (GATE_RESCHEDULE_REQUEST_BOX): 404 while dark, ahead of the global limiter.
+app.use('/api/public/reschedule', require('./routes/reschedule-public').requestBoxPreGuard);
 // Dark Hermes worker lanes (GATE_HERMES_COMMITMENTS, GATE_HERMES_WATCHDOG): the lane's own 404 lands before the global limiter.
 app.use('/api/integrations/commitments-worker', require('./routes/integrations-commitments-worker').commitmentsDarkGuard);
 app.use('/api/integrations/watchdog-worker', require('./routes/integrations-watchdog-worker').watchdogGate);

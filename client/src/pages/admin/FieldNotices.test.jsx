@@ -1,0 +1,91 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Outlet, Route, Routes, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+vi.mock("../../components/schedule/RainOutSheet", () => ({ default: ({ service, initialReason, onClose, onDone }) => (
+  <div role="dialog" aria-label="Move visit">{service.id} {initialReason}
+    <button onClick={() => onDone({ movedCount: 1 })}>Moved</button>
+    <button onClick={() => onDone({ movedCount: 1, notTexted: true })}>Moved, no text</button>
+    <button onClick={onClose}>Close move</button></div>) }));
+const lock = vi.hoisted(() => ({ navigationBusy: false, setNavigationBusy: () => {} }));
+vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(await original()), useTechNavigationLock: () => lock }));
+import FieldNotices from "./FieldNotices";
+
+const answers = {};
+const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
+const moved = vi.fn();
+const show = () => render(
+  <MemoryRouter initialEntries={["/admin/dispatch"]}><Routes>
+    <Route element={<><Outlet context={{ user: { id: "tech-1", name: "Taylor Sample", role: "technician" } }} /><Where /></>}>
+      <Route path="/admin/dispatch" element={<FieldNotices onVisitMoved={moved} />} /><Route path="*" element={null} />
+    </Route>
+  </Routes></MemoryRouter>,
+);
+
+beforeEach(() => {
+  moved.mockClear();
+  for (const key of Object.keys(answers)) delete answers[key];
+  vi.stubGlobal("fetch", vi.fn(async (url) => {
+    const key = Object.keys(answers).find((k) => String(url).includes(k));
+    return new Response(JSON.stringify(key ? answers[key] : {}), { status: 200, headers: { "Content-Type": "application/json" } });
+  }));
+});
+afterEach(() => { lock.navigationBusy = false; cleanup(); vi.unstubAllGlobals(); });
+
+it("shows a text to the technician's line, a due truck check, a document to sign and last week's hours", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n1", type: "tech_line_sms", message: "Text", created_at: new Date().toISOString(),
+    payload: { headline: "Text on your line", customer_name: "Avery Example", body: "Gate is open", from: "+15555550100" } }] };
+  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  answers["/staff-documents/availability"] = { available: true };
+  answers["/staff-documents/onboarding"] = { enabled: true, documents: [{ document_id: "d1", version_id: "v1", title: "Handbook" }] };
+  answers["/timetracking/pending-signoff"] = { pending: true, weekStart: "2026-12-14", weekly: { week_start: "2026-12-14", total_shift_minutes: 2400 } };
+  show();
+  expect(await screen.findByText("Gate is open")).toBeInTheDocument();
+  expect(await screen.findByRole("link", { name: "Check truck" })).toHaveAttribute("href", "/admin/today/truck-check");
+  expect(await screen.findByRole("link", { name: "Open Handbook" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Sign Timecard" })).toBeInTheDocument();
+});
+
+it("opens the visit an arrival warning is about", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 } }] };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
+  expect(await screen.findByText("/admin/today?alertVisit=visit-9")).toBeInTheDocument();
+});
+
+it("keeps the page while a reply is sending: no notice button or link leaves it", async () => {
+  lock.navigationBusy = true;
+  answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 } }] };
+  answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
+  fireEvent.click(await screen.findByRole("link", { name: "Check truck" }));
+  expect(screen.getByText("/admin/dispatch")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open stop" })).toBeInTheDocument();
+});
+
+it("takes no space when nothing waits", async () => {
+  const { container } = show();
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 50));
+  expect(container.querySelector(".tf-landing-notices")).toBeEmptyDOMElement();
+});
+
+it("opens the rain move options from a storm warning, and refreshes the schedule once the visit moved", async () => {
+  answers["/tech/notifications"] = { notifications: [{ id: "n3", type: "storm_watch_alert", message: "Storm near your 2 PM",
+    created_at: new Date().toISOString(), payload: { job_id: "visit-4", city: "Sampleton" } }] };
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Review options" }));
+  expect(screen.getByRole("dialog", { name: "Move visit" })).toHaveTextContent("visit-4 weather_rain");
+  fireEvent.click(screen.getByRole("button", { name: "Moved, no text" }));
+  expect(screen.getByRole("dialog", { name: "Move visit" })).toBeInTheDocument();
+  expect(moved).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Close move" }));
+  expect(screen.queryByRole("dialog", { name: "Move visit" })).toBeNull();
+  expect(moved).toHaveBeenCalledTimes(1);
+});

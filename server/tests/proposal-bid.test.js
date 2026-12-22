@@ -188,8 +188,8 @@ describe('fixed bid validity', () => {
     expect(() => assertBidScheduleDate(row, new Date('2026-09-23T04:00:00Z'))).toThrow(/validity date has passed/);
     expect(() => assertBidScheduleDate(estimate([line('a', 1, 10)]), new Date('2026-09-23T03:58:00Z'))).not.toThrow();
   });
-  test('retains the seven-day legacy send window and rejects expired or impossible bid dates', () => {
-    expect(estimateExpiresAt(() => new Date('2026-09-01T12:00:00Z')).toISOString()).toBe('2026-09-08T12:00:00.000Z');
+  test('retains the seven-day send window through 23:59:59 ET and rejects expired or impossible bid dates', () => {
+    expect(estimateExpiresAt(() => new Date('2026-09-01T12:00:00Z')).toISOString()).toBe('2026-09-09T03:59:59.000Z');
     const row = estimate([line('a', 1, 10)], { validThrough: '2026-09-22' });
     expect(() => assertBidSendDate(row, new Date('2026-09-23T04:00:00Z'))).toThrow(/validity date has passed/);
     expect(() => assertBidSendDate(row, new Date('2026-09-23T03:59:59Z'))).not.toThrow();

@@ -1602,6 +1602,41 @@ function BacklinkStatsRow({ data }) {
   );
 }
 
+const TREND_BAR_MAX = 60;
+
+// Weekly backlink totals, oldest first (the API sends newest first). On a phone 12 numbers do not fit side by
+// side, so only the first and last week are written out.
+export function BacklinkTrend({ snapshots }) {
+  const weeks = [...snapshots].reverse().map((s) => ({
+    total: Number(s.total_backlinks) || 0,
+    day: formatETDateOnly(s.snapshot_date, { month: "short", day: "numeric", year: undefined }),
+  }));
+  const tallest = Math.max(1, ...weeks.map((w) => w.total));
+  return (
+    <UiCard className="p-6">
+      <div className="mb-3 text-ui-body font-medium text-ink-primary">Backlink Trend</div>
+      <div className="flex items-end gap-1 sm:gap-2">
+        {weeks.map((w, i) => (
+          <div key={i} className="min-w-0 flex-1 text-center" title={`${w.day}: ${w.total.toLocaleString()} links`}>
+            <div className="hidden text-ui-body text-ink-secondary u-nums sm:block">{w.total.toLocaleString()}</div>
+            <div data-testid="backlink-bar" className="mt-1 rounded-xs"
+              style={{ height: Math.max(4, Math.round((w.total / tallest) * TREND_BAR_MAX)), background: "var(--waves-ocean)" }} />
+            <div className="mt-1 hidden whitespace-nowrap text-ui-body text-ink-secondary sm:block">{w.day}</div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-2 flex justify-between gap-4 text-ui-body text-ink-secondary sm:hidden">
+        {[weeks[0], weeks[weeks.length - 1]].map((w, i) => (
+          <div key={i} className={i ? "text-right" : undefined}>
+            <div className="font-medium text-ink-primary u-nums">{w.total.toLocaleString()}</div>
+            {w.day}
+          </div>
+        ))}
+      </div>
+    </UiCard>
+  );
+}
+
 function BacklinkOverviewPanel({ data, sevColor }) {
   return (
     <>
@@ -1667,37 +1702,7 @@ function BacklinkOverviewPanel({ data, sevColor }) {
           ))}
         </UiCard>
       )}
-      {/* Trend */}
-      {(data.snapshots || []).length > 1 && (
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Backlink Trend
-          </div>{" "}
-          <div className="flex [gap:8px] items-end [height:60px]">
-            {(data.snapshots || []).reverse().map((s, i) => (
-              <div key={i} className="[flex:1] text-center">
-                {" "}
-                <div className="text-ui-body text-ink-secondary">
-                  {s.total_backlinks}
-                </div>{" "}
-                <div
-                  style={{
-                    height: `${Math.max(4, (s.total_backlinks || 0) / 2)}px`,
-                  }}
-                  className="bg-zinc-900 rounded-xs [margin-top:2px]"
-                />{" "}
-                <div className="text-ui-body text-ink-secondary [margin-top:2px]">
-                  {new Date(s.snapshot_date).toLocaleDateString("en-US", {
-                    month: "short",
-                    day: "numeric",
-                  })}
-                </div>{" "}
-              </div>
-            ))}
-          </div>{" "}
-        </UiCard>
-      )}
+      {(data.snapshots || []).length > 1 && <BacklinkTrend snapshots={data.snapshots} />}
 
       {/* Recently Lost Links */}
       {(data.recentlyLost || []).length > 0 && (

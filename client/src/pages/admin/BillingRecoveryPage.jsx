@@ -32,6 +32,7 @@ import { etDateString } from "../../lib/timezone";
 import {
   ActionFeedback, Badge, Button, SearchInput, UiSurface, buttonStyles, cn, useConfirmDialog,
 } from "../../components/ui";
+import { AGING_LABELS } from "../../lib/aging-buckets";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
 import { BilledElsewhereDialog, MarkFreeDialog } from "./billing-recovery/VisitDialogs";
@@ -357,10 +358,7 @@ function UnpaidTab({ read, balances, query }) {
       <SectionRead read={read} name="Unpaid invoices">
         {/* Totals of every unpaid invoice, so a search (which narrows the rows) hides them. */}
         {!query && [
-          ["Current", totals.current],
-          ["1–30 days", totals.days_30],
-          ["31–60 days", totals.days_60],
-          ["61 days or more", totals.days_90_plus, totals.days_90_plus > 0],
+          ...AGING_LABELS.map(([key, label]) => [label, totals[key], key === "over_90" && totals.over_90 > 0]),
           ["Overdue total", totals.overdue, totals.overdue > 0],
         ].map(([label, amount, alert]) => (
           <div key={label} className="money-row">

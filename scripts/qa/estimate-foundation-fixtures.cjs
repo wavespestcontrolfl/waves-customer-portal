@@ -31,11 +31,13 @@ function createFixtures({ baseUrl, pendingCreate, pendingCalculation }) {
     '/api/admin/notifications/unread-count': { count: 0, conversations: 0 },
     '/api/admin/discounts': [],
     '/api/admin/triage': { items: [] },
+    '/api/tech/dictation/availability': { available: false, everyBox: false, liveWords: false, tidyAvailable: false },
     '/api/admin/leads/lead-example-a': { lead: { id: 'lead-example-a', extracted_data: {} } },
     [`/api/admin/customers/${source.customerId}/properties`]: { properties: [] },
     [`/api/admin/estimates/customer-spend/${source.customerId}`]: { services: [] },
   };
-  for (const key of ['lawn_pricing_v2', 'onetime_flea', 'rodent_bait_brackets', 'rodent_setup_fee', 'rodent_waveguard', 'termite_rental']) {
+  for (const key of ['lawn_pricing_v2', 'mosquito_misting_pricing', 'onetime_boracare', 'onetime_flea', 'palm_pricing', 'rodent_bait_brackets',
+    'rodent_dead_animal_removal', 'rodent_setup_fee', 'rodent_waveguard', 'termite_annual_plan', 'termite_rental']) {
     staticReads[`/api/admin/pricing-config/${key}`] = { data: null, featureAvailable: false, subFeaturesAvailable: {} };
   }
   for (const [endpoint, body] of Object.entries(staticReads)) handlers.set(`GET ${endpoint}`, () => reply(structuredClone(body)));
@@ -45,6 +47,12 @@ function createFixtures({ baseUrl, pendingCreate, pendingCalculation }) {
       return reply(structuredClone(records.get(id)));
     });
     handlers.set(`GET /api/admin/estimates/${id}/group`, () => reply({ estimates: [] }));
+    // The walkthrough photo list of a saved estimate: the feature on, no photo yet.
+    handlers.set(`GET /api/admin/estimates/${id}/walkthrough-photos`, () => {
+      assert.ok(records.has(id), 'Cannot list photos of an unsaved fixture');
+      return reply({ enabled: true, aiEnabled: false, maxPhotos: 6, allowedServiceKeys: [], photos: [], publishedCount: 0,
+        publishedAt: null, canPublish: false, estimateOrigin: { customerId: null, customerChanges: null, address: '' } });
+    });
   }
   handlers.set('GET /api/admin/estimates/estimate-example-created/send-preview', () => {
     const record = records.get('estimate-example-created');

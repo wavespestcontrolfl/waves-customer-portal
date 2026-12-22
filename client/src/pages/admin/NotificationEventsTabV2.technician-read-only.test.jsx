@@ -70,3 +70,25 @@ it("preserves unsaved SMS draft edits when save fails", async () => {
   expect(await screen.findByText(/SMS save failed: Missing required placeholder/)).toBeInTheDocument();
   expect(screen.getByDisplayValue("Edited draft body")).toBeInTheDocument();
 });
+
+it("the switch saves at once without the unsaved text, and Save sends only the text", async () => {
+  render(<NotificationEventsTabV2 isAdminRole />);
+  fireEvent.change(await screen.findByDisplayValue("See you tomorrow"), { target: { value: "Edited, not saved" } });
+  const sent = () => fetch.mock.calls.filter(([, init]) => init?.method === "PUT").map(([, init]) => JSON.parse(init.body));
+  fireEvent.click(screen.getByLabelText("Disable Reminder text"));
+  expect(await screen.findByText("Reminder text turned off")).toBeInTheDocument();
+  expect(sent()).toEqual([{ is_active: false }]);
+  expect(screen.getByLabelText("Enable Reminder text")).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Reminder text saved")).toBeInTheDocument();
+  expect(sent()[1]).toEqual({ body: "Edited, not saved" });
+});
+
+it("a switch that fails to save stays where it was", async () => {
+  render(<NotificationEventsTabV2 isAdminRole />);
+  await screen.findByText("Reminder text");
+  fetch.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({ error: "Example outage" }) });
+  fireEvent.click(screen.getByLabelText("Disable Reminder text"));
+  expect(await screen.findByText("SMS switch failed: Example outage")).toBeInTheDocument();
+  expect(screen.getByLabelText("Disable Reminder text")).toBeEnabled();
+});

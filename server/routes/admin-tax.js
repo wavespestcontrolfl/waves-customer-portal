@@ -632,17 +632,21 @@ router.get('/expense-categories', async (req, res, next) => {
 
 router.get('/expenses', async (req, res, next) => {
   try {
-    const { quarter, categoryId, page = 1, limit = 50 } = req.query;
+    const { quarter, categoryId } = req.query;
     const year = req.query.year || String(new Date().getFullYear());
-    let query = db('expenses')
+    const limit = Math.min(200, Math.max(1, parseInt(req.query.limit, 10) || 50));
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+    const filters = { 'expenses.tax_year': year };
+    if (quarter) filters['expenses.quarter'] = quarter;
+    if (categoryId) filters['expenses.category_id'] = categoryId;
+    // id breaks the tie between same-day rows, so no row repeats or drops between pages.
+    const expenses = await db('expenses')
+      .where(filters)
       .leftJoin('expense_categories', 'expenses.category_id', 'expense_categories.id')
       .select('expenses.*', 'expense_categories.name as category_name', 'expense_categories.irs_line')
-      .orderBy('expenses.expense_date', 'desc');
-    if (year) query = query.where('expenses.tax_year', year);
-    if (quarter) query = query.where('expenses.quarter', quarter);
-    if (categoryId) query = query.where('expenses.category_id', categoryId);
-    const offset = (parseInt(page) - 1) * parseInt(limit);
-    const expenses = await query.limit(parseInt(limit)).offset(offset);
+      .orderBy([{ column: 'expenses.expense_date', order: 'desc' }, { column: 'expenses.id', order: 'desc' }])
+      .limit(limit).offset((page - 1) * limit);
+    const [{ count: total }] = await db('expenses').where(filters).count('* as count');
 
     // Summary
     const summary = await db('expenses')
@@ -656,6 +660,7 @@ router.get('/expenses', async (req, res, next) => {
       .orderBy('total', 'desc');
 
     res.json({
+      total: Number(total),
       expenses: expenses.map(e => ({
         id: e.id, categoryId: e.category_id, categoryName: e.category_name,
         irsLine: e.irs_line, description: e.description,
@@ -1451,53 +1456,34 @@ router.get('/pnl', async (req, res, next) => {
 
 router.get('/accounts-receivable', async (req, res, next) => {
   try {
-    let invoices = [];
-    try {
-      invoices = await db('invoices')
-        .leftJoin('customers', 'invoices.customer_id', 'customers.id')
-        // 'viewed' is what 'sent' becomes the moment the customer opens the
-        // invoice — omitting it made receivables VANISH from A/R on view
-        // ($1,374 across 5 invoices invisible at audit time). Deliberately
-        // excluded: draft/scheduled/sending (not yet receivable) and
-        // processing (ACH in flight settles on its own).
-        .whereIn('invoices.status', ['sent', 'viewed', 'overdue', 'unpaid', 'pending'])
-        // Third-party payer invoices are owed by the PAYER's AP inbox — this
-        // surface joins the service recipient's contact info and its Send
-        // Reminder button texts them, so a payer-billed invoice here would
-        // chase the homeowner for someone else's bill (mirrors the
-        // payments-reconcile payer guard).
-        .whereNull('invoices.payer_id')
-        .select(
-          'invoices.*',
-          'customers.first_name', 'customers.last_name',
-          'customers.email', 'customers.phone'
-        )
-        .orderBy('invoices.due_date', 'asc');
-    } catch {
-      // invoices table may not exist — try payments with unpaid status
-      try {
-        invoices = await db('payments')
-          .leftJoin('customers', 'payments.customer_id', 'customers.id')
-          .whereIn('payments.status', ['pending', 'unpaid', 'overdue', 'sent'])
-          .select(
-            'payments.*',
-            'customers.first_name', 'customers.last_name',
-            'customers.email', 'customers.phone'
-          )
-          .orderBy('payments.created_at', 'asc');
-      } catch { /* */ }
-    }
+    const invoices = await db('invoices')
+      .leftJoin('customers', 'invoices.customer_id', 'customers.id')
+      // 'viewed' is what 'sent' becomes the moment the customer opens the
+      // invoice — omitting it made receivables VANISH from A/R on view
+      // ($1,374 across 5 invoices invisible at audit time). Deliberately
+      // excluded: draft/scheduled/sending (not yet receivable) and
+      // processing (ACH in flight settles on its own).
+      .whereIn('invoices.status', ['sent', 'viewed', 'overdue', 'unpaid', 'pending'])
+      // Third-party payer invoices are owed by the PAYER's AP inbox — this
+      // surface joins the service recipient's contact info and its Send
+      // Reminder button texts them, so a payer-billed invoice here would
+      // chase the homeowner for someone else's bill (mirrors the
+      // payments-reconcile payer guard).
+      .whereNull('invoices.payer_id')
+      .select(
+        'invoices.*',
+        'customers.first_name', 'customers.last_name',
+        'customers.email', 'customers.phone'
+      )
+      .orderBy('invoices.due_date', 'asc');
 
     const now = new Date();
     let totalOutstanding = 0, current = 0, over30 = 0, over60 = 0, over90 = 0;
     const items = invoices.map(inv => {
-      // Invoice rows carry `total`: net applied account/deposit credit so
-      // A/R totals (and the SMS reminder) ask for the COLLECTIBLE amount,
-      // matching every other receivable query. The payments-table fallback
-      // rows keep the raw-amount path.
-      const amount = inv.total != null
-        ? invoiceAmountDue(inv)
-        : parseFloat(inv.amount || inv.amount_due || 0);
+      // Net applied account/deposit credit, so A/R totals (and the SMS
+      // reminder) ask for the COLLECTIBLE amount, matching every other
+      // receivable query.
+      const amount = inv.total != null ? invoiceAmountDue(inv) : 0;
       const dueDate = inv.due_date || inv.created_at;
       const daysOverdue = dueDate ? Math.max(0, Math.floor((now - new Date(dueDate)) / 86400000)) : 0;
       let bucket = 'current';

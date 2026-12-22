@@ -108,7 +108,7 @@ export default function AccountingPage() {
     return () => { active = false; };
   }, [status, loadOverview]);
 
-  if (!status) return <UiSurface role="status">Loading General Ledger...</UiSurface>;
+  if (!status) return <UiSurface role="status">Loading ledger...</UiSurface>;
   if (status.error) {
     return <UiSurface><ActionFeedback error onRetry={() => setStatus(null)}>{status.error}</ActionFeedback></UiSurface>;
   }
@@ -116,7 +116,7 @@ export default function AccountingPage() {
     return (
       <UiSurface className="max-w-4xl mx-auto">
         <Card>
-          <CardHeader><CardTitle>General Ledger is disabled</CardTitle></CardHeader>
+          <CardHeader><CardTitle>Ledger is disabled</CardTitle></CardHeader>
           <CardBody className="text-14 text-[var(--text-secondary)]">
             An administrator can enable the ledger with <code>GATE_ACCOUNTING_GL=true</code>.
           </CardBody>
@@ -131,7 +131,7 @@ export default function AccountingPage() {
       className="max-w-7xl mx-auto [overflow-wrap:anywhere] [&_td]:[overflow-wrap:anywhere]
         [&_h3]:min-w-0 [&_h3]:text-[var(--waves-navy)] [&_.ui-records-table_td[data-label]::before]:text-[var(--text-secondary)]"
     ><MobileActionScope className="space-y-4">
-      <AdminCommandHeader title="General Ledger" icon={BookOpen} sticky={false} className="max-md:sr-only md:!mb-0 md:!pb-0" />
+      <AdminCommandHeader title="Ledger" icon={BookOpen} sticky={false} className="max-md:sr-only md:!mb-0 md:!pb-0" />
       {error ? <ActionFeedback error onRetry={loadOverview}>{error}</ActionFeedback> : null}
       {overview ? <LedgerSummary overview={overview} /> : null}
 

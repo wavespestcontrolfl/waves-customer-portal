@@ -81,6 +81,32 @@ function excludeAssessmentBookings(query, bookingAlias = 'scheduled_services', s
   );
 }
 
+// SQL twin of excludeAssessmentBookings for service_records: excludes closeouts
+// linked to a Waves Assessment (catalog wins via scheduled_services -> services;
+// unlinked legacy rows fall back to service_type).
+function excludeAssessmentServiceRecords(
+  query,
+  recordAlias = 'service_records',
+  bookingAlias = 'sr_booking',
+  serviceAlias = 'sr_service',
+) {
+  return query
+    .leftJoin(`scheduled_services as ${bookingAlias}`, `${bookingAlias}.id`, `${recordAlias}.scheduled_service_id`)
+    .leftJoin(`services as ${serviceAlias}`, `${serviceAlias}.id`, `${bookingAlias}.service_id`)
+    .whereRaw(
+      `NOT (CASE WHEN ?? IS NOT NULL
+        THEN (COALESCE(??, '') = ? OR LOWER(TRIM(COALESCE(??, ''))) = ?)
+        ELSE (LOWER(TRIM(COALESCE(??, ''))) = ? OR LOWER(TRIM(COALESCE(??, ''))) = ?) END)`,
+      [
+        `${serviceAlias}.id`,
+        `${serviceAlias}.service_key`, ASSESSMENT_SERVICE_KEY,
+        `${serviceAlias}.name`, ASSESSMENT_DISPLAY_NAME.toLowerCase(),
+        `${bookingAlias}.service_type`, ASSESSMENT_DISPLAY_NAME.toLowerCase(),
+        `${recordAlias}.service_type`, ASSESSMENT_DISPLAY_NAME.toLowerCase(),
+      ],
+    );
+}
+
 // Matches ONLY upcoming or in-progress free Waves Assessments (catalog wins:
 // `lawn_inspection` or "Waves Assessment", status != 'completed', and
 // scheduled_date >= todayEt or NULL). Used to place a temporary hold on
@@ -217,6 +243,7 @@ module.exports = {
   paidEstimateVisitsQuery,
   withoutAssessmentVisits,
   excludeAssessmentBookings,
+  excludeAssessmentServiceRecords,
   scopeToUpcomingAssessments,
   scopeToAssessmentBookings,
   isAssessmentBooking,

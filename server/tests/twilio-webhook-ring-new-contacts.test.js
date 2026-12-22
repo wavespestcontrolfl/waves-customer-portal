@@ -59,12 +59,14 @@ jest.mock('../services/notification-triggers', () => ({ triggerNotification: jes
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
 jest.mock('../services/admin-alert-names', () => ({ nameOnFileForPhone: jest.fn(async () => null) }));
+jest.mock('../services/spoken-alerts', () => ({ noteText: jest.fn(async () => {}) }));
 jest.mock('../services/customer-intelligence/event-rescore', () => ({ rescoreOnInboundMessage: jest.fn(async () => ({})) }));
 
 const { EventEmitter } = require('node:events');
 const { triggerNotification } = require('../services/notification-triggers');
 const { recordOwnerAlert } = require('../services/owner-alerts');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
+const { noteText } = require('../services/spoken-alerts');
 const numbers = require('../config/twilio-numbers');
 const handler = require('../routes/twilio-webhook').stack.find((l) => l.route?.path === '/sms').route.stack[0].handle;
 const sender = '+12025550101';
@@ -194,4 +196,50 @@ test('the staff-only tech voice line does not ring inbound bells even for a know
     if (prevTechVoice === undefined) delete process.env.TECH_VOICE_NUMBER;
     else process.env.TECH_VOICE_NUMBER = prevTechVoice;
   }
+});
+
+// Spoken alerts (owner 2026-12-21) get one call after the text's own alert, whichever bell that alert was. The alert
+// and the rows must be the same with that code working, throwing or hanging.
+describe('the spoken alert note', () => {
+  const known = { id: 'cust-speak-1', first_name: 'Pat', last_name: 'Sample', phone: sender };
+  const volatile = (key, value) => (['receivedAtMs', 'created_at'].includes(key) ? undefined : value);
+  async function outcome({ customer, to, body = 'Is the gate open?' }, behavior) {
+    jest.clearAllMocks();
+    Object.assign(mockState, { sms: [], sequence: 0, customer });
+    noteText.mockImplementation(behavior);
+    const sid = await receive(body, to);
+    return { sid, noted: noteText.mock.calls, alerts: JSON.stringify([triggerNotification.mock.calls, quietRows(), mockState.sms], volatile) };
+  }
+
+  test.each([
+    ['a known customer (sms_reply)', { customer: known, to: parrish }, 'sms_reply'],
+    ['a number with no customer, such as a second phone (new_lead)', { customer: null, to: parrish }, 'new_lead'],
+    ['a website tracking line (new_lead)', { customer: null, to: Object.values(numbers.domainTracking)[0].number }, 'new_lead'],
+  ])('%s: noted once by message id only, and the alert is the same when it throws, rejects or hangs', async (_name, text, bell) => {
+    const working = await outcome(text, async () => {});
+    expect(working.noted).toEqual([[{ messageSid: working.sid }]]);
+    expect(working.alerts).toContain(`"${bell}"`);
+    for (const broken of [() => { throw new Error('down'); }, async () => { throw new Error('down'); }, () => new Promise(() => {})]) {
+      const result = await outcome(text, broken);
+      expect(result.noted).toHaveLength(1);
+      expect(result.alerts).toBe(working.alerts);
+    }
+  });
+
+  test('it is called only after the alert was handed off', async () => {
+    let handOff;
+    triggerNotification.mockImplementationOnce(() => new Promise((resolve) => { handOff = () => resolve({ bellWritten: true, push: { sent: 1 } }); }));
+    mockState.customer = known;
+    await receive('Is the gate open?', parrish);
+    expect(noteText).not.toHaveBeenCalled();
+    handOff();
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(noteText).toHaveBeenCalledTimes(1);
+  });
+
+  test('a loud reaction still rings and is never noted', async () => {
+    const result = await outcome({ customer: known, to: parrish, body: 'Questioned \u201cDoes 9am work?\u201d' }, async () => {});
+    expect(smsReplyRings()).toHaveLength(1);
+    expect(result.noted).toEqual([]);
+  });
 });

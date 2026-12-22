@@ -104,8 +104,11 @@ export default function RetentionSection({
   onRetry,
 }) {
   const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
-  // From the ratings customers give after a visit, not from Google.
-  const nps = kpis?.quality?.nps != null && <span className="text-14 text-ink-secondary">NPS {kpis.quality.nps}</span>;
+  // From the 1-10 ratings customers give after a visit, not from Google.
+  const { ratedHighPct, csatResponses } = kpis?.quality || {};
+  const rated = ratedHighPct != null && (
+    <span className="text-14 text-ink-secondary">Rated 8 to 10: {ratedHighPct}% of {fmtInt(csatResponses)}</span>
+  );
   return (
     <DashboardSection id="retention" title="Retention">
       <div className="mb-4 md:mb-5">
@@ -130,13 +133,13 @@ export default function RetentionSection({
         </DashboardFeed>
       </FoldCard>
 
-      <FoldCard title="Why customers leave" sub="by lost MRR · last 12 months">
+      <FoldCard title="Why customers leave" sub="by lost plan revenue · last 12 months">
         <DashboardFeed {...feed("churnReasons", churnReasons, "churn reasons")}>
           <ChurnParetoCard data={churnReasons} />
         </DashboardFeed>
       </FoldCard>
 
-      <ChartCard title="Reviews" sub={reviewTrend && `${reviewTrend.total ?? 0} reviews · ${reviewTrend.avgRating ?? "—"}★ avg`} action={nps}>
+      <ChartCard title="Reviews" sub={reviewTrend && `${reviewTrend.total ?? 0} reviews · ${reviewTrend.avgRating ?? "—"}★ avg`} action={rated}>
         <DashboardFeed {...feed("reviewTrend", reviewTrend, "reviews")}>
           <ReviewTrendChart trend={reviewTrend?.trend} />
         </DashboardFeed>

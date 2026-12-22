@@ -384,9 +384,11 @@ describe('archiveConvertedOpenEstimates', () => {
     expect(completedVisitFrom).toBeGreaterThanOrEqual(0);
     expect(servicesJoin).toBeGreaterThan(completedVisitFrom);
     expect(assessmentExclusion).toBeGreaterThan(servicesJoin);
-    // Exactly one join and one exclusion: the none-before disqualifiers stay
-    // deliberately broad (an assessment BEFORE the estimate keeps it).
-    expect(calls.filter((c) => c.m === 'leftJoin')).toHaveLength(1);
+    // PR D (owner ruling 2026-12-21): a free Waves Assessment is NEVER
+    // conversion evidence in any branch — completed-visit signal, both
+    // scheduled_services before-guards, and the service_records before-guard
+    // (joined through sr_booking -> sr_service) all exclude assessments.
+    expect(calls.filter((c) => c.m === 'leftJoin')).toHaveLength(5);
     expect(
       calls.filter(
         (c) =>
@@ -394,7 +396,7 @@ describe('archiveConvertedOpenEstimates', () => {
           typeof c.args?.[0] === 'string' &&
           c.args[0].includes('NOT (CASE WHEN ?? IS NOT NULL'),
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(4);
     // Paid-invoice signal still archives on its own.
     const paidInvoiceSignal = calls.findIndex(
       (c) =>
@@ -597,6 +599,16 @@ describe('excludePendingFirstBookings (expiration hold)', () => {
         c.args[0].includes('pending_visit.created_at >= estimates.created_at'),
     );
     expect(createdBound).toBeTruthy();
+
+    // Pending Waves Assessment does NOT hold expiration (PR D).
+    const pendingAssessmentJoin = calls.find(
+      (c) =>
+        c.m === 'leftJoin' &&
+        c.args[0] === 'services as pending_service' &&
+        c.args[1] === 'pending_service.id' &&
+        c.args[2] === 'pending_visit.service_id',
+    );
+    expect(pendingAssessmentJoin).toBeTruthy();
 
     // First-ever narrowing in lockstep with the archive sweep's none-before
     // guards (the shared whereNoConversionBeforeEstimate helper): a customer

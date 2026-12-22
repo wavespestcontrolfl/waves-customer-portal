@@ -321,7 +321,7 @@ async function maybePreDraftForBooking(scheduledServiceId, { ownerProcToken = nu
       // ET evening, drifting across DST), so derive the instant as ET noon
       // via the shared helper. Knex may hand the column back as a string or
       // a Date — normalize to the date string first.
-      const { parseETDateTime } = require('../../utils/datetime-et');
+      const { parseETDateTime, endOfETDayAfterDays } = require('../../utils/datetime-et');
       let expiryBase = new Date();
       if (freshBooking.scheduled_date) {
         const dateStr = freshBooking.scheduled_date instanceof Date
@@ -332,9 +332,7 @@ async function maybePreDraftForBooking(scheduledServiceId, { ownerProcToken = nu
           : null;
         if (parsed && !Number.isNaN(parsed.getTime())) expiryBase = parsed;
       }
-      const expiresAt = new Date(
-        Math.max(expiryBase.getTime(), Date.now()) + 14 * 86400000,
-      );
+      const expiresAt = endOfETDayAfterDays(new Date(Math.max(expiryBase.getTime(), Date.now())), 14);
 
       // Per-booking idempotency: the tagger hook replays (admin
       // regenerate-brief), and the duplicate guard alone stops covering us

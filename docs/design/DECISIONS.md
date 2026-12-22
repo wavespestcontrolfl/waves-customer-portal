@@ -3740,3 +3740,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The owner asked for both a download and a pop-up to view. Reading an SOP meant saving a file first.
 **Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
 **Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
+
+## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
+
+**Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
+**Retained** Data, endpoints, URLs, the picker's search and provider checks, and its accessible search name.
+**Next** Drafts, Shadow and Dispatch still need their own pass, one pull request each. Drafts already carries the standard marker but keeps its inline styles until then.

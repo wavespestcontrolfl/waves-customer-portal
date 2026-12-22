@@ -18,6 +18,7 @@
     {"id":"de17960ce7ff585d4ebf642a","module":"shared admin","ui":{"file":"client/src/pages/tech/TechHomePage.jsx","line":1259,"handler":"TechHomePage"},"operation":{"method":"GET","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"K9Bk8eu6qMGD-RFRujsue8ijLor9JaVUbgk6IYmJJlA","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"Client-side navigation from the field Tools page to the Order tab; not a server action."}},
     {"id":"44dc0ba73b790618ad1a3c12","module":"shared admin","ui":{"file":"client/src/components/schedule/JobCardLawnGrass.jsx","line":99,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/turf-profile","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CKu_UdD3Wahe64oqXZlCaF4KQMEyvnH4LqMcuIdibfM","evidence":["client/src/components/schedule/JobCardLawnGrass.test.jsx","client/src/pages/admin/SchedulePage.job-card-lawn-grass.test.jsx"],"exception":{"review":"Job card grass type and lawn size (owner 2026-12-21): traced against the existing save in server/routes/admin-customer-turf-profile.js (lawn_sqft is dropped for a technician; confirmed_as_of refuses a grass check of a yard that changed) and run on a local database as office and as technician.","reason":"Saves the grass type or lawn size of the lawn visit on screen. No Intelligence Bar tool writes a turf profile, so it stays unsupported/unverified; it is not claimed as covered."}},
     {"id":"b899a55253095a82e73cdca3","module":"shared admin","ui":{"file":"client/src/components/tech/CustomerMessages.jsx","line":26,"handler":"useCustomerMessages"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/customer-messages","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ioaEwNzgSHcHWP3hfQHG2wQVpLDejqR50zGLLXTSW9c","evidence":["server/tests/admin-dispatch-pest-recap-context-wrap-up.test.js","client/src/components/tech/CustomerMessages.test.jsx"],"exception":{"review":"Complete sheet field clarity (owner 2026-12-21, PR #10222): source review plus route ownership and reassignment tests and client RTL tests.","reason":"Read-only lookup of the customer's already screened recent reports and messages for the visit being completed; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
+    {"id":"fe708fc7a634f38bc1b6d1ad","module":"FieldNotices.jsx","ui":{"file":"client/src/pages/admin/FieldNotices.jsx","line":21,"handler":"useTechLine"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"vvGrXGGTSjdbR3_M_V0uYf9rj0bGsEdbUBk1ypzq8RA","evidence":["client/src/pages/admin/FieldNotices.test.jsx"],"exception":{"review":"Technician notices above Schedule (owner 2026-12-21, PR #10270): the same GET /tech/line read the Today page makes, traced to the tech line route, which answers for the signed-in technician only.","reason":"Read-only: asks whether this technician has their own Waves line, so a text card can offer Reply. Sends nothing, writes nothing and claims no Intelligence Bar capability."}},
     {"id":"09aa9996cb2892970dc2f5bc","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":318,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
     {"id":"38484356479e3ff5e430bf62","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4572,"handler":"fetchRow"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"pdVjcloAlbmL0Azle1yDfANnRbut0pDiVXgQRZLY9FE","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
     {"id":"3fb7cb0ce230a705ec28828d","module":"shared admin","ui":{"file":"client/src/components/tech/TechWalkupQrDrawer.jsx","line":180,"handler":"TechWalkupQrDrawer"},"operation":{"method":"GET","endpoint":"/admin/walkup-estimate/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hZ7q-pRr3aO_0lTYpp8lmU9AIhvxFGiM0IJEZOtu3eI","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
@@ -1915,22 +1916,7 @@
       "baselineFingerprint": "T77vNDQ33iS3Hc4jpSEDTX3w2VBDheEiABNJ9SyiVv8",
       "status": "unmapped"
     },
-    {
-      "id": "0b8151b9f26de718e85dcac4",
-      "module": "CompliancePage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/CompliancePage.jsx",
-        "line": 498,
-        "handler": "lookup"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "6K_i3WQsZuDx1Atho1DxiXUywdFdFkyMN4dsZIiQFts",
-      "status": "unmapped"
-    },
+    {"id":"0b8151b9f26de718e85dcac4","module":"CompliancePage.jsx","ui":{"file":"client/src/pages/admin/CompliancePage.jsx","line":217,"handler":"lookup"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"baselineFingerprint":"6K_i3WQsZuDx1Atho1DxiXUywdFdFkyMN4dsZIiQFts","status":"reviewed_unmapped","reviewedFingerprint":"hNJHPnFKwZ9Khth85IU8RFkvnf7xWjx0PVubh2-Q9t4","exception":{"review":"Portal fix pack (Dec 21): client/src/pages/admin/CompliancePage.test.jsx covers a tap on a listed customer.","reason":"The same product-limits read now takes the tapped customer as well as the typed ID. Endpoint and method are unchanged. Intelligence Bar parity remains unverified."}},
     {
       "id": "07938555b18a4325dd5dfb6a",
       "module": "shared admin",
@@ -2178,7 +2164,7 @@
       "module": "NotificationEventsTabV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/NotificationEventsTabV2.jsx",
-        "line": 347,
+        "line": 302,
         "handler": "saveSms"
       },
       "operation": {
@@ -2188,10 +2174,10 @@
       },
       "baselineFingerprint": "lLf03ZXl-uA1c1tHlz41kNTlYm-H1oR_rYYAsmBG0pw",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "_H9e_UhASRXBUDpJaDWex06VeFPbRsMge2vsAL55NNg",
+      "reviewedFingerprint": "wpNlVptf_h-_UEZucnI7RtgZGTx2ZyxPlonHpM3_K6c",
       "exception": {
-        "review": "PR fix/comms-secondary-tabs-templates-coach-push (2026-11-28): hardened existing admin UI request site with AbortController / load-error / stale-response guard; endpoint, method, and auth guards unchanged. Covered by client and server tests.",
-        "reason": "Existing admin UI request hardened in place; no new endpoint or Intelligence Bar capability claimed."
+        "review": "Template edit safety PR #10295 (2026-12-22): the on/off switch and the text now save separately, one field per PUT. Endpoint, method and auth guards unchanged. Covered by NotificationEventsTabV2.technician-read-only.test.jsx.",
+        "reason": "Existing admin UI request; no new endpoint or Intelligence Bar capability claimed."
       }
     },
     {
@@ -11611,6 +11597,9 @@
         "reason": "The owner closes an offer after a confirm step. Sends nothing. Not an Intelligence Bar capability."
       }
     },
+    {"id":"4beb74272f95a5643f59431c","module":"TaxPage.jsx","ui":{"file":"client/src/pages/admin/TaxPage.jsx","line":1293,"handler":"loadMore"},"operation":{"method":"GET","endpoint":"/admin/tax/expenses","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"a419BxDMdmenbAFLQRgaeKim0JNNuHM46z-HhsDBdhU","tools":[],"evidence":["client/src/pages/admin/TaxPage.expenses.test.jsx","server/tests/portal-lists.db.test.js"],"exception":{"review":"Portal fix pack (Dec 21): client paging test and live Postgres paging test.","reason":"\"Show 50 more\" reads the next page of the same admin-only expense list. Read only. Intelligence Bar parity remains unverified."}},
+    {"id":"63e957c42101952fcabbce2b","module":"TaxPage.jsx","ui":{"file":"client/src/pages/admin/TaxPage.jsx","line":1271,"handler":"useExpenseReads"},"operation":{"method":"GET","endpoint":"/admin/tax/expenses","resolution":"literal_or_template"},"baselineFingerprint":"tlVkjsWDBw5Vu1qDctJVNR26IApPF79FFH0BUqlrVGI","status":"unmapped","relocatedFrom":"45ec935766f2c3e87a059d7d","relocationReview":"Portal fix pack (Dec 21): the same read moved unchanged from ExpensesTab into the useExpenseReads hook in the same file."},
+    {"id":"bb0d7ecc1a3dfa94b357b464","module":"TaxPage.jsx","ui":{"file":"client/src/pages/admin/TaxPage.jsx","line":1272,"handler":"useExpenseReads"},"operation":{"method":"GET","endpoint":"/admin/tax/expense-categories","resolution":"literal_or_template"},"baselineFingerprint":"UU1wbuIXseNIYNV4G_LA-N94KNACXg_-wHfEkIcty8k","status":"unmapped","relocatedFrom":"269b096dceb4de27638592ef","relocationReview":"Portal fix pack (Dec 21): the same read moved unchanged from ExpensesTab into the useExpenseReads hook in the same file."},
     {
       "id": "45ec935766f2c3e87a059d7d",
       "module": "TaxPage.jsx",

@@ -39,6 +39,7 @@
 
 const crypto = require('crypto');
 const db = require('../../models/db');
+const { endOfETDayAfterDays } = require('../../utils/datetime-et');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
 const { dispatchWithFallback } = require('../llm/call');
@@ -410,7 +411,7 @@ async function maybeBuildCommercialProposalDraft({
     const scaffold = buildProposalScaffold({ intent, facts });
 
     const token = crypto.randomBytes(16).toString('hex');
-    const expiresAt = new Date(Date.now() + PROPOSAL_DRAFT_EXPIRY_DAYS * 86400000);
+    const expiresAt = endOfETDayAfterDays(new Date(), PROPOSAL_DRAFT_EXPIRY_DAYS);
     const call = context?.call || null;
 
     // Same serialization ladder as the engine's residential drafts: phone

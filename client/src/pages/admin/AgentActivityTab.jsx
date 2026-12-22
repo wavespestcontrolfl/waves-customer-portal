@@ -322,7 +322,7 @@ export default function AgentActivityTab() {
   const chips = [{ key: "all", label: "All" }, ...STATUS_ORDER.filter((s) => summary?.[s] || s === status).map((s) => ({ key: s, label: STATUS_META[s].label }))];
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-3 px-3 pb-6 md:px-0">
+    <UiSurface density="comfortable" className="flex flex-col gap-3 pb-6">
       <SearchInput value={query} onChange={(e) => setQuery(e.target.value)} />
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <StatusStrip value={status} counts={summary ? { ...summary, all: summary.total } : null} onChange={setStatus} chips={chips} label="Run status" alertKeys={["failed", "blocked"]} />

@@ -88,6 +88,38 @@ test('a lead stamped vendor_logged counts as a disposition mismatch', async () =
   expect(res.dispositionRate).toBeGreaterThan(0);
 });
 
+describe('a wrong number filed as a wrong number is not a spam mistake', () => {
+  const verdict = (over = {}) => ({ content: [{ type: 'text', text: JSON.stringify({ is_lead: false, is_spam: false, is_voicemail: false, appointment_agreed: false, quote_promised: false, complaint: false, excerpt: 'wrong number', ...over }) }] });
+  const run = async (call, over) => {
+    const findings = [];
+    mockDb({ calls: [SAMPLE({ processing_status: 'spam', ai_extraction: JSON.stringify({ is_spam: true }), ...call })], onInsert: (table, row) => { if (table === 'call_audit_findings') findings.push(row); } });
+    const res = await runSelfAudit({ createMessage: async () => verdict(over) });
+    return { res, findings };
+  };
+
+  test('no finding when production closed it as a wrong number and the auditor heard nothing for Waves', async () => {
+    const { findings } = await run({ disposition: 'wrong_number_closed' });
+    expect(findings).toEqual([]);
+  });
+
+  test.each(['is_lead', 'complaint', 'appointment_agreed', 'quote_promised'])('%s heard on that call still reports the spam flag', async (field) => {
+    const { findings } = await run({ disposition: 'wrong_number_closed' }, { [field]: true });
+    expect(findings.map((f) => f.category)).toContain('spam_false_positive');
+  });
+
+  test('a call thrown away as spam is still a customer-harm finding', async () => {
+    const { findings } = await run({ disposition: 'spam_discarded' });
+    expect(findings.map((f) => [f.category, f.severity])).toEqual([['spam_false_positive', 'customer_harm']]);
+  });
+
+  test('both audit prompts and the extractor carry the same spam rules', () => {
+    const { AUDIT_PROMPT, AUDIT_PROMPT_V1 } = require('../services/call-self-audit');
+    const { SPAM_RULES } = require('../services/prompts/spam-rules');
+    const { buildExtractionPrompt } = require('../services/prompts/call-extraction-v1');
+    for (const text of [AUDIT_PROMPT, AUDIT_PROMPT_V1, buildExtractionPrompt('Agent: hi', '+19415550100', '2026-12-21')]) expect(text).toContain(SPAM_RULES);
+  });
+});
+
 test('the internal factory (no injected createMessage) requests effort:\'medium\' on the DEEP call (2026-09-26: a bounded field-diff audit, not deep reasoning)', async () => {
   createDeepMessage.mockResolvedValue({ content: [{ type: 'text', text: '{"is_lead":true,"is_spam":false,"is_voicemail":false,"appointment_agreed":false,"quote_promised":false,"complaint":false,"excerpt":"ok"}' }] });
   mockDb({ calls: [SAMPLE()] });

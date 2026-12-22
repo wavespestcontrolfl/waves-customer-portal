@@ -87,13 +87,15 @@ function Stat({ label, value }) {
   );
 }
 
+// The stripe colour is marked important: the admin theme sets every card's
+// border colour with a stronger selector.
 export default function LaneCard({ lane, onOpen }) {
   const status = STATUS[lane.status] || STATUS.idle;
   const attention = lane.status === "attention";
   const recorded = lane.ledger !== "unrecordable";
 
   return (
-    <Card className={cn("overflow-hidden", attention && "border-l-[3px] border-l-alert-fg")} data-lane={lane.id} data-status={lane.status}>
+    <Card className={cn("overflow-hidden", attention && "border-l-[3px] !border-l-alert-fg")} data-lane={lane.id} data-status={lane.status}>
       <button
         type="button"
         // WebKit does not always focus a clicked button; the sheet restores focus to whatever was active when it opened.

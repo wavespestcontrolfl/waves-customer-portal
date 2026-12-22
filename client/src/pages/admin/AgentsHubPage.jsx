@@ -85,7 +85,7 @@ const areaLabel = (area) => AREA_LABELS[area.key] || area.label || area.key;
 function OverviewTab({ hub, onRetry }) {
   if (hub.areas) return <AgentControlCenterTab areas={hub.areas} />;
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 pb-6 md:px-0">
+    <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
       {hub.failed ? (
         <div className="flex items-center justify-between gap-3 text-14 text-alert-fg" role="alert">
           <span>Failed to load Agents</span>
@@ -153,7 +153,7 @@ export default function AgentsHubPage() {
   const activeArea = areas.some((a) => a.key === area) ? area : ALL_AREAS;
 
   return (
-    <div className="flex flex-col bg-surface-page min-h-[calc(100vh-64px)] max-w-[1300px] mx-auto">
+    <div className="flex flex-col min-h-[calc(100vh-64px)] max-w-[1300px] mx-auto">
       <AdminCommandHeader
         title="Agents"
         icon={Bot}

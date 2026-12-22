@@ -13,7 +13,7 @@
  * money hasn't landed — even though dunning pauses while it's in flight.
  *
  * Buckets by days past due (statement.due_date vs today, ET):
- *   current (≤0) | b1_15 | b16_30 | b31_45 | b45_plus
+ *   current | days_30 | days_60 | days_90 | over_90 (utils/aging-buckets.js, the split every screen uses)
  *
  * Design: docs/design/payer-net-statements-plan.md (AR / aging / reporting).
  */
@@ -21,23 +21,14 @@
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { AGING_KEYS, agingBucketFor } = require('../utils/aging-buckets');
 
 // Frozen + owed + unsettled. Mirrors payer-statement-settle's PAYABLE set plus
 // `processing` (money in flight is still a receivable until it lands).
 const OUTSTANDING_STATEMENT_STATUSES = ['finalized', 'sent', 'viewed', 'processing'];
 
-const BUCKET_KEYS = ['current', 'b1_15', 'b16_30', 'b31_45', 'b45_plus'];
-
 function emptyBuckets() {
-  return BUCKET_KEYS.reduce((acc, k) => { acc[k] = { count: 0, total: 0 }; return acc; }, {});
-}
-
-function bucketForDaysPastDue(days) {
-  if (days <= 0) return 'current';
-  if (days <= 15) return 'b1_15';
-  if (days <= 30) return 'b16_30';
-  if (days <= 45) return 'b31_45';
-  return 'b45_plus';
+  return AGING_KEYS.reduce((acc, k) => { acc[k] = { count: 0, total: 0 }; return acc; }, {});
 }
 
 function daysBetweenYmd(fromYmd, toYmd) {
@@ -54,7 +45,7 @@ function daysBetweenYmd(fromYmd, toYmd) {
 function ageStatement(stmt, asOfYmd = etDateString()) {
   if (!stmt?.due_date) return { days_past_due: null, overdue: false, aging_bucket: 'current' };
   const dpd = daysBetweenYmd(dateOnlyString(stmt.due_date), asOfYmd);
-  return { days_past_due: dpd, overdue: dpd > 0, aging_bucket: bucketForDaysPastDue(dpd) };
+  return { days_past_due: dpd, overdue: dpd > 0, aging_bucket: agingBucketFor(dpd) };
 }
 
 function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
@@ -93,7 +84,7 @@ function summarize(statements, asOfYmd = etDateString()) {
     }
   }
 
-  for (const k of BUCKET_KEYS) buckets[k].total = round2(buckets[k].total);
+  for (const k of AGING_KEYS) buckets[k].total = round2(buckets[k].total);
   for (const t of Object.keys(byTerms)) byTerms[t].total = round2(byTerms[t].total);
 
   return {
@@ -170,8 +161,6 @@ async function computePayerArAging({ database = db } = {}) {
 
 module.exports = {
   OUTSTANDING_STATEMENT_STATUSES,
-  BUCKET_KEYS,
-  bucketForDaysPastDue,
   ageStatement,
   summarize,
   payerArForPayer,

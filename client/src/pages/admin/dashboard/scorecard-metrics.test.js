@@ -125,7 +125,7 @@ describe("remaining card verdicts", () => {
 
   it("agingVerdict: 90+ buckets dominate the action", () => {
     const v = agingVerdict({
-      aging: { current: 500, days_30: 200, days_120: 300, days_120_plus: 100 },
+      aging: { current: 500, days_30: 200, days_90: 0, over_90: 400 },
       total_outstanding: 1100,
       total_overdue: 600,
     });
