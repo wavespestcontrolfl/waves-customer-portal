@@ -10,8 +10,9 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 // V2 zinc system + components/ui; alert-fg is used for OVERDUE only.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatPhone } from "../../lib/formatPhone";
-import { ActionFeedback, Badge, Button, Tab, TabList, Tabs, UiSurface, useConfirmDialog } from "../../components/ui";
+import { ActionFeedback, Badge, Button, UiSurface, useConfirmDialog } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import AdminFollowThroughCards from "../../components/admin/AdminFollowThroughCards";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
@@ -59,7 +60,7 @@ function fmtWhen(value, withTime = true) {
 
 // Card summary when the cards are not on screen.
 const NO_CARDS = { open: 0, overdue: 0, hasMore: false };
-const PARTIES = [["waves", "Waves promised"], ["customer", "Customer agreed"], ["all", "All"]];
+const PARTIES = [{ key: "waves", label: "Waves promised" }, { key: "customer", label: "Customer agreed" }, { key: "all", label: "All" }];
 const SOURCE_LABEL = (row) => (row.source === "human" ? "office" : row.extractor_version === "relay-v1" ? "AI assistant" : "AI");
 const MORE_MARK = { true: "+", false: "" };
 const PAGE_SIZE = 200;
@@ -256,7 +257,12 @@ function useAutoClosedCommitments() {
   return { rows: list.rows, next: list.next, pages: list.pages, loadingMore, load, loadMore };
 }
 
-export default function OwedTabV2() {
+function OpenSummary({ ready, open, overdue }) {
+  if (!ready) return null;
+  return <p className="m-0 text-ink-secondary">{`${open} open${overdue ? ` · ${overdue} overdue` : ""}`}</p>;
+}
+
+export default function OwedTabV2({ navigation }) {
   // Promises are staff-wide; the call behind one is admin-only.
   const canOpenCall = useCanAccessCalls();
   const [party, setParty] = useState("waves");
@@ -404,13 +410,10 @@ export default function OwedTabV2() {
   const moreMark = MORE_MARK[state.hasMore || cards.hasMore];
 
   return (
+    <>
+    <AdminCommandHeader {...navigation} secondarySections={PARTIES} secondaryActiveKey={party} onSecondaryChange={setParty} secondaryAriaLabel="Whose promises" />
     <UiSurface className="space-y-3 text-14">
-      <Tabs variant="section" value={party} onValueChange={setParty}>
-        <TabList scrollable aria-label="Whose promises">
-          {PARTIES.map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
-        </TabList>
-      </Tabs>
-      {state.status === "ready" && <p className="m-0 text-ink-secondary">{`${openCount}${moreMark} open${overdueCount ? ` · ${overdueCount} overdue` : ""}`}</p>}
+      <OpenSummary ready={state.status === "ready"} open={`${openCount}${moreMark}`} overdue={overdueCount} />
       {party !== "customer" && <AdminFollowThroughCards onSummary={setCardSummary} onProposalCount={setProposalCount} refreshKey={reopens} />}
 
       {state.status === "loading" && rows.length === 0 && (
@@ -469,5 +472,6 @@ export default function OwedTabV2() {
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />
       {confirmDialog}
     </UiSurface>
+    </>
   );
 }

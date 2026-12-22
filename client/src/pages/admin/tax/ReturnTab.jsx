@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -5,6 +6,7 @@ import {
   Button,
   Card,
   CardBody,
+  Field,
   Input,
   Select,
   Table,
@@ -14,7 +16,7 @@ import {
   TH,
   TD,
 } from "../../../components/ui";
-import { etParts } from "../../../lib/timezone";
+import { etParts, formatETDateOnly } from "../../../lib/timezone";
 
 // Federal return: the year's inputs, the return the
 // server computes from the books, the FreeTaxUSA entry sheet, the carryovers
@@ -65,12 +67,15 @@ const CARRY = [
   ["home_office", "home_office_carry_in", "Home office carried in"],
 ];
 const ADJUSTMENTS = [
-  ["outside_gross_receipts", "Outside gross receipts (Line 1)", "Outside gross receipts (e.g. prior processor)"],
-  ["outside_processing_fees", "Outside processing fees (Line 10)", "Outside processing fees (e.g. prior processor fees)"],
-  ["other_schedule_c_income", "Other business income (Line 6)", "Other business income (rebates, store credits)"],
-  ["startup_amortization", "Start-up amortization (Other expenses)", "IRC 195 start-up amortization"],
-  ["prior_macrs_other", "Prior-year MACRS (Line 13)", "Prior-year MACRS not in equipment register"],
+  ["outside_gross_receipts", "Outside gross receipts (Line 1)", "For example a prior processor"],
+  ["outside_processing_fees", "Outside processing fees (Line 10)", "For example prior processor fees"],
+  ["other_schedule_c_income", "Other business income (Line 6)", "Rebates, store credits"],
+  ["startup_amortization", "Start-up amortization (Other expenses)", "IRC 195"],
+  ["prior_macrs_other", "Prior-year MACRS (Line 13)", "Not in the equipment register"],
 ];
+
+// "2026-04-10" -> "Apr 10, 2026"
+const readableDate = (value) => formatETDateOnly(value, { month: "short", day: "numeric", year: "numeric" }) || String(value || "");
 
 function formFrom(row) {
   const amount = (v) => (Number(v) ? String(Number(v)) : "");
@@ -148,25 +153,23 @@ function Lines({ ret }) {
   ];
   if (ret.additional_medicare_tax) rows.push(["Additional Medicare Tax", ret.additional_medicare_tax]);
   return (
-    <div className="overflow-x-auto max-w-full">
-      <Table>
-        <THead>
-          <TR>
-            <TH>Line</TH>
-            <TH className="text-right">Amount</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {ret.schedule_c.map((l, i) => (
-            <Row key={`c${l.line}-${i}`} label={`Schedule C line ${l.line}: ${l.label}`} value={money(l.amount)} strong={l.line === "31"} />
-          ))}
-          {rows.map(([label, v, strong]) => <Row key={label} label={label} value={money(v)} strong={strong} />)}
-          <Row label="Total tax (income tax + self-employment tax)" value={money(ret.total_tax)} strong testId="total-tax" />
-          <Row label="Estimated payments made" value={money(-ret.estimates_paid)} />
-          <Row label={ret.owed < 0 ? "Refund" : "Balance due"} value={money(Math.abs(ret.owed))} strong testId="owed" />
-        </TBody>
-      </Table>
-    </div>
+    <Table>
+      <THead>
+        <TR>
+          <TH>Line</TH>
+          <TH className="text-right">Amount</TH>
+        </TR>
+      </THead>
+      <TBody>
+        {ret.schedule_c.map((l, i) => (
+          <Row key={`c${l.line}-${i}`} label={`Schedule C line ${l.line}: ${l.label}`} value={money(l.amount)} strong={l.line === "31"} />
+        ))}
+        {rows.map(([label, v, strong]) => <Row key={label} label={label} value={money(v)} strong={strong} />)}
+        <Row label="Total tax (income tax + self-employment tax)" value={money(ret.total_tax)} strong testId="total-tax" />
+        <Row label="Estimated payments made" value={money(-ret.estimates_paid)} />
+        <Row label={ret.owed < 0 ? "Refund" : "Balance due"} value={money(Math.abs(ret.owed))} strong testId="owed" />
+      </TBody>
+    </Table>
   );
 }
 
@@ -254,26 +257,21 @@ function EntrySheetCard({ sheet }) {
         <div className="flex flex-wrap items-center gap-2">
           <strong className="flex-1 min-w-[200px]">{sheet.tax_year} FreeTaxUSA entry sheet</strong>
           <Button size="sm" onClick={copySheet}>{copied ? "Copied" : "Copy entry sheet"}</Button>
-          <Button variant="ghost" size="sm" onClick={() => window.print()}>Print</Button>
+          <Button size="sm" onClick={() => window.print()}>Print</Button>
         </div>
-        <div className="text-sm text-ink-secondary">
-          Copy these figures directly into FreeTaxUSA (Schedule C, Form 8829, Form 4562, and Schedule SE).
-        </div>
-        <div className="overflow-x-auto max-w-full">
-          <Table>
-            <THead>
-              <TR>
-                <TH>Schedule C line</TH>
-                <TH className="text-right">Amount</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {sheet.schedule_c.lines.map((l, i) => (
-                <Row key={`es-${l.line}-${i}`} label={`Line ${l.line}: ${l.label}`} value={money(l.amount)} strong={["7", "28", "29", "31"].includes(l.line)} />
-              ))}
-            </TBody>
-          </Table>
-        </div>
+        <Table>
+          <THead>
+            <TR>
+              <TH>Schedule C line</TH>
+              <TH className="text-right">Amount</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {sheet.schedule_c.lines.map((l, i) => (
+              <Row key={`es-${l.line}-${i}`} label={`Line ${l.line}: ${l.label}`} value={money(l.amount)} strong={["7", "28", "29", "31"].includes(l.line)} />
+            ))}
+          </TBody>
+        </Table>
         {sheet.schedule_c.outside_gross_receipts > 0 && (
           <div className="text-sm text-ink-secondary">
             Line 1 breakdown: {money(sheet.schedule_c.books_gross_receipts)} portal books + {money(sheet.schedule_c.outside_gross_receipts)} outside gross receipts.
@@ -319,36 +317,39 @@ function YearForm({ detail, disabled, busy, onSave, onDirty }) {
   const submit = (e) => { e.preventDefault(); onSave(bodyFrom(form)); };
   return (
     <form onSubmit={submit} className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <Select aria-label="Filing status" className="flex-1 min-w-[180px]" value={form.filing_status} disabled={disabled} onChange={set("filing_status")}>
-          {FILING.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </Select>
-        <Input aria-label="Other income" placeholder="Other income (wages, interest)" inputMode="decimal" className="flex-1 min-w-[180px]" disabled={disabled} value={form.other_income} onChange={set("other_income")} />
-        <Input aria-label="Estimated payments made" placeholder="Estimated payments made" inputMode="decimal" className="flex-1 min-w-[180px]" disabled={disabled} value={form.estimates_paid} onChange={set("estimates_paid")} />
+      <div className="flex flex-wrap items-start gap-2">
+        <Field label="Filing status" className="flex-1 min-w-[180px]">
+          <Select value={form.filing_status} disabled={disabled} onChange={set("filing_status")}>
+            {FILING.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </Select>
+        </Field>
+        <Field label="Other income" help="Wages, interest" className="flex-1 min-w-[180px]">
+          <Input inputMode="decimal" disabled={disabled} value={form.other_income} onChange={set("other_income")} />
+        </Field>
+        <Field label="Estimated payments made" className="flex-1 min-w-[180px]">
+          <Input inputMode="decimal" disabled={disabled} value={form.estimates_paid} onChange={set("estimates_paid")} />
+        </Field>
       </div>
-      <strong>Outside sales &amp; filing adjustments (optional)</strong>
-      <div className="flex flex-wrap items-center gap-2">
-        {ADJUSTMENTS.map(([col, label, placeholder]) => (
-          <Input
-            key={col}
-            aria-label={label}
-            placeholder={placeholder}
-            inputMode="decimal"
-            className="flex-1 min-w-[200px]"
-            disabled={disabled}
-            value={form[col]}
-            onChange={set(col)}
-          />
+      <strong className="pt-2">Outside sales &amp; filing adjustments (optional)</strong>
+      <div className="flex flex-wrap items-start gap-2">
+        {ADJUSTMENTS.map(([col, label, help]) => (
+          <Field key={col} label={label} help={help} className="flex-1 min-w-[200px]">
+            <Input inputMode="decimal" disabled={disabled} value={form[col]} onChange={set(col)} />
+          </Field>
         ))}
       </div>
-      <strong>Carried in from {detail.year - 1}</strong>
+      <strong className="pt-2">Carried in from {detail.year - 1}</strong>
       {CARRY.map(([key, col, label]) => (
         <div key={key} className="flex flex-col gap-1">
-          <Input aria-label={label} placeholder={`${label} (default ${money(detail.carry_in[key]?.default_value)})`} inputMode="decimal" disabled={disabled} value={form[col]} onChange={set(col)} />
+          <Field label={label}>
+            <Input placeholder={`Default ${money(detail.carry_in[key]?.default_value)}`} inputMode="decimal" disabled={disabled} value={form[col]} onChange={set(col)} />
+          </Field>
           <div className="text-sm text-ink-secondary" data-testid={`source-${key}`}>{sourceText(detail.carry_in[key])}</div>
         </div>
       ))}
-      <Input aria-label="Year notes" placeholder="Notes (optional)" disabled={disabled} value={form.notes} onChange={set("notes")} />
+      <Field label="Year notes">
+        <Input disabled={disabled} value={form.notes} onChange={set("notes")} />
+      </Field>
       <div>
         <Button type="submit" variant="primary" disabled={disabled || busy}>Save year</Button>
       </div>
@@ -410,14 +411,12 @@ export default function ReturnTab() {
         <CardBody className="flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 min-w-[160px]">Federal return</strong>
-            <Select aria-label="Tax year" className="w-32" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
+            <Select aria-label="Tax year" className="sm:w-32" value={String(year)} disabled={busy} onChange={(e) => setYear(Number(e.target.value))}>
               {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </Select>
-            {filed && <Badge tone="strong">Filed {detail.row.filed_on}</Badge>}
+            {filed && <Badge tone="strong">Filed {readableDate(detail.row.filed_on)}</Badge>}
           </div>
-          <div className="text-sm text-ink-secondary">
-            Computed from your sales, expenses, equipment and home office. Review it with your tax preparer before you file.
-          </div>
+          <div className="text-sm text-ink-secondary">Review it with your tax preparer before you file.</div>
           {detail && (
             <YearForm detail={detail} disabled={filed} busy={busy} onSave={(body) => run(() => put(`${T}/tax-years/${year}`, body))} onDirty={setDirty} />
           )}
@@ -442,7 +441,8 @@ export default function ReturnTab() {
                   {ret.warnings.map((w) => <div key={w.code + w.message}>{w.message}</div>)}
                 </div>
               )}
-              <div className="flex flex-wrap items-center gap-2">
+              {/* on a phone the line about what the button does reads before the button */}
+              <div className="flex flex-col-reverse items-start gap-2 sm:flex-row sm:flex-wrap sm:items-center">
                 {filed ? (
                   <Button variant="ghost" disabled={busy} onClick={() => run(() => post(`${T}/tax-years/${year}/unfile`, {}))}>Unmark filed</Button>
                 ) : (

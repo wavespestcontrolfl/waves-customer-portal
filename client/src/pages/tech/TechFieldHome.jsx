@@ -1,11 +1,12 @@
 import { useContext } from 'react';
 import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, ShoppingCart, Truck } from 'lucide-react';
 import { AdminMobileTitleContext } from '../../components/admin/AdminMobileTitleContext';
-import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
+import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopEmailBounced, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import GateNavigationPanel from '../../components/tech/GateNavigationPanel';
 import { formatETTime } from '../../lib/timezone';
 import { interleaveWithReminders, techStopMinutes } from '../../components/schedule/inlineReminders';
+import EmailBouncedNote from '../../components/schedule/EmailBouncedNote';
 import { TechRouteReminderCard } from '../../components/schedule/InlineReminderCard';
 import { TechFieldWinCardSlot } from '../../components/techRewards/TechLeanScoreboardCards';
 
@@ -93,6 +94,7 @@ function StopCard({ stop, onOpen, disabled, featured = false, index, gaps, sameC
           {customerSentPhotos && <span className="tf-tag">📷 Customer sent photos</span>}
         </div>
         {toolGap.length > 0 && <div className="tf-alert tf-error">Not on your truck: {toolGap.join(', ')}</div>}
+        <EmailBouncedNote bounced={stopEmailBounced(stop)} className="tf-alert" />
         {stopPropertyAlerts(stop).map((alert, i) => (
           <div key={i} className={`tf-alert ${alert?.type === 'chemical' ? 'tf-error' : ''}`}>
             {typeof alert === 'string' ? alert : alert.text}

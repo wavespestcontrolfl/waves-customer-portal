@@ -212,9 +212,10 @@ jobs:
       # builds its own throwaway schema, so its grep lane picks up a new one by
       # itself, and the APP_TEST suites copy the migrated tables into a
       # private schema; those suites run in the `server-pg` job. This job
-      # keeps the two commands that need the copies: the audit-clone suites
-      # refuse any database not named waves_audit_*, and the IB workflow
-      # baseline wants a waves_ib_workflow_* database of its own. The first
+      # keeps the commands that need a database of their own: the audit-clone
+      # suites refuse any database not named waves_audit_*, the IB workflow
+      # baseline wants a waves_ib_workflow_* database, and the lead history
+      # suite wants an empty waves_qa_leadhistory_* one. The first
       # command copies the freshly migrated database to both before any suite
       # writes to it. Nothing else connects to this server, so the copy
       # cannot meet a busy template. Do not move the copy away from the two
@@ -232,7 +233,7 @@ jobs:
           REPAIR_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
           APP_TEST_DATABASE_URL: postgresql://waves:waves@localhost:5433/waves_test
         run: |
-          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5433/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_audit_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_ci TEMPLATE waves_test')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
+          node -e "const { Client } = require('pg'); const c = new Client({ connectionString: 'postgresql://waves:waves@localhost:5433/postgres' }); c.connect().then(() => c.query('CREATE DATABASE waves_audit_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_ib_workflow_ci TEMPLATE waves_test')).then(() => c.query('CREATE DATABASE waves_qa_leadhistory_c1c1c1c1')).then(() => c.end(), (e) => { console.error(e); process.exit(1); });"
           DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_audit_ci CONSULTATION_STATS_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_audit_ci npx jest --ci --silent --runInBand \
             tests/admin-customers-archive-billing-winddown.test.js \
             tests/admin-customers-churn-canonical-winddown.test.js \
@@ -255,6 +256,8 @@ jobs:
             tests/series-extend-anchor-exception-refuter.test.js \
             tests/series-extend-anchor-ignores-exception.test.js
           IB_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_ib_workflow_ci npx jest --ci --silent --runInBand tests/intelligence-bar-workflow-baseline-db.test.js
+          # Creates and drops its own leads table, so it gets an empty database, never waves_test.
+          LEAD_HISTORY_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5433/waves_qa_leadhistory_c1c1c1c1 npx jest --ci --silent --runInBand tests/lead-linked-history.test.js
       # Right after the migration, on purpose: the reconcile reads the WHOLE
       # customer/subscriber tables (its counts assume only migration seeds)
       # and its write-mode cases would import or link any row another suite

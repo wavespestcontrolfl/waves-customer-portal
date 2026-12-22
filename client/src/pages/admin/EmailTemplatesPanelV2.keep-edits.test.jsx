@@ -13,11 +13,13 @@ const template = (letter, over = {}) => ({ id: `t-${letter}`, template_key: `tpl
 const templates = [template("a"), template("b"), template("m", { mode: "marketing", description: "Spring lawn offer" })];
 const blocks = [{ type: "list", items: ["First example point", "Second example point"] }];
 let versionStatus;
+let samples;
 let requests;
 let hold; // an answer that waits, by request
 
 beforeEach(() => {
   versionStatus = "draft";
+  samples = null;
   requests = [];
   hold = {};
   Element.prototype.scrollIntoView = vi.fn();
@@ -39,7 +41,7 @@ beforeEach(() => {
           { id: `v-${letter}`, version_number: 2, status: versionStatus, subject: `Subject ${letter.toUpperCase()}`, blocks },
           { id: `v-${letter}-old`, version_number: 1, status: "archived", subject: "Older subject", blocks },
         ],
-        fixtures: [{ id: `f-${letter}`, name: "Example data", payload: { first_name: "Pat" }, is_default: true }],
+        fixtures: samples || [{ id: `f-${letter}`, name: "Example data", payload: { first_name: "Pat" }, is_default: true }],
       };
     };
     return { ok: true, status: 200, json: async () => answer() };
@@ -47,11 +49,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); window.location.hash = ""; vi.unstubAllGlobals(); });
 
+const openTab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 const previewData = () => screen.getByDisplayValue(/first_name/);
 
 it("keeps the typed preview data after Preview", async () => {
   render(<EmailTemplatesPanelV2 />);
   await screen.findByDisplayValue("Subject A");
+  openTab("Preview");
   fireEvent.change(previewData(), { target: { value: '{ "first_name": "Sam" }' } });
   fireEvent.click(screen.getByRole("button", { name: /^Preview/ }));
   await waitFor(() => expect(requests).toContain("POST /versions/v-a/preview"));
@@ -63,8 +67,7 @@ it("keeps the words typed while a draft save runs", async () => {
   hold["PUT /versions/v-a"] = new Promise((resolve) => { finish = resolve; });
   render(<EmailTemplatesPanelV2 />);
   fireEvent.change(await screen.findByDisplayValue("Subject A"), { target: { value: "Saved words" } });
-  // The first Save belongs to the draft, the second to the preview data.
-  fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(requests).toContain("PUT /versions/v-a"));
   fireEvent.change(screen.getByDisplayValue("Saved words"), { target: { value: "Saved words and more" } });
   await act(async () => finish());
@@ -75,8 +78,10 @@ it("keeps the words typed while a draft save runs", async () => {
 it("keeps unsaved draft text when the template settings are saved", async () => {
   render(<EmailTemplatesPanelV2 />);
   fireEvent.change(await screen.findByDisplayValue("Subject A"), { target: { value: "Subject typed but not saved" } });
+  openTab("Settings");
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
   expect(await screen.findByText("Template settings saved")).toBeInTheDocument();
+  openTab(/^Write/);
   expect(screen.getByDisplayValue("Subject typed but not saved")).toBeInTheDocument();
 });
 
@@ -86,8 +91,10 @@ it("opens a linked template once, and a later reload keeps the one staff chose",
   await screen.findByDisplayValue("Subject B");
   fireEvent.click(screen.getByText("Template A"));
   await screen.findByDisplayValue("Subject A");
+  openTab("Settings");
   fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
   expect(await screen.findByText("Template settings saved")).toBeInTheDocument();
+  openTab("Write");
   expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
 });
 
@@ -195,8 +202,9 @@ it("switches without asking when nothing is unsaved", async () => {
 it("keeps unsaved settings when the draft is saved", async () => {
   render(<EmailTemplatesPanelV2 />);
   await screen.findByDisplayValue("Subject A");
+  openTab("Settings");
   fireEvent.change(screen.getByDisplayValue("Template A"), { target: { value: "Renamed, not saved" } });
-  fireEvent.click(screen.getAllByRole("button", { name: /^Save$/ })[0]);
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   expect(await screen.findByText("Draft saved")).toBeInTheDocument();
   expect(screen.getByDisplayValue("Renamed, not saved")).toBeInTheDocument();
 });
@@ -247,4 +255,68 @@ it("switches off only the template whose switch was used, and keeps the open one
   const write = fetch.mock.calls.find(([, options]) => options?.body);
   expect(JSON.parse(write[1].body)).toEqual({ status: "paused" });
   expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
+});
+
+it("says which tab holds unsaved work, and saves only that part", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await typeSubject();
+  openTab("Settings");
+  expect(screen.getByRole("tab", { name: "Write Not saved" })).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByRole("tab", { name: "Settings" })).toHaveAttribute("aria-selected", "true");
+  fireEvent.change(screen.getByDisplayValue("Template A"), { target: { value: "Renamed" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Save settings" })); });
+  expect(requests.filter((r) => !r.startsWith("GET"))).toEqual(["PUT /tpl_a"]);
+  expect(JSON.parse(fetch.mock.calls.find(([, options]) => options?.method === "PUT")[1].body)).toMatchObject({ name: "Renamed", mode: "service" });
+  expect(screen.getByRole("tab", { name: "Write Not saved" })).toBeInTheDocument();
+});
+
+it("saves the typed draft before it publishes that version, from any tab", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await typeSubject();
+  openTab("Settings");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Publish" })); });
+  expect(await screen.findByText("Published")).toBeInTheDocument();
+  expect(requests.filter((r) => !r.startsWith("GET"))).toEqual(["PUT /versions/v-a", "POST /versions/v-a/publish"]);
+  expect(JSON.parse(fetch.mock.calls.find(([, options]) => options?.method === "PUT")[1].body)).toMatchObject({ subject: "Typed, not saved", blocks });
+});
+
+it("opens the Preview tab from Preview, and another template starts on Write", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  openTab("Preview");
+  // Looking at the tab saves nothing; only the Preview button does.
+  expect(requests.filter((r) => !r.startsWith("GET"))).toEqual([]);
+  openTab("Write");
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  const frame = await screen.findByTitle("Email preview");
+  expect(frame).toHaveAttribute("sandbox", "");
+  expect(frame).toHaveAttribute("srcdoc", "<p>Example</p>");
+  fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
+  expect(await screen.findByDisplayValue("Subject B")).toBeInTheDocument();
+});
+
+it("sends a test only to the address shown, with the sample values", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  openTab("Preview");
+  fireEvent.change(screen.getByLabelText("Send a test to"), { target: { value: "staff@example.com" } });
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Send test" })); });
+  expect(await screen.findByText("Test sent")).toBeInTheDocument();
+  const sent = fetch.mock.calls.find(([url]) => String(url).endsWith("/versions/v-a/test"));
+  expect(JSON.parse(sent[1].body)).toEqual({ toEmail: "staff@example.com", payload: { first_name: "Pat" } });
+});
+
+it("asks before it deletes sample data", async () => {
+  samples = [{ id: "f-1", name: "First sample", payload: {}, is_default: true }, { id: "f-2", name: "Second sample", payload: {} }];
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  openTab("Preview");
+  fireEvent.change(screen.getByLabelText("Sample"), { target: { value: "f-2" } });
+  fireEvent.click(screen.getByRole("button", { name: "Delete sample" }));
+  expect(question().getByText(/Second sample/)).toBeInTheDocument();
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Cancel" })); });
+  expect(requests.some((r) => r.startsWith("DELETE"))).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Delete sample" }));
+  await act(async () => { fireEvent.click(question().getByRole("button", { name: "Delete sample" })); });
+  expect(requests.filter((r) => r.startsWith("DELETE"))).toEqual(["DELETE /fixtures/f-2"]);
 });
