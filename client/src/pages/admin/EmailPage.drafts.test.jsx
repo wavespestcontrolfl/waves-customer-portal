@@ -28,6 +28,7 @@ beforeEach(() => {
     const url = new URL(input, "https://fixture.invalid");
     const loadResponse = loadResponses[url.pathname.split("/").at(-1)];
     if (loadResponse) return loadResponse();
+    if (url.pathname.endsWith("/signature")) return response({ signature: "<div>Synthetic signature</div>" });
     if (url.pathname.endsWith("/oauth/status")) return response({ connected: true });
     if (url.pathname.endsWith("/inbox")) return response({ emails: inbox, total: inbox.length });
     if (url.pathname.endsWith("/send")) return sendResponse ? sendResponse(options) : response({ success: true, messageId: "synthetic-gmail-id", status: "provider_accepted" });
