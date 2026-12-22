@@ -7,6 +7,9 @@ const {
 } = require('../utils/dictation-bank-spelling');
 const {
   DEFAULT_SCORE_ARMS,
+  aggregateArmScores,
+  pickWinningArm,
+  scoreClipResult,
   evaluateC2Clip,
   formatC2AuditMarkdown,
 } = require('../services/dictation-score-runner');
@@ -88,11 +91,18 @@ describe('dictation-bank-spelling (PR C2 offline pass)', () => {
       expect(out.fixes).toEqual([]);
     }
 
-    // Two distinct bank terms matching one misspelling -> skip (ambiguous).
+    // Numeric-joined tokens (e.g. "Bifenthrin0.5", "Fipronil2") must never lose digits via fuzzy fallback.
+    expect(applyBankSpellingAndCasing('Used Bifenthrin0.5 ounces and Fipronil2 ounces.', { index }).text)
+      .toBe('Used Bifenthrin0.5 ounces and Fipronil2 ounces.');
+
+    // Two or three conflicting spellings collapsing to one key stay permanently ambiguous.
     const ambigIndex = buildBankSpellingIndex(['Talstar', 'Talstor']);
     const ambig = applyBankSpellingAndCasing('Sprayed Talstvr on the turf.', { index: ambigIndex });
     expect(ambig.text).toBe('Sprayed Talstvr on the turf.');
     expect(ambig.fixes).toEqual([]);
+
+    const tripleAmbig = buildBankSpellingIndex(['Bora-Care', 'Bora Care', 'Boracare']);
+    expect(applyBankSpellingAndCasing('Applied bora care.', { index: tripleAmbig }).text).toBe('Applied bora care.');
   });
 
   test('produces zero wrong swaps across all 25 clean score-test lines', () => {
@@ -148,5 +158,23 @@ describe('dictation-bank-spelling (PR C2 offline pass)', () => {
     });
     expect(badRun.wrongSwaps).toBeGreaterThan(0);
     expect(formatC2AuditMarkdown([{ arm: 'openai_bank+c2', clips: 1, totalFixes: badRun.fixes.length, rightSwaps: badRun.rightSwaps, wrongSwaps: badRun.wrongSwaps, fixAudit: badRun.fixAudit }])).toContain('BLOCKED');
+
+    // Blocked C2 arm stays visible in summaries but is excluded from pickWinningArm.
+    const baseSummary = aggregateArmScores('openai_bank', [
+      scoreClipResult({ line: line2, actualText: 'Heavy German cockroach activity under the kitchen sink. Placed ad vion gel, sprayed Gentrol in the cabinet voids.', bankTerms: SAMPLE_BANK }),
+      scoreClipResult({ line: SCORE_SCRIPT.lines[0], actualText: 'Sprayed the perimeter with Bora care at 0.8 ounces per gallon, about 200 linear feet.', bankTerms: SAMPLE_BANK }),
+    ]);
+    const blockedC2 = evaluateC2OnTranscripts({
+      baseArm: 'openai_bank',
+      bankTerms: SAMPLE_BANK,
+      serviceNames: SAMPLE_SERVICES,
+      records: [
+        { line: line2, text: 'Heavy German cockroach activity under the kitchen sink. Placed ad vion gel, sprayed Gentrol in the cabinet voids.', latencyMs: 800, costUsd: 0.0007 },
+        { line: SCORE_SCRIPT.lines[0], text: 'Sprayed the perimeter with Bora care at 0.8 ounces per gallon, about 200 linear feet.', latencyMs: 800, costUsd: 0.0007 },
+      ],
+    });
+    expect(blockedC2.summary.blocked).toBe(true);
+    expect(blockedC2.summary.keyRecallPct).toBeGreaterThan(baseSummary.keyRecallPct);
+    expect(pickWinningArm([blockedC2.summary, baseSummary]).arm).toBe('openai_bank');
   });
 });

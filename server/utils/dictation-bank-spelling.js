@@ -104,12 +104,9 @@ function firstCharCompatible(a, b) {
 
 function addUniqueEntry(map, key, term) {
   if (!key) return;
+  if (!map.has(key)) { map.set(key, term); return; }
   const existing = map.get(key);
-  if (!existing) { map.set(key, term); return; }
-  if (existing !== term && existing !== null) {
-    // Same canonical spelling ignoring case keeps earlier (higher-priority catalog) spelling.
-    if (existing.toLowerCase() !== term.toLowerCase()) map.set(key, null);
-  }
+  if (existing !== null && existing.toLowerCase() !== term.toLowerCase()) map.set(key, null);
 }
 
 function phoneticCandidateOf(term, key, seenKey) {
@@ -228,7 +225,7 @@ function matchPhoneticCompound(tokens, i, spanLen, text, index) {
   const rawSpan = text.slice(start, end);
   const concatKey = slice.map((t) => lettersOnly(t.text)).join('');
   const hasNonEnglishPiece = slice.some((t) => t.text.length >= 3 && !isProtectedPlainWord(t.text));
-  if (!hasNonEnglishPiece || concatKey.length < 7 || isProtectedPlainWord(concatKey) || isBlockedCompoundSpan(text, start, end, concatKey)) return null;
+  if (!hasNonEnglishPiece || /\d/.test(rawSpan) || concatKey.length < 7 || isProtectedPlainWord(concatKey) || isBlockedCompoundSpan(text, start, end, concatKey)) return null;
   const phonetic = findUniquePhoneticMatch(concatKey, index.phoneticList, { maxDist: 2 });
   if (!phonetic || rawSpan === phonetic || !edgeTokensContribute(slice, lettersOnly(phonetic))) return null;
   return { start, end, heard: rawSpan, spelled: preserveSentenceCase(phonetic, text, start), kind: 'spelling' };
@@ -268,7 +265,7 @@ function respellSingleBankTokens(text, index, protectedSpans) {
     if (tok.text.length < 4 || isProtectedPlainWord(tok.text)) continue;
     const key = lettersOnly(tok.text);
     const exact = index.exactMap.get(key);
-    const target = exact || findUniquePhoneticMatch(key, index.phoneticList, { maxDist: 2, allowShortPrefix: true });
+    const target = exact || (!/\d/.test(tok.text) ? findUniquePhoneticMatch(key, index.phoneticList, { maxDist: 2, allowShortPrefix: true }) : null);
     if (!target) continue;
     const spelled = preserveSentenceCase(target, text, tok.start);
     if (spelled === tok.text) continue;

@@ -120,7 +120,7 @@ function evaluateC2OnTranscripts({ baseArm, records = [], bankTerms = [], servic
     }));
   }
   return {
-    summary: aggregateArmScores(arm, scores),
+    summary: { ...aggregateArmScores(arm, scores), wrongSwaps, blocked: wrongSwaps > 0 },
     audit: { arm, clips: records.length, totalFixes: fixAudit.length, rightSwaps, wrongSwaps, fixAudit },
   };
 }

@@ -294,7 +294,7 @@ function aggregateArmScores(arm, clipScores = []) {
 }
 
 function pickWinningArm(summaries = []) {
-  const valid = summaries.filter((s) => s.clips > 0);
+  const valid = summaries.filter((s) => s.clips > 0 && !s.blocked);
   if (!valid.length) return null;
   const ranked = [...valid].sort((a, b) => (
     (a.negationFails - b.negationFails)
