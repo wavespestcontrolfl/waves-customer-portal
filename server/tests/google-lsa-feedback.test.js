@@ -108,13 +108,13 @@ beforeEach(() => {
 describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
   test('off mode (default or invalid value) makes zero DB or Google API calls', async () => {
     const provideLeadFeedback = jest.fn();
-    const out = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query: jest.fn(), localsLeadServices: { provideLeadFeedback } }, now: BASE_NOW });
+    const out = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query: jest.fn(), localServicesLeads: { provideLeadFeedback } }, now: BASE_NOW });
     expect(out.mode).toBe('off');
     expect(mockDb).not.toHaveBeenCalled();
     expect(provideLeadFeedback).not.toHaveBeenCalled();
 
     process.env.GATE_LSA_LEAD_FEEDBACK = 'true';
-    const outTypo = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query: jest.fn(), localsLeadServices: { provideLeadFeedback } }, now: BASE_NOW });
+    const outTypo = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query: jest.fn(), localServicesLeads: { provideLeadFeedback } }, now: BASE_NOW });
     expect(outTypo.mode).toBe('off');
     expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
@@ -126,7 +126,7 @@ describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
     const provideLeadFeedback = jest.fn();
     const query = jest.fn();
 
-    const out = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query, localsLeadServices: { provideLeadFeedback } }, now: BASE_NOW });
+    const out = await Feedback.runLeadFeedback({ account: '7636809139', customer: { query, localServicesLeads: { provideLeadFeedback } }, now: BASE_NOW });
     expect(out).toEqual({ mode: 'shadow', evaluated: 1, decided: 1, sent: 0, skipped: 0, failed: 0 });
     expect(mockDbState.inserts.some((i) => i.table === 'lsa_lead_feedback' && i.payload.mode === 'shadow' && i.payload.status === 'decided')).toBe(true);
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'skipped_already_submitted')).toBe(true);
@@ -136,7 +136,7 @@ describe('GATE_LSA_LEAD_FEEDBACK modes and shadow guard', () => {
     mockDb.raw.mockResolvedValueOnce({}).mockResolvedValueOnce({
       rows: [{ id: 'fb-1', lsa_lead_id: 'lsa-1', google_lead_id: BASE_LEAD.google_lead_id, survey_answer: 'VERY_SATISFIED', survey_reason: 'BOOKED_CUSTOMER' }],
     });
-    const direct = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const direct = await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(direct).toEqual({ sent: 0, skipped: 0, failed: 0 });
     expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
@@ -237,7 +237,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_charged: true, lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn().mockResolvedValueOnce({ credit_issuance_decision: 5 });
 
-    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const out = await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 1, skipped: 0, failed: 0 });
     expect(mockDbState.updates.some((u) => u.payload.evidence?.scheduled_service_id === 'visit-new')).toBe(true);
     expect(mockDbState.updates.some((u) => u.payload.credit_issuance_decision === 'FAIL_NOT_ELIGIBLE')).toBe(true);
@@ -246,7 +246,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     mockDbState.updates = [];
     mockDb.raw.mockResolvedValueOnce({}).mockResolvedValueOnce({ rows: [row] });
     const failingQuery = jest.fn().mockRejectedValueOnce(new Error('transient_read_timeout'));
-    const outRetry = await sendPendingLive({ query: failingQuery, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const outRetry = await sendPendingLive({ query: failingQuery, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(outRetry).toEqual({ sent: 0, skipped: 0, failed: 1 });
     expect(mockDbState.updates.some((u) => u.payload.status === 'decided' && u.payload.evidence?.pre_submit_retries === 1)).toBe(true);
   });
@@ -256,7 +256,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     mockDbState.rows['lsa_lead_feedback as fb'] = [{ id: 'fb-stale', lsa_lead_id: 'lsa-stale', google_lead_id: 'customers/1/localServicesLeads/999' }];
     const query = jest.fn().mockRejectedValueOnce(new Error('google_down'));
     const provideLeadFeedback = jest.fn();
-    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const out = await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 0, skipped: 0, failed: 1 });
     expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
@@ -270,7 +270,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     const query = jest.fn().mockResolvedValue([{ local_services_lead: { resource_name: row.google_lead_id, lead_charged: true, lead_feedback_submitted: true } }]);
     const provideLeadFeedback = jest.fn();
 
-    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const out = await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 0, skipped: 1, failed: 0 });
     expect(provideLeadFeedback).not.toHaveBeenCalled();
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'skipped_already_submitted')).toBe(true);
@@ -286,7 +286,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_charged: true, lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn().mockResolvedValueOnce({ credit_issuance_decision: 3 });
 
-    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const out = await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 1, skipped: 0, failed: 0 });
     expect(provideLeadFeedback).toHaveBeenCalledWith({
       resource_name: BASE_LEAD.google_lead_id,
@@ -303,7 +303,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
     const query = jest.fn().mockResolvedValue([{ local_services_lead: { lead_charged: true, lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn().mockRejectedValueOnce(new Error('deadline_exceeded'));
 
-    const out = await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const out = await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 0, skipped: 0, failed: 1 });
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.evidence?.submit_attempted === true)).toBe(true);
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.error_message === 'deadline_exceeded' && !('status' in u.payload))).toBe(true);
@@ -312,7 +312,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
   test('respects atomic daily cap when claim CTE returns no rows', async () => {
     process.env.GATE_LSA_LEAD_FEEDBACK = 'live';
     const provideLeadFeedback = jest.fn();
-    const out = await sendPendingLive({ query: jest.fn(), localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    const out = await sendPendingLive({ query: jest.fn(), localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(out).toEqual({ sent: 0, skipped: 0, failed: 0 });
     expect(provideLeadFeedback).not.toHaveBeenCalled();
   });
@@ -331,7 +331,7 @@ describe('Live sending guards, API payload, caps, and crash recovery', () => {
       .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: false } }])
       .mockResolvedValueOnce([{ local_services_lead: { lead_feedback_submitted: false } }]);
     const provideLeadFeedback = jest.fn();
-    await sendPendingLive({ query, localsLeadServices: { provideLeadFeedback } }, BASE_NOW, '7636809139');
+    await sendPendingLive({ query, localServicesLeads: { provideLeadFeedback } }, BASE_NOW, '7636809139');
     expect(provideLeadFeedback).not.toHaveBeenCalled();
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'sent' && u.payload.sent_at)).toBe(true);
     expect(mockDbState.updates.some((u) => u.table === 'lsa_lead_feedback' && u.payload.status === 'skipped_already_submitted' && !u.payload.sent_at)).toBe(true);

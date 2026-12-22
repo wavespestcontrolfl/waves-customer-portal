@@ -113,7 +113,7 @@ function KpiCard({ label, value, sub, color }) {
       </div>{" "}
       <div
         style={{
-          color: color || "#09090B",
+          color: color || "var(--text-primary)",
         }}
         className="text-[24px] font-medium"
       >
@@ -122,7 +122,7 @@ function KpiCard({ label, value, sub, color }) {
       {sub && (
         <div
           style={{
-            color: sub.color || "#71717A",
+            color: sub.color || "var(--text-secondary)",
           }}
           className="text-ui-body"
         >
@@ -537,14 +537,14 @@ function AdvisorTab() {
   const data = report.report_data || {};
   const gradeColor = (g) =>
     !g
-      ? "#71717A"
+      ? "var(--text-secondary)"
       : g.startsWith("A")
-        ? "#15803D"
+        ? "var(--waves-ring-quality)"
         : g.startsWith("B")
-          ? "#18181B"
+          ? "var(--text-primary)"
           : g.startsWith("C")
-            ? "#A16207"
-            : "#991B1B";
+            ? "var(--waves-ring-gold)"
+            : "var(--waves-ring-alert)";
   return (
     <div className="flex flex-col [gap:20px]">
       {" "}
@@ -557,9 +557,9 @@ function AdvisorTab() {
           {" "}
           <div
             style={{
-              background: gradeColor(data.grade) + "22",
+              background: `color-mix(in srgb, ${gradeColor(data.grade)} 13%, transparent)`,
               color: gradeColor(data.grade),
-              border: `2px solid ${gradeColor(data.grade)}44`,
+              border: `2px solid color-mix(in srgb, ${gradeColor(data.grade)} 27%, transparent)`,
             }}
             className="[width:72px] [height:72px] rounded-md flex items-center justify-center text-[32px] font-medium"
           >
@@ -586,7 +586,7 @@ function AdvisorTab() {
             <div
               key={i}
               style={{
-                borderLeft: `3px solid ${rec.priority === "high" ? "#991B1B" : rec.priority === "medium" ? "#A16207" : "#71717A"}`,
+                borderLeft: `3px solid ${rec.priority === "high" ? "var(--waves-ring-alert)" : rec.priority === "medium" ? "var(--waves-ring-gold)" : "var(--text-secondary)"}`,
               }}
               className="[padding:12px_14px] bg-zinc-100 rounded-md [margin-bottom:6px]"
             >
@@ -683,7 +683,7 @@ function geoRankColor(rank) {
   if (rank == null)
     return {
       bg: "#E4E4E7",
-      fg: "#71717A",
+      fg: "#52525B",
       label: "—",
     };
   if (rank <= 3)
@@ -990,7 +990,7 @@ function GeoGridTab() {
             label="Found / pins"
             value={`${stats.found}/${stats.total}`}
           />
-          <GeoStat label="Last scan" value={heat.scanDate} />
+          <GeoStat label="Last scan" value={formatETDateOnly(heat.scanDate)} />
         </div>
       )}
 
@@ -1108,14 +1108,14 @@ function RankingsTab() {
   const s = data.summary || {};
   const posColor = (p) =>
     !p
-      ? "#71717A"
+      ? "var(--text-secondary)"
       : p <= 3
-        ? "#15803D"
+        ? "var(--waves-ring-quality)"
         : p <= 10
-          ? "#18181B"
+          ? "var(--text-primary)"
           : p <= 20
-            ? "#A16207"
-            : "#991B1B";
+            ? "var(--waves-ring-gold)"
+            : "var(--waves-ring-alert)";
   return (
     <div className="flex flex-col [gap:16px]">
       {" "}
@@ -1124,14 +1124,14 @@ function RankingsTab() {
         <KpiCard
           label="Improving"
           value={s.improving || 0}
-          color={"#15803D"}
+          color={"var(--waves-ring-quality)"}
         />{" "}
-        <KpiCard label="Declining" value={s.declining || 0} color={"#991B1B"} />{" "}
+        <KpiCard label="Declining" value={s.declining || 0} color={"var(--waves-ring-alert)"} />{" "}
         <KpiCard label="Stable" value={s.stable || 0} />{" "}
         <KpiCard
           label="Map Pack"
           value={s.inMapPack || 0}
-          color={"#18181B"}
+          color={"var(--text-primary)"}
         />{" "}
       </div>{" "}
       <UiCard className="p-6">
@@ -1165,10 +1165,10 @@ function RankingsTab() {
                     style={{
                       color:
                         r.delta > 0
-                          ? "#15803D"
+                          ? "var(--waves-ring-quality)"
                           : r.delta < 0
-                            ? "#991B1B"
-                            : "#71717A",
+                            ? "var(--waves-ring-alert)"
+                            : "var(--text-secondary)",
                     }}
                     className="text-right u-nums"
                   >
@@ -1190,10 +1190,10 @@ function RankingsTab() {
 // ── Rankings Monitor — per-page position before/now + change chips ──
 
 const CHIP_COLORS = {
-  META: "#A16207",
-  CONTENT: "#18181B",
-  LINKS: "#15803D",
-  SCHEMA: "#71717A",
+  META: "var(--waves-ring-gold)",
+  CONTENT: "var(--text-primary)",
+  LINKS: "var(--waves-ring-quality)",
+  SCHEMA: "var(--text-secondary)",
 };
 const CHIP_MONTHS = [
   "JAN",
@@ -1222,7 +1222,7 @@ function pageHost(url) {
   return m ? m[1].toLowerCase() : null;
 }
 function AnnotationChip({ ann }) {
-  const color = CHIP_COLORS[ann.type] || "#71717A";
+  const color = CHIP_COLORS[ann.type] || "var(--text-secondary)";
   const verdict =
     ann.status === "accepted" ? " ✓" : ann.status === "rejected" ? " ✗" : "";
   const title = `${ann.type.toLowerCase()} change on ${ann.date}${ann.count > 1 ? ` (×${ann.count})` : ""} — source: ${(ann.sources || []).join(", ")}${ann.status ? ` · experiment ${ann.status}` : ""}`;
@@ -1266,7 +1266,7 @@ function MonitorTable({ title, rows, accent }) {
     <UiCard className="[padding:0px]">
       <div
         style={{
-          color: accent || "#09090B",
+          color: accent || "var(--text-primary)",
         }}
         className="[padding:14px_16px] text-ui-body font-medium border-b border-hairline border-zinc-200"
       >
@@ -1319,14 +1319,14 @@ function MonitorTable({ title, rows, accent }) {
                     style={{
                       color:
                         p.movement === "lost"
-                          ? "#991B1B"
+                          ? "var(--waves-ring-alert)"
                           : p.change == null
-                            ? "#71717A"
+                            ? "var(--text-secondary)"
                             : p.change < 0
-                              ? "#15803D"
+                              ? "var(--waves-ring-quality)"
                               : p.change > 0
-                                ? "#991B1B"
-                                : "#71717A",
+                                ? "var(--waves-ring-alert)"
+                                : "var(--text-secondary)",
                     }}
                     className="text-right u-nums font-medium"
                   >
@@ -1416,7 +1416,7 @@ function RankingsMonitorTab() {
     const good = invert ? delta < 0 : delta > 0;
     return {
       text: `${delta > 0 ? "+" : ""}${typeof delta === "number" ? delta.toLocaleString() : delta}`,
-      color: good ? "#15803D" : "#991B1B",
+      color: good ? "var(--waves-ring-quality)" : "var(--waves-ring-alert)",
     };
   };
   return (
@@ -1465,8 +1465,8 @@ function RankingsMonitorTab() {
           sub={deltaSub(s.pages_tracked_delta)}
         />
       </div>
-      <MonitorTable title="Position wins" rows={wins} accent={"#15803D"} />
-      <MonitorTable title="Position losses" rows={losses} accent={"#991B1B"} />
+      <MonitorTable title="Position wins" rows={wins} accent={"var(--waves-ring-quality)"} />
+      <MonitorTable title="Position losses" rows={losses} accent={"var(--waves-ring-alert)"} />
       <MonitorTable title="New pages" rows={fresh} />
       {wins.length + losses.length + fresh.length === 0 && (
         <UiCard className="[padding:40px] text-center">
@@ -1489,11 +1489,11 @@ const LOST_REASON_LABEL = {
 // Directory-listing audit states (server/services/seo/citation-auditor.js).
 // "fetch-blocked" = the page could not be read; it never means the listing is missing.
 const CITATION_STATES = [
-  ["verified", "Verified", "#15803D"],
-  ["mismatched", "Mismatched", "#991B1B"],
-  ["fetch-blocked", "Fetch blocked", "#A16207"],
-  ["unverified", "Unverified", "#71717A"],
-  ["missing", "Missing", "#18181B"],
+  ["verified", "Verified", "var(--waves-ring-quality)"],
+  ["mismatched", "Mismatched", "var(--waves-ring-alert)"],
+  ["fetch-blocked", "Fetch blocked", "var(--waves-ring-gold)"],
+  ["unverified", "Unverified", "var(--text-secondary)"],
+  ["missing", "Missing", "var(--text-primary)"],
 ];
 const CITATION_BLOCK_REASON = {
   no_listing_url: "No listing URL recorded",
@@ -1537,10 +1537,10 @@ function BacklinkStatsRow({ data }) {
     <KpiCard
       label="Critical"
       value={data.critical || 0}
-      color={"#991B1B"}
+      color={"var(--waves-ring-alert)"}
     />{" "}
-    <KpiCard label="Warning" value={data.warning || 0} color={"#A16207"} />{" "}
-    <KpiCard label="Clean" value={data.clean || 0} color={"#15803D"} />{" "}
+    <KpiCard label="Warning" value={data.warning || 0} color={"var(--waves-ring-gold)"} />{" "}
+    <KpiCard label="Clean" value={data.clean || 0} color={"var(--waves-ring-quality)"} />{" "}
     <KpiCard
       label="Citations"
       value={data.citationStats?.total || 0}
@@ -1555,14 +1555,14 @@ function BacklinkStatsRow({ data }) {
       <KpiCard
         label="New 7d"
         value={`+${data.velocity.new_7d}`}
-        color={"#15803D"}
+        color={"var(--waves-ring-quality)"}
       />
       <KpiCard
         label="Lost 7d"
         value={
           data.velocity.lost_7d > 0 ? `-${data.velocity.lost_7d}` : "0"
         }
-        color={data.velocity.lost_7d > 0 ? "#991B1B" : "#71717A"}
+        color={data.velocity.lost_7d > 0 ? "var(--waves-ring-alert)" : "var(--text-secondary)"}
       />
       <KpiCard
         label="Net 7d"
@@ -1573,10 +1573,10 @@ function BacklinkStatsRow({ data }) {
         }
         color={
           data.velocity.net_7d > 0
-            ? "#15803D"
+            ? "var(--waves-ring-quality)"
             : data.velocity.net_7d < 0
-              ? "#991B1B"
-              : "#71717A"
+              ? "var(--waves-ring-alert)"
+              : "var(--text-secondary)"
         }
       />
       <KpiCard
@@ -1590,10 +1590,10 @@ function BacklinkStatsRow({ data }) {
         }
         color={
           data.velocity.net_7d > 0
-            ? "#15803D"
+            ? "var(--waves-ring-quality)"
             : data.velocity.net_7d < 0
-              ? "#991B1B"
-              : "#71717A"
+              ? "var(--waves-ring-alert)"
+              : "var(--text-secondary)"
         }
       />
     </div>
@@ -1661,10 +1661,10 @@ function BacklinkOverviewPanel({ data, sevColor }) {
                   style={{
                     background:
                       type === "branded"
-                        ? "#15803D"
+                        ? "var(--waves-ring-quality)"
                         : type === "keyword_rich"
-                          ? "#A16207"
-                          : "#18181B",
+                          ? "var(--waves-ring-gold)"
+                          : "var(--waves-ocean)",
                     width: `${Math.min(100, (count / Math.max(data.total, 1)) * 100)}%`,
                   }}
                   className="[height:100%] rounded-xs"
@@ -1769,7 +1769,7 @@ function BacklinkGapsPanel({ data }) {
       <div className="text-ui-body font-medium text-zinc-700 [margin-bottom:12px]">
         Competitor Gap Opportunities ({(data.competitorGaps || []).length})
         {data.newGapsSince7d > 0 && (
-          <span className="[margin-left:8px] [padding:2px_8px] rounded-sm text-ui-body font-medium text-zinc-900 [background:#15803D18]">
+          <span className="[margin-left:8px] [padding:2px_8px] rounded-sm text-ui-body font-medium text-zinc-900 [background:var(--waves-tint-success-bg)]">
             {data.newGapsSince7d} new this week
             {data.newHighValueGapsSince7d > 0
               ? ` (${data.newHighValueGapsSince7d} high-value)`
@@ -1800,7 +1800,7 @@ function BacklinkGapsPanel({ data }) {
                 {g.created_at &&
                   new Date(g.created_at) >=
                     new Date(Date.now() - 7 * 86400000) && (
-                    <span className="[padding:1px_6px] rounded-xs text-ui-body font-medium text-zinc-900 [background:#15803D18]">
+                    <span className="[padding:1px_6px] rounded-xs text-ui-body font-medium text-zinc-900 [background:var(--waves-tint-success-bg)]">
                       New
                     </span>
                   )}
@@ -2366,7 +2366,7 @@ function CitationEditor({ c, edit, setEdit, locations, saving, error, onSave }) 
 }
 
 function CitationRow({ c, canEdit, editing, onToggle }) {
-  const color = CITATION_STATUS_COLOR[c.status] || "#71717A";
+  const color = CITATION_STATUS_COLOR[c.status] || "var(--text-secondary)";
   const detail = citationDetail(c);
   return (
     <div className="flex items-center [gap:10px] [padding:8px_0]">
@@ -2391,7 +2391,7 @@ function CitationRow({ c, canEdit, editing, onToggle }) {
         </a>
       )}
       <span
-        style={{ background: color + "22", color }}
+        style={{ background: `color-mix(in srgb, ${color} 18%, transparent)`, color: "var(--text-primary)" }}
         className="text-ui-body [padding:2px_8px] rounded-sm font-medium"
       >
         {CITATION_STATUS_LABEL[c.status] || c.status}
@@ -2447,7 +2447,7 @@ function CitationsPanel({ data, canRunSeoActions, editor }) {
         {CITATION_STATES.map(([key, label, color]) => (
           <span
             key={key}
-            style={{ background: color + "22", color }}
+            style={{ background: `color-mix(in srgb, ${color} 18%, transparent)`, color: "var(--text-primary)" }}
             className="text-ui-body [padding:2px_8px] rounded-sm font-medium"
           >
             {label} {stats[key] || 0}
@@ -2557,10 +2557,10 @@ function BacklinksTab() {
       </UiCard>
     );
   const sevColor = {
-    critical: "#991B1B",
-    warning: "#A16207",
-    watch: "#71717A",
-    clean: "#15803D",
+    critical: "var(--waves-ring-alert)",
+    warning: "var(--waves-ring-gold)",
+    watch: "var(--text-secondary)",
+    clean: "var(--waves-ring-quality)",
   };
   return (
     <div className="flex flex-col [gap:16px]">
@@ -2817,16 +2817,16 @@ const PROSPECT_VIEWS = [
 // Outreach (M3b): link types whose prospects can be drafted + sent as one-to-one email.
 const OUTREACH_TYPES_UI = ["editorial", "resource", "guest_post", "haro"];
 const PROSPECT_STATUS_COLOR = {
-  prospect: "#71717A",
-  contacted: "#A16207",
-  negotiating: "#A16207",
-  placed: "#18181B",
-  live: "#15803D",
-  indexed: "#15803D",
-  lost: "#991B1B",
-  rejected: "#991B1B",
-  awaiting_owner: "#A16207",
-  watching: "#71717A",
+  prospect: "var(--text-secondary)",
+  contacted: "var(--waves-ring-gold)",
+  negotiating: "var(--waves-ring-gold)",
+  placed: "var(--text-primary)",
+  live: "var(--waves-ring-quality)",
+  indexed: "var(--waves-ring-quality)",
+  lost: "var(--waves-ring-alert)",
+  rejected: "var(--waves-ring-alert)",
+  awaiting_owner: "var(--waves-ring-gold)",
+  watching: "var(--text-secondary)",
 };
 function LinkBuildingBoard({ canRun }) {
   const [items, setItems] = useState(null);
@@ -3142,10 +3142,10 @@ function LinkBuildingBoard({ canRun }) {
                         style={{
                           color:
                             p.indexing_status === "indexed"
-                              ? "#15803D"
+                              ? "var(--waves-ring-quality)"
                               : p.indexing_status === "not_checked"
-                                ? "#71717A"
-                                : "#A16207",
+                                ? "var(--text-secondary)"
+                                : "var(--waves-ring-gold)",
                         }}
                       >
                         {p.indexing_status === "not_checked"
@@ -3156,7 +3156,7 @@ function LinkBuildingBoard({ canRun }) {
                     <TD className="[padding:8px_10px]">
                       <span
                         style={{
-                          color: PROSPECT_STATUS_COLOR[p.status] || "#71717A",
+                          color: PROSPECT_STATUS_COLOR[p.status] || "var(--text-secondary)",
                         }}
                         className="font-medium"
                       >
@@ -3443,9 +3443,9 @@ function OutreachApprovals({ canRun, onChange }) {
         <span
           style={{
             background: data.gateOn
-              ? "rgba(16,185,129,0.15)"
-              : "rgba(245,158,11,0.15)",
-            color: data.gateOn ? "#15803D" : "#A16207",
+              ? "var(--waves-tint-success-bg)"
+              : "var(--waves-tint-warn-bg)",
+            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
           }}
           className="text-ui-body [padding:4px_10px] rounded-sm"
         >
@@ -3463,8 +3463,8 @@ function OutreachApprovals({ canRun, onChange }) {
       {msg && (
         <div
           style={{
-            border: `1px solid ${msg.ok ? "#15803D" : "#A16207"}`,
-            color: msg.ok ? "#15803D" : "#A16207",
+            border: `1px solid ${msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}`,
+            color: msg.ok ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
           }}
           className="text-ui-body [padding:8px_12px] rounded-sm bg-white"
         >
@@ -3912,12 +3912,12 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         <div
           style={{
             color: runResult.error
-              ? "#991B1B"
+              ? "var(--waves-ring-alert)"
               : runResult.acquireAnyway
-                ? "#27272A"
+                ? "var(--text-primary)"
                 : runResult.gated
-                  ? "#A16207"
-                  : "#15803D",
+                  ? "var(--waves-ring-gold)"
+                  : "var(--waves-ring-quality)",
           }}
           className="[margin-bottom:8px] text-ui-body"
         >
@@ -4427,7 +4427,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       clearLocalValue(setAmounts, row.id);
       clearLocalValue(setNotes, card.domain.id);
       setResult({
-        tone: "#15803D",
+        tone: "var(--waves-ring-quality)",
         text: `Approved ${DIMENSION_LABELS[row.dimension] || row.dimension} on ${card.domain.domain}${r.attached?.length > 1 ? ` (${r.attached.length} locations share the fee)` : ""} — ${bridgeNote(r.bridge)}`,
       });
       await refresh();
@@ -4447,7 +4447,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
     try {
       await adminFetch(`/admin/backlink-agent/prospects/${card.placement.id}/outreach/reconcile`, { method: "POST", body: { outcome: "skip", follow_up: true } });
       setResult({
-        tone: "#71717A",
+        tone: "var(--text-secondary)",
         text: `Skipped the follow-up on ${card.domain.domain} — the conversation settles without it`,
       });
       await refresh();
@@ -4478,7 +4478,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       const r = await adminFetch(`/admin/backlink-agent/owner-queue/rows/${row.id}/send`, { method: "POST", body });
       clearLocalValue(setAcks, ackKey);
       setResult({
-        tone: "#15803D",
+        tone: "var(--waves-ring-quality)",
         text: `Sent the ${row.action === "outreach_followup" ? "follow-up" : "pitch"} to ${row.draft?.to || "the recipient"} on ${card.domain.domain}${r.authority ? ` (${r.authority.level})` : ""}`,
       });
       await refresh();
@@ -4505,7 +4505,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       const r = await adminFetch(`/admin/backlink-agent/owner-queue/domains/${card.domain.id}/${action}`, { method: "POST", body: { note: notes[card.domain.id] || null } });
       clearLocalValue(setNotes, card.domain.id);
       setResult({
-        tone: "#27272A",
+        tone: "var(--text-primary)",
         text: `${card.domain.domain} → ${String(r.agent_state).replace(/_/g, " ")}${r.watch_recheck_at ? `, rechecked ${formatETDate(r.watch_recheck_at)}` : ""}`,
       });
       await refresh();
@@ -4521,7 +4521,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
     try {
       await adminFetch(`/admin/backlink-agent/prospects/${card.placement.id}/reconcile-backlink`, { method: "POST", body: { backlink_id: card.backlink_match.id } });
       setResult({
-        tone: "#27272A",
+        tone: "var(--text-primary)",
         text: "Link matched to this placement. Verification will confirm whether it is live.",
       });
       await refresh();
@@ -4837,7 +4837,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
                           {approvedBy ? (
                             <span
                               style={{
-                                color: r.approval_stale ? "#A16207" : "#15803D",
+                                color: r.approval_stale ? "var(--waves-ring-gold)" : "var(--waves-ring-quality)",
                               }}
                             >
                               {`Approved by ${approvedBy.approved_by} ${formatETDateTime(approvedBy.approved_at)}`}
@@ -5432,12 +5432,12 @@ function BacklinkAgentPanel() {
     loadData();
   };
   const statusColor = {
-    pending: "#71717A",
-    processing: "#18181B",
-    signup_complete: "#A16207",
-    verified: "#15803D",
-    failed: "#991B1B",
-    skipped: "#475569",
+    pending: "var(--text-secondary)",
+    processing: "var(--text-primary)",
+    signup_complete: "var(--waves-ring-gold)",
+    verified: "var(--waves-ring-quality)",
+    failed: "var(--waves-ring-alert)",
+    skipped: "var(--text-secondary)",
   };
   if (loading)
     return (
@@ -5454,22 +5454,22 @@ function BacklinkAgentPanel() {
         <KpiCard
           label="Pending"
           value={stats?.pending || 0}
-          color={"#71717A"}
+          color={"var(--text-secondary)"}
         />{" "}
         <KpiCard
           label="Completed"
           value={stats?.completed || 0}
-          color={"#A16207"}
+          color={"var(--waves-ring-gold)"}
         />{" "}
         <KpiCard
           label="Verified"
           value={stats?.verified || 0}
-          color={"#15803D"}
+          color={"var(--waves-ring-quality)"}
         />{" "}
         <KpiCard
           label="Success Rate"
           value={`${stats?.successRate || 0}%`}
-          color={stats?.successRate >= 50 ? "#15803D" : "#A16207"}
+          color={stats?.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
         />{" "}
       </div>
       {/* Controls */}
@@ -5532,7 +5532,7 @@ function BacklinkAgentPanel() {
                     </div>{" "}
                     <div
                       style={{
-                        color: target.is_active ? "#15803D" : "#71717A",
+                        color: target.is_active ? "var(--waves-ring-quality)" : "var(--text-secondary)",
                       }}
                       className="text-ui-body"
                     >
@@ -5602,7 +5602,7 @@ function BacklinkAgentPanel() {
           {intakeResult && (
             <div
               style={{
-                color: intakeResult.error ? "#991B1B" : "#15803D",
+                color: intakeResult.error ? "var(--waves-ring-alert)" : "var(--waves-ring-quality)",
               }}
               className="[margin-top:8px] text-ui-body"
             >
@@ -5709,8 +5709,8 @@ function BacklinkAgentPanel() {
                         <span
                           style={{
                             background:
-                              (statusColor[item.status] || "#71717A") + "22",
-                            color: statusColor[item.status] || "#71717A",
+                              `color-mix(in srgb, ${statusColor[item.status] || "var(--text-secondary)"} 18%, transparent)`,
+                            color: "var(--text-primary)",
                           }}
                           className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
                         >
@@ -5783,10 +5783,10 @@ function BacklinkAgentPanel() {
                     style={{
                       background:
                         p.queue_status === "verified"
-                          ? "#15803D" + "22"
-                          : "#A16207" + "22",
+                          ? "var(--waves-tint-success-bg)"
+                          : "var(--waves-tint-warn-bg)",
                       color:
-                        p.queue_status === "verified" ? "#15803D" : "#A16207",
+                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)",
                     }}
                     className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
                   >
@@ -9434,7 +9434,7 @@ export default function SEOPage() {
   return (
     <UiSurface
       density="comfortable"
-      className="seo-page mx-auto w-full max-w-[1400px] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
+      className="seo-page mx-auto w-full max-w-[1400px] [&_.text-zinc-900]:text-[var(--text-primary)] [&_.bg-zinc-100]:bg-[var(--surface-hover)] [&_a[href]]:inline-flex [&_a[href]]:min-h-11 [&_a[href]]:items-center"
     >
       <MobileActionScope>
       <AdminCommandHeader

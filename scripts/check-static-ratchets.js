@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { isExcludedSource, scanSource, compareAgainstBaseline } = require('./lib/compat-shim-scan');
+const { reportOutcome } = require('./lib/check-outcome');
 const { ADMIN_ALERT_SKIP_DIRS, ADMIN_ALERT_EXCLUDED, countRawNotifyCalls } = require('./lib/admin-alert-scan');
 
 const COMPAT_BASELINE = 'scripts/compat-shim-baseline.json';
@@ -181,15 +182,15 @@ function checkMatcherParity(blobs, deletedFiles, head) {
 function runStaticRatchets({ cwd, base, head }) {
   let mergeBase;
   try { mergeBase = gitStrict(cwd, ['merge-base', base, head]).trim(); } catch (err) {
-    return { ok: false, skipped: false, failures: [`[static-ratchets] cannot establish git merge-base between ${base} and ${head}: ${(err.stderr && String(err.stderr).trim()) || err.message}`] };
+    return { ok: false, skipped: true, failures: [`[static-ratchets] cannot establish git merge-base between ${base} and ${head}: ${(err.stderr && String(err.stderr).trim()) || err.message}`] };
   }
-  if (!mergeBase) return { ok: false, skipped: false, failures: [`[static-ratchets] empty git merge-base between ${base} and ${head}`] };
+  if (!mergeBase) return { ok: false, skipped: true, failures: [`[static-ratchets] empty git merge-base between ${base} and ${head}`] };
   const entries = parseNameStatusZ(gitStrict(cwd, ['diff', '-z', '--name-status', '--diff-filter=AMDRTC', mergeBase, head]));
-  if (entries.length === 0) return { ok: true, skipped: false, failures: [] };
+  if (entries.length === 0) return { ok: true, skipped: true, failures: [] };
   const { changedFiles, deletedFiles, needFullScan } = classifyDiffEntries(entries);
   const rawTargets = needFullScan ? gitStrict(cwd, ['ls-tree', '-r', '-z', '--name-only', head, '--', 'server', 'client/src']).split('\0').filter(Boolean) : changedFiles;
   const targetFiles = rawTargets.filter((rel) => isCompatSource(rel) || isServerJs(rel, ADMIN_ALERT_SKIP_DIRS));
-  if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: true, skipped: false, failures: [] };
+  if (!needFullScan && deletedFiles.length === 0 && targetFiles.length === 0) return { ok: true, skipped: true, failures: [] };
   const blobs = batchReadBlobs(cwd, head, [...MATCHER_FILES, ...ALL_BASELINES, ...targetFiles]);
   const matcherErrors = checkMatcherParity(blobs, deletedFiles, head);
   if (matcherErrors.length > 0) return { ok: false, skipped: false, failures: matcherErrors };
@@ -198,6 +199,12 @@ function runStaticRatchets({ cwd, base, head }) {
     ...checkAdminAlerts(blobs, targetFiles),
   ];
   return { ok: failures.length === 0, skipped: false, failures };
+}
+
+// `skipped` = nothing was scanned: no source changed (ok), or git has no base to compare with (not ok).
+function outcomeOf(res) {
+  if (res.skipped) return res.ok ? ['none'] : ['skipped', 'git could not compare the commit with the base (push stopped)'];
+  return res.ok ? ['ran', 'passed'] : ['blocked', `${res.failures.length} static ratchet problem(s)`];
 }
 
 function parseArgs(argv) {
@@ -218,6 +225,7 @@ function main() {
   let opts;
   try { opts = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`[static-ratchets] ${e.message}`); return 1; }
   const res = runStaticRatchets(opts);
+  reportOutcome(...outcomeOf(res));
   if (!res.ok) {
     console.error('[static-ratchets] BLOCKED — static ratchet violation(s) in pushed commit:');
     res.failures.forEach((msg) => console.error(`  • ${msg}`));

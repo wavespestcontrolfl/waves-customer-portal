@@ -616,6 +616,15 @@ async function loadCompletionPricing(serviceId, { database = db, role = 'technic
   return { view: { ...view, witness }, service, source, patch, addonPatches, proposals };
 }
 
+// What a login may read of a review. Owner 2026-11-04: a technician login sees no visit prices,
+// and the estimate link carries the customer's estimate token. A technician's finish form needs
+// the witness only: completion recomputes the whole review under its own locks. `lines: []` keeps
+// a finish form that was opened before this rule from failing on a missing list.
+function completionPricingAnswer(view, role) {
+  if (role === 'admin') return view;
+  return { serviceId: view.serviceId, witness: view.witness, canApply: false, lines: [], pricesHidden: true };
+}
+
 async function prepareCompletionPricingReview(serviceId, review, options = {}) {
   if (!review || typeof review.witness !== 'string' || !/^[a-f0-9]{64}$/.test(review.witness)
     || typeof review.applyDiscounts !== 'boolean') throw reviewError('Review the service price before completing.');
@@ -709,7 +718,7 @@ async function acceptedVisitBreakdown(service, { database = db, firstApplication
   return { breakdown: { base: quote.base, amount: quote.amount, discounts: quote.discounts.map(({ name, dollars }) => ({ name, dollars })) }, ...matched };
 }
 
-module.exports = { MONEY_FIELDS, visitPriceDecisionRecorded, loadCompletionPricing, prepareCompletionPricingReview, lockCompletionPricingEstimate,
+module.exports = { MONEY_FIELDS, visitPriceDecisionRecorded, loadCompletionPricing, completionPricingAnswer, prepareCompletionPricingReview, lockCompletionPricingEstimate,
   commitCompletionPricingReview, lockCompletionPricingParent, committedCompletionPrice, acceptedPricing, acceptedVisitBreakdown,
   matchServiceLine, propertyMatches, money, sameMoney, estimateDiscountContext, invoiceDiscountContext, staffDiscountOnRecurring,
   pricingRecords, serviceEngineLines, engineTierRecord };

@@ -1,5 +1,5 @@
 // Packages that ship only ES modules. A package nested inside one of these (parse5's own entities) is covered too.
-const ESM_ONLY = ['parse5'];
+const ESM_ONLY = ['parse5', 'google-ads-api', 'stream-json', 'stream-chain'];
 const inEsmOnly = `/node_modules/(?:${ESM_ONLY.join('|')})/`;
 
 module.exports = {

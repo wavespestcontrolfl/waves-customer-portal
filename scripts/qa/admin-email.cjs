@@ -119,8 +119,8 @@ async function main() {
         await dark.getByPlaceholder('Search by name or enter phone number…').fill('Guide');
         await dark.getByText('Guide Fixture', { exact: true }).click();
         await dark.getByRole('button', { name: 'Quick Links', exact: true }).click();
-        await dark.getByRole('button', { name: /^Request a quote/ }).waitFor();
-        assert.equal(await dark.getByRole('button', { name: /^Latest receipt link/ }).count(), 0);
+        await dark.getByRole('button', { name: /^Text Request a quote/ }).waitFor();
+        assert.equal(await dark.getByRole('button', { name: /^Text Latest receipt link/ }).count(), 0);
         await dark.close();
         receiptLinksEnabled = true;
         const sms = await openPage('admin', width);
@@ -132,13 +132,13 @@ async function main() {
         await picker.getByRole('searchbox').fill('receipt');
         await shot(sms, `quick-links-receipt-picker-${width}`);
         receiptAvailable = false;
-        await picker.getByRole('button', { name: /^Latest receipt link/ }).click();
+        await picker.getByRole('button', { name: /^Text Latest receipt link/ }).click();
         await sms.getByText('No previously texted receipt is available on this account', { exact: true }).waitFor();
         assert.equal(await sms.getByPlaceholder('Type your message…', { exact: true }).inputValue(), '');
         receiptAvailable = true;
         await sms.getByRole('button', { name: 'Quick Links', exact: true }).click();
         await picker.getByRole('searchbox').fill('receipt');
-        await picker.getByRole('button', { name: /^Latest receipt link/ }).click();
+        await picker.getByRole('button', { name: /^Text Latest receipt link/ }).click();
         await sms.getByText('Receipt link added — invoice QA-RECEIPT, paid 2026-08-30.', { exact: true }).waitFor();
         assert.ok((await sms.getByPlaceholder('Type your message…', { exact: true }).inputValue()).includes(`/receipt/${'a'.repeat(64)}`));
         await shot(sms, `quick-links-receipt-inserted-${width}`);
@@ -160,7 +160,7 @@ async function main() {
         await picker.getByRole('button', { name: 'Prep guides', exact: true }).click();
         await shot(sms, `quick-links-guides-${width}`);
         const before = report.requests.filter((request) => request.path === '/admin/communications/send-prep').length;
-        await picker.getByRole('button', { name: /^Flea treatment/ }).click();
+        await picker.getByRole('button', { name: /^Open Flea treatment/ }).click();
         await picker.getByRole('textbox', { name: 'Search customer' }).fill('Guide Fixture');
         await picker.getByRole('button', { name: /Guide Fixture/ }).click();
         assert.equal(await picker.getByRole('radio', { name: 'Email and text', exact: true }).isChecked(), true);

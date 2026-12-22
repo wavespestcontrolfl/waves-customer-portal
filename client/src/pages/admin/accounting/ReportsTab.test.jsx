@@ -51,7 +51,7 @@ describe("ReportsTab CashFlowView", () => {
       },
     });
 
-    const { unmount } = render(<ReportsTab initialReportType="cash-flow" />);
+    const { unmount } = render(<ReportsTab reportType="cash-flow" />);
     await waitFor(() => {
       expect(screen.getByText("Non-Cash Owner-Paid Expenses")).toBeInTheDocument();
     });
@@ -83,7 +83,7 @@ describe("ReportsTab CashFlowView", () => {
       },
     });
 
-    render(<ReportsTab initialReportType="cash-flow" />);
+    render(<ReportsTab reportType="cash-flow" />);
     await waitFor(() => {
       expect(screen.getByText("Net Income")).toBeInTheDocument();
     });
@@ -108,7 +108,7 @@ describe("ReportsTab CashFlowView", () => {
       },
     });
 
-    render(<ReportsTab initialReportType="pnl" />);
+    render(<ReportsTab reportType="pnl" />);
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Export CSV" })).toBeInTheDocument();
     });
@@ -147,7 +147,7 @@ describe("ReportsTab CashFlowView", () => {
       },
     });
 
-    render(<ReportsTab initialReportType="balance-sheet" />);
+    render(<ReportsTab reportType="balance-sheet" />);
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "GL Detail CSV" })).toBeInTheDocument();
     });
