@@ -11,7 +11,7 @@ const {
   MILESTONE_DAY_180_DAYS,
   computeRecurringMilestoneSchedule,
 } = require('./dynamic-sales-ladder');
-const { STAFF_TIME_ZONE, addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
+const { addStaffWorkDays, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 const { isEmployedOnDate } = require('./technician-employment-periods');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -31,16 +31,6 @@ const clampSpanStart = (fromDate, toDate) => {
   return staffWeekStartForWorkDate(start <= toDate ? start : toDate);
 };
 
-// A scanned Quote QR sale pays only while it is still the sale the admin verified: same technician, customer and
-// Eastern sale date (the rule salesRateTermsSql applies to invoice sales, and verifyCommissionPlan to a milestone).
-const SCANNED_SALE_CHANGED_SQL = `
-  SELECT 1 FROM estimates e
-   WHERE e.id = p.estimate_id AND e.sold_by_source = 'scan'
-     AND (p.technician_id, p.customer_id, p.accepted_on) IS DISTINCT FROM (e.sold_by_technician_id, e.customer_id,
-       (COALESCE(e.accepted_at, CASE WHEN e.source = 'quote_wizard' THEN
-         (SELECT MIN(ss.created_at) FROM scheduled_services ss
-           WHERE ss.source_estimate_id = e.id AND ss.status <> 'cancelled') END) AT TIME ZONE ?)::date)`;
-
 // Loads Offer v11 recurring milestone plans only (first_year_value_cents > 0), strictly excluding
 // any row linked to commission_sales or legacy prepay_paid_commission_cents to prevent double payout.
 function loadMilestonePlanEvents(trx, weekEnd, { technicianId = null, includeCustomer = true } = {}) {
@@ -54,7 +44,6 @@ function loadMilestonePlanEvents(trx, weekEnd, { technicianId = null, includeCus
     .whereNotExists(function noInvoiceSale() {
       this.select(1).from('commission_sales as cs').whereRaw('cs.estimate_id = p.estimate_id');
     })
-    .whereRaw(`NOT EXISTS (${SCANNED_SALE_CHANGED_SQL})`, [STAFF_TIME_ZONE])
     .where('p.accepted_on', '<=', weekEnd)
     .orderBy([{ column: 'p.accepted_on' }, { column: 'p.id' }]);
   if (technicianId) query.where('p.technician_id', technicianId);

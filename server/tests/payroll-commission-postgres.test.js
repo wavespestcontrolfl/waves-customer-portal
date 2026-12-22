@@ -651,12 +651,13 @@ postgres('payroll commission ledger', () => {
         expect(await sales()).toHaveLength(0);
       });
 
-      // A recurring plan pays in two halves from the plan row itself, past the invoice ledger.
+      // A recurring plan pays in two halves from the plan row itself: what the admin confirmed stays earned, so nothing
+      // is taken from the technician's other commissions, and a changed sale takes no further milestone.
       it.each([
-        ['technician', async () => ({ sold_by_technician_id: await readyTech('Sample Other') })],
+        ['technician', async () => ({ sold_by_technician_id: await readyTech('Sample Other', { hire_date: '2026-08-01' }) })],
         ['customer', async () => ({ customer_id: await customer('Other', 'Sample') })],
         ['sale date', async () => ({ accepted_at: '2026-08-11T15:00:00Z' })],
-      ])('takes a scanned plan paid in two halves off payroll when its %s changes after the check', async (_what, change) => {
+      ])('keeps the confirmed half of a scanned plan and refuses the next one when its %s changes', async (_what, change) => {
         nowSpy.mockReturnValue(Date.parse('2026-09-20T16:00:00Z'));
         const { syncCommissionLines } = require('../services/payroll-commission');
         const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
@@ -664,13 +665,32 @@ postgres('payroll commission ledger', () => {
         await verifyCommissionPlan(trx, {
           ...walkupTerms, estimateId, firstYearValueCents: 60000, firstCompletedOn: '2026-08-12', secondPaidOn: '2026-09-10',
         });
-        const lines = () => trx('payroll_pay_lines').where({ technician_id: tech, kind: 'commission' });
+        const cents = async () => (await trx('payroll_pay_lines').where({ technician_id: tech, kind: 'commission' }))
+          .map((line) => Number(line.amount_cents));
         await syncCommissionLines(trx, { weekEnd: '2026-09-20' });
-        expect((await lines()).map((line) => Number(line.amount_cents))).toEqual([3000]);
+        expect(await cents()).toEqual([3000]);
 
         await trx('estimates').where({ id: estimateId }).update(await change());
         await syncCommissionLines(trx, { weekEnd: '2026-09-20' });
-        expect(await lines()).toHaveLength(0);
+        expect(await cents()).toEqual([3000]);
+        nowSpy.mockReturnValue(Date.parse('2027-03-01T16:00:00Z'));
+        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId, day180ActiveVerifiedOn: '2027-02-10' }))
+          .rejects.toThrow(/identity changed/);
+      });
+
+      it('refuses a scanned sale when the office chose someone else on the customer\'s other draft first', async () => {
+        await activate();
+        const tech = await readyTech('Sample Scan', { hire_date: '2026-08-01' });
+        const { estimateId } = await scanned(tech);
+        const { customer_id: cust } = await trx('estimates').where({ id: estimateId }).first('customer_id');
+        const otherDraft = await estimate(cust, null, {
+          accepted_at: null, sold_by_technician_id: null, sold_by_source: 'cleared', sold_by_set_at: '2026-08-10T10:00Z',
+        });
+        await expect(verifyCommissionPlan(trx, { ...walkupTerms, estimateId })).rejects.toThrow(/origination/);
+        // The same technician, or a choice made after the sale, is no contradiction.
+        await trx('estimates').where({ id: otherDraft }).update({ sold_by_technician_id: tech, sold_by_source: 'office' });
+        await verifyCommissionPlan(trx, { ...walkupTerms, estimateId });
+        expect(await planRows(estimateId)).toHaveLength(1);
       });
 
       it.each([

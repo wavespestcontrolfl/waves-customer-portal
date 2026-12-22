@@ -38,7 +38,7 @@ async function readSale(trx, estimateId) {
   if (!row?.sale_at || !row.customer_id || !row.technician_id || new Date(row.sale_at) > new Date(Date.now())) {
     throw new Error('An accepted sale with a customer and seller is required');
   }
-  return { ...row, walkup_intake_id: await readWalkupIntakeId(trx, estimateId, row), scan_lead_id: await readScanLeadId(trx, row) };
+  return { ...row, walkup_intake_id: await readWalkupIntakeId(trx, estimateId, row), scan_lead_id: await readScanLeadId(trx, estimateId, row) };
 }
 
 // Any other creator or scan credit stays refused: the technician estimate tool writes creator for office leads too.

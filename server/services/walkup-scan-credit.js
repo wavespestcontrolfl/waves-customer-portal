@@ -8,7 +8,8 @@
  * sold_by_source 'scan'. Codes shown by an admin credit nobody.
  *
  * A scan alone pays nothing: verified-commission-plan.js re-reads this stamp when an admin checks the sale, and
- * payroll-commission.js and payroll-commission-milestones.js pay a scanned sale only while it is still the one checked.
+ * payroll-commission.js records a scanned sale only when that check was for this very sale. What an admin confirmed
+ * stays earned if the sale changes later (commission_sales is insert-only); the check then takes no further milestone.
  *
  * Like creditCreator, this does not read GATE_COMMISSION_SOLD_BY: Sold by locks when the customer accepts, so a
  * credit that waits for the switch is lost. Paying commission keeps its own switch.
@@ -145,8 +146,12 @@ async function creditWalkupScan(trx, estimate, { at, columns }) {
   return filled || null;
 }
 
-/** The lead that proves a 'scan' sale to the commission check: this technician's code, this customer, new, before the sale. */
-async function readScanLeadId(trx, sale) {
+/**
+ * The lead that proves a 'scan' sale to the commission check: this technician's code, this customer, new, before the
+ * sale. Two drafts can hold one scan, so an office choice of anyone else on the customer's other estimate, made before
+ * the sale, refuses it here too.
+ */
+async function readScanLeadId(trx, estimateId, sale) {
   if (sale.sold_by_source !== 'scan' || !sale.sold_by_lead_id) return null;
   // A plain read: locking the lead while holding the sale row could deadlock with a lead write.
   const lead = await trx('leads').where({ id: sale.sold_by_lead_id, customer_id: sale.customer_id }).whereNull('deleted_at')
@@ -154,6 +159,10 @@ async function readScanLeadId(trx, sale) {
     .whereRaw(`${STAMP}->>'credit' = 'new'`)
     .whereRaw(`${STAMP}->>'id' = ?`, [String(sale.technician_id)])
     .whereRaw(`${STAMP}->>'customer_id' = ?`, [String(sale.customer_id)])
+    .whereNotExists(trx('estimates as other').select(trx.raw('1')).whereNot('other.id', estimateId)
+      .where('other.customer_id', sale.customer_id).whereIn('other.sold_by_source', ['office', 'cleared'])
+      .where('other.sold_by_set_at', '<=', sale.sale_at)
+      .whereRaw('other.sold_by_technician_id IS DISTINCT FROM ?::uuid', [sale.technician_id]))
     .first('id');
   return lead?.id ?? null;
 }
