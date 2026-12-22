@@ -6,6 +6,7 @@ let mockPg;
 jest.mock('../models/db', () => {
   const db = (...args) => mockPg(...args);
   db.raw = (...args) => mockPg.raw(...args);
+  db.transaction = (...args) => mockPg.transaction(...args);
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
@@ -31,7 +32,7 @@ describeDb('spoken alerts dry run', () => {
   let tech;
   let sequence;
 
-  beforeAll(() => { database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
+  beforeAll(() => { database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 6 } }); });
   afterAll(async () => { await database.destroy(); });
   beforeEach(async () => {
     jest.clearAllMocks();
@@ -212,6 +213,62 @@ describeDb('spoken alerts dry run', () => {
     const sid = await addText(null, 'We are locked out', { from: '+12025550155' });
     await text(sid);
     expect(await rows()).toMatchObject([{ scheduled_service_id: visit, items: [{ id: `text:${sid}`, code: 'way_in' }] }]);
+  });
+
+  test('a one-off site contact whose phone another customer also saved is nobody on the route', async () => {
+    await addVisit(await addCustomer('+12025550101', { secondary_phone: '+12025550155' }));
+    await logTrip('trip-end', -600);
+    for (const marker of ['standalone_contact', 'onsite_contact']) {
+      await text(await addText(null, 'We are locked out', { from: '+12025550155', metadata: { [marker]: true } }));
+    }
+    expect(await rows()).toEqual([]);
+    await engineOff(trip('trip-end', -5, 'trip-2'));
+    expect(await rows()).toMatchObject([{ outcome: 'nothing_to_say', items: [] }]);
+  });
+
+  test('a text and an engine off deciding at the same moment announce it once', async () => {
+    // Committed rows on separate connections: one rolled-back transaction cannot race itself.
+    await trx.rollback();
+    trx = database;
+    mockPg = database;
+    let customer;
+    let holder;
+    try {
+      tech = await addTech(IMEI);
+      customer = await addCustomer('+12025550101');
+      await addVisit(customer);
+      await logTrip('trip-end', -5);
+      const sid = await addText(customer, 'The gate is open');
+      const lock = `spoken-alerts:${tech.id}`;
+      holder = await database.transaction();
+      await holder.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [lock]);
+      const both = Promise.all([text(sid), engineOff(trip('trip-end', -5))]);
+      const waiting = async () => (await database.raw(
+        `SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objsubid = 1
+          AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(?, 0)`, [lock])).rows[0].n;
+      let seen = 0;
+      for (let i = 0; i < 100 && seen < 2; i += 1) {
+        seen = await waiting();
+        if (seen < 2) await new Promise((resolve) => { setTimeout(resolve, 50); });
+      }
+      await holder.commit();
+      await both;
+      expect(seen).toBe(2);
+      const said = (await rows().where({ technician_id: tech.id })).filter((row) => row.outcome === 'dry_run');
+      expect(said).toHaveLength(1);
+      expect(said[0].items).toEqual([{ id: `text:${sid}`, code: 'way_in' }]);
+    } finally {
+      if (holder && !holder.isCompleted()) await holder.rollback();
+      await database('spoken_alerts').where({ technician_id: tech.id }).delete();
+      await database('bouncie_webhook_log').where({ vehicle_imei: IMEI }).delete();
+      if (customer) {
+        await database('sms_log').where({ customer_id: customer }).delete();
+        await database('scheduled_services').where({ customer_id: customer }).delete();
+        await database('customers').where({ id: customer }).delete();
+      }
+      await database('technicians').where({ id: tech.id }).delete();
+      trx = await database.transaction();
+    }
   });
 
   test('over 90 seconds after the trip-end, or already driving again: expired, and the text is said at the next stop', async () => {

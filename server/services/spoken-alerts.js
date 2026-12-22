@@ -15,6 +15,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { phoneIdentityKey } = require('../utils/phone');
+const { isStandaloneMessageRow } = require('../utils/call-link-override');
 const { isSmsReaction, isCourtesyOnly } = require('./sms-intent');
 const { normalizeEventType, tripEndTime, tripIdentity, tripStartTime } = require('./bouncie-payload');
 
@@ -87,7 +88,8 @@ const dayIsDone = (visits) => visits.every((visit) => visit.status === 'complete
 const dayStart = (now) => parseETDateTime(`${etDateString(now)}T00:00`);
 
 // Today's unread texts worth saying, each with the customer it belongs to. A second phone on an account has no
-// customer on its row: the saved household contact names the customer.
+// customer on its row: the saved household contact names the customer. A one-off site contact's reply is unlinked on
+// purpose, so it never borrows a customer who happens to have the same phone saved.
 async function speakableTexts(now, messageSid = null) {
   const query = db('sms_log as s')
     .leftJoin('messages as m', function sameText() { this.on('m.twilio_sid', 's.twilio_sid').andOnVal('m.channel', 'sms'); })
@@ -98,24 +100,37 @@ async function speakableTexts(now, messageSid = null) {
     .select('s.twilio_sid', 's.customer_id', 's.from_phone', 's.message_body', 's.metadata');
   if (messageSid) query.where('s.twilio_sid', messageSid);
   const rows = (await query).filter((row) => row.twilio_sid && !isQuietText(row));
-  const unlinked = rows.filter((row) => !row.customer_id).map((row) => row.from_phone);
+  const unlinked = rows.filter((row) => !row.customer_id && !isStandaloneMessageRow(row)).map((row) => row.from_phone);
   const contacts = unlinked.length
     ? await require('./sms-household-link').resolveSavedHouseholdSmsContactsBatch(db, unlinked) : new Map();
   return rows.map((row) => ({
     item: textItem(row),
-    customerId: row.customer_id || contacts.get(phoneIdentityKey(row.from_phone))?.customerId || null,
+    customerId: row.customer_id
+      || (!isStandaloneMessageRow(row) && contacts.get(phoneIdentityKey(row.from_phone))?.customerId) || null,
   }));
 }
 
-async function heardIds(technicianId, now) {
-  const rows = await db('spoken_alerts').where({ technician_id: technicianId, outcome: 'dry_run' })
+async function heardIds(trx, technicianId, now) {
+  const rows = await trx('spoken_alerts').where({ technician_id: technicianId, outcome: 'dry_run' })
     .where('created_at', '>=', dayStart(now)).select('items');
   return new Set(rows.flatMap((row) => row.items.map((item) => item.id)));
 }
 
-const writeRow = (row) => db('spoken_alerts')
+const writeRow = (conn, row) => conn('spoken_alerts')
   .insert({ ...row, dedupe_key: `${row.kind}:${row.trigger_ref}`, items: JSON.stringify(row.items || []) })
   .onConflict('dedupe_key').ignore();
+
+// A text and an engine off can decide at the same moment. What he already heard is read and the row is written under
+// one lock per technician, so one text is never announced by both.
+async function writeUnheard(row, now) {
+  await db.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', [`spoken-alerts:${row.technician_id}`]);
+    const heard = await heardIds(trx, row.technician_id, now);
+    const items = row.items.filter((item) => !heard.has(item.id));
+    if (items.length) await writeRow(trx, { ...row, items });
+    else if (row.kind === 'parked') await writeRow(trx, { ...row, items, outcome: 'nothing_to_say' });
+  });
+}
 
 async function decideText(messageSid, now) {
   const [text] = await speakableTexts(now, messageSid);
@@ -133,17 +148,16 @@ async function decideText(messageSid, now) {
   const engine = await engineState(tech.bouncie_imei, now);
   if (!engine) return { ...row, outcome: 'no_engine_state' };
   // Driving: the next trip-end picks this text up.
-  if (engine.on || (await heardIds(visit.technician_id, now)).has(text.item.id)) return null;
+  if (engine.on) return null;
   return { ...row, items: [text.item], engine_event_at: new Date(engine.atMs), outcome: 'dry_run' };
 }
 
-async function parkedItems(mine, current, technicianId, now) {
+async function parkedItems(mine, current, now) {
   if (dayIsDone(mine)) return [];
   const customers = new Set(mine.map((visit) => visit.customer_id));
-  const [texts, heard] = await Promise.all([speakableTexts(now), heardIds(technicianId, now)]);
-  const fresh = texts.filter((text) => customers.has(text.customerId) && !heard.has(text.item.id));
+  const unread = (await speakableTexts(now)).filter((text) => customers.has(text.customerId));
   const here = (text) => text.customerId === current?.customer_id;
-  return [...fresh.filter(here), ...fresh.filter((text) => !here(text))].map((text) => text.item);
+  return [...unread.filter(here), ...unread.filter((text) => !here(text))].map((text) => text.item);
 }
 
 async function decideParked(tech, endedMs, now) {
@@ -155,7 +169,7 @@ async function decideParked(tech, endedMs, now) {
   const [current] = mine.filter((visit) => visit.status !== 'completed' && sinceArrival(visit) <= ARRIVED_THIS_TRIP_MS)
     .sort((a, b) => sinceArrival(a) - sinceArrival(b));
 
-  const items = await parkedItems(mine, current, tech.id, now);
+  const items = await parkedItems(mine, current, now);
   const row = { scheduled_service_id: current?.id || null, items };
   if (!items.length) return { ...row, outcome: 'nothing_to_say' };
   // Too late, or he already drove off: these items stay unheard for the next engine off.
@@ -165,19 +179,21 @@ async function decideParked(tech, endedMs, now) {
 }
 
 // Only the error's code or class is logged: a database error's message can hold the statement and its values.
-async function record(base, decide) {
+async function record(base, now, decide) {
   try {
     const decision = await decide();
-    if (decision) await writeRow({ ...base, ...decision });
+    if (!decision) return;
+    const row = { ...base, ...decision };
+    await (row.items?.length ? writeUnheard(row, now) : writeRow(db, row));
   } catch (err) {
     logger.warn(`[spoken-alerts] ${base.kind} decision failed (${err.code || err.name || 'error'})`);
-    await writeRow({ ...base, outcome: 'error' }).catch(() => {});
+    await writeRow(db, { ...base, outcome: 'error' }).catch(() => {});
   }
 }
 
 async function noteText({ messageSid, now = new Date() }) {
   if (!messageSid) return;
-  await record({ kind: 'text', trigger_ref: messageSid }, () => decideText(messageSid, now));
+  await record({ kind: 'text', trigger_ref: messageSid }, now, () => decideText(messageSid, now));
 }
 
 async function noteEngineOff({ tech, payload, now = new Date() }) {
@@ -187,6 +203,7 @@ async function noteEngineOff({ tech, payload, now = new Date() }) {
   if (!trip) return;
   await record(
     { kind: 'parked', trigger_ref: trip, technician_id: tech.id, engine_event_at: endedAt },
+    now,
     () => decideParked(tech, endedMs, now),
   );
 }
