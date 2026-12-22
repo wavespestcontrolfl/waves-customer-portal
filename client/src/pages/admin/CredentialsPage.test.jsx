@@ -37,15 +37,15 @@ describe('CredentialsPage', () => {
     });
     render(<CredentialsPage embedded />);
     fireEvent.click(await screen.findByRole('button', { name: /Add Credential/i }));
-    fireEvent.change(screen.getByLabelText(/Display Name/), { target: { value: 'Sample Pest License!' } });
+    fireEvent.change(screen.getByLabelText(/Display name/), { target: { value: 'Sample Pest License!' } });
     expect(screen.getByLabelText(/Slug/)).toHaveValue('sample_pest_license');
-    fireEvent.change(screen.getByLabelText(/Credential Number/), { target: { value: 'TEST-100' } });
+    fireEvent.change(screen.getByLabelText(/Credential number/), { target: { value: 'TEST-100' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create credential' }));
 
     const message = await screen.findByText('Save failed: A credential with that slug already exists');
     // Outside the scrolling fields: the message is a sibling of the form body, not inside it.
     expect(message.closest('form')).not.toBeNull();
-    expect(screen.getByLabelText(/Display Name/).closest('.overflow-y-auto')).not.toContainElement(message);
+    expect(screen.getByLabelText(/Display name/).closest('.overflow-y-auto')).not.toContainElement(message);
     expect(calls.find((c) => c.key === 'POST /admin/credentials').body).toMatchObject({ slug: 'sample_pest_license', sortOrder: 100 });
   });
 
@@ -64,8 +64,11 @@ describe('CredentialsPage', () => {
     const tagOf = async (name) => within((await screen.findByText(name)).parentElement);
     expect((await tagOf('Ends today')).getByText('Expires today')).toBeInTheDocument();
     expect((await tagOf('Ended yesterday')).getByText('Expired')).toBeInTheDocument();
-    expect((await tagOf('Ends in January')).getByText('Expires in 24d')).toBeInTheDocument();
-    expect((await tagOf('No date')).getByText('Active')).toBeInTheDocument();
+    expect((await tagOf('Ends in January')).getByText('Expires in 24 days')).toBeInTheDocument();
+    expect((await tagOf('No date')).getByText('No expiry date')).toBeInTheDocument();
+    // The tab is the title, and a card carries no slug.
+    expect(screen.queryByRole('heading', { name: 'Credentials' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/sample_pest_license/)).not.toBeInTheDocument();
   });
 
   it('a failed load offers Try again and never claims there are no credentials', async () => {
@@ -117,8 +120,8 @@ describe('CredentialsPage', () => {
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).queryByLabelText(/Slug/)).not.toBeInTheDocument();
     expect(within(dialog).getByText('sample_pest_license')).toBeInTheDocument();
-    fireEvent.change(within(dialog).getByLabelText(/Display Name/), { target: { value: 'Renamed license' } });
-    fireEvent.change(within(dialog).getByLabelText(/Sort Order/), { target: { value: '0' } });
+    fireEvent.change(within(dialog).getByLabelText(/Display name/), { target: { value: 'Renamed license' } });
+    fireEvent.change(within(dialog).getByLabelText(/Sort order/), { target: { value: '0' } });
     fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(calls.some((c) => c.key.startsWith('PATCH'))).toBe(true));
     const body = calls.find((c) => c.key.startsWith('PATCH')).body;
