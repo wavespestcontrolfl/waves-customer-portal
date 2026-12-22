@@ -2,7 +2,7 @@
 import { useRef } from "react";
 import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
-import { fileSize } from "./emailFiles";
+import { fileSize } from "./fileUploads";
 
 export function AttachButton({ editor, replyId = null, disabled }) {
   const inputRef = useRef(null);

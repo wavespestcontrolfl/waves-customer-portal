@@ -119,7 +119,7 @@ export function setEmailSending(session, kind, sending) {
   return true;
 }
 
-// The files a draft is still waiting for: see pages/admin/email/emailFiles.js.
+// The files a draft is still waiting for: see pages/admin/email/fileUploads.js.
 export function setEmailUploads(session, slot, uploads) {
   if (session !== activeSession) return;
   session.uploads = { ...session.uploads, [slot]: uploads };

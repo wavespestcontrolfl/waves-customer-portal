@@ -10,7 +10,7 @@ import {
 } from "../../../lib/emailDrafts";
 import { composePayload, composeReady, copiesPrint, filledCopies, forwardDraft, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
-import emailFiles, { dropUploads, uploadsIn } from "./emailFiles";
+import emailFiles, { dropUploads, uploadsIn } from "./fileUploads";
 import { replyAddress } from "./replyAddress";
 import { formatSendAt } from "./scheduleSend";
 
