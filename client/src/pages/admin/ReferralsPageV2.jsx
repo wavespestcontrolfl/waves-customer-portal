@@ -173,7 +173,7 @@ function Badge({ status }) {
         fontFamily: MONO,
         fontWeight: state === "active" || state === "alert" ? 500 : 400,
         color,
-              }}
+      }}
     >
       <span
         aria-hidden="true"
