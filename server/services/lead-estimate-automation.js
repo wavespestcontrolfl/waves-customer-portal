@@ -763,19 +763,36 @@ function pestAgeAdjField(item) {
   return Number.isFinite(Number(item?.pestAgeAdj)) ? { pestAgeAdj: Number(item.pestAgeAdj) } : {};
 }
 
-function compactLeadPricingMetadata(meta) {
-  if (typeof meta?.legacyPricingRules !== 'boolean') return {};
-  const boolFlags = require('./estimate-floor-signal-replay').pickBooleanRuleStamps(meta, [
-    'legacyPricingRules', 'legacyTwoStoryRoof', 'legacyWdoFlat', 'legacyOneTimePestBuffer',
-    'legacyPestAboveTable', 'legacyWholeHomeSizing', 'legacyLawnOneLane', 'legacySpecialty1126',
-    'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat',
-    'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
-  ]);
+function compactLeadPricingCoreFlags(estimate) {
+  return {
+    legacyPricingRules: estimate.pricingMetadata.legacyPricingRules,
+    ...(typeof estimate.pricingMetadata.legacyTwoStoryRoof === 'boolean' ? { legacyTwoStoryRoof: estimate.pricingMetadata.legacyTwoStoryRoof } : {}),
+    ...(typeof estimate.pricingMetadata.legacyWdoFlat === 'boolean' ? { legacyWdoFlat: estimate.pricingMetadata.legacyWdoFlat } : {}),
+    ...(typeof estimate.pricingMetadata.legacyOneTimePestBuffer === 'boolean' ? { legacyOneTimePestBuffer: estimate.pricingMetadata.legacyOneTimePestBuffer } : {}),
+    ...(typeof estimate.pricingMetadata.legacyPestAboveTable === 'boolean' ? { legacyPestAboveTable: estimate.pricingMetadata.legacyPestAboveTable } : {}),
+  };
+}
+
+function compactLeadPricingExtraFlags(estimate) {
+  return {
+    ...(typeof estimate.pricingMetadata.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: estimate.pricingMetadata.legacyWholeHomeSizing } : {}),
+    ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane } : {}),
+    ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 } : {}),
+    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, [
+      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyMosquitoWaterFlat',
+      'legacyBedBugSubcontractFloor', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
+    ]),
+  };
+}
+
+function compactLeadPricingMetadata(estimate) {
+  if (typeof estimate?.pricingMetadata?.legacyPricingRules !== 'boolean') return {};
   return {
     pricingMetadata: {
-      ...boolFlags,
-      ...pestFloorMetadataStamps(meta),
-      ...year1PrepayMetadataStamp(meta),
+      ...compactLeadPricingCoreFlags(estimate),
+      ...compactLeadPricingExtraFlags(estimate),
+      ...pestFloorMetadataStamps(estimate.pricingMetadata),
+      ...year1PrepayMetadataStamp(estimate.pricingMetadata),
     },
   };
 }
@@ -801,7 +818,7 @@ function buildLeadEstimateDataBody({
     manualQuoteLines: draftManualLines.map(compactLineItem),
     engineResult: {
       summary: draftEstimate?.summary || {},
-      ...compactLeadPricingMetadata(draftEstimate?.pricingMetadata),
+      ...compactLeadPricingMetadata(draftEstimate),
       lineItems: (draftEstimate?.lineItems || []).map(compactLineItem),
       waveGuard: draftEstimate?.waveGuard || null,
     },

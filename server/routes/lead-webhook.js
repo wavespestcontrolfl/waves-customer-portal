@@ -347,37 +347,6 @@ function scopeDraftServiceInterest(query, expectedInterest) {
   return query.where((q) => q.whereNull('service_interest').orWhere('service_interest', ''));
 }
 
-async function refreshLeadTriageDraftEstimate({
-  createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
-  intake, customer, body, phone, isNewCustomer,
-}) {
-  if (!createdEstimateId || !triageServiceInterestUpdate) return;
-  const triageReadiness = buildLeadTriageReadiness({
-    intake, serviceInterest: triageServiceInterestUpdate, customer, body, phone, isNewCustomer,
-  });
-  const triageDraftEstimate = await buildAutomatedLeadDraftEstimate({
-    intake: { ...intake, serviceInterest: triageServiceInterestUpdate },
-    customer, body, readiness: triageReadiness,
-    measurements: await pendingLeadMeasurements(createdEstimateId),
-  });
-  const estimateUpdateQuery = scopeDraftServiceInterest(
-    db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
-    createdEstimateServiceInterest,
-  );
-  await estimateUpdateQuery.update({
-    service_interest: triageServiceInterestUpdate,
-    ...draftTotalsInsertFields(triageDraftEstimate),
-    pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
-    estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
-      automation: {
-        leadEstimateAutomation: triageReadiness,
-        draftEstimateAutomation: triageDraftEstimate?.automation || null,
-      },
-    }),
-    updated_at: new Date(),
-  });
-}
-
 function buildLeadTriageReadiness({ intake, serviceInterest, customer, body, phone, isNewCustomer }) {
   return {
     ...applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
@@ -2448,3 +2417,34 @@ module.exports._test = {
   normalizeLeadWebhookPhone,
   buildSmsUnavailableNote,
 };
+
+async function refreshLeadTriageDraftEstimate({
+  createdEstimateId, createdEstimateServiceInterest, triageServiceInterestUpdate,
+  intake, customer, body, phone, isNewCustomer,
+}) {
+  if (!createdEstimateId || !triageServiceInterestUpdate) return;
+  const triageReadiness = buildLeadTriageReadiness({
+    intake, serviceInterest: triageServiceInterestUpdate, customer, body, phone, isNewCustomer,
+  });
+  const triageDraftEstimate = await buildAutomatedLeadDraftEstimate({
+    intake: { ...intake, serviceInterest: triageServiceInterestUpdate },
+    customer, body, readiness: triageReadiness,
+    measurements: await pendingLeadMeasurements(createdEstimateId),
+  });
+  const estimateUpdateQuery = scopeDraftServiceInterest(
+    db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
+    createdEstimateServiceInterest,
+  );
+  await estimateUpdateQuery.update({
+    service_interest: triageServiceInterestUpdate,
+    ...draftTotalsInsertFields(triageDraftEstimate),
+    pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
+    estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
+      automation: {
+        leadEstimateAutomation: triageReadiness,
+        draftEstimateAutomation: triageDraftEstimate?.automation || null,
+      },
+    }),
+    updated_at: new Date(),
+  });
+}
