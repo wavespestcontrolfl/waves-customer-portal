@@ -134,7 +134,7 @@ export default function ReportsTab({ reportType = "pnl", linkedMonth = null }) {
   const ready = hasDates(reportType, { ...range, month });
   const query = reportQueryString(reportType, { ...range, basis, month });
   const { data, error, reload } = useReport(reportType, query, ready);
-  // Registers hold accrual entries, so cash-basis figures have none that match them.
+  // A register can show accrual entries only, so cash-basis figures have none that match them.
   const canOpenAccounts = !(reportType === "pnl" && basis === "cash");
 
   const changePeriod = (next) => {
@@ -172,6 +172,7 @@ export default function ReportsTab({ reportType = "pnl", linkedMonth = null }) {
         <AccountRegisterSheet
           key={account.id}
           account={account}
+          statement={reportType}
           initialFrom={POINT_IN_TIME.has(reportType) ? "" : range.from}
           initialTo={range.to}
           onClose={() => setAccount(null)}

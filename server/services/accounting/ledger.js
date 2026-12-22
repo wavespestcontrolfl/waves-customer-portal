@@ -965,13 +965,27 @@ function formatRegisterTransactions(account, rows, startRunning) {
   return { transactions, pageClosingCents: running };
 }
 
-async function queryAccountOpeningBalance(conn, account, safeFrom) {
-  if (!safeFrom) return 0;
-  const pre = await conn('gl_journal_lines as l')
+// The statements whose figures open a register (all on the accrual basis).
+const REGISTER_STATEMENTS = new Set(['pnl', 'balance-sheet', 'trial-balance']);
+
+// A register opened from a statement counts the entries that statement counts, so its total is the figure tapped:
+// no cash-only entries and, for profit and loss, no closing entries. Without a statement it holds every posted entry.
+function onlyStatementEntries(q, statement) {
+  if (!statement) return q;
+  if (!REGISTER_STATEMENTS.has(statement)) throw new AccountingError(400, `Invalid statement: ${statement}`);
+  const accrual = q.whereIn('e.basis_scope', ['both', 'accrual_only']);
+  // Required here because statements.js requires this file.
+  return statement === 'pnl' ? accrual.whereRaw(require('./statements').nonClosingRootSql('e')) : accrual;
+}
+
+async function queryAccountOpeningBalance(conn, account, safeFrom, statement) {
+  // Profit and loss covers its own dates only, so its register starts from zero.
+  if (!safeFrom || statement === 'pnl') return 0;
+  const pre = await onlyStatementEntries(conn('gl_journal_lines as l')
     .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
     .where('l.account_id', account.id)
     .where('e.status', 'posted')
-    .where('e.entry_date', '<', safeFrom)
+    .where('e.entry_date', '<', safeFrom), statement)
     .first(
       conn.raw('COALESCE(SUM(l.debit_cents), 0)::bigint as debit_cents'),
       conn.raw('COALESCE(SUM(l.credit_cents), 0)::bigint as credit_cents'),
@@ -979,7 +993,7 @@ async function queryAccountOpeningBalance(conn, account, safeFrom) {
   return naturalBalanceCents(account, pre?.debit_cents, pre?.credit_cents);
 }
 
-async function getAccountRegister(accountId, { from = null, to = null, limit = 100, offset = 0, conn = db } = {}) {
+async function getAccountRegister(accountId, { from = null, to = null, statement, limit = 100, offset = 0, conn = db } = {}) {
   const validId = assertOptionalUuid(accountId, 'accountId');
   if (!validId) throw new AccountingError(400, 'accountId is required');
   const account = await conn('gl_accounts').where({ id: validId }).first();
@@ -989,14 +1003,14 @@ async function getAccountRegister(accountId, { from = null, to = null, limit = 1
   const safeTo = to ? assertValidDate(to, 'to') : null;
   const safeLimit = Math.min(Math.max(parseInt(limit, 10) || 100, 1), 500);
   const safeOffset = Math.max(parseInt(offset, 10) || 0, 0);
-  const openingCents = await queryAccountOpeningBalance(conn, account, safeFrom);
+  const openingCents = await queryAccountOpeningBalance(conn, account, safeFrom, statement);
 
-  let q = conn('gl_journal_lines as l')
+  let q = onlyStatementEntries(conn('gl_journal_lines as l')
     .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
     .leftJoin('gl_vendors as v', 'v.id', 'l.vendor_id')
     .leftJoin('gl_reconciliations as r', 'r.id', 'l.reconciliation_id')
     .where('l.account_id', validId)
-    .where('e.status', 'posted');
+    .where('e.status', 'posted'), statement);
   if (safeFrom) q = q.where('e.entry_date', '>=', safeFrom);
   if (safeTo) q = q.where('e.entry_date', '<=', safeTo);
 

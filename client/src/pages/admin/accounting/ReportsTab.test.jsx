@@ -113,6 +113,11 @@ describe("ReportsTab", () => {
     expect(row("Total debits")).toHaveTextContent("$1,500.00");
     expect(row("Total credits")).toHaveTextContent("$1,500.00");
     expect(screen.getByText("As of 12/19/2026")).toBeVisible();
+
+    getJson.mockResolvedValueOnce({ opening_balance_cents: 0, closing_balance_cents: 150000, total: 0, transactions: [] });
+    fireEvent.click(screen.getByRole("button", { name: /^Operating Checking/ }));
+    expect((await screen.findByText("Closing balance")).nextSibling).toHaveTextContent("$1,500.00");
+    expect(getJson.mock.calls.at(-1)[0]).toMatch(/^\/accounts\/a1\/register\?.*statement=trial-balance&to=[\d-]+$/);
   });
 
   it("exports the active report CSV and Ledger CSV via authenticated downloadCsv", async () => {
@@ -211,7 +216,8 @@ describe("ReportsTab", () => {
       getJson.mockResolvedValueOnce({ opening_balance_cents: 900000, closing_balance_cents: 925000, total: 0, transactions: [] });
       fireEvent.click(screen.getByRole("button", { name: /^Chemicals/ }));
       expect((await screen.findByText("Total for these dates")).nextSibling).toHaveTextContent("$250.00");
-      expect(getJson.mock.calls.at(-1)[0]).toMatch(/^\/accounts\/chem\/register\?.*from=2025-12-01&to=2025-12-31$/);
+      expect(screen.queryByText(/^Closing balance/)).toBeNull();
+      expect(getJson.mock.calls.at(-1)[0]).toMatch(/^\/accounts\/chem\/register\?.*statement=pnl&from=2025-12-01&to=2025-12-31$/);
 
       fireEvent.click(screen.getByRole("button", { name: "Close" }));
       getJson.mockResolvedValueOnce(pnl("2025-10-01", "2025-12-31"));
