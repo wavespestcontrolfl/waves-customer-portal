@@ -5,6 +5,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const adminFetch = vi.fn();
 vi.mock("./emailApi", () => ({ adminFetch: (...args) => adminFetch(...args) }));
+// jsdom has no canvas: this stands in for the shared photo encoder.
+const encoded = vi.hoisted(() => ({ size: 400e3, fail: false }));
+vi.mock("../../../utils/imageCompression", async (original) => {
+  const real = await original();
+  const encodeJpegFile = async (photo) => (encoded.fail ? null
+    : Object.defineProperty(new File(["x"], photo.name.replace(/\.[^.]+$/, ".jpg"), { type: "image/jpeg" }), "size", { value: encoded.size }));
+  return { ...real, encodeJpegFile, shrinkServicePhotoFile: (photo, options) => real.shrinkServicePhotoFile(photo, { ...options, encodeImage: encodeJpegFile }) };
+});
 
 import { EMPTY_COMPOSE, clearEmailDrafts, loadEmailDrafts } from "../../../lib/emailDrafts";
 import { AttachButton, FileList } from "./EmailFiles";
@@ -67,11 +75,56 @@ it("a refused file says why and holds the send until it is dismissed", async () 
   expect(editor.uploadsOf("e1")).toHaveLength(0);
 });
 
-it("files over the limit are refused together, before any upload", async () => {
+it("a file that would pass the limit is refused before it uploads, and the ones that fit stay", async () => {
   render(<Screen />);
-  await pick(file("a.mov", 10e6), file("b.mov", 10e6));
-  expect(screen.getByRole("alert").textContent).toBe("Not attached: 2 files. Attachments can add up to 18 MB at most.");
-  expect(uploads).toHaveLength(0);
+  await pick(file("a.mov", 10e6), file("b.mov", 10e6), file("c.pdf"));
+  await finish(0, reply(201, { file: { id: "a", name: "a.mov", size: 10e6 } }));
+  expect(screen.getByRole("alert").textContent).toBe("Not attached: b.mov. Attachments can add up to 18 MB at most.");
+  expect(uploads.map(({ options }) => options.body.get("file").name)).toEqual(["a.mov", "c.pdf"]);
+});
+
+it("two picks in a row share one limit", async () => {
+  render(<Screen />);
+  await pick(file("a.mov", 10e6));
+  await pick(file("b.mov", 10e6));
+  expect(screen.getByRole("alert").textContent).toContain("Not attached: b.mov.");
+  expect(uploads).toHaveLength(1);
+});
+
+// jsdom cannot read a slice's bytes, which the shared code does to leave an animated PNG alone.
+const photo = (name, size, type) => Object.defineProperties(new File(["x"], name, { type }), {
+  size: { value: size }, slice: { value: () => ({ arrayBuffer: async () => new Uint8Array(8).buffer }) },
+});
+it.each([
+  ["a JPEG", "patio.jpg", "image/jpeg"], ["a screenshot", "patio.png", "image/png"], ["an iPhone HEIC photo", "patio.heic", "image/heic"],
+])("%s is made smaller before it uploads, and the list says so", async (_, name, type) => {
+  render(<Screen replyId="e1" />);
+  await pick(photo(name, 5 * 1024 * 1024, type));
+  expect(uploads[0].options.body.get("file").name).toBe("patio.jpg");
+  await finish(0, reply(201, { file: { id: "p1", name: "patio.jpg", size: 400e3 } }));
+  expect(screen.getByText("(391 KB, was 5.0 MB)")).toBeTruthy();
+});
+
+it("photos too big together fit once they are smaller", async () => {
+  render(<Screen />);
+  await pick(...["1.jpg", "2.jpg", "3.jpg", "4.jpg"].map((name) => photo(name, 6e6, "image/jpeg")));
+  for (const id of [0, 1, 2, 3]) await finish(id, reply(201, { file: { id: `p${id}`, name: `${id + 1}.jpg`, size: 400e3 } }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(editor.composeForm.files).toHaveLength(4);
+});
+
+it.each([
+  ["a small photo", photo("logo.jpg", 90e3, "image/jpeg")],
+  ["a document", photo("plan.pdf", 5e6, "application/pdf")],
+  ["a photo this browser cannot open", photo("patio.heic", 5e6, "image/heic"), true],
+])("%s goes as it is", async (_, original, fail = false) => {
+  encoded.fail = fail;
+  render(<Screen />);
+  await pick(original);
+  encoded.fail = false;
+  expect(uploads[0].options.body.get("file").name).toBe(original.name);
+  await finish(0, reply(201, { file: { id: "o1", name: original.name, size: original.size } }));
+  expect(editor.composeForm.files).toEqual([{ id: "o1", name: original.name, size: original.size }]);
 });
 
 it("a reload keeps the files, and removing Cc and Bcc keeps them too", async () => {
