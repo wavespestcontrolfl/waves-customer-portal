@@ -12,11 +12,11 @@ export function useFetch(url, token, deps = []) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  // Only the latest request may land: a slower answer to older filters must not replace the newer one.
-  const latest = useRef(0);
+  const latestRef = useRef(0);
   const reload = useCallback(() => {
-    const seq = ++latest.current;
-    const isLatest = () => seq === latest.current;
+    // Two reloads can answer out of order: only the newest one counts.
+    const request = ++latestRef.current;
+    const isLatest = () => request === latestRef.current;
     setLoading(true);
     setError(null);
     fetch(url, { headers: headers(token) })
