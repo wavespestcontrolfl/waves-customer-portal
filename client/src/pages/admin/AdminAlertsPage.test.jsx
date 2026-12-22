@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import fs from "node:fs";
+import path from "node:path";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -516,6 +518,12 @@ describe("AdminAlertsPage", () => {
     expect(screen.getAllByRole("button", { name: "Open" }).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Text" }));
     expect(screen.getByTestId("location")).toHaveTextContent("/admin/communications?thread=t1&focus=reply");
+  });
+
+  it("keeps Feed actions on one swipe row, never wrapped", () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), "src/styles/admin-bell.css"), "utf8");
+    expect(css).toMatch(/\n\.admin-bell-actions\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*overflow-x:\s*auto/);
+    for (const [, body] of css.matchAll(/\.admin-bell-actions\s*\{([^}]*)\}/g)) expect(body).not.toMatch(/flex-wrap:\s*wrap/);
   });
 
   it("reopens a recently done alert and brings it back to the Feed", async () => {

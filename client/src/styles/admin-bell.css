@@ -643,10 +643,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-tokens {
   background: var(--bell-accent-soft);
 }
 
-/* On a page (Alerts Feed) there is room below: buttons and done titles wrap instead of being cut off. */
-.admin-bell-tokens .admin-bell-actions {
-  flex-wrap: wrap;
-  overflow-x: visible;
+/* On a page (Alerts Feed): a pair of actions splits a phone row evenly; three or more keep the one swipe row above. */
+@media (max-width: 639px) {
+  .admin-bell-tokens .admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(2),
+  .admin-bell-tokens .admin-bell-actions > .admin-bell-btn:first-child:nth-last-child(2) + .admin-bell-btn {
+    flex: 1 1 0;
+  }
 }
 
 .admin-bell-tokens .admin-bell-done-title {
