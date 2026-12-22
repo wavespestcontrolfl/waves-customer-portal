@@ -15,7 +15,7 @@ import useAskDraftHold from '../../hooks/useAskDraftHold';
 import { renderAnswerInline } from '../admin/answerInline';
 import DictationButton from './DictationButton';
 import TechInstantAnswers from './TechInstantAnswers';
-import TechSnapId from './TechSnapId';
+import TechSnapId, { snapFetch as techFetch } from './TechSnapId';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // Waves Admin look (DECISIONS 2026-10-03): ink and stone surfaces; `teal` is the ink accent.
@@ -35,19 +35,6 @@ function mergeDictatedPrompt(prev, text) {
   return /\s$/.test(prev) ? `${prev}${clean}` : `${prev} ${clean}`;
 }
 
-function techFetch(path, options = {}) {
-  const token = getAdminAuthToken();
-  return fetch(`${API_BASE}${path}`, {
-    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    ...options,
-  }).then(async r => {
-    if (!r.ok) {
-      const body = await r.json().catch(() => ({}));
-      throw new Error(body.message || body.error || `HTTP ${r.status}`);
-    }
-    return r.json();
-  });
-}
 
 // Bold and links in answer text (components/admin/answerInline).
 const ANSWER_INLINE = { strong: { style: { color: D.text, fontWeight: 500 } } };
@@ -421,7 +408,7 @@ export default function TechIntelligenceBar() {
       <TechInstantAnswers techFetch={techFetch} expanded={expanded} response={response} loading={loading} />
 
       {/* Vision Snap-to-ID — gated 1-tap photo identifier (pest / weed / label / gate code) */}
-      <TechSnapId techFetch={techFetch} />
+      <TechSnapId />
 
       {/* Loading */}
       {loading && (

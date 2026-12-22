@@ -51,6 +51,32 @@ describe("call source history", () => {
   });
 });
 
+describe("CallLogTabV2 call sources", () => {
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
+
+  it("shows an earlier source apart from this call, and splits the month into new leads and other calls", async () => {
+    const calls = [
+      { id: "lead", first_name: "Lead", direction: "inbound", answered_by: "human", created_at: "2026-12-02T15:00:00Z",
+        source_evidence: { kind: "unknown", caller_type: "new_lead", label: "New lead", detail: "This call: source unknown", basis: "Unproven." },
+        original_source: { kind: "google_business", label: "Google Business Profile", detail: "Maps listing · Venice", basis: "Proven." } },
+    ];
+    const month = { start: "2026-12-01", total: 9, sources: [
+      { kind: "unknown", label: "Source unknown", detail: "Dialed line · Main line", segment: "new_lead", count: 2 },
+      { kind: "google_ads", label: "Google Ads", detail: "Pest", segment: "new_lead", count: 3 },
+      { kind: "unknown", caller_type: "existing_customer", label: "Existing customer", detail: "", segment: "other", count: 4 },
+    ] };
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({ ok: true, json: async () => (String(url).includes("/ai/admin/calls?") ? { calls, current_month: month } : {}) })));
+    render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
+    expect(await screen.findByText("Originally came from Google Business Profile · Maps listing · Venice")).toBeVisible();
+    expect(screen.getByText("New lead")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /New-lead calls by source ?5/, hidden: true })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: /All other calls ?4/, hidden: true })).toBeInTheDocument();
+  });
+});
+
 describe("CallLogTabV2 standalone navigation", () => {
   beforeEach(() => {
     vi.stubGlobal("fetch", vi.fn(async (url) => ({

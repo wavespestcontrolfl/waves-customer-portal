@@ -454,19 +454,6 @@ async function executeAction(alertId, actionIndex) {
   // side effect above committed, so each retry would repeat that side effect.
   await db('customer_health_alerts').where('id', alertId).where('status', 'new').update({ status: 'acknowledged' });
 
-  // Log to activity_log
-  try {
-    await db('activity_log').insert({
-      customer_id: alert.customer_id,
-      activity_type: 'health_action',
-      description: `${action.label || action.type}: ${result.message}`,
-      metadata: JSON.stringify({ alertId, actionIndex, actionType: action.type, result }),
-      created_at: new Date(),
-    });
-  } catch (logErr) {
-    logger.debug(`[health-alerts] Activity log insert failed: ${logErr.message}`);
-  }
-
   return result;
 }
 

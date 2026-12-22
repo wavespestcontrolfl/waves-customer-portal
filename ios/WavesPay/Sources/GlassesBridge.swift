@@ -48,12 +48,41 @@ enum GlassesGuardrails {
         return clean
     }
 
+    // A stop stays active this long without word from the staff page.
+    static let activeStopMaxSeconds: TimeInterval = 4 * 3600
+    // A press this far from where the visit opened belongs to another property.
+    static let activeStopRadiusMeters: Double = 500
+
     // Keep the connected pair; else the first connected one; else the pair in use.
     static func preferredDevice(connected: [Bool], current: Int?) -> Int? {
         if let current, connected.indices.contains(current), connected[current] { return current }
         if let live = connected.firstIndex(of: true) { return live }
         if let current, connected.indices.contains(current) { return current }
         return connected.isEmpty ? nil : 0
+    }
+
+    // Our own refusals (GPS, driving, heat, hand-off, permission, busy) never improve with a new session.
+    static func mayRetryWithNewSession(_ error: Error) -> Bool {
+        let e = error as NSError
+        return e.domain != "WavesAdminGlasses" || ![10, 11, 12, 13, 15, 20, 26, 27, 28, 31, 32].contains(e.code)
+    }
+
+    // What the glasses say when a press gives no photo. SDK text is never spoken.
+    static func spokenPhotoError(_ error: Error) -> String {
+        let e = error as NSError
+        if e.domain == "WavesAdminGlassesQueue" { return "The photo could not be saved on the phone. Open Waves Admin with a signal." }
+        guard e.domain == "WavesAdminGlasses" else { return "No photo was saved. Press again." }
+        switch e.code {
+        case 10: return "The glasses are not connected. No photo was saved."
+        case 12: return "No parked GPS reading yet. Wait a few seconds, then press again."
+        case 13, 26: return "The glasses camera is busy. Press again."
+        case 20: return "Allow the camera for Waves in the Meta A.I. app."
+        case 28: return "The glasses are too hot. Let them cool, then press again."
+        case 30: return "The glasses camera is stuck. Turn the glasses off and on, then press again."
+        case 31: return "The visit changed. Press again."
+        case 32: return "You are away from the open visit. Start this visit, then press again."
+        default: return "No photo was saved. Press again."
+        }
     }
 
     static func clampedVoiceSeconds(_ requested: TimeInterval) -> TimeInterval {
@@ -347,6 +376,18 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var currentUtterance: AVSpeechUtterance?
     private var lastLocation: CLLocation?
     private var parkedAnchor: CLLocation?
+    // Where and when the active stop was opened.
+    private var activeStopLocation: CLLocation?
+    private var activeStopSetAt: Date?
+    // The staff page's photo window takes a press itself while it is on screen.
+    var photoWindowOpen = false
+    private var pressChain: Task<Void, Never>?
+    private(set) var pendingPresses = 0
+    static let maxPendingPresses = 5
+    var isAppInFront: () -> Bool = { UIApplication.shared.applicationState == .active }
+    // The check runs again right before the shutter: a press can wait for earlier photos and for GPS.
+    lazy var capturePressPhoto: (@escaping () throws -> Void) async throws -> Data = { [unowned self] check in try await self.capturePhoto(check: check) }
+    var sayPressResult: ((String) -> Void)?
     private var inputsStateToken: (any AnyListenerToken)?
     private var inputsRestoreTask: Task<Void, Never>?
     private var inputsWereActive = false
@@ -377,7 +418,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private var lastSpeechPrivateOnly = true
     private var pendingClipCompletion: ((Result<(data: Data, durationMs: Int), Error>) -> Void)?
     private var lastSafetyFlushedItem: GlassesQueuedCapture?
-    private var generation = 0
+    private(set) var generation = 0
 
     init(healthMonitor: GlassesHealthMonitor? = nil, offlineQueue: GlassesOfflineQueue? = nil) {
         self.healthMonitor = healthMonitor ?? GlassesHealthMonitor()
@@ -391,8 +432,107 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     }
 
     func setActiveStop(id: String?, label: String?) {
-        activeStopId = id?.trimmingCharacters(in: .whitespacesAndNewlines)
-        activeStopLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if clean != activeStopId { activeStopLocation = nil }
+        activeStopId = clean.isEmpty ? nil : clean
+        activeStopLabel = clean.isEmpty ? nil : label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        activeStopSetAt = activeStopId == nil ? nil : Date()
+        syncStopLocation()
+    }
+
+    // GPS must run while a stop is active: without a parked reading a press with the phone locked gives no photo.
+    private var stopNeedsLocation: Bool { activeStopId != nil && isSessionAuthorized && healthMonitor.hasEnrolledGlasses }
+    private var keepsLocation: Bool { isConnected || isCameraActive || isRecordingClip || stopNeedsLocation }
+
+    // iOS stops the app if this is set without the `location` background mode in Info.plist.
+    private static let mayTrackInBackground = ((Bundle.main.object(forInfoDictionaryKey: "UIBackgroundModes") as? [String]) ?? []).contains("location")
+
+    private func syncStopLocation() {
+        let on = stopNeedsLocation && Self.mayTrackInBackground
+        locationManager.allowsBackgroundLocationUpdates = on
+        locationManager.pausesLocationUpdatesAutomatically = !on
+        guard !HandoffLock.shared.isActive else { return }
+        if stopNeedsLocation { startSpeedTracking() }
+        else if !keepsLocation && !healthMonitor.needsDisconnectLocationWatch { stopSpeedTracking() }
+    }
+
+    // MARK: - One press, one photo for the active stop
+
+    // The page sleeps while the phone is locked, so the app takes the photo. The page takes the press only
+    // while its photo window is on screen. `handledByApp` tells the page which of the two it was.
+    func handleCapturePress(_ press: String) {
+        var event: [String: Any] = ["event": "captureButton", "press": press]
+        // Meta sends a short press before a double press, so only the short press counts.
+        guard press == "shortPress", isSessionAuthorized, !(photoWindowOpen && isAppInFront()) else {
+            onHardwareEvent?(event)
+            return
+        }
+        event["handledByApp"] = true
+        onHardwareEvent?(event)
+        takeStopPhoto()
+    }
+
+    private func takeStopPhoto() {
+        guard let stopId = activeStopId else {
+            return reportPress(stopId: nil, failure: "No visit is started. Start the visit, then press again.")
+        }
+        do { try checkStillAtStop(stopId) } catch {
+            return reportPress(stopId: stopId, failure: GlassesGuardrails.spokenPhotoError(error))
+        }
+        guard pendingPresses < Self.maxPendingPresses else {
+            return reportPress(stopId: stopId, failure: "Too many presses. Wait for photo saved.")
+        }
+        pendingPresses += 1
+        let gen = generation
+        let previous = pressChain
+        pressChain = Task { @MainActor [weak self] in
+            await previous?.value
+            await self?.saveStopPhoto(stopId: stopId, gen: gen)
+            self?.pendingPresses -= 1
+        }
+    }
+
+    private func checkStillAtStop(_ stopId: String) throws {
+        guard stopId == activeStopId else { throw NSError(domain: "WavesAdminGlasses", code: 31) }
+        if let start = activeStopLocation, let now = lastLocation, now.distance(from: start) > GlassesGuardrails.activeStopRadiusMeters {
+            throw NSError(domain: "WavesAdminGlasses", code: 32)
+        }
+    }
+
+    private func saveStopPhoto(stopId: String, gen: Int) async {
+        // A photo that the page asked for may still be running.
+        for _ in 0..<40 where capturePhase == .preparingPhoto || capturePhase == .capturingPhoto {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        // A hand-off, a sign-out or another visit since the press: no photo.
+        guard gen == generation else { return }
+        do {
+            try checkStillAtStop(stopId)
+            let jpg = try await capturePressPhoto { [weak self] in try self?.checkStillAtStop(stopId) }
+            guard gen == generation else { return }
+            _ = try offlineQueue.enqueue(data: jpg, kind: "service_photo", contentType: "image/jpeg", stopId: stopId)
+            notifyQueueChanged()
+            reportPress(stopId: stopId, failure: nil)
+        } catch {
+            guard gen == generation else { return }
+            reportPress(stopId: stopId, failure: GlassesGuardrails.spokenPhotoError(error))
+        }
+    }
+
+    private func reportPress(stopId: String?, failure: String?) {
+        var detail: [String: Any] = ["event": "stopPhoto", "status": failure == nil ? "ok" : "failed"]
+        if let stopId { detail["stopId"] = stopId }
+        if let failure { detail["message"] = failure }
+        onHardwareEvent?(detail)
+        let words = failure ?? "Photo saved."
+        if let sayPressResult { return sayPressResult(words) }
+        if speak(words) || isMovingForAudio { return }
+        guard let failure else { return }
+        // The voice could not play, so a missed photo shows on the phone. Never while driving.
+        healthMonitor.deliverLocalNotification(GlassesHealthEvent(
+            kind: "stopPhotoFailed", severity: "warn", title: "Glasses photo not saved", body: failure,
+            shouldSpeak: false, shouldNotify: true, shouldFlushAndStopCamera: false
+        ))
     }
 
     func setInTruckCase(_ inCase: Bool) {
@@ -709,6 +849,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         isSessionAuthorized = true
         guard !HandoffLock.shared.isActive else { return }
         healthMonitor.refreshNightlyChargeReminder(authorized: isSessionAuthorized)
+        syncStopLocation()
         if isSDKConfigured && devicesTask == nil { observeDevices() }
         guard isConnected, let id = selectedDeviceId ?? Wearables.shared.devices.first else {
             syncDisconnectLocationWatch()
@@ -737,8 +878,31 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         }
     }
 
-    func capturePhoto() async throws -> Data {
+    // The camera can refuse with "Critical error" (Meta issue 375). A new glasses session gets one more try.
+    func capturePhoto(check: @escaping () throws -> Void = {}) async throws -> Data {
         let gen = generation
+        do { return try await capturePhotoOnce(gen: gen, check: check) } catch {
+            guard isConnected, GlassesGuardrails.mayRetryWithNewSession(error) else { throw error }
+            return try await retryInNewSession(after: error, gen: gen) { try await self.capturePhotoOnce(gen: gen, check: check) }
+        }
+    }
+
+    // `gen` is from before the first try: a sign-out or a hand-off during either wait ends the capture.
+    func retryInNewSession(after error: Error, gen: Int, attempt: () async throws -> Data) async throws -> Data {
+        guard gen == generation else { throw error }
+        tearDownPassiveListeners(); resetDeviceSession()
+        try? await Task.sleep(nanoseconds: 2_000_000_000)
+        guard gen == generation, !HandoffLock.shared.isActive else { throw error }
+        if let id = selectedDeviceId { attachPassiveTriggers(deviceId: id) }
+        try? await Task.sleep(nanoseconds: 1_000_000_000)
+        guard gen == generation, !HandoffLock.shared.isActive else { throw error }
+        do { return try await attempt() } catch let second {
+            guard GlassesGuardrails.mayRetryWithNewSession(second) else { throw second }
+            throw NSError(domain: "WavesAdminGlasses", code: 30, userInfo: [NSLocalizedDescriptionKey: "The glasses camera is stuck. Restart the glasses, then try again."])
+        }
+    }
+
+    private func capturePhotoOnce(gen: Int, check: () throws -> Void) async throws -> Data {
         await refreshParkedReading()
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
         guard capturePhase == .idle else {
@@ -759,6 +923,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         // The glasses stop sending frames of a .raw stream while the app is in the background.
         let stream = try await attachCameraSession(codec: .hvc1)
         try validateCaptureAllowed(gen: gen, label: "Photo capture")
+        try check()
         capturePhase = .capturingPhoto
         let data = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Data, Error>) in
             pendingPhotoContinuation = cont
@@ -1059,6 +1224,8 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     func signOut() {
         isSessionAuthorized = false
+        photoWindowOpen = false
+        setActiveStop(id: nil, label: nil)
         pauseForHandoff()
         cancelDeviceStateTokens()
         tearDownPassiveListeners()
@@ -1091,11 +1258,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
                 catch { return }
                 guard let self, !Task.isCancelled else { return }
                 self.disconnectWatchTask = nil
-                if !self.isConnected && !self.isCameraActive && !self.isRecordingClip { self.stopSpeedTracking() }
+                if !self.keepsLocation { self.stopSpeedTracking() }
             }
         } else {
             disconnectWatchTask?.cancel(); disconnectWatchTask = nil
-            if !isConnected && !isCameraActive && !isRecordingClip { stopSpeedTracking() }
+            if !keepsLocation { stopSpeedTracking() }
         }
     }
 
@@ -1275,6 +1442,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         if isConnected && isSessionAuthorized && !HandoffLock.shared.isActive {
             disconnectWatchTask?.cancel(); disconnectWatchTask = nil
             startSpeedTracking()
+            syncStopLocation()
             attachPassiveTriggers(deviceId: chosen.identifier)
         } else {
             syncDisconnectLocationWatch()
@@ -1284,6 +1452,10 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
     private func ensureCameraPermission() async throws {
         let status = try await Wearables.shared.checkPermissionStatus(.camera)
         if status == .granted { return }
+        // The question opens the Meta AI app, which cannot happen on a locked phone.
+        guard UIApplication.shared.applicationState != .background else {
+            throw NSError(domain: "WavesAdminGlasses", code: 20, userInfo: [NSLocalizedDescriptionKey: "Camera permission for Meta glasses is missing. Enable it in Meta AI."])
+        }
         let requested = try await Wearables.shared.requestPermission(.camera)
         guard requested == .granted else {
             throw NSError(domain: "WavesAdminGlasses", code: 20, userInfo: [NSLocalizedDescriptionKey: "Camera permission for Meta glasses was denied. Enable it in Meta AI."])
@@ -1453,7 +1625,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         case .button(.action, _, _):
             onHardwareEvent?(["event": "actionButton", "source": "glasses"])
         case .capture(let press, _, _):
-            onHardwareEvent?(["event": "captureButton", "press": String(describing: press)])
+            handleCapturePress(String(describing: press))
         default:
             break
         }
@@ -1542,7 +1714,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
 
     nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
         Task { @MainActor in
-            if self.isConnected || self.isCameraActive || self.isRecordingClip || self.healthMonitor.needsDisconnectLocationWatch {
+            if self.keepsLocation || self.healthMonitor.needsDisconnectLocationWatch {
                 self.startSpeedTracking()
             }
         }
@@ -1571,6 +1743,11 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
         } else {
             markSpeedUnknown()
         }
+        if activeStopId != nil {
+            if accurate, activeStopLocation == nil { activeStopLocation = loc }
+            // A visit that nobody closed must not keep GPS on all night.
+            if let since = activeStopSetAt, Date().timeIntervalSince(since) > GlassesGuardrails.activeStopMaxSeconds { setActiveStop(id: nil, label: nil) }
+        }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
@@ -1582,7 +1759,7 @@ final class GlassesBridge: NSObject, ObservableObject, CLLocationManagerDelegate
             }
             if !self.isConnected && !self.healthMonitor.needsDisconnectLocationWatch {
                 self.disconnectWatchTask?.cancel(); self.disconnectWatchTask = nil
-                if !self.isConnected && !self.isCameraActive && !self.isRecordingClip { self.stopSpeedTracking() }
+                if !self.keepsLocation { self.stopSpeedTracking() }
             }
         }
     }

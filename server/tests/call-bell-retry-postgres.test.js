@@ -11,6 +11,8 @@ jest.mock('../models/db', () => {
   return proxy;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+// Never waited for, so it would outlive the suite's connection.
+jest.mock('../services/spoken-alerts', () => ({ noteMissedCall: jest.fn(async () => {}) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn() }));
 const { triggerNotification } = require('../services/notification-triggers');
 const logger = require('../services/logger');

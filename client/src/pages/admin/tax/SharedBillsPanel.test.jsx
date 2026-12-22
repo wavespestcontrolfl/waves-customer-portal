@@ -42,7 +42,7 @@ it('lists the bills and adds one with the typed values', async () => {
   expect(await screen.findByText('Phone plan')).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
   fireEvent.change(screen.getByLabelText('Bank text'), { target: { value: 'SPECTRUM' } });
-  fireEvent.change(screen.getByLabelText('Business percent'), { target: { value: '60' } });
+  fireEvent.change(screen.getByLabelText('Business %'), { target: { value: '60' } });
   fireEvent.click(screen.getByRole('button', { name: 'Add shared bill' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
   expect(calls.find((c) => c.method === 'POST').body).toEqual({ label: 'Home internet', pattern: 'SPECTRUM', business_pct: '60' });
@@ -72,10 +72,10 @@ it('previews the home office deduction, caps it at 300 sq ft, and saves it', asy
   render(<SharedBillsPanel />);
   await screen.findByText('Phone plan');
   const out = screen.getByTestId('home-office-deduction');
-  fireEvent.change(screen.getByLabelText('Square feet'), { target: { value: '300' } });
+  fireEvent.change(screen.getByLabelText('Office square feet'), { target: { value: '300' } });
   fireEvent.change(screen.getByLabelText('Months used'), { target: { value: '5' } });
   expect(out).toHaveTextContent('$625.00');
-  fireEvent.change(screen.getByLabelText('Square feet'), { target: { value: '400' } });
+  fireEvent.change(screen.getByLabelText('Office square feet'), { target: { value: '400' } });
   fireEvent.change(screen.getByLabelText('Months used'), { target: { value: '12' } });
   expect(out).toHaveTextContent('$1,500.00');
   fireEvent.click(screen.getByRole('button', { name: 'Save home office' }));
@@ -89,14 +89,14 @@ it('offers the actual method: no 300 sq ft limit, the year costs over the home s
   await screen.findByText('Phone plan');
   expect(screen.getByText(/timely original return/)).toBeInTheDocument();
   expect(screen.queryByLabelText('Home square feet')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Home office method'), { target: { value: 'actual' } });
+  fireEvent.change(screen.getByLabelText('Method'), { target: { value: 'actual' } });
   expect(screen.queryByLabelText('Months used')).toBeNull();
-  fireEvent.change(screen.getByLabelText('Square feet'), { target: { value: '300' } });
+  fireEvent.change(screen.getByLabelText('Office square feet'), { target: { value: '300' } });
   fireEvent.change(screen.getByLabelText('Home square feet'), { target: { value: '1000' } });
   fireEvent.change(screen.getByLabelText('Rent for the year'), { target: { value: '12000' } });
   fireEvent.change(screen.getByLabelText('Utilities for the year'), { target: { value: '600' } });
   expect(screen.getByTestId('home-office-deduction')).toHaveTextContent('$3,780.00'); // 12,600 x 300/1000
-  fireEvent.change(screen.getByLabelText('Square feet'), { target: { value: '500' } });
+  fireEvent.change(screen.getByLabelText('Office square feet'), { target: { value: '500' } });
   expect(screen.getByTestId('home-office-deduction')).toHaveTextContent('$6,300.00'); // no 300 sq ft limit
   fireEvent.click(screen.getByRole('button', { name: 'Save home office' }));
   await waitFor(() => expect(calls.some((c) => c.method === 'PUT' && c.url.includes('/home-office/'))).toBe(true));
@@ -109,7 +109,7 @@ it('loads a saved actual-method row into the form', async () => {
   home = { year: 2026, row: { tax_year: 2026, method: 'actual', sq_ft: 300, months: 12, home_sq_ft: 1200, rent: '1000.00', utilities: '50.50', insurance: '0.00', other: null, notes: null }, deduction: 320.12 };
   render(<SharedBillsPanel />);
   await waitFor(() => expect(screen.getByLabelText('Home square feet')).toHaveValue('1200'));
-  expect(screen.getByLabelText('Home office method')).toHaveValue('actual');
+  expect(screen.getByLabelText('Method')).toHaveValue('actual');
   expect(screen.getByLabelText('Utilities for the year')).toHaveValue('50.5');
   expect(screen.getByLabelText('Other home costs for the year')).toHaveValue('');
 });
@@ -135,11 +135,11 @@ it('keeps the newer year when an older year answers late, and blocks Save until 
   await screen.findByText('Phone plan');
   await waitFor(() => expect(releaseThisYear).toBeTypeOf('function'));
   expect(screen.getByRole('button', { name: 'Save home office' })).toBeDisabled();
-  fireEvent.change(screen.getByLabelText('Home office year'), { target: { value: String(thisYear - 1) } });
-  await waitFor(() => expect(screen.getByLabelText('Square feet')).toHaveValue('250'));
+  fireEvent.change(screen.getByLabelText('Tax year'), { target: { value: String(thisYear - 1) } });
+  await waitFor(() => expect(screen.getByLabelText('Office square feet')).toHaveValue('250'));
   releaseThisYear();
   await new Promise((r) => setTimeout(r, 0));
-  expect(screen.getByLabelText('Square feet')).toHaveValue('250');
+  expect(screen.getByLabelText('Office square feet')).toHaveValue('250');
   expect(screen.getByRole('button', { name: 'Save home office' })).not.toBeDisabled();
 });
 

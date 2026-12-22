@@ -1,3 +1,4 @@
+import { TECHNICIAN_HOME } from '../lib/fieldView';
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
@@ -74,7 +75,7 @@ function groupKey(secret) {
 }
 
 function destinationFor(user) {
-  return user?.role === 'technician' ? '/admin/today' : '/admin';
+  return user?.role === 'technician' ? TECHNICIAN_HOME : '/admin';
 }
 
 function CodeField({ id, label, value, onChange, allowRecovery = false }) {
