@@ -96,7 +96,6 @@ function CreateArticleDialog({ open, isMobile, showFeedback, onClose, onCreated 
       </DialogHeader>
       <DialogBody>
         <CreateTab
-          embedded
           isMobile={isMobile}
           showFeedback={showFeedback}
           onCancel={onClose}

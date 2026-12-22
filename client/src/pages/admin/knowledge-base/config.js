@@ -26,19 +26,6 @@ export function parseArray(value) {
   }
 }
 
-export function parseObject(value) {
-  if (value && typeof value === "object" && !Array.isArray(value)) return value;
-  if (typeof value !== "string") return {};
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? parsed
-      : {};
-  } catch {
-    return {};
-  }
-}
-
 // Article text in this section's colours (the shared Markdown reader also serves other pages).
 export const ADMIN_ARTICLE_THEME = {
   "--safe-md-navy": "var(--waves-navy)",
