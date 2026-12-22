@@ -41,6 +41,11 @@ test.each([
   ['at 3 on Friday afternoon', [['15:00']]],
 ])('time: %s', (words, readings) => { expect(times(words)).toEqual(readings); });
 
+test.each(['12/24/28', '7/4/27 at 3', 'ten to three tomorrow', 'twenty minutes to four', 'at 5 of 3', 'ten before two'])('a piece touching a day or time is not read, so today\'s path: %s', (words) => { expect(notRead(words)).toBe(true); });
+test.each(['12/24', '12/24/2026 at 3', 'from ten to three tomorrow', 'the ten to three', 'from Tuesday at 10 to Wednesday at 3'])('nothing left over: %s', (words) => { expect(notRead(words)).toBe(false); });
+test.each([['the gate code is oh oh seven one', '0071'], ['the code is oh five nine two', '0592'], ['code oh oh oh four', '0004']])('every zero of a code: %s', (words, code) => {
+  expect(Words.digitRuns(Words.fold(words))).toEqual([code]);
+});
 test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4', 'from Thursday morning to Friday afternoon',
   'from nine on Thursday to Friday afternoon', 'the morning visit to three',
   'tonight at nine', 'at nine at night',
