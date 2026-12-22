@@ -9,6 +9,7 @@ const { findKnownCallerCustomer } = require('../utils/known-caller-phone');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
+const { technicianLinkStep, technicianTextLinkRefusal, ownRouteCustomerIds, productLabelLinks } = require('../services/tech-quick-links');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -78,6 +79,14 @@ async function technicianCustomerGuard(req, res, customerId) {
     return false;
   }
   return true;
+}
+
+// The same for a text, which may carry a customer's personal link only while technicians may text those.
+async function technicianTextGuard(req, res, customerId, text) {
+  if (!(await technicianCustomerGuard(req, res, customerId))) return false;
+  const error = await technicianTextLinkRefusal(req, text);
+  if (error) res.status(403).json({ error, code: 'TECHNICIAN_SCOPE' });
+  return !error;
 }
 
 // Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
@@ -698,7 +707,7 @@ async function sendSmsHandler(req, res, next) {
       }
       trustedCustomerId = customer.id;
     }
-    if (!(await technicianCustomerGuard(req, res, trustedCustomerId))) return undefined;
+    if (!(await technicianTextGuard(req, res, trustedCustomerId, { body: cleanBody, reviewRequestId, agentDecisionId, agentDraft }))) return undefined;
     // Texting an applicant from the composer stays on the recruiting rail
     // (Codex r7 P0): owner-only, typed job_owner_reply, handoff evidence on
     // the application — never a 'manual' customer text that would hand the
@@ -3262,8 +3271,8 @@ async function officeRescheduleLink(svc) {
 // mints and, inside the move notice window, the office move approval
 // (approveOfficeMove). The reschedule token is a BEARER credential (AGENTS.md public-token
 // section), so this fails closed on every axis:
-//   - admin-only (requireAdmin): the comms composer is an admin surface, and
-//     the tech portal must not be able to mint arbitrary customers' links;
+//   - a technician only for a customer on their own route, and never with the
+//     office move approval (services/tech-quick-links.js);
 //   - POST body, not query string — the request logger's :redacted-url does
 //     not classify `phone` as sensitive, so a GET would write customer
 //     phone numbers to the request logs;
@@ -3304,10 +3313,13 @@ async function rescheduleLinkHandler(req, res) {
     // goes to the phone's owner.
     const recipientFirstName = await firstNameForPhone(last10, customerIds);
 
-    const svc = await soonestUpcomingVisit(customerIds);
+    const svc = await soonestUpcomingVisit(await ownRouteCustomerIds(req, customerIds));
     if (!svc) return res.status(404).json({ error: 'No upcoming appointment for this customer' });
 
-    const { url, line, tooSoonToMove } = await officeRescheduleLink(svc);
+    // A technician gets the plain link: approving a move inside the notice window is the office's.
+    const { url, line, tooSoonToMove } = isTechnicianRequest(req)
+      ? await buildRescheduleLink(svc.id, { customerId: svc.customer_id })
+      : await officeRescheduleLink(svc);
     // Still refused: the row moved between the read and the approval.
     // Distinct 409 so the composer doesn't say the visit has no reschedule
     // link at all (independent-reviewer finding on PR #5308).
@@ -3338,7 +3350,7 @@ async function rescheduleLinkHandler(req, res) {
     res.status(500).json({ error: err.message });
   }
 }
-router.post('/reschedule-link', requireAdmin, (req, res) => rescheduleLinkHandler(req, res));
+router.post('/reschedule-link', technicianLinkStep(() => 'reschedule'), (req, res) => rescheduleLinkHandler(req, res));
 
 // POST /api/admin/communications/reservice-link  { phone, customerId? }
 // Composer helper: resolve the recipient's self-serve /reservice/:token short
@@ -3435,6 +3447,7 @@ async function reserviceLinkHandler(req, res) {
       }
       customerIds = await customerIdsForAccount(accountKeys[0]);
     }
+    customerIds = await ownRouteCustomerIds(req, customerIds);
     if (!customerIds.length) {
       return res.status(404).json({ error: 'No customer found for that number' });
     }
@@ -3483,7 +3496,7 @@ async function reserviceLinkHandler(req, res) {
     res.status(500).json({ error: err.message });
   }
 }
-router.post('/reservice-link', requireAdmin, (req, res) => reserviceLinkHandler(req, res));
+router.post('/reservice-link', technicianLinkStep(() => 'reservice'), (req, res) => reserviceLinkHandler(req, res));
 
 // POST /api/admin/communications/moving-link  { customerId?, phone }
 // Composer helper (owner 2026-11-02): the
@@ -3537,7 +3550,7 @@ async function movingLinkHandler(req, res) {
     return res.status(500).json({ error: 'Could not make the moving link' });
   }
 }
-router.post('/moving-link', requireAdmin, (req, res) => movingLinkHandler(req, res));
+router.post('/moving-link', technicianLinkStep(() => 'moving'), (req, res) => movingLinkHandler(req, res));
 
 // Quick Links review channel 'email' (owner ruling 2026-09-03): a SEND, not
 // a link build — the gate-wrapped engine path emails the ask now and nothing
@@ -3707,7 +3720,7 @@ const EMAIL_SEND_CHANNELS = ['email', 'both'];
 // card_request | prep_guide | service_report | contract | statement |
 // receipt | project_report. Same
 // fail-closed recipient contract as
-// /reschedule-link (requireAdmin, POST body, full last-10 phone, customerId
+// /reschedule-link (technicianLinkStep, POST body, full last-10 phone, customerId
 // cross-checked then expanded to the account, cross-account 409). Builders
 // live in services/composer-customer-links.js; a kind with nothing to insert
 // answers 404 with the builder's plain reason.
@@ -3796,7 +3809,7 @@ async function resolveComposerRecipient(customerId, last10, serviceId = null) {
 // elapsed placeholders); the builder takes the picked row so the pick stays
 // route-owned. Statement is handled by statementLinkInsert before any
 // customer resolution (the key here only admits the kind).
-function composerLinkBuilders(body = {}) {
+function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
   const builders = require('../services/composer-customer-links');
   return {
     review_request: (ids, primaryId) => builders.buildReviewRequestLink(primaryId),
@@ -3811,7 +3824,10 @@ function composerLinkBuilders(body = {}) {
     // The builder delegates to autopay-setup-link's single entry point —
     // gate, payer exemption, dedup and the saved-card auto-secure all
     // live there; a link_created outcome is the ONLY thing inserted.
-    autopay_setup: (ids, primaryId) => builders.buildAutopaySetupLink(primaryId),
+    // linkOnly (a technician, or a code to show): the tap never turns Auto Pay on from a saved card.
+    autopay_setup: (ids, primaryId) => (linkOnly
+      ? builders.buildAutopaySetupLink(primaryId, { allowAutoSecure: false })
+      : builders.buildAutopaySetupLink(primaryId)),
     // Visit-anchored kinds share the reschedule-link pick (one set of
     // exclusions — dispatch-owned pendings, elapsed placeholders); the
     // builder takes the picked row so the pick stays route-owned.
@@ -4082,7 +4098,7 @@ async function resolveRecipientOrLeadResponse(kind, body, request) {
 async function customerLinkHandler(req, res) {
   try {
     const body = req.body || {};
-    const builderByKind = composerLinkBuilders(body);
+    const builderByKind = composerLinkBuilders(body, { linkOnly: isTechnicianRequest(req) || body.use === 'code' });
     const request = customerLinkRequest(body, builderByKind);
     if (request.error) return res.status(request.status).json({ error: request.error });
     const { kind, last10, channel } = request;
@@ -4107,7 +4123,10 @@ async function customerLinkHandler(req, res) {
       return res.status(answer.status).json(answer.body);
     }
 
-    const result = (await builderByKind[kind](customerIds, primaryId)) || {};
+    // The owner is judged on the whole account; the link is built from the technician's own customers only.
+    const linkCustomerIds = await ownRouteCustomerIds(req, customerIds);
+    if (!linkCustomerIds.includes(primaryId)) return res.status(404).json({ error: 'Customer not found' });
+    const result = (await builderByKind[kind](linkCustomerIds, primaryId)) || {};
     // Auto Pay auto-secure: a consented saved card was enrolled instead of a
     // link being minted — a successful outcome with nothing to insert.
     if (result.autoSecured) {
@@ -4126,7 +4145,7 @@ async function customerLinkHandler(req, res) {
     res.status(500).json({ error: err.message });
   }
 }
-router.post('/customer-link', requireAdmin, (req, res) => customerLinkHandler(req, res));
+router.post('/customer-link', technicianLinkStep((body) => String(body.kind || '')), (req, res) => customerLinkHandler(req, res));
 
 // GET /api/admin/communications/link-library
 // The Insert Link sheet's full searchable list (office review links computed
@@ -4138,11 +4157,15 @@ router.get('/link-library', async (req, res) => {
     const linkLibrary = require('../services/link-library');
     const referralPartnersService = require('../services/referral-partners');
     const isAdmin = req.techRole === 'admin';
-    const [links, lastSyncedAt, partners] = await Promise.all([
+    const [links, lastSyncedAt, partners, labels] = await Promise.all([
       linkLibrary.listLinks(),
       linkLibrary.sitemapLastSyncedAt(),
       referralPartnersService.listPartners({ activeOnly: !isAdmin }).catch((err) => {
         logger.warn(`referral-partners list skipped in link-library: ${err.message}`);
+        return [];
+      }),
+      productLabelLinks().catch((err) => {
+        logger.warn(`product labels skipped in link-library: ${err.message}`);
         return [];
       }),
     ]);
@@ -4150,7 +4173,10 @@ router.get('/link-library', async (req, res) => {
     const featureGates = require('../config/feature-gates');
     res.json({
       links,
+      labels,
       lastSyncedAt,
+      // Technicians text customer links only while this is on; codes always work.
+      techLinkTextsEnabled: featureGates.techQuickLinkTextsLive(),
       receiptLinksEnabled: featureGates.isEnabled('composerReceiptLinks'),
       // Codex #4709 r3 P1: the composer omits "Free consultation" while
       // GATE_LEAD_INSPECTION_LINK is dark.

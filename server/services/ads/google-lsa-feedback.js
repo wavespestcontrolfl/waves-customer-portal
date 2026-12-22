@@ -524,7 +524,7 @@ async function verifyAndSendOne(customer, row, now) {
     return { outcome: 'failed', stopRun: true };
   }
   try {
-    const response = await customer.localsLeadServices.provideLeadFeedback(buildProvideLeadFeedbackRequest(refreshed.row));
+    const response = await customer.localServicesLeads.provideLeadFeedback(buildProvideLeadFeedbackRequest(refreshed.row));
     await markFeedbackResult(row, { status: 'sent', sent_at: now, credit_issuance_decision: formatCreditDecision(response?.credit_issuance_decision) }, now);
     await db('lsa_leads').where({ id: row.lsa_lead_id }).update({ google_feedback_submitted: true, updated_at: now });
     return { outcome: 'sent', stopRun: false };
@@ -537,8 +537,8 @@ async function verifyAndSendOne(customer, row, now) {
 
 async function sendPendingLive(customer, now, account) {
   if (lsaLeadFeedbackMode() !== 'live' || !account) return { sent: 0, skipped: 0, failed: 0 };
-  if (typeof customer?.localsLeadServices?.provideLeadFeedback !== 'function') {
-    logger.error('[google-lsa-feedback] live mode missing customer.localsLeadServices.provideLeadFeedback');
+  if (typeof customer?.localServicesLeads?.provideLeadFeedback !== 'function') {
+    logger.error('[google-lsa-feedback] live mode missing customer.localServicesLeads.provideLeadFeedback');
     return { sent: 0, skipped: 0, failed: 1 };
   }
   try {
