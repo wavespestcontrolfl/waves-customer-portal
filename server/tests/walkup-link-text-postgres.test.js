@@ -95,7 +95,7 @@ postgres('text me the quote link', () => {
     expect(await rows()).toEqual([]);
   });
 
-  it.each(['', '555-0177', '1234567890', null])('a wrong number (%s) says so and claims nothing', async (phone) => {
+  it.each(['', '555-0177', '1234567890', '94155501771', '(941) 555-01777', null])('a wrong number (%s) says so and claims nothing', async (phone) => {
     await expect(sendLink(await staff(), { phone })).rejects.toMatchObject({ status: 422 });
     expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
@@ -122,6 +122,52 @@ postgres('text me the quote link', () => {
     await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ message: NEUTRAL });
     expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
     expect((await rows())[0]).toMatchObject({ outcome: 'claimed', sent_at: null });
+  });
+
+  it('a proved failure that arrives as a crash may be tried again; an accepted one counts as sent', async () => {
+    const tech = await staff();
+    const crash = (providerOutcome) => () => Promise.reject(Object.assign(new Error('late'), { providerOutcome }));
+    sendCustomerMessage.mockImplementationOnce(crash({ sent: false, deliveryOutcome: 'not_sent' }));
+    await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ message: NEUTRAL });
+    expect((await rows())[0].outcome).toBe('failed');
+    sendCustomerMessage.mockImplementationOnce(crash({ sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM2' }));
+    await expect(sendLink(tech, { phone: PHONE })).resolves.toEqual({ sent: true });
+  });
+
+  it('a customer with texts off is not texted, however the number is stored', async () => {
+    const customerId = await add('customers', { first_name: 'Sample', last_name: 'Neighbor', phone: '(941) 555-0177', address_line1: '12 Heron Way', city: 'Parrish', zip: '34219' });
+    await database('notification_prefs').insert({ customer_id: customerId, sms_enabled: false }).onConflict('customer_id').merge();
+    try {
+      await expect(sendLink(await staff(), { phone: PHONE })).rejects.toMatchObject({ status: 409, message: NEUTRAL });
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
+      expect((await rows())[0].outcome).toBe('failed');
+    } finally { await database('notification_prefs').where({ customer_id: customerId }).del(); }
+  });
+
+  it('a repeat for the same number counts as a try', async () => {
+    const tech = await staff();
+    await sendLink(tech, { phone: PHONE });
+    await expect(sendLink(tech, { phone: PHONE })).rejects.toMatchObject({ message: NEUTRAL });
+    expect((await rows()).map((row) => row.outcome)).toEqual(['sent', 'failed']);
+  });
+
+  it('the daily limit holds when one staff member sends to many numbers at once', async () => {
+    const tech = await staff();
+    await database('walkup_link_texts').insert(Array.from({ length: STAFF_DAILY_LIMIT - 1 }, (_, i) => (
+      { phone: `+19415551${String(i).padStart(3, '0')}`, requested_by: tech.technicianId, consent_text: 'x', outcome: 'sent' })));
+    const all = await Promise.allSettled(['+19415550171', '+19415550172', '+19415550173', '+19415550174'].map((phone) => sendLink(tech, { phone })));
+    expect(all.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(sendCustomerMessage).toHaveBeenCalledTimes(1);
+  });
+
+  it('a known customer who sends the form after the link gets no second automatic text', async () => {
+    const { sendCurrentCustomerQuoteText } = require('../services/lead-auto-reply');
+    await sendLink(await staff(), { phone: PHONE });
+    sendCustomerMessage.mockClear();
+    const customerId = await add('customers', { first_name: 'Sample', last_name: 'Neighbor', phone: PHONE, address_line1: '12 Heron Way', city: 'Parrish', zip: '34219' });
+    await expect(sendCurrentCustomerQuoteText({ customer: { id: customerId, first_name: 'Sample' }, phoneFormatted: PHONE, location: { id: 'parrish' }, leadSource: { source: 'x' } }))
+      .resolves.toEqual({ sent: false, reason: 'quote_link_texted' });
+    expect(sendCustomerMessage).not.toHaveBeenCalled();
   });
 
   it('the form reply stays quiet for 14 days after the link, then works again', async () => {

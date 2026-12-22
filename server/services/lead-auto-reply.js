@@ -483,6 +483,8 @@ async function settleCurrentCustomerQuoteText(claimId, smsResult) {
 }
 
 async function sendCurrentCustomerQuoteText({ customer, phoneFormatted, location, leadSource }) {
+  // They already got the quote link by text on a staff phone: no second automatic text (the office alert still rings).
+  if (await require('./walkup-link-text').hasRecentLinkText(phoneFormatted)) return { sent: false, reason: 'quote_link_texted' };
   // Greeted by the first name on the customer row, never the typed one: the
   // form is public, so a typed "name" (a link, an instruction) must never reach
   // a customer's phone from our number. Rendered before the claim: a template

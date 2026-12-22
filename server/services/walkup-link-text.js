@@ -13,6 +13,7 @@ const { toE164, isValidNanpNumber } = require('../utils/phone');
 const { lockSmsPhone } = require('../utils/customer-comms-lock');
 const { isWithinSendWindowET } = require('./messaging/send-window');
 const { isRealProviderSend } = require('./sms-auto-send');
+const { holderTurnedTextsOff } = require('./assessment-report-text');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const STAFF_DAILY_LIMIT = 20;
@@ -31,21 +32,23 @@ const cannotText = () => new LinkTextRefusal(409, 'We could not text that number
 const asked = (database, sinceMs) => database('walkup_link_texts').whereIn('outcome', ['claimed', 'sent'])
   .where('created_at', '>=', new Date(Date.now() - sinceMs));
 
-async function claim(staff, phone) {
+async function claim(staff, phone, textsOff) {
   return db.transaction(async (trx) => {
     await lockSmsPhone(trx, phone); // the lock the form's automatic reply takes, so the two never both go
-    if (await asked(trx, DAY_MS).where({ phone }).first('id')) return null;
-    // Every try counts, refused ones too, so the screen is no way to test numbers.
+    // One staff member's tries go one by one. Each counts, refused ones too, so the screen is no way to test numbers.
+    await trx('technicians').where({ id: staff.technicianId }).forNoKeyUpdate().first('id');
     const [{ count }] = await trx('walkup_link_texts').where({ requested_by: staff.technicianId })
       .where('created_at', '>=', new Date(Date.now() - DAY_MS)).count('id as count');
     if (Number(count) >= STAFF_DAILY_LIMIT) return null;
+    const refused = textsOff || await asked(trx, DAY_MS).where({ phone }).first('id');
     const [row] = await trx('walkup_link_texts').insert({
       phone,
       requested_by: staff.technicianId,
       technician_id: staff.techRole === 'technician' ? staff.technicianId : null,
       consent_text: CONSENT_TEXT,
+      outcome: refused ? 'failed' : 'claimed',
     }).returning('id');
-    return row.id;
+    return refused ? null : row.id;
   });
 }
 
@@ -66,16 +69,16 @@ async function deliver(id, phone) {
     });
   } catch (err) {
     logger.warn(`[walkup-link-text] send failed: ${err.code || err.name || 'error'}`);
-    return { sent: false, deliveryOutcome: err.providerOutcome || 'uncertain' };
+    return err.providerOutcome || { sent: false, deliveryOutcome: 'uncertain' };
   }
 }
 
 /** One text to the number the person typed. `staff` is the signed-in request (technicianId, techRole). */
 async function sendLink(staff, { phone: typed }) {
-  const phone = toE164(typed);
-  if (!phone || !isValidNanpNumber(phone)) throw new LinkTextRefusal(422, 'Check the number. It needs 10 digits.');
+  if (!isValidNanpNumber(typed)) throw new LinkTextRefusal(422, 'Check the number. It needs 10 digits.');
+  const phone = toE164(typed); // after the check: it would quietly drop an extra digit
   if (!isWithinSendWindowET(new Date())) throw cannotText();
-  const id = await claim(staff, phone);
+  const id = await claim(staff, phone, await holderTurnedTextsOff(phone));
   if (!id) throw cannotText();
   const result = await deliver(id, phone);
   if (isRealProviderSend(result)) {

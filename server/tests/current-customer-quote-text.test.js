@@ -37,6 +37,7 @@ jest.mock('../models/db', () => {
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/walkup-link-text', () => ({ hasRecentLinkText: async () => false })); // tested in walkup-link-text-postgres
 jest.mock('../services/sms-template-renderer', () => ({ renderSmsTemplate: (...args) => mockRender(...args) }));
 jest.mock('../services/messaging/send-customer-message', () => ({
   sendCustomerMessage: (...args) => mockSend(...args),
