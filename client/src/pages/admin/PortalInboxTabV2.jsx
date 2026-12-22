@@ -13,7 +13,8 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 // customer service requests, plus visitors who started to book and left. The last 14 days come first; open items older than
 // that are listed one by one under the "Older than 14 days" line. Mark handled
 // works on both. "Close all older" closes every older item and sends nothing to
-// a customer.
+// a customer. A call request on an estimate is worked from its admin notification (owner 2026-12-22); the server lists one
+// here only when it has no open notification.
 //
 // GATE_PORTAL_MESSAGES (the server says `replies: true`): "Reply in portal"
 // answers a chat, a request or a customer's portal message inside the customer

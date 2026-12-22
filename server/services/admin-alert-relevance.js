@@ -150,6 +150,7 @@ const logger = require('./logger');
 const { adminAlertRelevanceLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { VISIT_NEVER_RAN_STATUSES } = require('./invoice-helpers');
+const { CALL_REQUEST_BELL_SQL, isCallRequestBell } = require('./admin-alert-retention');
 // The dedupeKey prefix call-last-name-lookup.js gives its suggestion (its
 // SUGGESTION_KEY_PREFIX). Repeated here, not imported: that module pulls in
 // the county parcel lookup, and this one loads in the scheduler, the triggers
@@ -1836,6 +1837,14 @@ const CLASSES = [
     key: 'portal_request_answered', categories: ['service'], doneWhen: 'request_answered', match: isPortalRequestBell,
     contact: 'customer', contactRule: portalItemAnswered,
     onRetired: (bell, reason) => resolveRequestOf(bell, reason),
+  },
+  { // estimate-change-request.js — a customer's call request on an estimate (owner 2026-12-22). Closed by a person's
+    // contact with that customer after the bell, like a portal request; its request row closes with it.
+    key: 'estimate_call_request', categories: ['estimate_change_request'],
+    match: (meta, row) => isCallRequestBell(row, meta) && !!uuidOrNull(meta.requestId) && !!uuidOrNull(meta.customerId),
+    narrow: (cq) => cq.whereRaw(CALL_REQUEST_BELL_SQL),
+    contact: 'customer', contactRule: portalItemAnswered,
+    onRetired: (bell) => require('./portal-inbox').closeCallRequestsOfDoneAlerts([bell.id]),
   },
   { // notification-triggers.js bundle_quote_requested — an add-service request. Closed by
     // an estimate handed to that customer after the bell; its request row is resolved quietly as "Estimate sent".

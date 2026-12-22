@@ -1348,7 +1348,11 @@ const NotificationService = {
     );
     if (expectedVersion != null) query = query.whereRaw(`${NOTIFICATION_VERSION_SQL} = ?`, [String(expectedVersion)]);
     const updated = await query.update(doneColumns({ by, resolution, keepExisting: true, conn: connection }));
-    if (updated) logger.info(`[notifications] marked ${updated} admin notification(s) done`);
+    if (updated) {
+      logger.info(`[notifications] marked ${updated} admin notification(s) done`);
+      // A call request on an estimate lives in the bell, so Done closes the request behind it.
+      await require('./portal-inbox').closeCallRequestsOfDoneAlerts(list, connection);
+    }
     return updated;
   },
 

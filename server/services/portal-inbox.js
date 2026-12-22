@@ -87,8 +87,23 @@ function openChats(conn = db) {
   return openChatScope(conn('ai_escalations as e'));
 }
 
+// A call request on an estimate is worked from its admin bell (owner 2026-12-22), so the Portal tab and the
+// dashboard's Portal count leave it out while that bell is open. One with no open bell (never raised, or it
+// fell off unanswered) stays listed, so no ask is lost. "Still owed an answer" readers (the lead staleness
+// sweep) keep openRequestScope: a call request waiting in the bell is still an open ask.
+const CALL_REQUEST_SERVICE = 'estimate_callback_request';
+const OPEN_CALL_BELL_SQL = (requestId) => `EXISTS (
+  SELECT 1 FROM notifications n
+  WHERE n.recipient_type = 'admin' AND n.category = 'estimate_change_request'
+    AND n.done_at IS NULL AND n.metadata->>'requestId' = ${requestId}::text
+)`;
+function portalRequestScope(builder) {
+  return openRequestScope(builder)
+    .whereRaw(`NOT (coalesce(r.requested_service, '') = ? AND ${OPEN_CALL_BELL_SQL('r.id')})`, [CALL_REQUEST_SERVICE]);
+}
+
 function openRequests(conn = db) {
-  return openRequestScope(conn('service_requests as r'));
+  return portalRequestScope(conn('service_requests as r'));
 }
 
 // Open unfinished-booking bells (portal-unfinished-bookings.js), as a scope over a
@@ -434,6 +449,43 @@ async function resolveRequestQuietly(requestId, customerId, note, { notAfter = n
   return rows.length;
 }
 
+const callRequestClosed = (conn, note) => ({
+  status: 'resolved',
+  resolved_at: new Date(),
+  status_version: conn.raw('status_version + 1'),
+  admin_notes: conn.raw("concat_ws(E'\\n', nullif(admin_notes, ''), ?::text)", [note]),
+  updated_at: new Date(),
+});
+
+// The call requests behind these admin bells, closed once their bell is done. No customer email. Never throws:
+// the bell's close stands whatever happens here. Returns the number of requests closed.
+async function closeCallRequestsOfDoneAlerts(alertIds, conn = db) {
+  try {
+    return await conn('service_requests')
+      .where({ requested_service: CALL_REQUEST_SERVICE })
+      .whereRaw("coalesce(status, 'new') not in (?, ?, ?)", TERMINAL_REQUEST_STATUSES)
+      .whereRaw(`id::text IN (
+        SELECT n.metadata->>'requestId' FROM notifications n
+        WHERE n.recipient_type = 'admin' AND n.category = 'estimate_change_request'
+          AND n.done_at IS NOT NULL AND n.id::text = ANY(?::text[]))`, [alertIds.map(String)])
+      .update(callRequestClosed(conn, 'Closed with its admin notification.'));
+  } catch (err) {
+    logger.warn(`[portal-inbox] could not close the call requests of done alerts: ${err.message}`);
+    return 0;
+  }
+}
+
+// The customer asks for a call again while an older request is still open with no open bell: that request is
+// closed so the new one rings. False while its bell is open, or was never delivered (its own retry rings it).
+async function supersedeSilentCallRequest(requestId, conn = db) {
+  const closed = await conn('service_requests')
+    .where({ id: requestId, requested_service: CALL_REQUEST_SERVICE })
+    .whereRaw("coalesce(pricing_revision->>'notifiedAt', '') <> ''")
+    .whereRaw(`NOT ${OPEN_CALL_BELL_SQL('service_requests.id')}`)
+    .update(callRequestClosed(conn, 'Replaced by a newer call request.'));
+  return closed > 0;
+}
+
 async function resolveChatQuietly(escalationId, customerId, note, { notAfter = null, conn = db, now = new Date() } = {}) {
   if (!escalationId || !customerId) return 0;
   const boundary = notAfter ? new Date(notAfter) : null;
@@ -571,6 +623,7 @@ module.exports = {
   WINDOW_DAYS,
   openChatScope,
   openRequestScope,
+  portalRequestScope,
   openBookingScope,
   openMessageScope,
   aiReplyInStretch,
@@ -584,6 +637,8 @@ module.exports = {
   closeAlertsWhenHandled,
   closeRequestAlertsOnResolve,
   resolveRequestQuietly,
+  closeCallRequestsOfDoneAlerts,
+  supersedeSilentCallRequest,
   resolveChatQuietly,
   parseCloseCutoff,
 };

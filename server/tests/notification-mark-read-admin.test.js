@@ -19,6 +19,8 @@ jest.mock('../services/sms-operational-actions', () => ({ adoptOlderKeyAlerts: j
 
 const db = require('../models/db');
 const { adoptOlderKeyAlerts, lockOlderKeyAlertCustomers } = require('../services/sms-operational-actions');
+// Done also closes the call request behind a bell (portal-inbox-postgres.test.js covers it on a real database).
+jest.mock('../services/portal-inbox', () => ({ closeCallRequestsOfDoneAlerts: jest.fn(async () => 0) }));
 const NotificationService = require('../services/notification-service');
 
 describe('markReadAdmin', () => {
@@ -136,6 +138,7 @@ describe('markAdminDone', () => {
   test('no expectedVersion adds no version fence (Claude and system callers)', async () => {
     await NotificationService.markAdminDone(['a'], { by: 'claude' });
     expect(db.__q.whereRaw).not.toHaveBeenCalled();
+    expect(require('../services/portal-inbox').closeCallRequestsOfDoneAlerts).toHaveBeenCalledWith(['a'], db);
   });
 
   test('expectedVersion with more than one id writes nothing', async () => {
