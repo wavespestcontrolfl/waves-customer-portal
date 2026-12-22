@@ -11,7 +11,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Trash2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
@@ -19,7 +19,6 @@ import LeadSourceCell from "../../components/admin/LeadSourceCell";
 import { LeadVisitDisclosure } from "../../components/admin/SourceVisitLinks";
 import { MobileCreateAction } from "../../components/admin/AdminMobileActionSlot";
 import useIsMobile from "../../hooks/useIsMobile";
-import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import {
   ActionFeedback,
   Badge,
@@ -48,11 +47,10 @@ import {
 } from "../../components/ui";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
-import { etDateString, etNowMinutes, formatETDateTime } from "../../lib/timezone";
+import { etDateString, formatETDateTime } from "../../lib/timezone";
 import { isConsultationVisit } from "../../lib/consultationVisit";
 import ConsultationStatsPanel from "./ConsultationStatsPanel";
 import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
-import ActionSlider from "../../components/admin/ActionSlider";
 import SectionChips from "../../components/admin/SectionChips";
 import { appointmentStartTimes, bookLeadAppointment, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
 import { formatPhone } from "../../lib/formatPhone";
@@ -411,6 +409,8 @@ const STATUSES = [
   "duplicate",
   "handled",
 ];
+// The stages a person picks. The rest are set by the system or older leads: shown on a lead that has one, never offered.
+const PICKED_STATUSES = ["new", "contacted", "estimate_sent", "won", "lost"];
 const stageLabel = (status) => {
   const words = status.replace(/_/g, " ");
   return words[0].toUpperCase() + words.slice(1);
@@ -468,19 +468,6 @@ function daysSinceContact(lead) {
   const ms = Date.now() - new Date(lead.first_contact_at).getTime();
   return Math.floor(ms / 86400000);
 }
-function StartQuote({ lead, onStart }) {
-  if (lead.estimate_id || lead.estimate_preview || !["new", "contacted"].includes(lead.status)) return null;
-  return (
-    <Button className="min-h-11" variant="primary" onClick={(event) => {
-      event.stopPropagation();
-      onStart(lead);
-    }}>
-      <FilePlus2 size={16} aria-hidden />
-      Start quote
-    </Button>
-  );
-}
-
 function LeadStage({ lead, updateLeadStatus, phone }) {
   return (
     <Select
@@ -489,15 +476,14 @@ function LeadStage({ lead, updateLeadStatus, phone }) {
       onChange={(e) => updateLeadStatus(lead.id, e.target.value, lead.status, lead.updated_at)}
       className={phone && OPEN_FILTER_STATUSES.includes(lead.status) ? "phone-lead-open" : statusSelectClass(lead.status)}
     >
-      {/* 'handled' is system-set only: shown for a lead that has it, never offered */}
-      {STATUSES.filter((s) => s !== "handled" || lead.status === "handled").map((s) => (
+      {STATUSES.filter((s) => PICKED_STATUSES.includes(s) || s === lead.status).map((s) => (
         <option key={s} value={s}>{stageLabel(s)}</option>
       ))}
     </Select>
   );
 }
 
-function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children }) {
+function LeadIdentity({ lead, expanded, onExpand, stage, mode, children }) {
   const phone = mode === "phone";
   const name = (
     <Button
@@ -506,13 +492,10 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
       variant="ghost"
       className="lead-name min-h-11 text-left"
     >
-      {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "Unknown"}
+      {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || lead.phone || lead.email || "Unknown"}
     </Button>
   );
-  // An open lead has Create estimate in its action row.
-  const quote = !expanded && <StartQuote lead={lead} onStart={onStart} />;
   const source = <LeadSourceCell evidence={lead.source_evidence} legacySource={lead.source_name} compact={phone} />;
-  const contact = lead.phone || lead.email || "--";
   const service = lead.service_interest && (
     <div className="text-zinc-900 text-ui-body" title={lead.service_interest}>{leadServiceName(lead)}</div>
   );
@@ -526,29 +509,14 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
   );
 
   if (phone) {
-    const number = String(contact).replace(/^(?:\+?1)?(\d{3})(\d{3})(\d{4})$/, "($1) $2-$3");
     return (
       <div className="phone-lead">
         <div className="phone-lead-line">
           {name}
           <div onClick={(e) => e.stopPropagation()}>{stage}</div>
         </div>
-        <div className="phone-lead-line">
-          <div className="min-w-0 text-ink-secondary">
-            {service}
-            {number}
-          </div>
-          {quote}
-        </div>
-        <div className="phone-lead-info">
-          {source}
-          {received && (
-            <span className="flex items-center gap-1">
-              {daysSinceContact(lead) >= 1 && <AgingBadge lead={lead} />}
-              <Clock size={14} aria-hidden /><span className="sr-only">Received </span>{received}
-            </span>
-          )}
-        </div>
+        {service}
+        <div className="phone-lead-info">{source}</div>
         {followUp}
         {children}
       </div>
@@ -556,8 +524,7 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
   }
   return (
     <>
-      <div className="flex flex-wrap items-center gap-[8px]">{name}<AgingBadge lead={lead} />{quote}</div>
-      <div className="text-ink-secondary text-ui-body">{contact}</div>
+      {name}
       {mode === "compact" && service}
       {children}
       {received && <div className="text-ui-body text-ink-secondary">Received {received}</div>}
@@ -932,7 +899,7 @@ function LeadDialog({ title, onClose, size, error, action, children }) {
 }
 const CUSTOMER_MATCH_NOTE = {
   error: "Customer search failed. Type again to retry.",
-  none: "No customer found. Use Add appointment to create one.",
+  none: "No customer found. Add appointment creates one.",
 };
 // Convert links a lead to a customer that already exists. It opens on the lead's own phone or name, so the match is
 // usually one tap away.
@@ -1115,14 +1082,7 @@ const LEAD_FORM_READY = {
   logCost: (form) => Boolean(form.cost_amount),
   convert: (form) => Boolean(form.customer_id),
   lost: (form) => Boolean(form.reason),
-  callback: (form) => Boolean(form.date && form.time) && !callbackHasPassed(form),
 };
-// The server files a callback time that has passed, and then nobody is reminded of it.
-function callbackHasPassed({ date, time }) {
-  if (!date || !time) return false;
-  const [hour, minute] = time.split(":").map(Number);
-  return date < etDateString() || (date === etDateString() && hour * 60 + minute <= etNowMinutes());
-}
 const leadFormBlocked = (kind, form, saving) => saving || !(LEAD_FORM_READY[kind]?.(form) ?? true);
 const LOST_REASONS = [
   {
@@ -1205,7 +1165,7 @@ const BUILDER_WARRANTY_FILTER_LABELS = {
   expiring: "Builder warranty expiring",
 };
 const LEAD_TABLE_COLUMNS = [
-  { id: "identity", label: "Name / Phone", required: true, width: 22 },
+  { id: "identity", label: "Name", required: true, width: 22 },
   { id: "source", label: "Source", width: 19 },
   { id: "service", label: "Service", width: 15 },
   { id: "urgency", label: "Urgency", width: 8 },
@@ -1292,7 +1252,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const feedbackEnabled = searchParams.get("feedback") === "1";
   const feedbackEnabledRef = useRef(feedbackEnabled);
   feedbackEnabledRef.current = feedbackEnabled;
-  const agentEstimateEnabled = useFeatureFlag("agent_estimate", false);
+
   const compactQueue = useIsMobile(1280);
   const phone = useIsMobile();
   const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
@@ -1303,7 +1263,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // existing per-lead draft silently wins and the text never lands), this
   // is joined onto whatever draft already exists, matching how the
   // Communications composer's own Insert Link actions add a clause to the
-  // current body instead of losing it. "Send consultation link" uses this
+  // current body instead of losing it. "Consultation link" uses this
   // (pre-push Codex P2); a plain click-to-message keeps seeding as before.
   const messageLead = (lead, initialDraft = "", { append = false } = {}) =>
     openMessages?.(
@@ -1324,7 +1284,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         },
       },
     );
-  const [callbackForm, setCallbackForm] = useState(null); // { leadId, date, time, notes }
+
   const [apptForm, setApptForm] = useState(null); // { leadId, date, time, serviceId, serviceType, technicianId, notes }
   const [apptSaving, setApptSaving] = useState(false);
   const [services, setServices] = useState([]);
@@ -1370,8 +1330,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // A popup opens clean: the last one's error is not this one's, and the last result has been read.
   useEffect(() => {
     setFormError("");
-    if (showModal || callbackForm?.leadId || apptForm?.leadId) setNotice(null);
-  }, [showModal, callbackForm?.leadId, apptForm?.leadId]);
+    if (showModal || apptForm?.leadId) setNotice(null);
+  }, [showModal, apptForm?.leadId]);
   const pickConvertCustomer = useCallback((pick) => setFormData((f) => ({
     ...f, customer_id: typeof pick === "function" ? pick(f.customer_id) : pick,
   })), []);
@@ -1850,6 +1810,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       openLostModal(leadId, seenStatus, seenUpdatedAt);
       return;
     }
+    if (status === "won") {
+      setFormData({ leadId, seen_status: seenStatus, seen_updated_at: seenUpdatedAt });
+      setShowModal("convert");
+      return;
+    }
     try {
       await adminFetch(`/admin/leads/${leadId}`, {
         method: "PUT",
@@ -1965,12 +1930,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           body: formData,
         });
         refreshOpenLead(formData.leadId);
-      } else if (showModal === "assign") {
-        await adminFetch(`/admin/leads/${formData.leadId}/assign`, {
-          method: "POST",
-          body: { technician_id: formData.technician_id },
-        });
-        refreshOpenLead(formData.leadId);
       } else if (showModal === "builderWarranty") {
         await adminFetch(`/admin/leads/${formData.leadId}`, {
           method: "PUT",
@@ -1999,20 +1958,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     }
     setLoading(false);
   };
-  const saveCallback = async (lead) => {
-    setLoading(true);
-    setFormError("");
-    try {
-      const { date, time, notes } = callbackForm;
-      await adminFetch(`/admin/leads/${lead.id}/schedule-callback`, { method: "POST", body: { date, time, notes } });
-      setCallbackForm(null);
-      refreshOpenLead(lead.id);
-    } catch (e) {
-      setFormError(e.message);
-    }
-    setLoading(false);
-  };
-
   // ═════════════════════════════════════════════════════════════════════════
   // PIPELINE TAB
   // ═════════════════════════════════════════════════════════════════════════
@@ -2153,7 +2098,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                           {[
                             ["identity", <TD key="identity">
                               <LeadIdentity lead={lead} expanded={isExpanded} onExpand={expandLead}
-                                onStart={startEstimate} stage={stage} mode={columnMode}>
+                                stage={stage} mode={columnMode}>
                                 <LeadDraftActionStrip lead={lead} openEstimateSend={openEstimateSend}
                                   navigate={navigate} onSent={loadLeads} />
                               </LeadIdentity>
@@ -2247,64 +2192,20 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                             >
                               {" "}
                               <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
-                                {/* In the order staff use them. */}
-                                <ActionSlider
-                                  label={`Actions for ${leadName(lead) || "lead"}`}
-                                  className="mb-3"
-                                  actions={[
-                                    lead.phone && { key: "message", label: "Message", onClick: () => messageLead(lead) },
-                                    lead.phone && { key: "call", label: "Call", onClick: () => callLead(lead) },
-                                    { key: "estimate", label: "Create estimate", onClick: () => startEstimate(lead) },
-                                    consultationLink && {
-                                      key: "consultation",
-                                      label: "Send consultation link",
-                                      disabled: consultationLink.loading || consultationLink.minting || !consultationLink.available,
-                                      onClick: () => sendConsultationLink(lead),
-                                    },
-                                    {
-                                      key: "appointment",
-                                      label: "Add appointment",
-                                      onClick: () => setApptForm(leadAppointmentDraft(lead, services)),
-                                    },
-                                    {
-                                      key: "callback",
-                                      label: "Schedule callback",
-                                      onClick: () => setCallbackForm({ leadId: lead.id, date: "", time: "", notes: "" }),
-                                    },
-                                    isOpenLead && agentEstimateEnabled && {
-                                      key: "agent",
-                                      label: "Agent estimate",
-                                      onClick: () =>
-                                        navigate(`/admin/agent-estimate?leadId=${encodeURIComponent(lead.id)}`),
-                                    },
-                                    {
-                                      key: "convert",
-                                      label: "Convert to customer",
-                                      onClick: () => {
-                                        setFormData({
-                                          leadId: lead.id, seen_status: lead.status, seen_updated_at: lead.updated_at,
-                                        });
-                                        setShowModal("convert");
-                                      },
-                                    },
-                                    {
-                                      key: "assign",
-                                      label: "Assign",
-                                      // Opens on the current assignee; "-- Select --" ('') sends an explicit unassign,
-                                      // never a missing key.
-                                      onClick: () => {
-                                        setFormData({ leadId: lead.id, technician_id: lead.assigned_to || "" });
-                                        setShowModal("assign");
-                                      },
-                                    },
-                                    {
-                                      key: "lost",
-                                      label: "Mark lost",
-                                      onClick: () => openLostModal(lead.id, lead.status, lead.updated_at),
-                                    },
-                                    { key: "delete", label: "Delete lead", quiet: true, onClick: () => deleteLead(lead) },
-                                  ]}
-                                />
+                                {/* Two by two on a phone, so nothing is off screen (owner 2026-12-22). Won, Lost and booking are in the stage dropdown. */}
+                                <div role="group" aria-label={`Actions for ${leadName(lead) || "lead"}`} className="mb-3 grid grid-cols-2 gap-2 md:flex">
+                                  {lead.phone && <Button onClick={() => messageLead(lead)}>Message</Button>}
+                                  {lead.phone && <Button onClick={() => callLead(lead)}>Call</Button>}
+                                  <Button onClick={() => startEstimate(lead)}>Create estimate</Button>
+                                  {consultationLink && (
+                                    <Button
+                                      disabled={consultationLink.loading || consultationLink.minting || !consultationLink.available}
+                                      onClick={() => sendConsultationLink(lead)}
+                                    >
+                                      Consultation link
+                                    </Button>
+                                  )}
+                                </div>
                                 {/* Why the link is off: a phone has no hover text. */}
                                 {consultationLink?.reason && !consultationLink.available && (
                                   <p className="mb-3 text-ui-body text-ink-secondary">{consultationLink.reason}</p>
@@ -2427,6 +2328,12 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             From the lead: {lead.service_interest}
                                           </div>
                                         )}
+                                      </div>{" "}
+                                      <div>
+                                        Phone:{" "}
+                                        <span className="text-zinc-900">
+                                          {lead.phone || "--"}
+                                        </span>
                                       </div>{" "}
                                       <div>
                                         Email:{" "}
@@ -2832,78 +2739,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                     </div>
                                   );
                                 })()}
-                                {callbackForm &&
-                                  callbackForm.leadId === lead.id && (
-                                    <LeadDialog title="Schedule callback" onClose={() => setCallbackForm(null)}
-                                      error={callbackHasPassed(callbackForm) ? "That time has passed." : formError}
-                                      action={{ label: "Save", disabled: leadFormBlocked("callback", callbackForm, loading), onClick: () => saveCallback(lead) }}>
-                                      <div className="grid grid-cols-2 gap-x-2 gap-y-3">
-                                        <Field label="Date">
-                                          <Input type="date" min={etDateString()} value={callbackForm.date}
-                                            onChange={(e) => setCallbackForm((prev) => ({ ...prev, date: e.target.value }))} />
-                                        </Field>
-                                        <Field label="Time">
-                                          <Input type="time" value={callbackForm.time}
-                                            onChange={(e) => setCallbackForm((prev) => ({ ...prev, time: e.target.value }))} />
-                                        </Field>
-                                        <Field label="Notes" className="col-span-2">
-                                          <Textarea value={callbackForm.notes || ""} className="w-full resize-y"
-                                            onChange={(e) => setCallbackForm((prev) => ({ ...prev, notes: e.target.value }))} />
-                                        </Field>
-                                      </div>
-                                    </LeadDialog>
-                                  )}
-                                {apptForm && apptForm.leadId === lead.id && (
-                                  <LeadDialog title="Add appointment" error={formError} onClose={() => setApptForm(null)}
-                                    action={{
-                                      label: "Save",
-                                      loading: apptSaving,
-                                      disabled: !apptForm.date || !apptForm.time || !(apptForm.serviceType || "").trim(),
-                                      onClick: saveAppointment,
-                                    }}>
-                                    <div className="grid grid-cols-2 gap-x-2 gap-y-3">
-                                      <Field label="Date">
-                                        {/* The server refuses a day that has passed (ET). */}
-                                        <Input type="date" min={etDateString()} value={apptForm.date}
-                                          onChange={(e) => setApptForm((prev) => ({ ...prev, date: e.target.value }))} />
-                                      </Field>
-                                      {/* Windows start on the hour (owner rule); the server rejects non-HH:00 anyway. */}
-                                      <Field label="Time">
-                                        <Select value={apptForm.time}
-                                          onChange={(e) => setApptForm((prev) => ({ ...prev, time: e.target.value }))}>
-                                          <option value="">Choose</option>
-                                          {appointmentStartTimes(apptForm.serviceId, services).map((time) => (
-                                            <option key={time.value} value={time.value}>{time.label}</option>
-                                          ))}
-                                        </Select>
-                                      </Field>
-                                      <Field label="Service" className="col-span-2">
-                                        <Select value={apptForm.serviceId}
-                                          onChange={(e) => setApptForm((prev) => withAppointmentService(prev, e.target.value, services, lead))}>
-                                          <option value="">{lead.service_interest ? `${lead.service_interest} (from lead)` : "Choose"}</option>
-                                          {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                                        </Select>
-                                      </Field>
-                                      <Field label="Technician" className="col-span-2">
-                                        <Select value={apptForm.technicianId}
-                                          onChange={(e) => setApptForm((prev) => ({ ...prev, technicianId: e.target.value }))}>
-                                          <option value="">Unassigned</option>
-                                          {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-                                        </Select>
-                                      </Field>
-                                      <Field label="Notes" className="col-span-2">
-                                        <Textarea value={apptForm.notes || ""} className="w-full resize-y"
-                                          onChange={(e) => setApptForm((prev) => ({ ...prev, notes: e.target.value }))} />
-                                      </Field>
-                                    </div>
-                                    {/* The server books a Waves Assessment without winning the lead (owner ruling 2026-09-08). */}
-                                    <p className="m-0 mt-3 text-ui-body text-ink-secondary">
-                                      {isConsultationVisit({ serviceType: apptForm.serviceType })
-                                        ? "Saving creates a customer from this lead (if not already linked) and books the assessment. It does not mark the lead won; the lead converts when a quote is accepted or a paid service books."
-                                        : "Saving creates a customer from this lead (if not already linked) and marks the lead won."}
-                                    </p>
-                                  </LeadDialog>
-                                )}
                               </div>{" "}
                             </TD>
                           </TR>
@@ -3895,6 +3730,62 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const save = (label, disabled = saveOff) => ({ label, disabled, loading, onClick: submitForm });
   // The Follow-Up panel loads and reports for itself.
   const tabLoadError = { pipeline: pipelineLoadError, sources: loadError, analytics: loadError }[tab];
+  // Outside the rows: Won opens this from a lead that may be closed.
+  const renderAppointment = () => {
+    if (!apptForm) return null;
+    const { lead } = apptForm;
+    return (
+      <LeadDialog title="Add appointment" error={formError} onClose={() => setApptForm(null)}
+        action={{
+          label: "Save",
+          loading: apptSaving,
+          disabled: !apptForm.date || !apptForm.time || !(apptForm.serviceType || "").trim(),
+          onClick: saveAppointment,
+        }}>
+        <div className="grid grid-cols-2 gap-x-2 gap-y-3">
+          <Field label="Date">
+            {/* The server refuses a day that has passed (ET). */}
+            <Input type="date" min={etDateString()} value={apptForm.date}
+              onChange={(e) => setApptForm((prev) => ({ ...prev, date: e.target.value }))} />
+          </Field>
+          {/* Windows start on the hour (owner rule); the server rejects non-HH:00 anyway. */}
+          <Field label="Time">
+            <Select value={apptForm.time}
+              onChange={(e) => setApptForm((prev) => ({ ...prev, time: e.target.value }))}>
+              <option value="">Choose</option>
+              {appointmentStartTimes(apptForm.serviceId, services).map((time) => (
+                <option key={time.value} value={time.value}>{time.label}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Service" className="col-span-2">
+            <Select value={apptForm.serviceId}
+              onChange={(e) => setApptForm((prev) => withAppointmentService(prev, e.target.value, services, lead))}>
+              <option value="">{lead.service_interest ? `${lead.service_interest} (from lead)` : "Choose"}</option>
+              {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Technician" className="col-span-2">
+            <Select value={apptForm.technicianId}
+              onChange={(e) => setApptForm((prev) => ({ ...prev, technicianId: e.target.value }))}>
+              <option value="">Unassigned</option>
+              {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </Select>
+          </Field>
+          <Field label="Notes" className="col-span-2">
+            <Textarea value={apptForm.notes || ""} className="w-full resize-y"
+              onChange={(e) => setApptForm((prev) => ({ ...prev, notes: e.target.value }))} />
+          </Field>
+        </div>
+        {/* The server books a Waves Assessment without winning the lead (owner ruling 2026-09-08). */}
+        <p className="m-0 mt-3 text-ui-body text-ink-secondary">
+          {isConsultationVisit({ serviceType: apptForm.serviceType })
+            ? "Saving creates a customer from this lead (if not already linked) and books the assessment. It does not mark the lead won; the lead converts when a quote is accepted or a paid service books."
+            : "Saving creates a customer from this lead (if not already linked) and marks the lead won."}
+        </p>
+      </LeadDialog>
+    );
+  };
   const renderModal = () => {
     if (!showModal) return null;
     if (showModal === "newLead")
@@ -4147,6 +4038,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             selectedId={formData.customer_id}
             onPick={pickConvertCustomer}
           />
+          <Button className="mb-3" onClick={() => {
+            const lead = leads.find((row) => row.id === formData.leadId);
+            setShowModal(null);
+            if (lead) setApptForm(leadAppointmentDraft(lead, services));
+          }}>
+            Add appointment
+          </Button>
           <LeadField
             label="Monthly Value ($)"
             value={formData.monthly_value}
@@ -4222,26 +4120,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               className="w-full min-h-[80px] resize-y box-border"
             />
           </Field>{" "}
-        </LeadDialog>
-      );
-    if (showModal === "assign")
-      return (
-        <LeadDialog title="Assign lead" error={formError} onClose={() => setShowModal(null)} action={save("Assign", false)}>
-          {" "}
-          <LeadField
-            label="Technician"
-            value={formData.technician_id}
-            onChange={(v) =>
-              setFormData((f) => ({
-                ...f,
-                technician_id: v,
-              }))
-            }
-            options={techs.map((t) => ({
-              value: t.id,
-              label: t.name,
-            }))}
-          />{" "}
         </LeadDialog>
       );
     if (showModal === "newSource")
@@ -4462,6 +4340,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       {tab === "sources" && renderSources()}
       {tab === "analytics" && renderAnalytics()}
       {renderModal()}
+      {renderAppointment()}
       {confirmDialog}
     </UiSurface>
   );
