@@ -13,6 +13,54 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {
+      "id": "3beb371e6d36a93884f3fc76",
+      "module": "VoiceWaiting.jsx",
+      "ui": {
+        "file": "client/src/components/admin/VoiceWaiting.jsx",
+        "line": 29,
+        "handler": "VoiceWaiting"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/intelligence-bar/waiting",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "tools": [],
+      "permission": "requires_action_review",
+      "approval": "requires_action_review",
+      "inputsAndEffects": "requires_action_review",
+      "reviewedFingerprint": "LL_cse4uAVAI3Gvj4gVurrCNzRHiOINfI5avjjrvhk4",
+      "exception": {
+        "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
+        "reason": "IB transport: lists the operator's own spoken requests that still have an undecided card. It reads the bar's own card store, no business record, and the bar already holds those cards."
+      }
+    },
+    {
+      "id": "5fed7a769bd538ab175ade7c",
+      "module": "VoiceWaiting.jsx",
+      "ui": {
+        "file": "client/src/components/admin/VoiceWaiting.jsx",
+        "line": 42,
+        "handler": "VoiceWaiting"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_exception",
+      "tools": [],
+      "permission": "requires_action_review",
+      "approval": "requires_action_review",
+      "inputsAndEffects": "requires_action_review",
+      "reviewedFingerprint": "M4uZKuArtwuGF1W052n8r7aB_-J9wy6nqV707dyiw1Y",
+      "exception": {
+        "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
+        "reason": "IB card transport: the waiting list asks for an ended card again (/show-again: a fresh proposal, never a commit) or drops it (/cancel-action). Exposing either as a model tool would cross the confirmation boundary; the domain action stays its own census row."
+      }
+    },
     {"id":"560a2fba52d1af907aa022eb","module":"shared admin","ui":{"file":"client/src/lib/quickLinkCodes.js","line":29,"handler":"customerLinkForCode"},"operation":{"method":"POST","endpoint":"/admin/communications/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"x5YnYpSPKKfYstBW_7CTSdFUI2XDdgD7C0L1V2Xkvig","exception":{"review":"Quick Links for technicians and codes (owner 2026-12-21, \"ok go, build\"): exact request reviewed with server/services/tech-quick-links.js and server/tests/tech-quick-links.test.js.","reason":"Shows one customer link as a QR code on the staff phone, on a tap. The server answers with the link alone and sends nothing. A code needs a person holding the screen, so the Intelligence Bar has no equivalent; its create_customer_link tool covers making the link."}},
     {"id":"ff21277316ddd3e63145d807","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":100,"handler":"OrderAddCard"},"operation":{"method":"GET","endpoint":"/admin/inventory/order-catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rsBuhHYCxOnuUgjs2rGrbHW_xkS_NX8jGeY08aKlAcE","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's product search for a person picking by eye (no prices, vendors or SKUs); the office assistant already searches products and stock with its own tools."}},
     {"id":"30700789c954d5a2f3ba869c","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":52,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WUix7YpIrQIQE8ooHufVtImHRQKkdjny8TPKTvzz8Yg","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's Add (office) and Ask (technician); the office assistant already has create_restock_request, which writes to the same list."}},
@@ -115,6 +163,26 @@
       "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
       "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
       "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+    },
+    {
+      "id": "cce615c80d478ba32bff7da8",
+      "module": "QuotePathPanel.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/QuotePathPanel.jsx",
+        "line": 58,
+        "handler": "QuotePathPanel"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/leads/analytics/quote-paths",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "j1tWcLmyHFazYhVVKxGgaYG2Fa6g1nQDDtNVyoqeR9Y",
+      "exception": {
+        "review": "Quote request vs quote wizard panel (Leads -> Analytics): admin-only aggregate read. Reviewed with server/tests/lead-quote-paths-postgres.test.js and client/src/pages/admin/QuotePathPanel.test.jsx.",
+        "reason": "Read-only: loads GET /admin/leads/analytics/quote-paths (adminAuthenticate + requireAdmin) and renders counts of people per path. No names or contacts in the response, no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "ee542f4900aa942100ee6ed4",

@@ -8,7 +8,8 @@ const STILL_ROW = "flex w-full min-h-12 items-center gap-3 border-0 bg-transpare
 const ROW = `${STILL_ROW} cursor-pointer hover:bg-[var(--surface-hover)] u-focus-ring`;
 const LINE = "border-0 border-t border-solid border-[var(--border-subtle)] first:border-t-0";
 
-function RowText({ title, meta, amount, strong }) {
+// `share` is a percentage that only fits beside the amount on wider screens.
+function RowText({ title, meta, amount, share, strong }) {
   return (
     <>
       <span className="min-w-0 flex-1">
@@ -16,18 +17,19 @@ function RowText({ title, meta, amount, strong }) {
         {meta ? <span className="block text-[var(--text-secondary)]">{meta}</span> : null}
       </span>
       {amount ? <span className={cn("u-nums whitespace-nowrap", strong && "font-medium")}>{amount}</span> : null}
+      {share ? <span className="hidden w-20 text-right text-[var(--text-secondary)] u-nums md:block">{share}</span> : null}
     </>
   );
 }
 
 // A row that opens its details in place.
-export function DisclosureRow({ open, onToggle, title, meta, amount, children }) {
+export function DisclosureRow({ open, onToggle, title, meta, amount, share, children }) {
   const panelId = useId();
   return (
     <div className={LINE}>
       <button type="button" className={ROW} aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={onToggle}>
         <ChevronRight size={16} strokeWidth={1.9} aria-hidden className={cn("shrink-0 text-[var(--text-secondary)]", open && "rotate-90")} />
-        <RowText title={title} meta={meta} amount={amount} strong />
+        <RowText title={title} meta={meta} amount={amount} share={share} strong />
       </button>
       {open ? <div id={panelId} className="border-0 border-t border-solid border-[var(--border-subtle)]">{children}</div> : null}
     </div>
@@ -35,7 +37,7 @@ export function DisclosureRow({ open, onToggle, title, meta, amount, children })
 }
 
 // A row that opens an account's register.
-export function AccountRow({ title, meta, amount, onOpen }) {
+export function AccountRow({ title, meta, amount, share, onOpen }) {
   return (
     <div className={LINE}>
       <button
@@ -47,7 +49,7 @@ export function AccountRow({ title, meta, amount, onOpen }) {
           onOpen();
         }}
       >
-        <RowText title={title} meta={meta} amount={amount} />
+        <RowText title={title} meta={meta} amount={amount} share={share} />
       </button>
     </div>
   );
@@ -82,6 +84,22 @@ export function TickRow({ label, title, meta, amount, checked, disabled = false,
         <Checkbox aria-label={label} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
         <RowText title={title} meta={meta} amount={amount} />
       </label>
+    </div>
+  );
+}
+
+// A figure with nothing behind it to open.
+export function FigureRow({ title, meta, amount, share, highlight = false, indent = false }) {
+  return (
+    <div
+      className={cn(
+        LINE,
+        STILL_ROW,
+        indent && "pl-11",
+        highlight && "border-[var(--waves-ice-border)] bg-[var(--waves-ice)] text-[var(--waves-navy)]",
+      )}
+    >
+      <RowText title={title} meta={meta} amount={amount} share={share} strong={highlight} />
     </div>
   );
 }

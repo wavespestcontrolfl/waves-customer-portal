@@ -5,7 +5,7 @@ const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 // Route notices expire at the end of the visit's ET day. Watering notes
 // follow the actual completion day. Keep disputes and standing notes.
-const DAY_SCOPED_NOTICE_TYPES_SQL = "'customer_visit_photos', 'tech_open_visit_nudge', 'tech_clock_out_reminder', 'schedule_block_reminder'";
+const DAY_SCOPED_NOTICE_TYPES_SQL = "'customer_visit_photos', 'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_clock_notice', 'schedule_block_reminder'";
 const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
 
 function pastDayRouteNoticeSql(alias, today) {
