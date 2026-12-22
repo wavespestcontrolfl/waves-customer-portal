@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within, cleanup } from "@testing-library/react";
 import { BrowserRouter } from "react-router-dom";
 import AccountingPage from "./AccountingPage";
 
@@ -177,7 +177,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     await waitFor(() => expect(screen.getByText("Stripe payout settled")).toBeTruthy());
     expect(screen.getByText("1–100 of 150 entries")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Next page" }).disabled).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
 
     // New Account dialog switches Account Subtype options to match selected Account Type using canonical statement subtypes
     fireEvent.click(screen.getByRole("button", { name: "New account" }));
