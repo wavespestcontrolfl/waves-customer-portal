@@ -9,7 +9,7 @@ const knexFactory = require('knex');
 const { randomUUID } = require('crypto');
 const {
   addSourceRegistryJoin, applyCallListOrder, decorateCalls, loadCurrentMonth, sourceSelectColumns,
-  _private: { currentETMonthWindow, sourceEvidence },
+  _private: { currentETMonthWindow, displayEvidence, sourceEvidence, sourceSortExpression },
 } = require('../services/call-log-analytics');
 const { loadRelatedVisits } = require('../services/related-visit-links');
 const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
@@ -34,13 +34,23 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
       t.uuid('id').primary(); t.string('direction'); t.string('from_phone'); t.string('to_phone');
       t.string('source'); t.string('twilio_call_sid'); t.string('google_ads_call_resource_name');
       t.jsonb('metadata'); t.timestamp('created_at', { useTz: true });
+      t.uuid('customer_id'); t.string('processing_status'); t.uuid('processing_token'); t.string('disposition');
+      t.text('invalid_reason'); t.string('v2_extraction_status'); t.jsonb('ai_extraction_enriched'); t.integer('duration_seconds');
     });
+    await db.schema.createTable('customers', (t) => {
+      t.uuid('id').primary(); t.timestamp('created_at', { useTz: true }); t.timestamp('deleted_at', { useTz: true });
+      for (const column of ['phone', 'secondary_phone', 'service_contact_phone', 'service_contact2_phone', 'service_contact3_phone']) t.string(column);
+    });
+    await db.schema.createTable('lsa_leads', (t) => { t.uuid('call_log_id').unique(); });
+    await db.schema.createTable('sms_log', (t) => { t.string('twilio_sid'); t.string('to_phone'); t.string('direction'); });
     await db.schema.createTable('lead_sources', (t) => {
       t.uuid('id').primary(); t.string('twilio_phone_number'); t.string('name'); t.string('source_type');
-      t.string('domain'); t.string('landing_page_url'); t.boolean('is_active'); t.timestamp('updated_at', { useTz: true });
+      t.string('domain'); t.string('landing_page_url'); t.boolean('is_active'); t.timestamp('updated_at', { useTz: true }); t.string('channel');
     });
     await db.schema.createTable('leads', (t) => {
       t.uuid('id').primary(); t.string('status'); t.string('twilio_call_sid'); t.uuid('customer_id'); t.timestamp('deleted_at', { useTz: true });
+      t.uuid('lead_source_id'); t.string('phone'); t.string('twilio_message_sid'); t.string('first_contact_channel'); t.string('lead_type');
+      t.jsonb('extracted_data'); t.timestamp('first_contact_at', { useTz: true }); t.timestamp('created_at', { useTz: true });
     });
     await db.schema.createTable('scheduled_services', (t) => {
       t.uuid('id').primary(); t.uuid('source_call_log_id'); t.string('status'); t.date('scheduled_date');
@@ -116,8 +126,9 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
     expect(ascending.slice(0, 21).every((row) => sourceEvidence(row).kind === 'google_ads')).toBe(true);
     expect(sourceEvidence(ascending[0])).toEqual(expect.objectContaining({ detail: 'Matched call report' }));
     expect(sourceEvidence(ascending[21]).kind).toBe('google_business');
-    expect(ascending[22].direction).toBe('outbound');
-    expect(ascending.slice(23, 28).every((row) => sourceEvidence(row).kind === 'unknown')).toBe(true);
+    // 'Other call' (unproven) sorts before 'Outbound call'.
+    expect(ascending[27].direction).toBe('outbound');
+    expect(ascending.slice(22, 27).every((row) => sourceEvidence(row).kind === 'unknown')).toBe(true);
     expect(ascending.slice(28).every((row) => sourceEvidence(row).kind === 'website')).toBe(true);
     const descending = await listQuery({ sort: 'source', order: 'desc' });
     expect(descending).toHaveLength(200);
@@ -146,16 +157,116 @@ describePg('call-log analytics SQL (PostgreSQL 16–18)', () => {
     expect(result.sources.filter((group) => group.kind === 'unknown').reduce((sum, group) => sum + group.count, 0)).toBe(5);
     expect(JSON.stringify(result.sources)).not.toContain('+19995550123');
     expect(result.sources).toEqual(expect.arrayContaining([
-      { kind: 'google_ads', label: 'Google Ads', detail: 'ZZZ custom Google placement', count: 20 },
-      { kind: 'google_ads', label: 'Google Ads', detail: 'Matched call report', count: 1 },
-      { kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Sarasota', count: 1 },
-      { kind: 'website', label: 'Website', detail: 'Website · wavespestcontrol.com', count: 229 },
+      { segment: 'other', kind: 'google_ads', label: 'Google Ads', detail: 'ZZZ custom Google placement', count: 20 },
+      { segment: 'other', kind: 'google_ads', label: 'Google Ads', detail: 'Matched call report', count: 1 },
+      { segment: 'other', kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Sarasota', count: 1 },
+      { segment: 'other', kind: 'website', label: 'Website', detail: 'Website · wavespestcontrol.com', count: 229 },
     ]));
   });
 
   test('caller history uses all inbound lines and date/id order, not only the selected page', async () => {
     const [decorated] = await decorateCalls(db, [rows[249]]);
     expect(decorated.caller_history).toBe('returning');
+  });
+
+  // A second month keeps these rows out of the totals above.
+  describe('who called, and how they first came', () => {
+    const DAY = 86400000;
+    const at = (days) => new Date(Date.parse('2026-10-15T16:00:00.000Z') + days * DAY);
+    const MAIN = '+19412975749';
+    const GBP = '+19413521572';
+    const ids = {};
+    const call = (name, extra) => {
+      ids[name] = randomUUID();
+      return { id: ids[name], direction: 'inbound', to_phone: MAIN, twilio_call_sid: `CT${name}`, metadata: {}, created_at: at(0),
+        processing_status: 'processed', duration_seconds: 120, ...extra };
+    };
+    const nature = (value) => ({ v2_extraction_status: 'valid', ai_extraction_enriched: { call_nature: value } });
+
+    beforeAll(async () => {
+      const linked = randomUUID();
+      const deleted = randomUUID();
+      await db('customers').insert([
+        { id: linked, created_at: at(-9) },
+        { id: randomUUID(), service_contact2_phone: '(941) 555-0201', created_at: at(-9) },
+        { id: randomUUID(), phone: '9415550202', created_at: at(0.01) },
+        { id: deleted, phone: '9415550203', created_at: at(-9), deleted_at: at(-1) },
+      ]);
+      const referral = randomUUID();
+      await db('lead_sources').insert({ id: referral, name: 'Neighbor', source_type: 'referral' });
+      const webEvidence = (kind, label) => ({ source_evidence: { kind, label, basis: 'Observed.' } });
+      await db('leads').insert([
+        { id: randomUUID(), phone: '(941) 555-0202', created_at: at(0.01) },
+        { id: randomUUID(), phone: '9415550207', created_at: at(20) },
+        // Began online before the call: its own proof is the origin.
+        { id: randomUUID(), phone: '9415550208', twilio_call_sid: 'CTwebLead', first_contact_channel: 'form', first_contact_at: at(-2), created_at: at(-2), extracted_data: webEvidence('chatgpt', 'ChatGPT') },
+        // Began with this call: evidence of a later website visit is not the origin.
+        { id: randomUUID(), phone: '9415550209', twilio_call_sid: 'CTcallLead', first_contact_channel: 'call', first_contact_at: at(0), created_at: at(0), extracted_data: webEvidence('google_ads', 'Google Ads') },
+        { id: randomUUID(), phone: '9415550210', twilio_call_sid: 'CTofficeLead', first_contact_channel: 'call', lead_source_id: referral, first_contact_at: at(0), created_at: at(0) },
+      ]);
+      await db('call_log').insert([
+        call('linkedCustomer', { from_phone: '+19415550200', customer_id: linked }),
+        call('contactPhone', { from_phone: '+19415550201', ...nature('new_lead') }),
+        call('becameCustomer', { from_phone: '+19415550202' }),
+        call('deletedCustomer', { from_phone: '+19415550203', customer_id: deleted }),
+        call('spam', { from_phone: '+19415550204', invalid_reason: 'solicitor' }),
+        call('vendor', { from_phone: '+19415550205', ...nature('vendor_or_partner') }),
+        call('short', { from_phone: '+19415550206', processing_status: null, duration_seconds: 14 }),
+        call('leadWeeksLater', { from_phone: '+19415550207' }),
+        call('inProgress', { from_phone: 'anonymous', processing_status: null, duration_seconds: null }),
+        call('lsa', { from_phone: '+19415550211', to_phone: '+19413187612' }),
+        call('webLead', { from_phone: '+19415550208' }),
+        call('callLead', { from_phone: '+19415550209' }),
+        call('officeLead', { from_phone: '+19415550210' }),
+        call('firstGbp', { from_phone: '+19415550212', to_phone: GBP, created_at: at(-5), metadata: { numberType: 'gbp_tracking', location: 'GBP — Venice' } }),
+        call('laterMain', { from_phone: '9415550212', ...nature('new_lead') }),
+        call('firstMain', { from_phone: '+19415550213', created_at: at(-5), ...nature('new_lead') }),
+        call('laterGbp', { from_phone: '+19415550213', to_phone: GBP, created_at: at(-4), metadata: { numberType: 'gbp_tracking' } }),
+      ]);
+      await db('lsa_leads').insert({ call_log_id: ids.lsa });
+    });
+
+    const load = async () => {
+      const query = db('call_log as cl').whereIn('cl.id', Object.values(ids))
+        .select('cl.*', db.raw('? as sorted_label', [sourceSortExpression(db)]), ...sourceSelectColumns(db));
+      return addSourceRegistryJoin(query, db);
+    };
+
+    test('each unproven call has one caller type, and the sort label is the shown label', async () => {
+      const found = await load();
+      expect(found).toHaveLength(Object.keys(ids).length);
+      for (const row of found) expect(displayEvidence(row).label).toBe(row.sorted_label);
+      const label = (name) => found.find((row) => row.id === ids[name]).sorted_label;
+      expect(Object.fromEntries(Object.keys(ids).map((name) => [name, label(name)]))).toEqual({
+        linkedCustomer: 'Existing customer', contactPhone: 'Existing customer', becameCustomer: 'New lead', deletedCustomer: 'Other call',
+        spam: 'Spam or vendor', vendor: 'Spam or vendor', short: 'Short call, no details', leadWeeksLater: 'Other call',
+        inProgress: 'Other call', lsa: 'Google LSA', webLead: 'New lead', callLead: 'New lead', officeLead: 'New lead',
+        firstGbp: 'Google Business Profile', laterMain: 'New lead', firstMain: 'New lead', laterGbp: 'Google Business Profile',
+      });
+    });
+
+    test('an earlier proven source is shown apart from this call, never as its proof', async () => {
+      const decorated = await decorateCalls(db, await load());
+      const shown = (name) => decorated.find((row) => row.id === ids[name]);
+      expect(shown('laterMain').source_evidence).toMatchObject({ kind: 'unknown', label: 'New lead' });
+      expect(shown('laterMain').original_source).toMatchObject({ label: 'Google Business Profile', detail: 'Maps listing · Venice' });
+      expect(shown('webLead').original_source).toMatchObject({ label: 'ChatGPT' });
+      expect(shown('officeLead').original_source).toMatchObject({ label: 'Referral' });
+      for (const name of ['callLead', 'firstMain', 'laterGbp', 'firstGbp', 'lsa', 'short']) expect(shown(name).original_source).toBeNull();
+      expect(shown('spam')).not.toHaveProperty('_caller_type');
+    });
+
+    test('the month counts every call once and gives new leads their earlier source', async () => {
+      const result = await loadCurrentMonth(db, at(0));
+      expect(result.total).toBe(17);
+      expect(result.sources.reduce((sum, row) => sum + row.count, 0)).toBe(17);
+      expect(result.sources).toEqual(expect.arrayContaining([
+        expect.objectContaining({ segment: 'new_lead', label: 'ChatGPT', count: 1 }),
+        expect.objectContaining({ segment: 'new_lead', label: 'Google Business Profile', detail: 'Originally · Maps listing · Venice', count: 1 }),
+        expect.objectContaining({ segment: 'new_lead', label: 'Source unknown', count: 3 }),
+        expect.objectContaining({ segment: 'other', label: 'Existing customer', count: 2 }),
+      ]));
+    });
   });
 
   test('detail outcomes include every explicit visit and direct-or-record invoice without cross-visit inference', async () => {
