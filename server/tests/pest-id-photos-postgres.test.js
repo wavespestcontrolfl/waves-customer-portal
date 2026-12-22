@@ -85,9 +85,35 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     expect((await call('GET', '/photos?line=pest')).photos).toEqual([]);
   });
 
+  test('a look-alike of another line still brings its picture to a lawn SOP, and one unreadable picture costs only itself', async () => {
+    const { photo } = await add();
+    const pair = await add({ subject: 'big-eyed-bug', caption: 'Wide head' });
+    await approve(photo.id); await approve(pair.photo.id);
+    const lawn = (await call('GET', '/photos?line=lawn')).photos;
+    expect(lawn.map((card) => card.subject)).toEqual(['chinch-bug']);
+    expect(lawn[0].confusedWith[0]).toMatchObject({ subject: 'big-eyed-bug', caption: 'Wide head', photoUrl: expect.stringContaining('pest-id-photos/') });
+    PhotoService.getViewUrl.mockRejectedValueOnce(new Error('signing down'));
+    expect((await call('GET', '/photos')).photos).toHaveLength(1);
+  });
+
+  test('a photo whose record cannot be saved does not stay in storage', async () => {
+    mockViewer.id = '99999999-9999-4999-8999-999999999999'; // no such staff row, so the insert is refused
+    try {
+      expect((await add()).status).toBe(500);
+      expect(PhotoService.putPhotoBuffer).toHaveBeenCalled();
+      expect(mockStored.size).toBe(0);
+    } finally { mockViewer.id = null; }
+  });
+
   test('links to our protocols only when they name it', async () => {
     expect((await add()).photo.protocolTerm).toMatch(/chinch/);
     expect((await add({ subject: 'doveweed' })).photo.protocolTerm).toBeNull();
+    // The live lawn program, not the retired one, and never a list the Field Reference does not show.
+    const gate = jest.spyOn(require('../config/feature-gates'), 'lawnV13Live').mockReturnValue(true);
+    try {
+      expect((await add({ subject: 'gray-leaf-spot' })).photo.protocolTerm).toBe('gray leaf spot');
+      expect((await add({ subject: 'magnesium-deficiency-turf' })).photo.protocolTerm).toBeNull();
+    } finally { gate.mockRestore(); }
   });
 
   test('location data is dropped before the photo is stored', async () => {

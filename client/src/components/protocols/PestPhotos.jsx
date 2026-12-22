@@ -14,17 +14,14 @@ function Picture({ card }) {
   </figure>;
 }
 
-function LookAlikes({ card, cards }) {
-  return card.confusedWith.map((other) => {
-    const picture = cards.find((item) => item.subject === other.subject);
-    return <div key={other.subject} className="space-y-2">
-      <p className="m-0"><strong className="font-bold">Confused with {other.name}: </strong>{other.difference}</p>
-      {picture && <div className="max-w-[160px]"><Picture card={picture} /></div>}
-    </div>;
-  });
+function LookAlikes({ card }) {
+  return card.confusedWith.map((other) => <div key={other.subject} className="space-y-2">
+    <p className="m-0"><strong className="font-bold">Confused with {other.name}: </strong>{other.difference}</p>
+    {other.photoUrl && <div className="max-w-[160px]"><Picture card={other} /></div>}
+  </div>);
 }
 
-export function PestPhoto({ card, cards = [], referencePath }) {
+export function PestPhoto({ card, referencePath }) {
   return <details className="pg-tile">
     <summary className="flex min-h-[72px] cursor-pointer items-center gap-3 p-2 font-bold">
       <img src={card.photoUrl} alt="" loading="lazy" className="h-14 w-14 shrink-0 rounded-[10px] object-cover" />{card.name}
@@ -32,7 +29,7 @@ export function PestPhoto({ card, cards = [], referencePath }) {
     <div className="space-y-3 p-3">
       <div className="max-w-[320px]"><Picture card={card} /></div>
       {card.looksLike.length > 0 && <div><strong className="font-bold">How to tell</strong><ul className="m-0 pl-5">{card.looksLike.map((line) => <li key={line}>{line}</li>)}</ul></div>}
-      <LookAlikes card={card} cards={cards} />
+      <LookAlikes card={card} />
       {card.handCheck && <p className="m-0"><strong className="font-bold">Hand check: </strong>{card.handCheck}</p>}
       {card.protocolTerm
         ? <Link className="inline-flex min-h-[44px] items-center font-bold pg-link underline" to={`${referencePath}?q=${encodeURIComponent(card.protocolTerm)}`}>What our protocol says</Link>
@@ -60,6 +57,6 @@ export default function SopPhotos({ line, referencePath = "/admin/today/referenc
   if (!state.cards.length) return null;
   return <section aria-label="Photo ID" className="space-y-3">
     <h3 className="m-0 text-[16px] font-bold pg-heading">Photo ID</h3>
-    {state.cards.map((card) => <PestPhoto key={card.id} card={card} cards={state.cards} referencePath={referencePath} />)}
+    {state.cards.map((card) => <PestPhoto key={card.id} card={card} referencePath={referencePath} />)}
   </section>;
 }

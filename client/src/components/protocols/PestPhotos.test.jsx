@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import SopPhotos from './PestPhotos';
 import PestPhotoLibrary from './PestPhotoLibrary';
 
-const CARD = { id: 'a', subject: 'chinch-bug', name: 'Chinch bug', line: 'lawn', caption: null, looksLike: ['Black body, white wings'], confusedWith: [{ subject: 'big-eyed-bug', name: 'Big-eyed bug', difference: 'It has large eyes.' }], handCheck: 'Float test', protocolTerm: 'chinch', approved: true, photoUrl: 'https://photos.example/a.jpg' };
+const CARD = { id: 'a', subject: 'chinch-bug', name: 'Chinch bug', line: 'lawn', caption: null, looksLike: ['Black body, white wings'], confusedWith: [{ subject: 'big-eyed-bug', name: 'Big-eyed bug', difference: 'It has large eyes.', photoUrl: 'https://photos.example/b.jpg' }], handCheck: 'Float test', protocolTerm: 'chinch', approved: true, photoUrl: 'https://photos.example/a.jpg' };
 const PAIR = { ...CARD, id: 'b', subject: 'big-eyed-bug', name: 'Big-eyed bug', confusedWith: [], protocolTerm: null, photoUrl: 'https://photos.example/b.jpg' };
 const LIST = { photos: [{ ...CARD, approved: false }, PAIR], canDecide: true };
 const SUBJECTS = { subjects: [{ value: 'chinch-bug', label: 'Chinch bug', group: 'Lawn' }, { value: 'ghost-ant', label: 'Ghost ant', group: 'Ants' }], suggested: '' };

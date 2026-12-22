@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const WikiQA = require('../services/knowledge/wiki-qa');
 const {
@@ -273,7 +274,8 @@ async function loadReferenceProducts(query, { isAdmin = false, serviceLine = nul
 }
 
 async function loadReferenceSpecies(query) {
-  const photos = await approvedPhotos();
+  // Pictures are extra: the list still answers when they cannot be read.
+  const photos = await approvedPhotos().catch((err) => { logger.warn(`[tech-knowledge] Pest ID pictures not read: ${err.message}`); return []; });
   const catalog = require('../services/species-catalog');
   const { isApproved } = require('../services/species-catalog-approval');
   return catalog.listEntries()

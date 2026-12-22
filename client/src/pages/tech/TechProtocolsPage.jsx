@@ -51,7 +51,9 @@ export default function TechProtocolsPage() {
   const visit = searchParams.get('visit');
   const [activeTab, setActiveTab] = useState('photos');
   const [serviceFilter, setServiceFilter] = useState('');
-  const [items, setItems] = useState([]);
+  // The rows belong to the tab that asked for them: another tab's list never draws them.
+  const [loaded, setLoaded] = useState({ rows: [] });
+  const items = loaded.rows;
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [retryKey, setRetryKey] = useState(0);
@@ -83,13 +85,13 @@ export default function TechProtocolsPage() {
         }
         const data = await res.json();
         if (ctrl.signal.aborted) return;
-        setItems(data.photos || data.scripts || data.checklists || []);
+        setLoaded({ tab: activeTab, rows: data.photos || data.scripts || data.checklists || [] });
       } catch (e) {
         // Aborted requests reach this branch; suppress them — the
         // newer request's pending state is what should win.
         if (e.name === 'AbortError') return;
         setErr(e.message || 'Failed to load');
-        setItems([]);
+        setLoaded({ tab: activeTab, rows: [] });
       }
       if (!ctrl.signal.aborted) setLoading(false);
     })();
@@ -141,7 +143,7 @@ export default function TechProtocolsPage() {
       </div>
 
       {/* Body */}
-      {loading ? (
+      {loading || loaded.tab !== activeTab ? (
         <p className="tf-muted tf-proto-empty">Loading…</p>
       ) : err ? (
         <div role="alert" className="tf-alert tf-error tf-docs-error">
@@ -170,7 +172,7 @@ export default function TechProtocolsPage() {
 function PhotoGrid({ photos, referencePath }) {
   return (
     <div className="protocol-glance-root tf-stack">
-      {photos.map((card) => <PestPhoto key={card.id} card={card} cards={photos} referencePath={referencePath} />)}
+      {photos.map((card) => <PestPhoto key={card.id} card={card} referencePath={referencePath} />)}
     </div>
   );
 }
