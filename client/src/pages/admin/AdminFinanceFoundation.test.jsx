@@ -578,7 +578,7 @@ describe("Finance workflow preservation", () => {
     open(TaxPage);
     await taxSection("Expenses");
     fireEvent.click(
-      await screen.findByRole("button", { name: "+ Add Expense", exact: true }),
+      await screen.findByRole("button", { name: "+ Add expense", exact: true }),
     );
     edit("Description *", "Synthetic expense");
     edit("Amount *", "85.50");
@@ -618,13 +618,13 @@ describe("Finance workflow preservation", () => {
       "Could not load expenses",
     );
     expect(
-      screen.queryByText("Total Expenses", { exact: true }),
+      screen.queryByText("Total expenses", { exact: true }),
     ).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/tax/expenses");
     fireEvent.click(
       screen.getByRole("button", { name: "Try again", exact: true }),
     );
-    await screen.findByText("Total Expenses", { exact: true });
+    await screen.findByText("Total expenses", { exact: true });
   });
   it.each([
     [{}, "0"],
@@ -923,7 +923,7 @@ describe("Finance workflow preservation", () => {
     );
     open(TaxPage);
     await taxSection("Expenses");
-    await screen.findByRole("button", { name: "+ Add Expense" });
+    await screen.findByRole("button", { name: "+ Add expense" });
     expect(
       screen.queryByRole("button", { name: "Import", exact: true }),
     ).not.toBeInTheDocument();
