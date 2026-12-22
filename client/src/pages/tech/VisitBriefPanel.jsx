@@ -58,9 +58,9 @@ import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection from './HomeNoteSection';
-import CustomerInfoCard from '../../components/visit/CustomerInfoCard';
 import PastVisitsSection from './PastVisitsSection';
 import LawnPreSprayPhotoCard from '../../components/tech/LawnPreSprayPhotoCard';
+import CustomerInfoCard from '../../components/visit/CustomerInfoCard';
 
 // Inside the field workspace (.tech-field, tech-field.css) these resolve to the
 // Waves Admin look; the fallbacks are the same light values, for a render
