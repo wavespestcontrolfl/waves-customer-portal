@@ -175,6 +175,43 @@ describe("Email workspace feedback and request ownership", () => {
     expect(history.getByText("Fixture body 1")).toBeInTheDocument();
   });
 
+  it("shows a website form's inquiry, which our site mails to itself, above our later answers", async () => {
+    const ours = (id, to) => ({ ...a, id, body_text: `Fixture ${id}`, from_address: "contact@waves.invalid", to_address: to, label_ids: ["SENT"] });
+    const opened = ours(a.id, "a@example.invalid");
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [ours("form", "Waves <Contact@waves.invalid>"), ours("answer", "a@example.invalid"), opened] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture answer")).toBeInTheDocument();
+    expect(history.getByText("Fixture form")).toBeInTheDocument();
+  });
+
+  it("counts sent mail saved without its recipients as ours, so the email it answers stays in view", async () => {
+    const unknown = (id) => ({ ...a, id, body_text: `Fixture ${id}`, from_address: "contact@waves.invalid", to_address: null, label_ids: ["SENT"] });
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [{ ...a, id: "question", body_text: "Fixture question" }, unknown("answer"), unknown(a.id)] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture answer")).toBeInTheDocument();
+    expect(history.getByText("Fixture question")).toBeInTheDocument();
+  });
+
+  it("keeps the activity error and its retry on every section while an email is open", async () => {
+    overrides.set("/api/admin/email/stats", () => response({}, 503));
+    mount(); await open();
+    const activity = () => screen.getByText("Email activity").closest("details");
+    await screen.findByText("Email counts are unavailable.");
+    expect(activity()).not.toHaveClass("max-xl:hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
+    expect(activity()).not.toHaveClass("max-xl:hidden");
+  });
+
+  it("hides Email activity behind an open email on small screens, only in the inbox", async () => {
+    mount(); await open();
+    const activity = () => screen.getByText("Email activity").closest("details");
+    expect(activity()).toHaveClass("max-xl:hidden");
+    fireEvent.click(screen.getByRole("button", { name: "Blocked" }));
+    expect(activity()).not.toHaveClass("max-xl:hidden");
+  });
+
   it("returns to the inbox when a retained message cannot be refreshed", async () => {
     const view = mount();
     fireEvent.change(await open(), { target: { value: "Keep this reply" } });

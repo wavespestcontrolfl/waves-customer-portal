@@ -13,6 +13,7 @@ import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
+import { wentOut } from "./replyAddress";
 
 function buildSandboxedEmailHtml(html) {
   return `<!doctype html>
@@ -234,7 +235,7 @@ function ThreadMessage({ message, onDownload }) {
 // The thread opens at the last message from the other side, with our answers
 // under it. Anything older folds away, but never the email that was opened.
 function firstShownIndex(thread, openedId) {
-  const ours = (message) => String(message.id).startsWith("sent:") || Boolean(message.label_ids?.includes?.("SENT"));
+  const ours = (message) => String(message.id).startsWith("sent:") || wentOut(message);
   const lastReceived = thread.findLastIndex((message) => !ours(message));
   const opened = thread.findIndex((message) => message.id === openedId);
   const start = lastReceived < 0 ? thread.length - 1 : lastReceived;

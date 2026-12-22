@@ -19,17 +19,19 @@ const EMAIL_SECTIONS = [
 ];
 const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
 
-// Counts for the day, folded under the mail so the inbox starts at the top.
-function EmailActivityDisclosure({ mailbox }) {
+// Counts for the day, folded under the mail so the inbox starts at the top. On smaller
+// screens an open email has the page to itself, but a failure and its retry always show.
+function EmailActivityDisclosure({ mailbox, pane }) {
   const [open, setOpen] = useState(false);
   const hasActivityError = Boolean(mailbox.statsState?.error || mailbox.digestState?.error);
   const effectiveOpen = open || hasActivityError;
+  const reading = pane === "inbox" && mailbox.selectedEmail && !hasActivityError;
   const showMeta = !effectiveOpen && mailbox.stats && !mailbox.statsState?.error;
   return (
     <details
       open={effectiveOpen}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className={cn("mt-5 rounded-md border-hairline border-zinc-200 bg-white", mailbox.selectedEmail && "max-xl:hidden")}
+      className={cn("mt-5 rounded-md border-hairline border-zinc-200 bg-white", reading && "max-xl:hidden")}
     >
       <summary className="u-focus-ring flex min-h-[44px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-14 font-medium">
         <span>Email activity</span>
@@ -121,7 +123,7 @@ export default function EmailPage({ navigation, active }) {
           scheduled: () => <ScheduledEmails scheduled={scheduled} editor={editor} mailbox={mailbox} />,
           inbox: () => <InboxWithFeedback active={active} mailbox={mailbox} editor={mailEditor} />,
         }[pane]()}
-        <EmailActivityDisclosure mailbox={mailbox} />
+        <EmailActivityDisclosure mailbox={mailbox} pane={pane} />
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />
   </UiSurface>;
