@@ -25,7 +25,7 @@ const ACCEPTED_PAGE_TABS = {
   compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials', 'field-ai']),
   contracts: new Set(['templates', 'requests']),
   customers: new Set(['directory', 'map', 'intelligence', 'comms', 'billing']),
-  dispatch: new Set(['board', 'schedule', 'protocols', 'gate-codes']),
+  dispatch: new Set(['scoreboard', 'board', 'schedule', 'protocols', 'gate-codes']),
   equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage']),
   inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
@@ -39,7 +39,7 @@ const ACCEPTED_PAGE_TABS = {
   'service-library': new Set(['catalog', 'protocols', 'discounts']),
   settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
   tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'revenue', 'pnl', 'filings', 'advisor', 'exports', 'ar']),
-  timetracking: new Set(['dashboard', 'timesheet', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard', 'scoreboard-preview']),
+  timetracking: new Set(['dashboard', 'timesheet', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard-preview']),
 };
 
 // Tabs permanently deleted from the UI must never be emitted by server code.
@@ -55,6 +55,7 @@ const RETIRED_PAGE_TABS = new Set([
   'dispatch:scorecard',
   'inventory:margins',
   'inventory:scrape',
+  'timetracking:scoreboard',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;
