@@ -261,7 +261,9 @@ function sanitizeNotificationForRole(row, req) {
   const { from: _omitFrom, ...safePayload } = row.payload;
   // A card saved before texts were filtered still holds the words of a billing text.
   const { isBillingBody, BILLING_NOTE } = require('../services/tech-visit-texts');
-  if (!isBillingBody(`${safePayload.body || ''}\n${row.message || ''}`)) return { ...row, payload: safePayload };
+  // The words only: a customer named Bill is not a billing text.
+  const words = safePayload.body || String(row.message || '').replace(/^Text from [^:]*: /, '');
+  if (!isBillingBody(words)) return { ...row, payload: safePayload };
   return { ...row, message: BILLING_NOTE, payload: { ...safePayload, body: BILLING_NOTE } };
 }
 

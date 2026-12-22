@@ -222,6 +222,14 @@ function technicianTextRow(row, meta) {
   return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null, metadata: { ...meta, payload } };
 }
 
+// A follow-up reminder about such a text quotes it (sms-operational-actions.js overdueBellCopy). Only the quotes are the
+// customer's words; `billing` was set on the row from the words before they were cleaned.
+function technicianFollowupRow(row, meta) {
+  const quoted = [...`${row.body || ''}\n${row.detail || ''}`.matchAll(/“([^”]*)/g)].map((m) => m[1]).join('\n');
+  if (!meta.billing && !isBillingText(quoted)) return row;
+  return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null };
+}
+
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
 // names techOmit keys is rebuilt from its stored payload; one with no stored payload keeps its title and loses its
 // body (fail closed). Every other row is returned as stored.
@@ -231,6 +239,7 @@ function technicianRowCopy(row) {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
   if (meta?.triggerKey === 'sms_reply') return technicianTextRow(row, meta);
+  if (meta?.triggerKey === 'sms_operational_followup') return technicianFollowupRow(row, meta);
   const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
   if (omits && !meta.payload) return { ...row, body: null };
   const copy = technicianCopy(meta?.triggerKey, meta?.payload);

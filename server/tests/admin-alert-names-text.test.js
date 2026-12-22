@@ -64,6 +64,14 @@ describe('follow-up bell (SMS and email share ringOverdueBell)', () => {
     expect(opts.detail).toContain('do not establish completion');
   });
 
+  test('the row says whether the words are about money, read before they are cleaned, for any promise in the group', async () => {
+    await ring();
+    expect(lastCall()[3].metadata.billing).toBe(false);
+    const money = row({ id: 'commit-2', evidence: [{ quote: 'use 123456789012 for it each month', matched: true }] });
+    await ring({ args: { promises: [row(), money] } });
+    expect(lastCall()[3].metadata.billing).toBe(true);
+  });
+
   test('dedupe, bell, link and metadata are unchanged; the rule stamps are added', async () => {
     await ring();
     const [, , , opts] = lastCall();

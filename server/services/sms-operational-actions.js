@@ -1601,9 +1601,11 @@ function overdueBellCopy({ row, message, verdict, customerName, channelWord, pro
 async function ringOverdueBell(trx, { row, message, verdict, dedupeKey, sourceIdField = 'sms_log_id', triggerKey = 'sms_operational_followup', promises = null, spokeFor, refreshOnly = false, joins = false }) {
   const customerName = await require('./admin-alert-names').lookupCustomerName(trx, message.customer_id);
   const { spec, detail } = overdueBellCopy({ row, message, verdict, customerName, channelWord: sourceIdField === 'email_id' ? 'email' : 'text', promises });
+  // The technician's copy of a reminder about a billing text leaves out its words (notification-triggers.js).
+  const billing = require('./tech-visit-texts').isBillingBody((promises || [row]).map((item) => obligationWords(item, message)).join('\n'));
   const ringOpts = {
     trx, bell: true, dedupeKey, refreshOnDedupe: true, detail,
-    metadata: { triggerKey, customerId: message.customer_id,
+    metadata: { triggerKey, customerId: message.customer_id, billing,
       [sourceIdField]: message.id, commitment_id: row.id, kind: row.kind, verification: verdict.late ? 'kept_late' : verdict.verdict,
       // itemKeys: the alert service's ring-on-change stamp, so a change of promises always rewrites the open row.
       // spoke_for (a customer's alert): the id of every text the open alert has listed a promise from.

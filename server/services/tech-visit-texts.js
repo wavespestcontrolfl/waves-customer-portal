@@ -131,13 +131,20 @@ function hasCardCredentials(body) {
 }
 
 // Payment talk the two checks above miss: a check, PayPal, past due, a transfer, and Spanish, French or Portuguese words.
-const PAYMENT_PHRASES = /\b(?:auto[- ]?pay|pay\s?pal|cash\s?app|money\s+orders?|(?:my|our)\s+che(?:ck|que)s?(?![- ]?(?:in(?!\s+(?:the|your|an?)\b)|up|ups|list|lists)\b)|(?:take|accept|giv(?:e|en|ing)|gave|put|bring|brought|hand(?:ed)?|by|with|via)\s+(?:(?:you|u|him|her|them)\s+)?(?:a\s+|the\s+|your\s+)?che(?:ck|que)s?(?=\s*(?:[.,;!?]|$|or\b|and\b|for\b|to\s+(?:you|him|her|them)\b|in\s+(?:the|your|an?)\s+(?:mail|mailbox|envelope)\b|under\b|on\s+the\s+(?:door|porch|counter|table)\b|when\b|today\b|tomorrow\b|instead\b))|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+const PAYMENT_PHRASES = /\b(?:auto[- ]?pay|pay\s?pal|cash\s?app|money\s+orders?|(?:my|our)\s+che(?:ck|que)s?(?![- ]?(?:in(?!\s+(?:the|your|an?)\b)|up|ups|list|lists)\b)|past\s+due|overdue|delinquent|collections?|ach|e-?check|bank\s+transfer|wire\s+transfer|direct\s+debit|credit\s+memo|stripe|quickbooks|dues|(?:paper|personal|business|cashier'?s?)\s+check|check\s+(?:payment|number|#|in\s+the\s+mail|is\s+in\s+the\s+mail|mailed|cleared|bounced|returned|payable|for\s+\$)|(?:mail(?:ed|ing)?|send(?:ing)?|sent|wrote|write|writing|left|leave|drop(?:ped|ping)?|deposit(?:ed|ing)?|cash(?:ed|ing)?)\s+(?:a\s+|the\s+|my\s+|our\s+|your\s+)?checks?)\b/i;
+// A check given, taken or received ("do you take checks", "did you receive the check"), and not one to do on the visit ("get the
+// check done", "swing by, check the trap", "give it a check for ants").
+const CHECK_TENDERED = new RegExp([
+  /\b(?:take|accept|giv(?:e|en|ing)|gave|put|bring|brought|hand(?:ed)?|receiv(?:e|ed|ing)|g[eo]t|gotten|by|with|via)\s+/,
+  /(?:(?:you|u|him|her|them)\s+)?(?:(?:a|the|my|our|your|another|that)\s+)?che(?:ck|que)s?\b/,
+  /(?![-\s]*(?:in\b(?!\s+(?:the|your|my|an?)\b)|ups?\b|lists?\b|valves?\b|marks?\b|done\b|finished\b|scheduled\b|engine\b|out\b|of\b|around\b|inside\b|outside\b|behind\b|the\b|my\b|our\b|it\b|if\b|on\s+(?!the\s+(?:door|porch|counter|table)\b)|for\s+(?!\$|the\s+(?:service|visit|bill|balance|month|quarter)\b|your\b|this\b|last\b)))/,
+].map((part) => part.source).join(''), 'i');
 const FOREIGN_MONEY_WORDS = /(?<![\p{L}])(?:pag(?:o|os|ar|ue|u[eé]|ó|amos|aron|ado|ada|amento|amentos|ou|uei)|paiements?|pay[ée]e?s?|factura|facturas|fatura|faturas|facture|factures|saldo|saldos|solde|dinero|dinheiro|argent|cobr(?:o|os|ar|amos|aron|ado|ada|anza|é|ó)|tarjeta|cart[aã]o|deuda|d[ií]vida|dette|reembols\p{L}*|rembours\p{L}*)(?![\p{L}])/iu;
 
 // The one rule for a text a technician never reads (owner 2026-11-29): Messages, the notification card and the lock screen.
 function isBillingBody(body) {
   const text = String(body || '');
-  return hasMoneyWords(text) || hasCardCredentials(text) || PAYMENT_PHRASES.test(text) || FOREIGN_MONEY_WORDS.test(text);
+  return hasMoneyWords(text) || hasCardCredentials(text) || PAYMENT_PHRASES.test(text) || CHECK_TENDERED.test(text) || FOREIGN_MONEY_WORDS.test(text);
 }
 
 // What a technician reads in place of such a text.

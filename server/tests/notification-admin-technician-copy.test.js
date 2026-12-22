@@ -68,3 +68,17 @@ test('a reschedule request that also talks about money keeps the request and the
   expect(JSON.stringify([money.body, money.metadata])).not.toContain('mailed a check');
   expect(plain).toEqual(mockRows[1]);
 });
+
+test('a follow-up reminder about a billing text reaches a technician without its words, alone or grouped', async () => {
+  const due = (over) => ({ id: 'f', category: 'alert', title: 'Follow up with Bill Example', link: '/admin/customers?customerId=c-1', metadata: { triggerKey: 'sms_operational_followup', billing: false }, ...over });
+  mockRows = [
+    due({ body: '“I mailed a check yesterday” (Dec 20) — still open.', detail: 'Bill Example: asked by text.\n“I mailed a check yesterday”' }),
+    due({ body: '“Spray the garage” (Dec 20) and 1 more — still open.', detail: 'Bill Example: asked in 2 texts.\n• “Spray the garage”\n• “I mailed a check yesterday”' }),
+    due({ body: '“Use ****1234 each month” (Dec 20) — still open.', detail: null, metadata: { triggerKey: 'sms_operational_followup', billing: true } }),
+    due({ body: '“Spray the garage” (Dec 20) — still open.', detail: 'Bill Example: asked by text.\n“Spray the garage”' }),
+  ];
+  const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(rows.slice(0, 3).map((r) => [r.title, r.body, r.detail])).toEqual(Array(3).fill(['Follow up with Bill Example', 'A billing message. The office has it.', null]));
+  expect(rows[3]).toEqual(mockRows[3]);
+  expect((await NotificationService.getAdminNotifications(50, 0, { role: 'admin' }))).toEqual(mockRows);
+});
