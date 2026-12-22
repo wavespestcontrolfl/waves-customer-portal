@@ -218,6 +218,13 @@ const modeToggleForRow = (row) => {
   if (!isFixedCopy(row)) return modeToggle(row.mode);
   return row.mode === "shadow" ? null : { next: "shadow", label: "Back to shadow" };
 };
+// What a switch does, by the mode it leaves and the mode it enters.
+const MODE_CHANGE_EFFECT = {
+  "shadow>suggest": "New drafts for this message type show up as review cards in Messages. Nothing is sent until a person sends it.",
+  "suggest>shadow": "New drafts for this message type are recorded for scoring only. Staff no longer get them as review cards.",
+  "auto_send>suggest": "Automatic sends stop for this message type and new drafts go to staff as review cards. Turning auto-send back on needs the readiness check to pass again.",
+  "auto_send>shadow": "Automatic replies stop for this message type. Turning auto-send back on needs the readiness check to pass again.",
+};
 const canPromoteToAutoSend = row => !row.locked
   && row.graduation?.eligibleFor === "auto_send"
   && (row.mode === "suggest" || (isFixedCopy(row) && row.mode === "shadow"));
@@ -324,7 +331,7 @@ function IntentModeCard({ row, busy, onToggle, onPromote, autoSendGateOff }) {
       <ActionSlider
         label={`${intentLabel(row.intent)} actions`}
         actions={[
-          showToggle && { key: "toggle", label: toggle.label, disabled: busy, loading: busy, onClick: () => onToggle(row) },
+          showToggle && { key: "toggle", label: toggle.label, disabled: busy, loading: busy, onClick: (event) => onToggle(row, event.currentTarget) },
           canPromote && { key: "promote", label: "Enable auto-send", disabled: busy, loading: busy, onClick: (event) => onPromote(row, event.currentTarget) },
         ]}
       />
@@ -499,13 +506,13 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
           label="Sealed exam actions"
           actions={[
             { key: "seal", label: "Top up", "aria-label": "Top up sealed items", disabled: busy || gateOff, onClick: onSeal },
-            inFlight && { key: "resume-stalled", label: "Resume stalled run", disabled: busy, onClick: () => onResume(inFlight) },
+            inFlight && { key: "resume-stalled", label: "Resume stalled run", disabled: busy, onClick: (event) => onResume(inFlight, event.currentTarget) },
             resumableFailure && {
               key: "resume-failed",
               label: "Resume failed run",
               "aria-label": `Resume failed run (${LEG_LABELS[resumableFailure.providerLeg] || resumableFailure.providerLeg})`,
               disabled: busy || gateOff,
-              onClick: () => onResume(resumableFailure),
+              onClick: (event) => onResume(resumableFailure, event.currentTarget),
             },
           ]}
         />
@@ -808,7 +815,12 @@ export default function AgentShadowDraftsPage() {
       }, trigger);
       return;
     }
-    void applyProfileReview(row, action);
+    requestConfirmation({
+      title: `Reject voice profile v${row.version}?`,
+      description: "The phone agent keeps the voice it has now. A rejected profile cannot be approved later.",
+      confirmLabel: "Reject profile",
+      run: () => applyProfileReview(row, action),
+    }, trigger);
   }, [applyProfileReview, requestConfirmation]);
 
   useEffect(() => {
@@ -830,14 +842,6 @@ export default function AgentShadowDraftsPage() {
     }, 15000);
     return () => clearInterval(timer);
   }, [examRunning]);
-
-  const refreshExam = useCallback(async () => {
-    try {
-      setExam(await adminFetch("/admin/agents/sealed-eval"));
-    } catch {
-      /* section degrades to stale data; the next full load reconciles */
-    }
-  }, []);
 
   const sealItemsNow = useCallback(async () => {
     setExamBusy(true);
@@ -904,7 +908,7 @@ export default function AgentShadowDraftsPage() {
     }, trigger);
   }, [exam, requestConfirmation, runExamNow]);
 
-  const resumeExam = useCallback(async (run) => {
+  const resumeExamNow = useCallback(async (run) => {
     setExamBusy(true);
     setError("");
     setErrorRetry(null);
@@ -913,13 +917,29 @@ export default function AgentShadowDraftsPage() {
         method: "POST",
         body: JSON.stringify({ resumeRunId: run.id }),
       });
-      await refreshExam();
+      await refreshAfterWrite(
+        () => adminFetch("/admin/agents/sealed-eval"),
+        setExam,
+        "The exam run resumed, but the refreshed exam data could not be loaded. Try again to refresh it.",
+      );
+      return { ok: true };
     } catch (err) {
-      setError(err.message || "Failed to resume the exam run.");
+      const message = err.message || "Failed to resume the exam run.";
+      setError(message);
+      return { ok: false, error: message };
     } finally {
       setExamBusy(false);
     }
-  }, [refreshExam]);
+  }, [refreshAfterWrite]);
+
+  const resumeExam = useCallback((run, trigger) => {
+    requestConfirmation({
+      title: `Resume the ${LEG_LABELS[run.providerLeg] || run.providerLeg} exam run?`,
+      description: "Continues with the items this run has not judged yet, using AI calls for each one. It can take several minutes; progress shows here.",
+      confirmLabel: "Resume run",
+      run: () => resumeExamNow(run),
+    }, trigger);
+  }, [requestConfirmation, resumeExamNow]);
 
   const applyProposalReview = useCallback(async (proposal, action) => {
     setPathologyBusy(true);
@@ -955,20 +975,22 @@ export default function AgentShadowDraftsPage() {
       }, trigger);
       return;
     }
-    void applyProposalReview(proposal, action);
+    requestConfirmation({
+      title: `Dismiss this patch proposal (${cellLabel(proposal.surface, proposal.failure_mode)})?`,
+      description: "The proposal leaves this page and cannot be accepted later. Another one for this failure needs new evidence first.",
+      confirmLabel: "Dismiss proposal",
+      run: () => applyProposalReview(proposal, action),
+    }, trigger);
   }, [applyProposalReview, requestConfirmation]);
 
-  const toggleMode = useCallback(async (row) => {
-    // Step shadow⇄suggest for general intents. Fixed-copy gratitude has no
-    // review-card rung, so its active mode demotes directly to shadow.
-    const nextMode = modeToggleForRow(row).next;
+  const setIntentMode = useCallback(async (row, change, { failed, stale }) => {
     setModeBusy(row.intent);
     setError("");
     setErrorRetry(null);
     try {
       const updated = await adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
         method: "PUT",
-        body: JSON.stringify({ mode: nextMode }),
+        body: JSON.stringify(change),
       });
       // Optimistic mode update. Drop the cached graduation: readiness depends
       // on mode (the next-rung target changes), and the PUT response carries
@@ -978,42 +1000,32 @@ export default function AgentShadowDraftsPage() {
         ? { ...current, intents: current.intents.map((r) => (r.intent === updated.intent ? { ...r, ...updated, graduation: null } : r)) }
         : current);
       // Reconcile readiness from the server (graduation isn't in the PUT body).
-      const fresh = await adminFetch("/admin/agents/intent-modes");
-      setModes(fresh);
-    } catch (err) {
-      setError(err.message || "Failed to update intent mode.");
-    } finally {
-      setModeBusy("");
-    }
-  }, []);
-
-  const promoteToAutoSendNow = useCallback(async (row) => {
-    setModeBusy(row.intent);
-    setError("");
-    setErrorRetry(null);
-    try {
-      const updated = await adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
-        method: "PUT",
-        body: JSON.stringify({ mode: "auto_send", reason: "Promoted to auto-send from the readiness chip." }),
-      });
-      setModes((current) => current
-        ? { ...current, intents: current.intents.map((r) => (r.intent === updated.intent ? { ...r, ...updated, graduation: null } : r)) }
-        : current);
-      await refreshAfterWrite(
-        () => adminFetch("/admin/agents/intent-modes"),
-        setModes,
-        "Auto-send mode was enabled, but readiness could not be refreshed. Try again to refresh it.",
-      );
+      await refreshAfterWrite(() => adminFetch("/admin/agents/intent-modes"), setModes, stale);
       return { ok: true };
     } catch (err) {
-      // The server 409s if eligibility slipped between render and click.
-      const message = err.message || "Failed to enable auto-send.";
+      // The server 409s if auto-send eligibility slipped between render and click.
+      const message = err.message || failed;
       setError(message);
       return { ok: false, error: message };
     } finally {
       setModeBusy("");
     }
   }, [refreshAfterWrite]);
+
+  const toggleMode = useCallback((row, trigger) => {
+    // Step shadow⇄suggest for general intents. Fixed-copy gratitude has no
+    // review-card rung, so its active mode demotes directly to shadow.
+    const { next, label } = modeToggleForRow(row);
+    requestConfirmation({
+      title: `${label} for "${intentLabel(row.intent)}"?`,
+      description: MODE_CHANGE_EFFECT[`${row.mode}>${next}`],
+      confirmLabel: label,
+      run: () => setIntentMode(row, { mode: next }, {
+        failed: "Failed to update intent mode.",
+        stale: "The mode was changed, but readiness could not be refreshed. Try again to refresh it.",
+      }),
+    }, trigger);
+  }, [requestConfirmation, setIntentMode]);
 
   const promoteToAutoSend = useCallback((row, trigger) => {
     // Enabling autonomous customer sends — confirm deliberately.
@@ -1028,9 +1040,12 @@ export default function AgentShadowDraftsPage() {
           ? `\n\n${laneUi.confirmationGateOff}`
           : ``),
       confirmLabel: "Enable auto-send",
-      run: () => promoteToAutoSendNow(row),
+      run: () => setIntentMode(row, { mode: "auto_send", reason: "Promoted to auto-send from the readiness chip." }, {
+        failed: "Failed to enable auto-send.",
+        stale: "Auto-send mode was enabled, but readiness could not be refreshed. Try again to refresh it.",
+      }),
     }, trigger);
-  }, [modes, promoteToAutoSendNow, requestConfirmation]);
+  }, [modes, requestConfirmation, setIntentMode]);
 
   const intents = useMemo(() => (scores?.intents || []).map((row) => row.intent), [scores]);
 
