@@ -1,4 +1,5 @@
-const { acceptedPricing, acceptedVisitBreakdown, matchServiceLine, propertyMatches, estimateDiscountContext, invoiceDiscountContext } = require('../services/completion-pricing');
+const { acceptedPricing, acceptedVisitBreakdown, matchServiceLine, propertyMatches, estimateDiscountContext, invoiceDiscountContext,
+  completionPricingAnswer } = require('../services/completion-pricing');
 
 describe('completion estimate evidence', () => {
   const line = { source: 'recurring', cadence: 'quarterly', serviceId: 'pest',
@@ -358,4 +359,25 @@ describe('completion estimate evidence', () => {
     expect(acceptanceServiceLists(source, { preserveDuplicates: true }).recurringSvcList).toHaveLength(2);
   });
 
+});
+
+// Owner 2026-11-04: a technician login sees no visit prices. The estimate link also carries the
+// customer's estimate token, which opens accept and change on the public estimate page.
+describe('what a login may read of a completion price review', () => {
+  const view = { serviceId: 'job-1', witness: 'a'.repeat(64), canApply: true, currentAmount: 137.5, proposedAmount: 116.88, tier: 'Gold',
+    estimate: { id: 'est-1', reference: 'EST-SYNTHETIC-1', pdfUrl: '/api/estimates/tok_synthetic_bearer/pdf' },
+    lines: [{ jobLineId: 'primary', scheduledAmount: 137.5, quote: { base: 137.5, amount: 116.88 } }],
+    appointmentDiscount: { name: 'Synthetic discount', dollars: 20.62 } };
+  test('a technician is answered with the witness only: no prices, no discount offer and no estimate link', () => {
+    const answer = completionPricingAnswer(view, 'technician');
+    expect(answer).toEqual({ serviceId: 'job-1', witness: view.witness, canApply: false, lines: [], pricesHidden: true });
+    expect(JSON.stringify(answer)).not.toMatch(/tok_synthetic_bearer|137|116|20\.62|Gold/);
+  });
+  test('any login that is not an admin gets the technician answer', () => {
+    expect(completionPricingAnswer(view, undefined).pricesHidden).toBe(true);
+    expect(completionPricingAnswer(view, 'office').estimate).toBeUndefined();
+  });
+  test('an admin is answered with the whole review, unchanged', () => {
+    expect(completionPricingAnswer(view, 'admin')).toBe(view);
+  });
 });

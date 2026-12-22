@@ -103,6 +103,7 @@ async function postServicePhoto(photo, serviceId, token, deviceScope) {
   fd.append('capturedAt', photo.capturedAt);
   if (photo.caption) fd.append('caption', photo.caption);
   if (photo.expectedVisit) fd.append('expectedVisit', JSON.stringify(photo.expectedVisit));
+  fd.append('openVisitOnly', String(Boolean(photo.openVisitOnly)));
   const res = await fetch(`${API}/api/tech/services/${serviceId}/photos`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}` },
@@ -172,6 +173,17 @@ async function getServicePhotos(serviceId, token) {
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
   return data;
+}
+
+// Only a photo of a visit that is still open can be deleted.
+async function deleteVisitPhoto(serviceId, photoId, token) {
+  const res = await fetch(`${API}/api/tech/services/${serviceId}/photos/${photoId}`, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (res.ok) return;
+  const data = await res.json().catch(() => ({}));
+  throw new Error(data.error || `HTTP ${res.status}`);
 }
 
 const sameVisitValue = (left, right) => String(left ?? '') === String(right ?? '');
@@ -272,6 +284,7 @@ export {
   prepareServicePhotoForUpload,
   postServicePhoto,
   getServicePhotos,
+  deleteVisitPhoto,
   photoVisitChanged,
   confirmPhotoDraft,
   uploadFailureMessage,

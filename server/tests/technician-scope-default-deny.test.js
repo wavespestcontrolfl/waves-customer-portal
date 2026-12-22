@@ -120,10 +120,12 @@ describe('matcher', () => {
     ['POST', '/api/admin/timesheets/approve', false],
     // The dispute router is admin-only and no technician screen offers it (owner 2026-11-04, D5 A).
     ['POST', '/api/admin/timesheets/dispute', false],
-    // The link builders are requireAdmin routes; a technician never reached them (owner 2026-11-04).
-    ['POST', '/api/admin/communications/reschedule-link', false],
-    ['POST', '/api/admin/communications/reservice-link', false],
-    ['POST', '/api/admin/communications/customer-link', false],
+    // Quick Links (owner 2026-12-21, reverses 2026-11-04): own customers only, judged in services/tech-quick-links.js.
+    ['POST', '/api/admin/communications/reschedule-link', true],
+    ['POST', '/api/admin/communications/reservice-link', true],
+    ['POST', '/api/admin/communications/moving-link', true],
+    ['POST', '/api/admin/communications/customer-link', true],
+    ['GET', '/api/admin/communications/customer-link', false],
     // Kept although the router refuses them today: card on file goes live behind a gate (#7587).
     ['POST', '/api/admin/invoices/11111111-2222-4333-8444-555555555555/charge-card-quote', true],
     // A technician's own hours (GET /my-hours) ride the own-timesheet entry.

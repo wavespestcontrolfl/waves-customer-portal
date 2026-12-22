@@ -4070,7 +4070,7 @@ const quietCallSql = (cl = 'cl') => `(COALESCE(${cl}.disposition, '') IN ('vendo
 // The Owed tab reads listOpenCommitments directly and keeps every promise.
 const pagerRows = (rows) => rows.filter((r) => !r.quiet_call);
 
-async function listOpenCommitments(conn, { party = null, kind = null, kinds = null, customerId = null, leadId = null, phone = null, limit = 100, offset = 0, includeHints = true, prepare = false, now = new Date(), activeSince = null, customerScope = null } = {}) {
+async function listOpenCommitments(conn, { party = null, kind = null, kinds = null, customerId = null, leadId = null, phone = null, limit = 100, offset = 0, includeHints = true, prepare = false, now = new Date(), activeSince = null, customerScope = null, search } = {}) {
   let leadSid = null;
   if (leadId) {
     // No local catch: a failed lookup must reach the route's error handler
@@ -4103,6 +4103,8 @@ async function listOpenCommitments(conn, { party = null, kind = null, kinds = nu
       scopeCommitmentRows(b, { customerId, leadId, leadSid, phone });
       // customerScope: a subquery of customer ids (a technician login's own customers, GATE_TECH_LOGIN_PRIVACY).
       if (customerScope) b.whereIn('cl.customer_id', customerScope);
+      // search: { text, phones }, the words typed on the Promises screen.
+      require('./commitment-search').applyCommitmentSearch(b, search);
       if (!includeHints) b.whereNull('cc.fulfillment');
       // activeSince (the follow-up pager): only promises made, dated or
       // snoozed since then — a large historical backlog must not page

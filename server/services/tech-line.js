@@ -6,7 +6,8 @@
  * This module is the only reader of that pairing:
  *   - technicianForLine(number)  → the assignable technician holding it, or null
  *   - ringTargetForLine(number)  → that technician's cell (E.164) — the voice
- *                                  webhook rings it BEFORE the office list
+ *                                  webhook rings it BEFORE the office list;
+ *                                  null on a day the holder does not work
  *   - lineForTechnician(id)      → the registry entry the customer card carries
  *   - techLineContext(id)        → { line, cell } for the tech portal's own
  *                                  call/text from the line (routes/tech-line.js)
@@ -27,7 +28,8 @@ const db = require('../models/db');
 const logger = require('./logger');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { gateEnvValue } = require('../config/feature-gates');
-const { isAssignable } = require('./technician-eligibility');
+const { isAssignable, absentTechDays } = require('./technician-eligibility');
+const { etDateString } = require('../utils/datetime-et');
 const { toE164, isLikelyE164 } = require('../utils/phone');
 const { phoneKeyOf, formatRoleLabel } = require('./onsite-contact');
 const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
@@ -85,10 +87,28 @@ function usableCell(tech) {
   return cell;
 }
 
+// Is the holder off today (Eastern)? Off = not one of their work days, or marked
+// out for the date. `onError` is the answer when the read fails: a call counts it
+// as off (the office list answers), a text push as working (never lose the push).
+async function holderOffToday(tech, { onError }) {
+  const today = etDateString();
+  try {
+    const out = await absentTechDays(db, { dateFrom: today, dateTo: today, technicianIds: [tech.id] });
+    return out.has(`${tech.id}:${today}`);
+  } catch (err) {
+    logger.warn(`[tech-line] work-day lookup failed for technician ${tech.id} (${errorTag(err)})`);
+    return onError;
+  }
+}
+
 // The cell to ring for a call on the line; null when nobody assignable holds
-// it or the holder has no usable cell (the office list then rings alone).
+// it, the holder has no usable cell, or the holder is off today (owner
+// 2026-12-21). The office list then rings alone.
 async function ringTargetForLine(number) {
-  return usableCell(await technicianForLine(number));
+  const tech = await technicianForLine(number);
+  const cell = usableCell(tech);
+  if (!cell || await holderOffToday(tech, { onError: true })) return null;
+  return cell;
 }
 
 // The tech portal's view of its own line: { line, cell } when the caller
@@ -160,7 +180,6 @@ async function replyVisitFor(technicianId, customer, from) {
   if (!customer?.id || !phoneOnFileTexted(customer, from)) return null;
   try {
     const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
-    const { etDateString } = require('../utils/datetime-et');
     const visit = await technicianCurrentVisitFilter(
       { techRole: 'technician', technicianId },
       db('scheduled_services').where({ customer_id: customer.id }),
@@ -182,7 +201,6 @@ async function onSiteReplyCandidatesFor(technicianId, from) {
     const base = db('visit_onsite_contacts as oc');
     if (typeof base?.join !== 'function') return { rows: [], failed: false };
     const { technicianCurrentVisitFilter } = require('./technician-visit-scope');
-    const { etDateString } = require('../utils/datetime-et');
     const q = base.join('scheduled_services', 'scheduled_services.id', 'oc.scheduled_service_id')
       .where('oc.phone_key', phoneKey).where('oc.phone_e164', e164);
     const rows = await technicianCurrentVisitFilter({ techRole: 'technician', technicianId }, q)
@@ -342,6 +360,9 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
     logger.error(`[tech-line] text card failed for technician ${tech.id} (${errorTag(err)})`);
     return false;
   }
+  // Off today: the card waits for their next work day and the office bell rings
+  // as always; their own phone stays quiet.
+  if (await holderOffToday(tech, { onError: false })) return true;
   try {
     const PushService = require('./push-notifications');
     await PushService.sendToAdminUser(tech.id, {
