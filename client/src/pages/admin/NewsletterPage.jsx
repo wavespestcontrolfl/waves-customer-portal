@@ -43,12 +43,8 @@ import {
 } from "../../components/ui";
 import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
-  Users,
-  Zap,
-  Upload,
   MapPin,
   MailPlus,
-  Send,
   Check,
   X,
   Star,
@@ -262,75 +258,6 @@ function EventCard({ event }) {
     </div>
   );
 }
-function QuickActions({ onSelectTab }) {
-  return (
-    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-      {" "}
-      <Card
-        className="cursor-pointer hover:bg-zinc-50 transition-colors"
-        onClick={() => onSelectTab("subscribers")}
-      >
-        {" "}
-        <CardBody>
-          {" "}
-          <div className="flex items-center gap-2 mb-2">
-            {" "}
-            <Upload
-              size={18}
-              strokeWidth={1.75}
-              className="text-zinc-900"
-            />{" "}
-            <span className="text-14 font-medium text-ink-primary">
-              Import subscribers
-            </span>{" "}
-          </div>{" "}
-          <div className="text-ui-body text-ink-tertiary">
-            Bulk import subscribers from a CSV.
-          </div>{" "}
-          <Button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelectTab("subscribers");
-            }}
-            className="inline-block mt-3"
-          >
-            Go to subscribers →
-          </Button>{" "}
-        </CardBody>{" "}
-      </Card>{" "}
-    </div>
-  );
-}
-function ManageTile({ icon: Icon, title, body, onClick }) {
-  return (
-    <Card
-      className="cursor-pointer hover:bg-zinc-50 transition-colors"
-      onClick={onClick}
-    >
-      {" "}
-      <CardBody>
-        {" "}
-        <div className="flex items-start gap-3">
-          {" "}
-          <div className="h-9 w-9 rounded-sm bg-zinc-100 text-zinc-900 inline-flex items-center justify-center flex-shrink-0">
-            {" "}
-            <Icon size={17} strokeWidth={1.75} aria-hidden />{" "}
-          </div>{" "}
-          <div className="min-w-0">
-            {" "}
-            <div className="text-14 font-medium text-ink-primary">
-              {title}
-            </div>{" "}
-            <div className="text-ui-body text-ink-tertiary mt-1 leading-snug">
-              {body}
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </CardBody>{" "}
-    </Card>
-  );
-}
 function PostStatusBadge({ status }) {
   if (status === "sent") return <Badge tone="accent">Sent</Badge>;
   if (status === "sending") return <Badge tone="neutral">Sending…</Badge>;
@@ -493,12 +420,6 @@ function DashboardView({
           sub="queued sends"
         />{" "}
       </CompactStatSummary>
-      {/* Quick actions */}
-      <div className="mb-6">
-        {" "}
-        <SectionHeader title="Quick start" />{" "}
-        <QuickActions onSelectTab={onSelectTab} />{" "}
-      </div>
       {/* Upcoming events — pulled from event_sources via the daily
           ingestion cron (server/services/event-ingestion.js). P3a ships
           RSS-only; iCal + scrape land in P3b. */}
@@ -560,32 +481,6 @@ function DashboardView({
         />{" "}
         <RecentPosts posts={recentPosts} loading={loadingPosts} />{" "}
       </div>
-      {/* Sub-page tile — Automations */}
-      <div className="mb-6">
-        {" "}
-        <SectionHeader title="Manage" hint="Jump straight to a section" />{" "}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {" "}
-          <ManageTile
-            icon={Send}
-            title="Past sends"
-            body="Review delivered counts, bounces, unsubscribes, and A/B subject performance."
-            onClick={() => onSelectTab("history")}
-          />{" "}
-          <ManageTile
-            icon={Users}
-            title="Audience"
-            body="Search, export, add, and unsubscribe newsletter contacts."
-            onClick={() => onSelectTab("subscribers")}
-          />{" "}
-          <ManageTile
-            icon={Zap}
-            title="Automations"
-            body="Manage referral nudges, payment failed flows, booking triggers, and drips."
-            onClick={() => onSelectTab("automations")}
-          />{" "}
-        </div>{" "}
-      </div>{" "}
     </div>
   );
 }
