@@ -58,6 +58,15 @@ describe('Text me the link', () => {
     expect(await screen.findByRole('dialog', { name: 'Show a code' })).toBeInTheDocument();
   });
 
+  it('a text on its way cannot be cancelled', async () => {
+    let finish;
+    answer = new Promise((resolve) => { finish = resolve; });
+    fireEvent.click(await type());
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    finish({ sent: true });
+    expect(await screen.findByRole('button', { name: 'Done' })).toBeEnabled();
+  });
+
   it('a wrong number is kept and can be corrected', async () => {
     answer = refuse(422, 'Check the number. It needs 10 digits.');
     fireEvent.click(await type('941555'));

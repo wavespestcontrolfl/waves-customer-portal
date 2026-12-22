@@ -29,9 +29,8 @@ export function useQuoteLinkText(open) {
   return setup;
 }
 
-function NumberForm({ consentText, onSent, onStopped }) {
+function NumberForm({ busy, setBusy, consentText, onSent, onStopped }) {
   const [phone, setPhone] = useState('');
-  const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
   const sending = useRef(false);
 
@@ -73,6 +72,7 @@ export default function QuoteLinkTextScreen({ consentText, onClose }) {
   const [stopped, setStopped] = useState('');
   const [refused, setRefused] = useState(''); // the number, when another one may be tried
   const [sent, setSent] = useState(''); // the number it went to
+  const [busy, setBusy] = useState(false); // a text on its way cannot be cancelled
   useLockBodyScroll(true);
   useBlockBackNavigation(true);
 
@@ -83,9 +83,9 @@ export default function QuoteLinkTextScreen({ consentText, onClose }) {
       <div className="mx-auto flex w-full max-w-md flex-col gap-6 px-5">
         <div className="flex items-center justify-between gap-2">
           <h1 className="text-22 font-semibold m-0">Waves Pest Control</h1>
-          {!sent && !stopped && <Button type="button" variant="ghost" className="min-h-[44px]" onClick={onClose}>Cancel</Button>}
+          {!sent && !stopped && <Button type="button" variant="ghost" className="min-h-[44px]" disabled={busy} onClick={onClose}>Cancel</Button>}
         </div>
-        {!sent && !stopped && <NumberForm consentText={consentText} onSent={setSent} onStopped={(words, number) => { setStopped(words); setRefused(number || ''); }} />}
+        {!sent && !stopped && <NumberForm busy={busy} setBusy={setBusy} consentText={consentText} onSent={setSent} onStopped={(words, number) => { setStopped(words); setRefused(number || ''); }} />}
         {sent && <p role="status" className="flex items-center gap-2 text-20 font-semibold m-0"><CheckCircle2 size={26} aria-hidden="true" />Sent to {sent}</p>}
         {sent && <p className="text-16 m-0">Your quote link is on your phone. Please hand this phone back.</p>}
         {refused && <p className="text-18 font-semibold m-0">{refused}</p>}
