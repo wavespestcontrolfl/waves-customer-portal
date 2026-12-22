@@ -13,33 +13,31 @@ const REFRESH_MS = 20 * 1000;
 const SENT_NOTE_MS = 12 * 60 * 60 * 1000;
 
 // The state behind the button, the sheet and the answer card. `enabled` stays false for any login the server refuses.
+// `known` is false until the first read settles, so nobody takes "not asked yet" for "off".
 export function useMessageOffice({ active }) {
   const [open, setOpen] = useState(false);
-  const { data, load } = useStaffChatRead(active ? "/tech/office-chat" : null);
+  const { data, failed, load, addSent } = useStaffChatRead(active ? "/tech/office-chat" : null);
   useVisiblePoll(load, REFRESH_MS, active && data?.enabled !== false);
   // The button takes focus before the sheet opens, so closing returns there: Safari does not focus a tapped button.
   const openFrom = (event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); };
-  return { enabled: Boolean(active && data?.enabled), messages: data?.messages || [], open, setOpen, openFrom, load };
+  const known = !active || Boolean(data) || failed;
+  return { enabled: Boolean(active && data?.enabled), known, messages: data?.messages || [], open, setOpen, openFrom, load, addSent };
 }
 
-// The newest question, while nothing has answered it yet.
+// The newest question, while nothing has answered it yet. An answer to an earlier one can land after it.
 function SentNote({ messages }) {
-  const last = messages.at(-1);
-  if (last?.sender !== "technician" || Date.now() - new Date(last.createdAt) >= SENT_NOTE_MS) return null;
+  const last = messages.filter((message) => message.sender === "technician").at(-1);
+  if (!last || messages.some((message) => message.replyToId === last.id) || Date.now() - new Date(last.createdAt) >= SENT_NOTE_MS) return null;
   return <p role="status" className="tf-ask-sent">Sent to the office at {staffChatTime(last.createdAt)}: {last.body || "Photo"}</p>;
 }
 
-// The answers still waiting for Got it, each under the question it came after: a newer question is not answered by them.
+// The answers still waiting for Got it, each under the question it is for. Answers in a row to one question name it once.
 function openAnswers(messages) {
-  let question = null;
-  let shown = null;
-  return messages.flatMap((message) => {
-    if (message.sender === "technician") { question = message; return []; }
-    if (message.gotItAt) return [];
-    const asked = question === shown ? null : question;
-    shown = question;
-    return [{ answer: message, asked }];
-  });
+  const questions = new Map(messages.map((message) => [message.id, message]));
+  const answers = messages.filter((message) => message.sender === "owner" && !message.gotItAt);
+  return answers.map((answer, i) => ({
+    answer, asked: answers[i - 1]?.replyToId === answer.replyToId ? null : questions.get(answer.replyToId),
+  }));
 }
 
 export function MessageOfficeStatus({ chat }) {
@@ -53,7 +51,7 @@ export function MessageOfficeStatus({ chat }) {
     setBusy(true);
     setError("");
     try {
-      await adminFetch(`/tech/office-chat/${answers.at(-1).answer.id}/got-it`, { method: "POST" });
+      await Promise.all(answers.map(({ answer }) => adminFetch(`/tech/office-chat/${answer.id}/got-it`, { method: "POST" })));
       await load();
     } catch {
       setError("That did not save. Tap Got it again.");
@@ -104,7 +102,7 @@ export function MessageOfficeSheet({ chat, stopKey }) {
           <button type="button" className="tf-button" disabled={sending} onClick={close}>Cancel</button>
         </div>
         <div className="tf-drawer-body">
-          <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen onSending={setSending} onSent={() => { close(); chat.load(); }} />
+          <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen onSending={setSending} onSent={(message) => { chat.addSent(message); close(); chat.load(); }} />
         </div>
       </div>
     </div>
