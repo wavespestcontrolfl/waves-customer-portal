@@ -93,7 +93,7 @@ export default function VoicemailQueue({
               {awaitingTranscript > 0 ? ` · ${awaitingTranscript} awaiting transcript` : ""}
             </div>
           </div>
-          <div className="flex gap-2 flex-wrap" role="group" aria-label="Filter voicemail">
+          <div className="u-mobile-slider flex gap-2 flex-wrap" role="group" aria-label="Filter voicemail">
             <Button size="sm" aria-pressed={!showDone} onClick={() => setShowDone(false)}>
               Open<span className="ml-1.5 font-mono u-nums">{open.length}</span>
             </Button>

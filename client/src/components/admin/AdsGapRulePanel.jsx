@@ -131,16 +131,19 @@ function CampaignHold({ campaign, onChanged, releaseOnly = false }) {
       </div>
       <div className="flex flex-wrap items-end [gap:8px]">
         {!releaseOnly && (
+          <Field label="Hold until" className="[min-width:160px]">
+            <Input
+              type="date"
+              value={until}
+              min={today}
+              onChange={(e) => setUntil(e.target.value)}
+              disabled={busy}
+            />
+          </Field>
+        )}
+        <div role="group" aria-label="Hold actions" className="u-mobile-slider flex flex-wrap [gap:8px]">
+        {!releaseOnly && (
           <>
-            <Field label="Hold until" className="[min-width:160px]">
-              <Input
-                type="date"
-                value={until}
-                min={today}
-                onChange={(e) => setUntil(e.target.value)}
-                disabled={busy}
-              />
-            </Field>
             <Button
               disabled={busy || !until}
               onClick={() => setPending({ mode: "base", until })}
@@ -160,6 +163,7 @@ function CampaignHold({ campaign, onChanged, releaseOnly = false }) {
             Back to automatic
           </Button>
         )}
+        </div>
       </div>
       {pending && (
         <div

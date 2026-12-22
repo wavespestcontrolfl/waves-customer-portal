@@ -1184,6 +1184,7 @@ export function SubscribersView({ mobileActionTarget }) {
               aria-label="Search email…"
             />{" "}
           </div>{" "}
+          <div role="group" aria-label="Filter subscribers" className="u-mobile-slider flex flex-wrap items-center gap-2">
           {["active", "pending", "unsubscribed", "bounced", "all"].map((f) => {
             const active = filter === f;
             const count =
@@ -1213,6 +1214,7 @@ export function SubscribersView({ mobileActionTarget }) {
               </Button>
             );
           })}
+          </div>
         </div>
         {status && (
           <ActionFeedback error={statusError} className="mx-4 mt-3">

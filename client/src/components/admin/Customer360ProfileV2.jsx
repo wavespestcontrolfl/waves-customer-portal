@@ -7699,6 +7699,7 @@ function CustomerProfileEditor({
           )}
         </DialogBody>
         <DialogFooter>
+          <div className="u-mobile-slider flex w-full justify-end gap-2">
               <Button
             variant="ghost"
                 onClick={() => setEditOpen(false)}
@@ -7809,6 +7810,7 @@ function CustomerProfileEditor({
           >
             Delete customer
           </Button>
+          </div>
         </DialogFooter>
       </Dialog>
       {confirmDialog}

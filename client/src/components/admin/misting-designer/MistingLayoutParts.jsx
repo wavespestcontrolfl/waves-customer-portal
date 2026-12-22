@@ -112,7 +112,7 @@ export function Toolbar({ layout, editsPresent, zoom }) {
       </div>
       {mode === 'zone' && <ZoneKindPicker zoneKind={layout.zoneKind} setZoneKind={layout.setZoneKind} />}
       {mode === 'edit' && directions && <AimStatus layout={layout} />}
-      <div role="group" aria-label="Lines" className="flex flex-wrap gap-2 mb-3">
+      <div role="group" aria-label="Lines" className="u-mobile-slider flex flex-wrap gap-2 mb-3">
         <Button onClick={() => finishDraft()} disabled={!canFinish}>
           Finish line
         </Button>

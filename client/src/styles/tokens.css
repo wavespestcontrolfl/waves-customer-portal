@@ -128,3 +128,24 @@
     scroll-snap-align: start;
   }
 }
+
+/* Fade the side that still has buttons, so a cut-off one reads as "swipe", not
+   as a broken screen (owner 2026-12-22). A row that fits has no scroll range,
+   so its fade stays off; a browser without scroll timelines shows no fade. */
+@property --slider-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --slider-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes slider-fade {
+  0% { --slider-fade-start: 0px; --slider-fade-end: 28px; }
+  10%, 90% { --slider-fade-start: 28px; --slider-fade-end: 28px; }
+  100% { --slider-fade-start: 28px; --slider-fade-end: 0px; }
+}
+@media (max-width: 767px) {
+  @supports (animation-timeline: scroll(self inline)) {
+    .u-mobile-slider {
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
+      mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
+      animation: slider-fade linear both;
+      animation-timeline: scroll(self inline);
+    }
+  }
+}

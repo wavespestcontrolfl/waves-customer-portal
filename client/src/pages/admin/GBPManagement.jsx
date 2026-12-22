@@ -369,7 +369,7 @@ export default function GBPManagement() {
   return (
     <div>
       {/* Location Selector */}
-      <div className="flex gap-[10px] mb-[20px] flex-wrap items-center">
+      <div className="u-mobile-slider flex gap-[10px] mb-[20px] flex-wrap items-center">
         {locations.map((l) => (
           <Button
             key={l.id}
@@ -429,7 +429,7 @@ export default function GBPManagement() {
         </Card>
       )}
       {/* Sub-tabs: parent groups + leaf sub-row */}
-      <div className="mb-2 flex flex-wrap justify-center gap-1">
+      <div className="mb-2 u-mobile-slider flex flex-wrap justify-center max-md:justify-start gap-1">
         {GBP_TAB_GROUPS.map((g) => {
           const badge = g.tabs.reduce(
             (s, k) => s + (subTabByKey[k]?.badge || 0),
@@ -448,7 +448,7 @@ export default function GBPManagement() {
         })}
       </div>
       {activeGroup.tabs.length > 1 && (
-        <div className="mb-4 flex flex-wrap justify-center gap-1">
+        <div className="mb-4 u-mobile-slider flex flex-wrap justify-center max-md:justify-start gap-1">
           {activeGroup.tabs.map((k) => {
             const t = subTabByKey[k];
             const isActive = subTab === k;
@@ -1498,7 +1498,7 @@ function ChangeHistoryTab({
         <div className="text-ui-body font-medium text-zinc-900">
           Change History
         </div>{" "}
-        <div className="flex flex-wrap gap-[4px]">
+        <div className="u-mobile-slider flex flex-wrap gap-[4px]">
           {["all", "pending", "approved", "rejected"].map((f) => (
             <Button
               key={f}

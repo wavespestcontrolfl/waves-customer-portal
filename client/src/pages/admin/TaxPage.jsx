@@ -4894,7 +4894,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
                 })}
               </span>
             )}
-            <span className="ml-auto flex flex-wrap gap-2">
+            <span className="u-mobile-slider ml-auto flex flex-wrap gap-2">
               {feedOn && item.status === "login_required" && (
                 <Button type="button" disabled={!!busy} onClick={() => openLink(item.id)}>
                   {busy === `reconnect-${item.id}` ? "Opening…" : "Log in again"}
