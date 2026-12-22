@@ -11,6 +11,7 @@ const ANSWERS = {
   '/admin/tax/bank-import/status': { enabled: false },
   '/admin/tax/filings': { filings: [
     { id: 'f1', title: 'Example return Q1', dueDate: '2099-04-20', status: 'upcoming' },
+    { id: 'f3', title: 'Example return Q2', dueDate: '2026-07-20', status: 'late' },
     { id: 'f2', title: 'Example return Q4', dueDate: '2026-01-20', status: 'filed', filedDate: '2026-01-10' },
   ] },
   '/admin/tax/equipment': { equipment: [
@@ -40,11 +41,14 @@ const open = (address) => {
 };
 const cardOf = (text) => screen.getByText(text).closest('.ui-card');
 
-it('a filing shows its status in words, not the stored code', async () => {
+it('an open filing shows its status once, in words, and only a late one carries a red mark', async () => {
   render(<FilingCalendarTab />);
   const upcomingRow = (await screen.findByText('Example return Q1')).closest('.ui-card');
-  // the badge and the picked option of the status box
-  expect(within(upcomingRow).getAllByText('Upcoming')).toHaveLength(2);
+  // the picked option of the status box, and no badge repeating it
+  expect(within(upcomingRow).getAllByText('Upcoming')).toHaveLength(1);
+  expect(within(upcomingRow).getAllByText('Late')).toHaveLength(1);
+  // a late filing: the option, plus the mark
+  expect(within(cardOf('Example return Q2')).getAllByText('Late')).toHaveLength(2);
   expect(within(cardOf('Example return Q4')).getByText('Filed')).toBeInTheDocument();
   expect(screen.queryByText('upcoming')).not.toBeInTheDocument();
   expect(screen.queryByText('filed')).not.toBeInTheDocument();

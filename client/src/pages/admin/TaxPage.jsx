@@ -1850,13 +1850,7 @@ export function FilingCalendarTab() {
               >
                 {f.title}
               </span>{" "}
-              <Badge
-                tone={
-                  STATUS_COLORS[f.status] === "var(--waves-ring-alert)" ? "alert" : "neutral"
-                }
-              >
-                {humanize(f.status)}
-              </Badge>{" "}
+              {f.status === "late" && <Badge tone="alert">Late</Badge>}
               <span className="u-nums"
                 style={{
                   fontSize: 14,
