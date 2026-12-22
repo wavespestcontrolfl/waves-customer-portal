@@ -169,13 +169,15 @@ const COMMON_PRODUCTS_TIMEOUT_MS = 1500;
 // on the most rows (ties: the more recently used unit, then alphabetical);
 // a per-area rate unit ("oz/1000sf", which the completion writer can store
 // when no amount unit was sent) is never an amount unit. The usual amount
-// is the median positive total recorded in that unit.
+// is the median of the newest 10 positive totals recorded in that unit, so it
+// follows a changed amount in about a week (Antapex 10 g to 1 g, owner 2026-12-21).
 const COMMON_PRODUCTS_SQL = `
   WITH window_rows AS (
     SELECT sp.product_id,
            pc.name AS product_name,
            sr.id AS service_record_id,
            sr.service_date,
+           sr.created_at AS recorded_at,
            NULLIF(LOWER(BTRIM(sp.amount_unit)), '') AS unit,
            sp.total_amount
       FROM service_products sp
@@ -210,11 +212,14 @@ const COMMON_PRODUCTS_SQL = `
   SELECT t.product_id,
          t.visits,
          u.unit AS usual_unit,
-         (SELECT ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY w.total_amount))::numeric, 3)
-            FROM window_rows w
-           WHERE w.product_id = t.product_id
-             AND w.unit = u.unit
-             AND w.total_amount > 0) AS usual_amount
+         (SELECT ROUND((percentile_cont(0.5) WITHIN GROUP (ORDER BY newest.total_amount))::numeric, 3)
+            FROM (SELECT w.total_amount
+                    FROM window_rows w
+                   WHERE w.product_id = t.product_id
+                     AND w.unit = u.unit
+                     AND w.total_amount > 0
+                   ORDER BY w.service_date DESC, w.recorded_at DESC, w.service_record_id DESC, w.total_amount DESC
+                   LIMIT 10) newest) AS usual_amount
     FROM top_products t
     LEFT JOIN usual_units u ON u.product_id = t.product_id
    ORDER BY t.visits DESC, t.product_name ASC, t.product_id ASC

@@ -475,6 +475,7 @@ export const QUICK_AMOUNTS_BY_UNIT = Object.freeze({
   gal: [0.5, 1, 2, 3],
   fl_oz: [1, 2, 4, 8],
   oz: [1, 2, 4, 8],
+  g: [1, 2, 5, 10],
   lb: [1, 2, 5, 10],
   block: [1, 2, 4, 8],
   bait: [1, 2, 4, 8],

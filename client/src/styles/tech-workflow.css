@@ -370,7 +370,7 @@
    header holds the phone picker, so the header stays in view above it. */
 .tech-visit-form-area { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ui-action.tech-visit-action.tech-visit-product--added { background: var(--tech-selected-bg); border-color: var(--tech-selected-border); color: var(--tech-selected-fg); }
-.ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-card); border-color: var(--tech-focus); box-shadow: inset 0 0 0 1px var(--tech-focus); }
+.ui-action.tech-visit-action.tech-visit-product--editing { background: var(--tech-card); color: var(--tech-text); border-color: var(--tech-focus); box-shadow: inset 0 0 0 1px var(--tech-focus); }
 /* A tracked stock at zero: /complete would refuse the whole visit. */
 .ui-action.tech-visit-action.tech-visit-product--stock { flex-direction: column; gap: 2px; border-color: var(--tech-warn-line); background: var(--tech-warn-bg); color: var(--tech-warn-text); }
 .tech-visit-stock-flag { display: inline-flex; align-items: center; gap: 4px; color: var(--tech-warn-text); font-size: 14px; font-weight: 500; }
