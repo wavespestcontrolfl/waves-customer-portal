@@ -48,6 +48,8 @@ const {
   defaultViewabilityCheck,
 } = require('./estimate-measurement-review');
 
+const portalInbox = require('./portal-inbox');
+
 const CHANGE_REQUEST_SERVICE_KEY = 'estimate_change_request';
 const CHANGE_REQUEST_KIND = {
   category: 'estimate_change_request',
@@ -212,7 +214,12 @@ async function createChangeRequestRow({ database, estimate, topicKeys, cleanNote
     .where({ estimate_id: estimate.id, requested_service: requestService })
     .whereNotIn(database.raw("COALESCE(status, 'new')"), OPEN_REQUEST_TERMINAL_STATUSES)
     .first();
-  if (existingOpen) return dedupedOutcome(existingOpen, estimate.id);
+  if (existingOpen) {
+    const outcome = dedupedOutcome(existingOpen, estimate.id);
+    // A call request whose bell is gone must ring again: close the silent one and file this ask fresh.
+    const refile = callback && !outcome.notify && await portalInbox.supersedeSilentCallRequest(existingOpen.id, database);
+    if (!refile) return outcome;
+  }
 
   const customer = await resolveEstimateCustomer(database, estimate, {
     sourceDetail: requestService,

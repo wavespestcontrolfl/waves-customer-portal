@@ -165,6 +165,26 @@
       "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
+      "id": "cce615c80d478ba32bff7da8",
+      "module": "QuotePathPanel.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/QuotePathPanel.jsx",
+        "line": 58,
+        "handler": "QuotePathPanel"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/leads/analytics/quote-paths",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "j1tWcLmyHFazYhVVKxGgaYG2Fa6g1nQDDtNVyoqeR9Y",
+      "exception": {
+        "review": "Quote request vs quote wizard panel (Leads -> Analytics): admin-only aggregate read. Reviewed with server/tests/lead-quote-paths-postgres.test.js and client/src/pages/admin/QuotePathPanel.test.jsx.",
+        "reason": "Read-only: loads GET /admin/leads/analytics/quote-paths (adminAuthenticate + requireAdmin) and renders counts of people per path. No names or contacts in the response, no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
       "ui": {
@@ -36779,6 +36799,7 @@
         "reason": "Review-queue card action on the call pipeline advisory triage card, not a standalone customer operation: the office settles a card it is looking at; owner ruling 2026-10-08 keeps family links suggest-only."
       }
     },
+    {"id":"5f28f32b6874d659a979c0ac","module":"TriageInboxTabV2.jsx","ui":{"file":"client/src/pages/admin/TriageInboxTabV2.jsx","line":611,"handler":"settle"},"operation":{"method":"POST","endpoint":"/admin/triage/:param/settle-number","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TVPDrNIpGszyhdHlps5vYzB-W3k7fyHH9kw3oh9MWsM","exception":{"review":"New-number booking card (GATE_CALL_NEW_NUMBER_BOOKING, dark): Confirm number or Remove number on an open new_number_booking card POSTs /admin/triage/:id/settle-number, version-bound on expected_updated_at; admin only. Confirm saves the number in a service-contact slot; Remove asks first, takes the number off and keeps the visit. Neither sends a message. Covered by call-new-number-booking.db.test.js and TriageInboxTabV2.test.jsx.","reason":"Review-queue card action on the call pipeline triage card, not a standalone customer operation: the office settles a card it is looking at."}},
     {
       "id": "da7f14a0ffa65a0a112434f0",
       "module": "CustomerIntelligenceTab.jsx",
@@ -43969,7 +43990,9 @@
     {"id":"a21b99e50b9015d8fea6ec75","module":"calls","ui":{"file":"client/src/pages/admin/calls/VoicemailQueue.jsx","line":56,"handler":"setDone"},"operation":{"method":"GET","endpoint":"/admin/voicemail/:param/done","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"UL6BMqCStJo_KBCy1-hAvBCLA2TfmyAZnusWPETaG6k","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Staff Mark done / Reopen on one voicemail in the Voicemail tab: an office-only call_log stamp with no customer contact. Not offered as an Intelligence Bar write."}},
     {"id":"a2686517d9edd2c17e4d5107","module":"CallLogTabV2.jsx","ui":{"file":"client/src/pages/admin/CallLogTabV2.jsx","line":634,"handler":"useVoicemailList"},"operation":{"method":"GET","endpoint":"/admin/calls","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"nEvoZu27xG13Hh-ZLWeqi0GhV-c0UnNVR5GPgIvHhrM","evidence":["client/src/pages/admin/CallLogTabV2.voicemail.test.jsx"],"exception":{"review":"2026-12-21 Voicemail tab (PR #10208): focused Vitest plus phone and desktop screenshots","reason":"Read-only 30-day voicemail list for the Voicemail tab (the existing calls read filtered to voicemail). No write or Intelligence Bar action."}},
     {"id":"0acc1792e759e618fd850c36","module":"shared admin","ui":{"file":"client/src/components/tech/TechMowingDayCard.jsx","line":71,"handler":"handlePick"},"operation":{"method":"POST","endpoint":"/admin/lawn-assessment/mowing-day","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"2DVLk5BfT9xFZQ5DsRRzi8jMWlxkNUh7Wbk_-uDjBMM","exception":{"review":"On-site technician mowing-day capture inside FastCompleteLawnSheet (owner 2026-12-21, mow line): traced against server/routes/admin-lawn-assessment.js POST /mowing-day with technicianServicesCustomer, assertVisitStillOwned, property-preferences advisory lock, verifyVisitMatchesPrimaryHome, and compare-and-swap against overwriting customer entries; covered by server/tests/tech-mowing-day-capture.test.js and client/src/components/tech/TechMowingDayCard.test.jsx.","reason":"Field-only one-tap capture shown inside the technician Fast Complete lawn sheet only when nothing is saved under Mowing. Office/admin mowing-day edits continue through the existing Customer 360 property-preferences flow; Intelligence Bar parity is not required for this field capture shortcut."}},
-    {"id":"5f28f32b6874d659a979c0ac","module":"TriageInboxTabV2.jsx","ui":{"file":"client/src/pages/admin/TriageInboxTabV2.jsx","line":611,"handler":"settle"},"operation":{"method":"POST","endpoint":"/admin/triage/:param/settle-number","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TVPDrNIpGszyhdHlps5vYzB-W3k7fyHH9kw3oh9MWsM","exception":{"review":"New-number booking card (GATE_CALL_NEW_NUMBER_BOOKING, dark): Confirm number or Remove number on an open new_number_booking card POSTs /admin/triage/:id/settle-number, version-bound on expected_updated_at; admin only. Confirm saves the number in a service-contact slot; Remove asks first, takes the number off and keeps the visit. Neither sends a message. Covered by call-new-number-booking.db.test.js and TriageInboxTabV2.test.jsx.","reason":"Review-queue card action on the call pipeline triage card, not a standalone customer operation: the office settles a card it is looking at."}}
+    {"id":"7c71bdef19cba21a9a120b99","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":30,"handler":"staffRequest"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_exception","reviewedFingerprint":"_e2jEX1-60NKE1i-ty1UVlDL9EzG11f4XJTRtgv6_DA","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}},
+    {"id":"ad811cc9ab374967256c9d74","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":59,"handler":"useVisitNotes"},"operation":{"method":"GET","endpoint":"/admin/schedule/:param/visit-notes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"eG9yFyWZeoB1_WNNjM3XqxVjTxzgh281ngODg-aVxGE","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}},
+    {"id":"bad2bcb58dcc8efd092561bb","module":"shared admin","ui":{"file":"client/src/components/schedule/BeforeYouGoBox.jsx","line":73,"handler":"useVisitNotes"},"operation":{"method":"POST","endpoint":"/admin/schedule/:param/visit-notes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"6Lr6n-U65B77RwvvK6AYryvBFBpn1dH2_DouOE-iAvE","exception":{"review":"Visit notes box (owner 2026-12-22 \"build\"): GET/POST /api/admin/schedule/:id/visit-notes traced against server/routes/admin-visit-notes.js and services/visit-call-notes.js; tests in visit-call-notes-postgres.test.js and BeforeYouGoBox.test.jsx.","reason":"Reads what a caller said about getting in, and records one staff tap (done, wrong, add to visit, not needed, confirmed) on that visit. Sends nothing. The tap is a person judging a call note while looking at the stop, so it stays on the stop; no Intelligence Bar tool is granted."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

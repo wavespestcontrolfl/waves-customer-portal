@@ -176,7 +176,7 @@ export default function AdsLsaSimulationPanel({ pool }) {
           {route && <div className="text-ui-body text-ink-secondary">{route}</div>}
         </div>
       </div>
-      <div className="text-ui-body text-ink-secondary">Read at {formatETTime(readAt)}. A new call shows a few minutes after it ends.</div>
+      <div className="text-ui-body text-ink-secondary">Read at {formatETTime(readAt)}. {ad.kind === "real" ? "Google's calls come in once an hour." : "A new call shows a few minutes after it ends."}</div>
     </Card>
   );
 }

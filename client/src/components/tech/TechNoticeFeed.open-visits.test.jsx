@@ -4,6 +4,7 @@
 // never the 5-minute timer (it is the durable copy when the push misses).
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
 
@@ -67,11 +68,31 @@ describe('TechNoticeFeed — open visits card', () => {
       message: 'Hey Ana, you have been clocked in for 10 hours.',
       payload: { headline: 'Clock out when you are done' },
     }]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     const card = await screen.findByTestId('tech-open-visits');
     expect(card).toHaveTextContent('Clock out when you are done');
     expect(card).toHaveTextContent('you have been clocked in for 10 hours');
+  });
+
+  it('a clock card above Schedule opens the clock, which is on Today', async () => {
+    window.history.pushState({}, '', '/admin/dispatch?tab=schedule');
+    stubFeed([{ id: 'n-in', type: 'tech_clock_notice', created_at: '2026-12-21T12:00:00Z', message: 'Tap Clock in to start your shift.', payload: { headline: 'You are not clocked in' } }]);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
+    expect(await screen.findByRole('link', { name: 'Open time clock' })).toHaveAttribute('href', '/admin/today');
+    window.history.pushState({}, '', '/');
+  });
+
+  // "Got it" under "You are not clocked in" could pass for a clock-in.
+  it.each([['tech_clock_notice', 'Close'], ['tech_clock_out_reminder', 'Close'], ['tech_open_visit_nudge', 'Got it']])('%s closes with "%s"', async (type, label) => {
+    stubFeed([{ id: 'n-close', type, created_at: '2026-12-21T12:00:00Z', message: 'Two stops.\nAna B. at 9:00 AM', payload: { headline: 'Two stops' } }]);
+    window.history.pushState({}, '', '/admin/today');
+    render(<TechNoticeFeed />);
+    const card = await screen.findByTestId('tech-open-visits');
+    expect(screen.getByRole('button', { name: label })).toBeInTheDocument();
+    // The headline shows once: the text repeats it for the phone banner. On Today the clock is already there: no link to it.
+    expect(card.textContent).toBe(`Two stopsAna B. at 9:00 AM${label}`);
+    window.history.pushState({}, '', '/');
   });
 
   it('hides Report missed time on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {

@@ -1,4 +1,3 @@
-import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
 import {
   Button,
   Field,
@@ -196,6 +195,17 @@ const PAYOUT_METHODS = [
   { key: "standard", label: "Standard", note: "No instant fee" },
   { key: "instant", label: "Instant", note: "~1.5% fee" },
 ];
+const CASHFLOW_PERIODS = [
+  ["weekly", "Weekly"],
+  ["monthly", "Monthly"],
+];
+const EXPORT_PRESETS = [
+  ["this_month", "This month"],
+  ["last_month", "Last month"],
+  ["this_quarter", "This quarter"],
+  ["ytd", "Year to date"],
+];
+
 // ═══════════════════════════════════════════════════════════════
 // PAYOUTS TAB
 // ═══════════════════════════════════════════════════════════════
@@ -500,21 +510,15 @@ function CashFlowTab() {
   const summary = data?.summary || {};
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="flex gap-1">
-          {["weekly", "monthly"].map((p) => (
-            <Button
-              key={p}
-              onClick={() => setPeriod(p)}
-              type="button"
-              aria-pressed={period === p}
-              className="min-w-11"
-            >
-              {p}
+      <div className="mb-4 grid gap-3 sm:flex sm:flex-wrap sm:items-end">
+        <div role="group" aria-label="Period" className="grid grid-cols-2 gap-2">
+          {CASHFLOW_PERIODS.map(([key, label]) => (
+            <Button key={key} onClick={() => setPeriod(key)} aria-pressed={period === key}>
+              {label}
             </Button>
           ))}
         </div>
-        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto">
+        <div className="grid min-w-0 grid-cols-2 gap-2">
           <Field label="Start date" className="min-w-0">
             <Input
               type="date"
@@ -533,119 +537,49 @@ function CashFlowTab() {
           </Field>
         </div>
       </div>
-      {loading && (
-        <div
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            padding: 16,
-            textAlign: "center",
-          }}
-        >
-          Loading cash flow data...
-        </div>
+      {loading && <ActionFeedback className="mb-4">Loading cash flow data…</ActionFeedback>}
+      {!loading && loadError && (
+        <ActionFeedback error onRetry={load} className="mb-4">
+          Couldn't load cash flow ({loadError}). Figures are unavailable — not zero.
+        </ActionFeedback>
+      )}
+      {!loading && data && (
+        <MoneySummaryGrid
+          items={[
+            { label: "Revenue in", value: fmtM(summary.total_in) },
+            { label: "Expenses + fees", value: fmtM(summary.total_out) },
+            { label: "Operating net", value: fmtM(summary.net), alert: summary.net < 0 },
+            { label: "Stripe fees", value: fmtM(summary.stripe_fees) },
+          ]}
+        />
       )}
       {!loading && chartData.length > 0 && (
-        <Card
-          style={{
-            padding: 20,
-            marginBottom: 20,
-          }}
-        >
+        <div className="money-card p-4">
           <ResponsiveContainer width="100%" height={320}>
-            <BarChart
-              data={chartData}
-              margin={{
-                top: 10,
-                right: 10,
-                left: 0,
-                bottom: 0,
-              }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />{" "}
+            <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />
               <XAxis
                 dataKey="label"
                 tickFormatter={(label) => periodLabel(label)}
-                tick={{
-                  fill: "var(--text-secondary)",
-                  fontSize: 14,
-                }}
-                axisLine={{
-                  stroke: "var(--border-strong)",
-                }}
-              />{" "}
-              <YAxis className="u-nums"
-                tick={{
-                  fill: "var(--text-secondary)",
-                  fontSize: 14,
-                }}
-                axisLine={{
-                  stroke: "var(--border-strong)",
-                }}
+                tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
+                axisLine={{ stroke: "var(--border-strong)" }}
+              />
+              <YAxis
+                className="u-nums"
+                tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
+                axisLine={{ stroke: "var(--border-strong)" }}
                 tickFormatter={axisDollars}
-              />{" "}
-              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />{" "}
-              <Legend
-                wrapperStyle={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                }}
-              />{" "}
-              <Bar
-                dataKey="money_in"
-                name="Money In"
-                fill="var(--waves-ocean)"
-                radius={[4, 4, 0, 0]}
-              />{" "}
-              <Bar
-                dataKey="money_out"
-                name="Money Out"
-                fill="var(--waves-ring-reports)"
-                radius={[4, 4, 0, 0]}
-              />{" "}
-            </BarChart>{" "}
-          </ResponsiveContainer>{" "}
-        </Card>
+              />
+              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />
+              <Legend wrapperStyle={{ fontSize: 14, color: "var(--text-secondary)" }} />
+              <Bar dataKey="money_in" name="Money in" fill="var(--waves-ocean)" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="money_out" name="Money out" fill="var(--waves-ring-reports)" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       )}
       {!loading && data && chartData.length === 0 && (
         <ActionFeedback>No money came in or went out between these dates.</ActionFeedback>
-      )}
-      {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>
-            Couldn't load cash flow ({loadError}). Figures are unavailable — not
-            zero.
-          </span>
-          <Button
-            onClick={load}
-            type="button"
-            className="min-w-11"
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-      {!loading && !loadError && (
-        <CompactStatSummary columns={4}>
-          <CompactStatItem
-            label="Revenue In"
-            value={data ? fmtM(summary.total_in) : "—"}
-          />{" "}
-          <CompactStatItem
-            label="Expenses + Fees"
-            value={data ? fmtM(summary.total_out) : "—"}
-          />{" "}
-          <CompactStatItem
-            label="Operating Net"
-            value={data ? fmtM(summary.net) : "—"}
-            tone={summary.net < 0 ? "alert" : "neutral"}
-          />{" "}
-          <CompactStatItem
-            label="Stripe Fees"
-            value={data ? fmtM(summary.stripe_fees) : "—"}
-            tone="muted"
-          />{" "}
-        </CompactStatSummary>
       )}
     </div>
   );
@@ -653,31 +587,14 @@ function CashFlowTab() {
 function CashFlowTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   return (
-    <Card
-      style={{
-        padding: "10px 14px",
-        fontSize: 14,
-      }}
-    >
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          marginBottom: 4,
-        }}
-      >
-        {periodLabel(label, true)}
-      </div>
+    <div className="money-card px-3.5 py-2.5">
+      <div className="mb-1 text-ink-secondary">{periodLabel(label, true)}</div>
       {payload.map((p, i) => (
-        <div className="u-nums"
-          key={i}
-          style={{
-            color: p.color,
-          }}
-        >
+        <div className="u-nums" key={i} style={{ color: p.color }}>
           {fmtM(p.value)} {p.name}
         </div>
       ))}
-    </Card>
+    </div>
   );
 }
 
@@ -1063,154 +980,71 @@ function ExportsTab() {
           {actionError}
         </ActionFeedback>
       )}
-      <Card
-        style={{
-          padding: 20,
-          marginBottom: 16,
-        }}
-      >
-        <div
-          style={{
-            fontSize: 14,
-            fontWeight: 500,
-            color: "var(--text-primary, #09090B)",
-            marginBottom: 14,
-          }}
-        >
-          Export Settings
-        </div>
-        {/* Date range */}
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginBottom: 14,
-            flexWrap: "wrap",
-            alignItems: "center",
-          }}
-        >
-          <div>
-            {" "}
-            <Field label="Start Date" className="min-w-0">
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="End Date" className="min-w-0">
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>{" "}
-          </div>{" "}
-        </div>
-        {/* Presets */}
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            marginBottom: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          {[
-            {
-              key: "this_month",
-              label: "This Month",
-            },
-            {
-              key: "last_month",
-              label: "Last Month",
-            },
-            {
-              key: "this_quarter",
-              label: "This Quarter",
-            },
-            {
-              key: "ytd",
-              label: "YTD",
-            },
-          ].map((p) => (
-            <Button
-              key={p.key}
-              onClick={() => applyPreset(p.key)}
-              type="button"
-              variant="secondary"
-              className="min-w-11"
+      <div className="money-card grid gap-4 p-4">
+        <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+          <Field label="Start date" className="min-w-0">
+            <Input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full min-w-0"
               disabled={!!pendingAction}
-            >
-              {p.label}
-            </Button>
-          ))}
+            />
+          </Field>
+          <Field label="End date" className="min-w-0">
+            <Input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full min-w-0"
+              disabled={!!pendingAction}
+            />
+          </Field>
         </div>
-        {/* Format */}
         <div
-          style={{
-            marginBottom: 16,
-          }}
+          role="group"
+          aria-label="Date range"
+          className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap"
         >
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginBottom: 6,
-            }}
-          >
-            Format
-          </div>{" "}
-          <div
-            style={{
-              display: "flex",
-              gap: 4,
-            }}
-          >
-            {["csv", "ofx"].map((f) => (
+          {EXPORT_PRESETS.map(([key, label]) => {
+            const [start, end] = exportRange(key);
+            return (
               <Button
-                key={f}
-                onClick={() => setFormat(f)}
-                type="button"
-                aria-pressed={format === f}
-                className="min-w-11"
+                key={key}
+                onClick={() => applyPreset(key)}
+                aria-pressed={startDate === start && endDate === end}
                 disabled={!!pendingAction}
               >
-                {f}
+                {label}
+              </Button>
+            );
+          })}
+        </div>
+        <div className="ui-field">
+          <span className="ui-label" id="banking-export-format">
+            Format
+          </span>
+          <div role="group" aria-labelledby="banking-export-format" className="grid grid-cols-2 gap-2 sm:flex">
+            {["csv", "ofx"].map((f) => (
+              <Button key={f} onClick={() => setFormat(f)} aria-pressed={format === f} disabled={!!pendingAction}>
+                {f.toUpperCase()}
               </Button>
             ))}
-          </div>{" "}
-        </div>{" "}
+          </div>
+        </div>
         <Button
           onClick={handleDownload}
           disabled={!!pendingAction || downloading || !rangeReady}
-          type="button"
           variant="primary"
           loading={downloading}
-          className="min-w-11"
+          className="w-full sm:w-auto sm:justify-self-start"
         >
-          {"Generate & Download"}
-        </Button>{" "}
-      </Card>
-      {previewLoading && (
-        <ActionFeedback>Loading export preview…</ActionFeedback>
-      )}
+          {"Generate & download"}
+        </Button>
+      </div>
+      {previewLoading && <ActionFeedback>Loading export preview…</ActionFeedback>}
       {previewError && (
-        <ActionFeedback
-          error
-          onRetry={() => setPreviewAttempt((value) => value + 1)}
-        >
+        <ActionFeedback error onRetry={() => setPreviewAttempt((value) => value + 1)}>
           Could not load export preview: {previewError}
         </ActionFeedback>
       )}
@@ -1221,77 +1055,35 @@ function ExportsTab() {
             : "Pick a start date and an end date, start first."}
         </ActionFeedback>
       )}
-      {/* Preview */}
       {preview.length > 0 && (
-        <Card
-          style={{
-            padding: 20,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: "var(--text-primary, #09090B)",
-              marginBottom: 10,
-            }}
-          >
-            {previewTotal > preview.length
+        <MoneySectionCard
+          title={
+            previewTotal > preview.length
               ? `Newest ${preview.length} of ${previewTotal} paid payouts in the file`
-              : `All ${preview.length} paid payout${preview.length === 1 ? "" : "s"} in the file`}
-          </div>{" "}
-          <div
-            style={{
-              overflowX: "auto",
-            }}
-          >
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Date</TH>
-                  <TH
-                    style={{
-                      textAlign: "right",
-                    }}
-                  >
-                    Amount
-                  </TH>
-                  <TH>Status</TH>
-                  <TH>Arrival</TH>
+              : `All ${preview.length} paid payout${preview.length === 1 ? "" : "s"} in the file`
+          }
+        >
+          <Table aria-label="Export preview" containerClassName="border-t border-hairline border-zinc-200">
+            <THead>
+              <TR>
+                <TH>Date</TH>
+                <TH align="right">Amount</TH>
+                <TH>Arrival</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {preview.map((p) => (
+                <TR key={p.id}>
+                  <TD nums>{fmtD(p.created_at_stripe || p.created_at)}</TD>
+                  <TD align="right" nums>
+                    {fmtM(p.amount)}
+                  </TD>
+                  <TD nums>{fmtDay(p.arrival_date)}</TD>
                 </TR>
-              </THead>
-              <TBody>
-                {preview.map((p, i) => (
-                  <TR key={i}>
-                    <TD>
-                      {fmtD(
-                        p.created_at_stripe ||
-                          p.created_at ||
-                          p.date ||
-                          p.created,
-                      )}
-                    </TD>
-                    <TD
-                      style={{
-                        textAlign: "right",
-                      }}
-                    >
-                      {fmtM(p.amount)}
-                    </TD>
-                    <TD>
-                      <Badge
-                        tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
-                      >
-                        {p.status}
-                      </Badge>
-                    </TD>
-                    <TD>{fmtDay(p.arrival_date)}</TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        </Card>
+              ))}
+            </TBody>
+          </Table>
+        </MoneySectionCard>
       )}
     </div>
   );
