@@ -181,6 +181,27 @@ suite('spoken requests wait until the evening (scripted model)', () => {
     expect((await waiting()).map((item) => item.id)).toEqual([newer.id, older.id]);
   }, 40000);
 
+  test('a plan cancellation, whose card also stores a field the tool does not take, can be reviewed again', async () => {
+    process.env.GATE_IB_OWNER_DIRECT = 'true';
+    const id = await person('Mia');
+    await db('customers').where({ id }).update({ waveguard_tier: 'Bronze', monthly_rate: 45, pipeline_stage: 'active_customer' });
+    const visitId = await visit(id, addDays(9));
+    await db('scheduled_services').where({ id: visitId }).update({ is_recurring: true, recurring_pattern: 'quarterly' });
+    process.env.GATE_CANCEL_FLOW_V2 = 'true';
+    const { card } = await ask(`Cancel the plan of Mia ${name}`, 'cancel_plan', { customer_id: id, reason_code: 'price', send_confirmation: false });
+    expect((await row(card.id)).params).toHaveProperty('preview_fingerprint');
+    await end(card);
+    expect(await showAgain(card)).toMatchObject({ status: 200, body: { pendingAction: { tool: 'cancel_plan' } } });
+  }, 40000);
+
+  test('a card the continued request already replaced cannot come back from an old list', async () => {
+    const { card } = await endedMove('Ned');
+    const { paramsHash } = require('../services/intelligence-bar/pending-actions');
+    await db('ib_pending_actions').where({ id: card.id }).update({ step_key: paramsHash('ib-replaced-step', card.id) });
+    expect((await showAgain(card)).status).toBe(409);
+    expect(await db('ib_pending_actions').where({ requested_by: owner })).toHaveLength(1);
+  }, 40000);
+
   test('dropping an ended request takes it off the list for good', async () => {
     const { card } = await endedMove('Dee');
     expect((await api('/cancel-action', { pending_action_id: card.id })).body.cancelled).toBe(true);

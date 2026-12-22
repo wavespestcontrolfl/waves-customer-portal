@@ -2569,6 +2569,14 @@ function publicCardInput(params) {
   return Object.fromEntries(Object.entries(params || {}).filter(([key]) => !key.startsWith('_')));
 }
 
+// A spoken card can be of any tool, and some proposals also store a plain field of their own (a plan cancellation's
+// preview fingerprint): only what the tool takes goes back in, and the fresh proposal works out the rest again.
+function shownAgainInput(row, spoken) {
+  const input = publicCardInput(row.params);
+  const takes = spoken && ActionRegistry.actions.get(row.tool_name)?.definition.input_schema?.properties;
+  return takes ? Object.fromEntries(Object.entries(input).filter(([key]) => Object.hasOwn(takes, key))) : input;
+}
+
 const claimErrorStatus = (error) => (error === 'not_found' ? 404 : error === 'actor_mismatch' ? 403 : 409);
 const claimErrorMessage = (error) => (error === 'contract_mismatch'
   ? 'The card no longer matches the proposed action. Ask again to get a fresh card.'
@@ -2748,7 +2756,7 @@ async function showCardAgain(req, row, spoken = null) {
   const actor = getAdminActorId(req);
   const rollback = new Error('show again rolled back');
   // A decided card cannot be retired below: nothing to prepare.
-  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, publicCardInput(row.params), spoken) : {};
+  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, shownAgainInput(row, spoken), spoken) : {};
   let answer = null;
   let retired = null;
   try {
@@ -5588,7 +5596,7 @@ router.post('/show-again', async (req, res, next) => {
     const spoken = req.techRole === 'admin' ? await VoiceWaiting.requestFor(row, getAdminActorId(req)) : null;
     const refusal = showAgainRefusal(req, row, spoken);
     if (refusal) return res.status(refusal.status).json(refusal.body);
-    const invalid = platformInputRefusal(req, row, publicCardInput(row.params));
+    const invalid = platformInputRefusal(req, row, shownAgainInput(row, spoken));
     if (invalid) return res.status(409).json({ error: invalid.error || 'This action cannot be shown again.', code: invalid.code });
     const shown = await showCardAgain(req, row, spoken);
     return res.status(shown.status).json(shown.body);
