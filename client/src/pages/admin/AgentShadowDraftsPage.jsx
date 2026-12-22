@@ -987,15 +987,12 @@ export default function AgentShadowDraftsPage() {
     }, trigger);
   }, [applyProposalReview, requestConfirmation]);
 
-  const setIntentMode = useCallback(async (row, change, { failed, stale }) => {
+  const setIntentMode = useCallback(async (row, write, { failed, stale }) => {
     setModeBusy(row.intent);
     setError("");
     setErrorRetry(null);
     try {
-      const updated = await adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
-        method: "PUT",
-        body: JSON.stringify(change),
-      });
+      const updated = await write();
       // Optimistic mode update. Drop the cached graduation: readiness depends
       // on mode (the next-rung target changes), and the PUT response carries
       // no recomputed graduation — keeping it would show a stale chip like
@@ -1019,12 +1016,15 @@ export default function AgentShadowDraftsPage() {
   const toggleMode = useCallback((row, trigger) => {
     // Step shadow⇄suggest for general intents. Fixed-copy gratitude has no
     // review-card rung, so its active mode demotes directly to shadow.
-    const { next, label } = modeToggleForRow(row);
+    const { next: nextMode, label } = modeToggleForRow(row);
     requestConfirmation({
       title: `${label} for "${intentLabel(row.intent)}"?`,
-      description: MODE_CHANGE_EFFECT[`${row.mode}>${next}`],
+      description: MODE_CHANGE_EFFECT[`${row.mode}>${nextMode}`],
       confirmLabel: label,
-      run: () => setIntentMode(row, { mode: next }, {
+      run: () => setIntentMode(row, () => adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
+        method: "PUT",
+        body: JSON.stringify({ mode: nextMode }),
+      }), {
         failed: "Failed to update intent mode.",
         stale: "The mode was changed, but readiness could not be refreshed. Try again to refresh it.",
       }),
@@ -1044,7 +1044,10 @@ export default function AgentShadowDraftsPage() {
           ? `\n\n${laneUi.confirmationGateOff}`
           : ``),
       confirmLabel: "Enable auto-send",
-      run: () => setIntentMode(row, { mode: "auto_send", reason: "Promoted to auto-send from the readiness chip." }, {
+      run: () => setIntentMode(row, () => adminFetch(`/admin/agents/intent-modes/${encodeURIComponent(row.intent)}`, {
+        method: "PUT",
+        body: JSON.stringify({ mode: "auto_send", reason: "Promoted to auto-send from the readiness chip." }),
+      }), {
         failed: "Failed to enable auto-send.",
         stale: "Auto-send mode was enabled, but readiness could not be refreshed. Try again to refresh it.",
       }),
