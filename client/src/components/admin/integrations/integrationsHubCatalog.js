@@ -502,6 +502,22 @@ function dedupeEnv(envLists) {
   return Array.from(byKey.values());
 }
 
+function resolveActivityText(activity) {
+  if (!activity || !activity.tracked) return "";
+  if (activity.available && activity.label) return activity.label;
+  return "No count yet";
+}
+
+function resolveMetaActivityText(metaEntries) {
+  const tracked = metaEntries.map((e) => e.activity).filter((a) => a && a.tracked);
+  if (!tracked.length) return "";
+  const labels = tracked
+    .filter((a) => a.available && a.label)
+    .map((a) => a.label.replace(/\s*\(30d\)$/, ""));
+  if (!labels.length) return "No count yet";
+  return `${labels.join(" · ")} (30d)`;
+}
+
 function buildMetaGroupItem(metaEntries) {
   const meta = HUB_META.meta_ads;
   const parts = metaEntries.map((entry) => {
@@ -550,6 +566,7 @@ function buildMetaGroupItem(metaEntries) {
     badgeTone: norm.tone,
     badgeLabel,
     problemMessage: norm.state === "needs_attention" ? firstProblem || `${connectedCount} of ${total} Meta checks passed.` : "",
+    activityText: resolveMetaActivityText(metaEntries),
     lastCheckedAt,
     footerText: formatRelativeCheck(lastCheckedAt),
     parts,
@@ -827,6 +844,7 @@ function buildSingleItem(integration, overrides) {
     badgeLabel: resolveBadgeLabel(integration, norm),
     healthReason: health.reason || "",
     problemMessage: problemTextFor(norm.state, health.reason),
+    activityText: resolveActivityText(integration.activity),
     lastCheckedAt,
     checkMode,
     expiryLabel: health.expiresAt ? formatETDate(health.expiresAt) : "",

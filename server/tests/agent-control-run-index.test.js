@@ -369,13 +369,13 @@ describe('adapters project onto the canonical shape', () => {
 
   test('managed_sessions: a session row is a finished run keyed by its provider ref; turns are the steps', () => {
     // the row is written when the session is billed: created_at is the finish, start = finish − latency
-    const ok = managedSessions.fromRow({ provider_ref: 'sess_1', lane_id: 'agent_bi', ok: true, served_model: 'claude-x', latency_ms: 5000, created_at: ago(9e3), turns: 3, turns_ok: 3 });
+    const ok = managedSessions.fromRow({ provider_ref: 'sess_1', lane_id: 'agent_lead', ok: true, served_model: 'claude-x', latency_ms: 5000, created_at: ago(9e3), turns: 3, turns_ok: 3 });
     expect(ok).toMatchObject({ key: 'managed_sessions:sess_1', lifecycle: 'terminal', result: 'succeeded', durationMs: 5000, stepsDone: 3, subtitle: 'claude-x · 3 turns', area: 'agents' });
     // a failed turn is not done
-    expect(managedSessions.fromRow({ provider_ref: 's4', lane_id: 'agent_bi', ok: false, created_at: ago(9e3), turns: 3, turns_ok: 2 })).toMatchObject({ stepsDone: 2, stepsTotal: 3 });
+    expect(managedSessions.fromRow({ provider_ref: 's4', lane_id: 'agent_lead', ok: false, created_at: ago(9e3), turns: 3, turns_ok: 2 })).toMatchObject({ stepsDone: 2, stepsTotal: 3 });
     expect(ok.finishedAt).toBe(ago(9e3).toISOString());
     expect(ok.startedAt).toBe(ago(14e3).toISOString());
-    expect(managedSessions.fromRow({ provider_ref: 's2', lane_id: 'agent_bi', ok: false, error_code: 'anthropic_529', created_at: ago(1e3) })).toMatchObject({ result: 'errored', failureClass: 'provider', errorCode: 'anthropic_529' });
+    expect(managedSessions.fromRow({ provider_ref: 's2', lane_id: 'agent_lead', ok: false, error_code: 'anthropic_529', created_at: ago(1e3) })).toMatchObject({ result: 'errored', failureClass: 'provider', errorCode: 'anthropic_529' });
     // a session the assistant keeps turning: created_at stays the first turn's; the newest turn is the finish and the span is the duration
     // the start is the FIRST turn's own timing (started_at from SQL): the session row's latency is the longest turn's, so a longer later turn must not move it
     const long = managedSessions.fromRow({ provider_ref: 's3', lane_id: 'customer_assistant', ok: true, latency_ms: 9000, created_at: ago(3600e3), started_at: ago(3604e3), last_turn_at: ago(2e3), turns: 6 });
@@ -561,8 +561,8 @@ describe('getRun', () => {
   });
 
   test('opening a canonical run by its own id folds in the legacy row it mirrors (steps, session calls)', async () => {
-    jest.spyOn(agentRuns, 'get').mockResolvedValue({ run: canonicalRun({ source: 'agent_runs', id: uid(7), sourceSystem: 'managed_sessions', sourceRunId: 'sess_9', laneId: 'agent_bi', lifecycle: 'terminal', result: 'succeeded', createdAt: ago(1e3), canonical: true }), attempts: [], artifacts: [], events: [], workItem: null });
-    const legacyGet = jest.spyOn(managedSessions, 'get').mockResolvedValue({ run: canonicalRun({ source: 'managed_sessions', id: 'sess_9', laneId: 'agent_bi', lifecycle: 'terminal', result: 'succeeded', createdAt: ago(1e3), steps: [{ key: 'turn_1', status: 'done' }] }) });
+    jest.spyOn(agentRuns, 'get').mockResolvedValue({ run: canonicalRun({ source: 'agent_runs', id: uid(7), sourceSystem: 'managed_sessions', sourceRunId: 'sess_9', laneId: 'agent_lead', lifecycle: 'terminal', result: 'succeeded', createdAt: ago(1e3), canonical: true }), attempts: [], artifacts: [], events: [], workItem: null });
+    const legacyGet = jest.spyOn(managedSessions, 'get').mockResolvedValue({ run: canonicalRun({ source: 'managed_sessions', id: 'sess_9', laneId: 'agent_lead', lifecycle: 'terminal', result: 'succeeded', createdAt: ago(1e3), steps: [{ key: 'turn_1', status: 'done' }] }) });
     fixtures.llm_dispatch_log = [{ id: 1, row_kind: 'session_turn' }];
     const d = await runIndex.getRun('agent_runs', uid(7), { now: NOW });
     expect(legacyGet).toHaveBeenCalledWith('sess_9');
@@ -592,7 +592,7 @@ describe('getRun', () => {
     // a legacy row that was pruned (session ledger rows keep 30 days) still opens through its durable mirror
     jest.spyOn(managedSessions, 'get').mockResolvedValue(null);
     jest.spyOn(agentRuns, 'findMirror').mockResolvedValueOnce(uid(11));
-    jest.spyOn(agentRuns, 'get').mockResolvedValue({ run: canonicalRun({ source: 'agent_runs', id: uid(11), sourceSystem: 'managed_sessions', sourceRunId: 'sess_gone', laneId: 'agent_bi', lifecycle: 'terminal', result: 'succeeded', createdAt: ago(1e3), canonical: true }), attempts: [], artifacts: [], events: [], workItem: null });
+    jest.spyOn(agentRuns, 'get').mockResolvedValue({ run: canonicalRun({ source: 'agent_runs', id: uid(11), sourceSystem: 'managed_sessions', sourceRunId: 'sess_gone', laneId: 'agent_lead', lifecycle: 'terminal', result: 'succeeded', createdAt: ago(1e3), canonical: true }), attempts: [], artifacts: [], events: [], workItem: null });
     const pruned = await runIndex.getRun('managed_sessions', 'sess_gone', { now: NOW });
     expect(pruned.run.key).toBe(`agent_runs:${uid(11)}`);
     expect(pruned.legacy).toBeNull();

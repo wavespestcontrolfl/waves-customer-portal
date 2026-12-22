@@ -622,7 +622,10 @@ function AdvisorHeader({ report, generating, onGenerate }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="text-ui-body text-ink-secondary">
-        AI Campaign Advisor {report?.date ? `— ${formatAdvisorDate(report.date, "long")}` : ""}
+        <div className="text-ink-primary">
+          AI Campaign Advisor{report?.date ? ` · Last run ${formatAdvisorDate(report.date, "long")}` : ""}
+        </div>
+        <div>Runs only when you press the button.</div>
       </div>
       <Button onClick={onGenerate} disabled={generating}>
         {generating ? "Regenerating..." : "Regenerate"}
@@ -657,7 +660,7 @@ function AdvisorNoReports() {
     <UiCard className="text-center p-8 flex flex-col gap-2">
       <div className="text-18 font-medium text-ink-primary">No Reports Yet</div>
       <div className="text-ui-body text-ink-secondary">
-        Click &quot;Regenerate&quot; to run the AI advisor, or wait for the weekly Monday 8 AM ET auto-run.
+        Press &quot;Regenerate&quot; to run the AI advisor.
       </div>
     </UiCard>
   );

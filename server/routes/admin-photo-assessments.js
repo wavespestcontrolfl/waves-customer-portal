@@ -31,9 +31,12 @@
  *   POST /:type/:id/link        link/unlink a lead or customer
  *   POST /:type/:id/generate-link  mint/refresh the report link, no email —
  *                               for phone-only prospects shared manually
- *   POST /:type/:id/send-report MANUAL report email — the only sender of
- *                               assessment.report_link, fired exclusively by
- *                               the admin's click (owner sends all comms).
+ *   POST /:type/:id/send-report MANUAL report email and, while
+ *                               GATE_ASSESSMENT_ESTIMATE_PAGE is on, text — the
+ *                               only sender of assessment.report_link (email
+ *                               template) and assessment_report_link (text
+ *                               template), fired exclusively by the admin's
+ *                               click (owner sends all comms).
  *
  * Assessments are standalone-but-linkable: unlock auto-links the lead the
  * public claim created; this API adds the manual link path and admin-created
@@ -52,6 +55,8 @@ const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const featureGates = require('../config/feature-gates');
 const { sendAssessmentReportEmail } = require('../services/assessment-report-email');
+const { sendAssessmentReportText } = require('../services/assessment-report-text');
+const { nanpNationalDigits, isValidNanpNumber } = require('../utils/phone');
 const { portalUrl } = require('../utils/portal-url');
 const {
   TYPES,
@@ -328,6 +333,8 @@ router.get('/:type/:id', async (req, res, next) => {
         // The SAME gate generate-link / send-report enforce, so the sheet
         // offers Get link / Send report only when the server would accept.
         can_release: releaseRefusal(config, row, 'release a report') === null,
+        // Send report offers Text only while the server would accept it.
+        can_text_report: featureGates.assessmentEstimatePageLive(),
         report_url: config.reportPath && row.status === 'sent' && row.report_token && row.report_expires_at
           && new Date(row.report_expires_at).getTime() > Date.now()
           ? portalUrl(config.reportPath(row.report_token))
@@ -548,11 +555,129 @@ router.post('/:type/:id/generate-link', async (req, res, next) => {
   }
 });
 
-// POST /api/admin/photo-assessments/:type/:id/send-report  { email? }
+// The channels Send report can use: the contact field each delivers to, how a
+// value is accepted (and normalized), and its sender.
+const REPORT_CHANNELS = {
+  email: {
+    field: 'email',
+    accept: (value) => (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(value) ? value : null),
+    missing: 'No valid recipient email — add one to the request or link a contact first',
+    send: sendAssessmentReportEmail,
+    failed: 'Email send failed — copy the link instead.',
+  },
+  sms: {
+    field: 'phone',
+    accept: (value) => (isValidNanpNumber(value) ? `+1${nanpNationalDigits(value)}` : null),
+    missing: 'No valid phone number to text — add one to the request or link a contact first',
+    send: sendAssessmentReportText,
+    failed: 'Text send failed — copy the link instead.',
+    // The dialog posts the number it shows, so a posted number is usually the
+    // contact's own: see resolveRecipient.
+    linksOwnValue: true,
+  },
+};
+
+// True while a snapshot value is still the one on the linked customer's
+// record (compared as the channel normalizes it).
+async function customerStillHolds(channel, customerId, value) {
+  const customer = await db('customers').where({ id: customerId }).select(channel.field).first();
+  const current = channel.accept(customer?.[channel.field]);
+  return Boolean(current) && current === channel.accept(value);
+}
+
+// The assessment's own value for one channel's contact field ('email' or
+// 'phone'): snapshot → linked lead → linked customer. Each rung falls through
+// when it has NO value (public claims can create phone-only leads), not just
+// when the link is absent. recipientType/recipientId name the entity the
+// value actually belongs to — suppression, consent and bounce recovery act on
+// that linkage, so a lead-fallback send must not be recorded against the
+// linked customer. A snapshot value was captured by the claim that
+// created/linked the lead, so it attributes to the lead when one exists.
 //
-// The ONLY dispatcher of the assessment report email, and it only ever runs
-// on this authenticated admin click — never from unlock, link, cron, or any
-// automated path (owner-sends-all-comms rule).
+// A snapshot NUMBER is the linked customer's only while it is still the
+// number on that customer's record. One typed for someone else at creation,
+// or left behind when the customer changed numbers, is sent without linkage:
+// the customer's sms_enabled must not answer for a number that is not theirs
+// (assessment-report-text.js then checks whoever does hold it).
+async function ownRecipient(row, contact, channel) {
+  const { field } = channel;
+  const firstName = contact.first_name || null;
+  const links = [['lead', 'leads', row.lead_id], ['customer', 'customers', row.customer_id]].filter((link) => link[2]);
+  if (contact[field]) {
+    const [recipientType = null, , recipientId = null] = links[0] || [];
+    const unverified = recipientType === 'customer' && channel.linksOwnValue
+      && !(await customerStillHolds(channel, recipientId, contact[field]));
+    return { value: contact[field], firstName, recipientType: unverified ? null : recipientType, recipientId: unverified ? null : recipientId };
+  }
+  for (const [recipientType, table, recipientId] of links) {
+    const linked = await db(table).where({ id: recipientId }).select(field, 'first_name').first();
+    if (linked?.[field]) {
+      return { value: linked[field], firstName: firstName || linked.first_name || null, recipientType, recipientId };
+    }
+  }
+  return { value: null, firstName, recipientType: null, recipientId: null };
+}
+
+// Who one channel of a send goes to: a value posted with the request, else
+// the assessment's own. A posted value is sent without linkage — except a
+// posted NUMBER that is the assessment's own: that linkage decides whose
+// conversation the text lands in and whose sms_enabled answers for it. (A
+// posted email is logged without linkage, as it always has been.)
+// enteredAtSend marks a value staff typed into the dialog at the send.
+async function resolveRecipient(row, contact, channel, posted) {
+  if (!posted) return ownRecipient(row, contact, channel);
+  if (channel.linksOwnValue) {
+    const own = await ownRecipient(row, contact, channel);
+    const to = channel.accept(posted);
+    if (to && to === channel.accept(own.value)) return own;
+  }
+  return { value: posted, firstName: contact.first_name || null, recipientType: null, recipientId: null, enteredAtSend: true };
+}
+
+// Every requested channel's recipient is resolved BEFORE anything is minted
+// or sent: one unusable recipient refuses the whole request (400), so a
+// refusal never leaves a half-sent report behind.
+async function resolveReportRecipients(row, body, legs) {
+  const contact = parseJson(row.contact_snapshot, {});
+  const recipients = {};
+  for (const leg of legs) {
+    const channel = REPORT_CHANNELS[leg];
+    // Only an absent field means the stored contact. A posted value that is
+    // blank, null or not text is refused: it never stands in for "none given".
+    const posted = body[channel.field];
+    if (posted !== undefined && !(typeof posted === 'string' && posted.trim())) return { error: channel.missing };
+    const recipient = await resolveRecipient(row, contact, channel, cleanString(posted, 254) || null);
+    const to = channel.accept(recipient.value);
+    if (!to) return { error: channel.missing };
+    recipients[leg] = { ...recipient, to };
+  }
+  return { recipients };
+}
+
+// One channel of a report send. The senders contain their own failures
+// (ok:false), but a truly unexpected throw must not swallow the minted link.
+// Logged by code: a provider error can echo the recipient's address or number.
+async function deliverReport(leg, message) {
+  const channel = REPORT_CHANNELS[leg];
+  let outcome;
+  try {
+    outcome = await channel.send(message);
+  } catch (err) {
+    outcome = { ok: false, code: err.code || err.name || 'error' };
+    logger.error(`[admin-photo-assessments] unexpected ${leg} send error for ${message.assessmentId}: ${outcome.code}`);
+  }
+  const error = outcome.ok ? null : outcome.error || channel.failed;
+  logger.info(`[admin-photo-assessments] ${message.type} ${message.assessmentId} report ${leg} → ${outcome.ok ? 'sent' : `FAILED (${outcome.code || error})`}`);
+  return { sent: outcome.ok === true, blocked: outcome.blocked || false, uncertain: outcome.uncertain || false, error };
+}
+
+// POST /api/admin/photo-assessments/:type/:id/send-report  { method?, email?, phone? }
+//
+// The ONLY dispatcher of the assessment report email and text, and it only
+// ever runs on this authenticated admin click — never from unlock, link,
+// cron, or any automated path (owner-sends-all-comms rule). method is
+// 'email' (the default), 'sms' or 'both'; a text needs
+// GATE_ASSESSMENT_ESTIMATE_PAGE.
 router.post('/:type/:id/send-report', async (req, res, next) => {
   try {
     const config = typeConfig(req, res);
@@ -562,99 +687,44 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
     const refusal = releaseRefusal(config, row, 'send a report');
     if (refusal) return res.status(409).json({ error: refusal });
 
-    const contact = parseJson(row.contact_snapshot, {});
-    // Recipient resolution: explicit override → snapshot → linked lead →
-    // linked customer. Each rung falls through when it has NO email (public
-    // claims can create phone-only leads), not just when the link is absent.
-    // emailSource tracks WHICH rung supplied the address so the delivery
-    // log's recipient_type/id points at the entity actually mailed —
-    // suppression and bounce recovery act on that linkage, so a lead-fallback
-    // send must not be recorded against the linked customer.
-    let email = cleanString(req.body?.email, 254) || null;
-    let emailSource = email ? 'override' : null;
-    if (!email && contact.email) {
-      email = contact.email;
-      emailSource = 'snapshot';
+    const body = req.body || {};
+    // Email is the default only when no method is posted; any other non-string is refused.
+    const method = body.method === undefined ? 'email' : body.method;
+    const legs = ['email', 'sms'].filter((leg) => method === leg || method === 'both');
+    if (!legs.length) return res.status(400).json({ error: 'Send method must be email, sms, or both' });
+    if (legs.includes('sms') && !featureGates.assessmentEstimatePageLive()) {
+      return res.status(403).json({ error: 'Texting the report is not turned on yet — email it or copy the link.', code: 'GATE_DARK' });
     }
-    let firstName = contact.first_name || null;
-    if (!email && row.lead_id) {
-      const lead = await db('leads').where({ id: row.lead_id }).select('email', 'first_name').first();
-      if (lead?.email) {
-        email = lead.email;
-        emailSource = 'lead';
-        firstName = firstName || lead.first_name || null;
-      }
-    }
-    if (!email && row.customer_id) {
-      const customer = await db('customers').where({ id: row.customer_id }).select('email', 'first_name').first();
-      if (customer?.email) {
-        email = customer.email;
-        emailSource = 'customer';
-        firstName = firstName || customer.first_name || null;
-      }
-    }
-    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      return res.status(400).json({ error: 'No valid recipient email — add one to the request or link a contact first' });
-    }
-
-    // Map the winning rung to the entity the address actually belongs to.
-    // Snapshot addresses were captured by the claim that created/linked the
-    // lead, so they attribute to the lead when one exists; an admin-typed
-    // override belongs to no linked entity and is logged without linkage.
-    let recipientType = null;
-    let recipientId = null;
-    if (emailSource === 'lead') {
-      recipientType = 'lead';
-      recipientId = row.lead_id;
-    } else if (emailSource === 'customer') {
-      recipientType = 'customer';
-      recipientId = row.customer_id;
-    } else if (emailSource === 'snapshot') {
-      recipientType = row.lead_id ? 'lead' : (row.customer_id ? 'customer' : null);
-      recipientId = row.lead_id || row.customer_id || null;
-    }
+    const { recipients, error } = await resolveReportRecipients(row, body, legs);
+    if (error) return res.status(400).json({ error });
 
     const { reportToken, expiresAt } = await mintReportToken(config, row.id);
-
     const reportUrl = portalUrl(config.reportPath(reportToken));
-    // sendAssessmentReportEmail contains its own failures (sent:false), but a
-    // truly unexpected throw must not swallow the minted link either.
-    let emailResult;
-    try {
-      emailResult = await sendAssessmentReportEmail({
-        type: req.params.type,
-        assessmentId: row.id,
-        to: email,
-        firstName,
-        reportUrl,
-        expiresAt,
-        recipientType,
-        recipientId,
+    const channels = {};
+    for (const leg of legs) {
+      channels[leg] = await deliverReport(leg, {
+        type: req.params.type, assessmentId: row.id, reportUrl, expiresAt, capturedAt: row.created_at, ...recipients[leg],
       });
-    } catch (emailErr) {
-      logger.error(`[admin-photo-assessments] unexpected send error for ${row.id}: ${emailErr.message}`);
-      emailResult = { ok: false, error: 'Email send failed — copy the link instead.' };
     }
 
-    // Stamp the delivery timestamp only when the email actually went out —
+    // Stamp the delivery timestamp only when a message actually went out —
     // stage labels and funnel metrics derive from last_sent_at, and a failed
     // send must not read as "Report sent".
-    if (emailResult.ok) {
+    const outcomes = Object.values(channels);
+    const sent = outcomes.some((outcome) => outcome.sent);
+    if (sent) {
       await db(config.table).where({ id: row.id }).update({ last_sent_at: db.fn.now(), updated_at: db.fn.now() })
         .catch((stampErr) => logger.warn(`[admin-photo-assessments] last_sent_at stamp failed: ${stampErr.message}`));
     }
 
-    logger.info(`[admin-photo-assessments] ${req.params.type} ${row.id} report send → ${emailResult.ok ? 'sent' : `FAILED (${emailResult.error})`}`);
-    // Email failure is a 200 with sent:false — the token is minted either
-    // way, so the admin can copy reportUrl and share it manually.
-    return res.json({
-      success: true,
-      sent: emailResult.ok,
-      blocked: emailResult.blocked || false,
-      error: emailResult.ok ? null : emailResult.error || 'Email send failed',
-      reportUrl,
-      expiresAt,
-    });
+    // A channel that failed is a 200 with sent:false for it — the token is
+    // minted either way, so the admin can copy reportUrl and share it
+    // manually. uncertain marks a text the provider may have taken: it is
+    // not stamped as sent, and the sheet says to check before resending.
+    // sent/blocked/error summarize the send: sent when any channel went out,
+    // blocked/error from the first channel that did not.
+    const failed = outcomes.find((outcome) => !outcome.sent) || { blocked: false, error: null };
+    return res.json({ success: true, sent, blocked: failed.blocked, error: failed.error, channels, reportUrl, expiresAt });
   } catch (err) {
     return next(err);
   }

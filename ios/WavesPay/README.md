@@ -25,6 +25,7 @@ ios/WavesPay/
 │   ├── PortalView.swift      — staff portal web view + Tap to Pay bridge
 │   ├── StaffAlerts.swift     — staff alerts: push registration, badge, taps
 │   ├── NativeBridge.swift    — admin bridge: capabilities, handoffOpen, save-card run
+│   ├── GlassesBridge.swift   — Meta glasses: photos, clips, buttons, voice, GPS lock
 │   ├── CustomerHandoff.swift — isolated customer web view + its bridge
 │   ├── HandoffLock.swift     — hand-off mode flag + Face ID check
 │   ├── SaveCardFlow.swift    — save a card with Tap to Pay, no charge
@@ -171,6 +172,14 @@ signed-in staff page posts `{ type: 'prepareReader' }` and defines
 `window.wavesAdminConnectionToken()`, which fetches a Stripe connection
 token from `/connection-token` under the page's own sign-in. The app asks
 the page for each token and falls back to the payment's terminal token.
+
+## Meta glasses
+
+Photos travel over Bluetooth, which needs `external-accessory` and
+`com.meta.ar.wearable` in `project.yml`. **Take both out before a TestFlight or App
+Store archive**: Apple's review can ask for an MFi number that Meta cannot give. A
+build phase stops an archive that still has them. Without them the glasses use their
+own Wi-Fi, slower and with a prompt.
 
 ## Staff alerts
 

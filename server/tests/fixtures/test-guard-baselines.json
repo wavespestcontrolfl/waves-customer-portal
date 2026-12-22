@@ -447,7 +447,6 @@
     "server/tests/scheduler-alert-clear-agent.test.js": 1,
     "server/tests/scheduler-alert-retention-cron.test.js": 1,
     "server/tests/scheduler-bad-call-count-cron.test.js": 1,
-    "server/tests/scheduler-bi-briefing-cron.test.js": 1,
     "server/tests/scheduler-bid-kit-expiry-cron.test.js": 1,
     "server/tests/scheduler-billing-monthly-catchup-cron.test.js": 1,
     "server/tests/scheduler-billing-text-in-flight-refund.db.test.js": 1,

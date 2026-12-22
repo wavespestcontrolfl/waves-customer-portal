@@ -57,10 +57,10 @@ describe('two-stop-clear pure rules', () => {
     bounceCooldownDays: 30,
   };
 
-  test('pairClearFloor requires sum of both visits minutes-rule floors (20 / 25 / 30 min) and honors disabled rules', () => {
-    expect(pairClearFloor({ auto_dispatch_change_count: 0 }, { auto_dispatch_change_count: 0 }, config)).toBe(20);
-    expect(pairClearFloor({ auto_dispatch_change_count: 1 }, { auto_dispatch_change_count: 0 }, config)).toBe(25);
-    expect(pairClearFloor({ auto_dispatch_change_count: 1 }, { auto_dispatch_change_count: 2 }, config)).toBe(30);
+  test('pairClearFloor asks the larger of the two floors, not their sum (10 / 15 / 15 min) and honors disabled rules', () => {
+    expect(pairClearFloor({ auto_dispatch_change_count: 0 }, { auto_dispatch_change_count: 0 }, config)).toBe(10);
+    expect(pairClearFloor({ auto_dispatch_change_count: 1 }, { auto_dispatch_change_count: 0 }, config)).toBe(15);
+    expect(pairClearFloor({ auto_dispatch_change_count: 1 }, { auto_dispatch_change_count: 2 }, config)).toBe(15);
     expect(pairClearFloor({}, {}, { minDayMoveDriveSavingMinutes: 0, minutesRuleSavingMinutes: 10 })).toBe(0);
     // Repeat-move threshold disabled (0): an already-moved visit cannot bypass its score bar via pair clear.
     expect(pairClearFloor(

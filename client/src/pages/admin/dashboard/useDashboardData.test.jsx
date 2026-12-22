@@ -17,7 +17,7 @@ const response = (path) => {
   if (path.endsWith('/stale-visits')) return { visits: [] };
   if (path.endsWith('/today-completion')) return { total: 2, completed: 1 };
   if (path.endsWith('/ops-scoreboard')) return { window: { from: '2026-06-24', to: '2026-06-30' } };
-  if (path.includes('/bi/reports')) return { reports: [] };
+  if (path.includes('/paid-callbacks')) return { items: [] };
   if (path === '/admin/dashboard') return { path, kpis: { revenue: 100 } };
   if (path.includes('/funnel')) return { path, funnel: {} };
   if (path.endsWith('/report-engagement')) return { path, total: {} };
@@ -91,7 +91,7 @@ describe('dashboard request recovery', () => {
     expect(paths).toContain('/admin/dashboard/recurring-plans-bridge?months=12');
     expect(paths).toContain('/admin/dashboard/buyer-view');
     expect(paths).toContain('/admin/dashboard/ops-scoreboard');
-    expect(paths).toContain('/admin/dashboard-ops/bi/reports?limit=1');
+    expect(paths).toContain('/admin/dashboard-ops/paid-callbacks');
     expect(paths).not.toContain('/admin/dashboard/funnel');
     expect(paths).not.toContain('/admin/dashboard/ebitda-bridge');
     const retainedKpis = result.current.values.kpis;
@@ -154,7 +154,7 @@ describe('dashboard request recovery', () => {
       '/admin/command-center/stale-visits',
       '/admin/dashboard/buyer-view',
       '/admin/dashboard/ops-scoreboard',
-      '/admin/dashboard-ops/bi/reports?limit=1',
+      '/admin/dashboard-ops/paid-callbacks',
       '/admin/ads/capital-allocation?period=quarter',
       '/admin/dashboard/recurring-plans-bridge?months=12',
     ]);

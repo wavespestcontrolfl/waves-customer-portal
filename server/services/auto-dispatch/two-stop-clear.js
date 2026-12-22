@@ -5,8 +5,8 @@
  * other stop stays behind. When a technician-day holds exactly two nearby
  * stops (A and B), each stop's individual detour is tiny because the other
  * stop absorbs the shared home/office round-trip stem — trapping both stops
- * on a light 2-stop day even when emptying the day together saves 20+ real
- * drive minutes.
+ * on a light 2-stop day even when emptying the day together saves real drive
+ * minutes. Looks LIGHT_DAY_MAX_DAYS_OUT days ahead, like the lone-stop pass.
  *
  * Runs AFTER pass 2 (so it catches both days that started with 2 stops and
  * days that became 2-stop days after pass 2 moved other visits off them).
@@ -25,8 +25,8 @@
  *   - Same-destination pairs verify non-overlap, far-south compatibility,
  *     joint arrival-route feasibility (with A placed first, then B), exact
  *     combined drive, and exact post-A `route_order_ids` for B's commit.
- *   - Combined drive saving must clear `pairClearFloor(A, B, config)` (20 min
- *     for two unmoved visits, 25/30 min if previously moved) on both the
+ *   - Combined drive saving must clear `pairClearFloor(A, B, config)` (10 min
+ *     for two unmoved visits, 15 min if either moved before) on both the
  *     shared model AND real Google roads (fails closed when unavailable).
  *   - Move proofreader checks BOTH A and B BEFORE committing either visit; if
  *     either is held/unsure/changed, neither visit moves.
@@ -42,7 +42,7 @@ const { loadArrivalRouteContext, evaluateArrivalPlacement, hasInsertionIncompati
 const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
 const { loadTechShifts, shiftBounds } = require('../technician-eligibility');
 const { SHIFT, capacityEnabled } = require('../scheduling/policy');
-const { toDateStr } = require('./dates');
+const { toDateStr, shiftDateStr } = require('./dates');
 const { HQ, resolveGeo, driveMin } = require('./geo');
 const { rampFromMap } = require('../scheduling/tech-ramp');
 const scoring = require('./scoring');
@@ -67,13 +67,26 @@ const LIVE_PAIR_STATUSES = new Set(['pending', 'confirmed']);
 
 function round2(v) { return Math.round(v * 100) / 100; }
 
+// How far ahead the light-day passes (this one and lone-stop-clear) look (owner 2026-12-21,
+// "combine"). Days fill late: from Oct 15 to Dec 20, all 10 days with 1 to 3 stops planned two
+// weeks ahead had 4 or more planned by that morning.
+const LIGHT_DAY_MAX_DAYS_OUT = 14;
+
+function inLightDayWindow(date, today) {
+  if (!today) return true;
+  const d = toDateStr(date);
+  return Boolean(d) && d <= shiftDateStr(toDateStr(today), LIGHT_DAY_MAX_DAYS_OUT);
+}
+
+// The minutes the pair must save together: the larger of the two visits' own floors, not
+// their sum (owner 2026-12-21, "combine": a freed 2-stop day needs 10 minutes in total).
 function pairClearFloor(serviceA, serviceB, config) {
   if (!config) return 0;
   const ordFloor = Number(config.minDayMoveDriveSavingMinutes) || 0;
   const minA = moveRules.minutesRuleFloor(serviceA, config);
   const minB = moveRules.minutesRuleFloor(serviceB, config);
   if (ordFloor <= 0 || minA <= 0 || minB <= 0) return 0;
-  return Math.max(2 * ordFloor, minA + minB);
+  return Math.max(ordFloor, minA, minB);
 }
 
 function isEnabled(config) {
@@ -885,12 +898,13 @@ async function tryClearOneTwoStopDay(entryA, entryB, run, helpers) {
   });
 }
 
-function groupCandidateBuckets(pairEligible, quarantinedIds, claimedIds = null, priorLoneStopIds = null) {
+function groupCandidateBuckets(pairEligible, quarantinedIds, claimedIds = null, priorLoneStopIds = null, today = null) {
   const buckets = new Map();
   for (const entry of pairEligible.values()) {
     const id = String(entry.service.id);
     if (quarantinedIds.has(id)) continue;
     if (claimedIds && claimedIds.has(id)) continue;
+    if (!inLightDayWindow(entry.service.scheduled_date, today)) continue;
     const key = techDayKey(entry.service.technician_id, entry.service.scheduled_date);
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(entry);
@@ -906,7 +920,7 @@ async function runTwoStopClearPass(run, helpers) {
   if (!isEnabled(run.config) || !run.pairEligible || run.pairEligible.size < 2) return 0;
   if (run.priorLoneStopClearFailed === true) return 0;
   const buckets = groupCandidateBuckets(
-    run.pairEligible, run.quarantinedIds, run.claimedPairIds, run.priorLoneStopClearIds,
+    run.pairEligible, run.quarantinedIds, run.claimedPairIds, run.priorLoneStopClearIds, run.today,
   );
   let cleared = 0;
   for (const [, [entryA, entryB]] of buckets) {
@@ -928,6 +942,8 @@ module.exports = {
   isEnabled,
   isEligibleEntry,
   pairClearFloor,
+  inLightDayWindow,
+  LIGHT_DAY_MAX_DAYS_OUT,
   runTwoStopClearPass,
   _internals: {
     PAIR_TOP_SLOTS,

@@ -1,0 +1,183 @@
+'use strict';
+
+/**
+ * The checks that replaced three weekly AI reports (owner 2026-12-21, "one list"), plus the declined-card, AI-spend
+ * and Friday ad checks he approved on 2026-12-19. Read-only, $0: no AI and no outside call. A source that cannot be
+ * read throws didNotReport(), so the email says CHECK BROKE instead of looking clean.
+ */
+const crypto = require('crypto');
+const { isEnabled } = require('../config/feature-gates');
+const { etDateString, addETDays, parseETDateTime, formatETDayDate } = require('../utils/datetime-et');
+const { laneCosts } = require('./llm-cost');
+const { paidCallbacks } = require('./ads/paid-callbacks');
+const { adResults } = require('./ads/ad-results');
+const { lsaSpend, costPerWon } = require('./ads/lsa-summary');
+const { whereNeedsRealReply } = require('./review-reply/draft-prefix');
+
+const HOUR_MS = 3600 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const REVIEW_WAIT_DAYS = 7;
+const PAID_LEAD_WAIT_HOURS = 24;
+const AI_SPEND_MIN_USD = 15;
+const AI_SPEND_MULTIPLE = 2;
+const AI_SPEND_BASELINE_DAYS = 7;
+// 100 to 230 calls a day have no price (31 days to 2026-12-21), so only a jump past that can hide a costly day.
+const AI_UNPRICED_MIN_CALLS = 100;
+const DEAD_RETRY_COUNT = 3;
+// The Local Services budget, $300.02 a week (owner 2026-12-17).
+const LSA_WEEKLY_BUDGET_USD = 300;
+const AD_IMPORT_JOBS = ['google-ads-sync', 'google-lsa-sync'];
+
+const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+const usd = (n) => `$${Math.round(num(n)).toLocaleString('en-US')}`;
+const usdCents = (n) => `$${num(n).toFixed(2)}`;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const hashIds = (ids) => crypto.createHash('sha1').update(ids.map(String).sort().join(',')).digest('hex').slice(0, 10);
+const didNotReport = () => Object.assign(new Error('did not report'), { code: 'did not report' });
+const etMidnight = (day) => parseETDateTime(`${day}T00:00`);
+const shortDay = (day) => formatETDayDate(parseETDateTime(`${day}T12:00`)).replace(/^[A-Za-z]+,\s*/, '');
+
+// The newest saved-card charge for the invoice failed: nothing newer succeeded, is in flight or is unclear.
+// The late-bill line leaves these invoices out, so one bill is listed once.
+const declinedCardSql = (alias) => `EXISTS (
+  SELECT 1 FROM stripe_invoice_charge_attempts failed
+  WHERE failed.invoice_id = ${alias}.id AND failed.status = 'failed'
+    AND NOT EXISTS (
+      SELECT 1 FROM stripe_invoice_charge_attempts newer
+      WHERE newer.invoice_id = failed.invoice_id AND newer.created_at > failed.created_at AND newer.status <> 'failed'
+    )
+)`;
+
+async function checkDeclinedCards(conn) {
+  const res = await conn.raw(`
+    SELECT 'invoice:' || i.id AS id,
+           GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0)::numeric AS open_total
+    FROM invoices i
+    WHERE i.archived_at IS NULL
+      AND i.status IN ('sent', 'viewed', 'overdue')
+      AND GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) > 0
+      AND ${declinedCardSql('i')}
+    UNION ALL
+    SELECT 'payment:' || p.id AS id, COALESCE(p.amount, 0)::numeric AS open_total
+    FROM payments p
+    WHERE p.status = 'failed' AND p.retry_count >= ? AND p.superseded_by_payment_id IS NULL
+  `, [DEAD_RETRY_COUNT]);
+  const rows = res?.rows || [];
+  if (!rows.length) return { items: [] };
+  const total = rows.reduce((sum, r) => sum + num(r.open_total), 0);
+  return {
+    items: [{
+      key: `declined-cards:${hashIds(rows.map((r) => r.id))}`,
+      bucket: 'office',
+      title: `${plural(rows.length, 'bill')} still open after the saved card failed (${usd(total)})`,
+      detail: 'Card declined. Get a new card or another way to pay',
+      dollarImpact: total,
+      urgent48h: false,
+      link: '/admin/invoices',
+    }],
+  };
+}
+
+const laneSum = (costs, field) => [...costs.byLane.values()].reduce((sum, lane) => sum + num(lane[field]), 0);
+
+async function checkAiSpend(conn, nowDate, loadCosts = laneCosts) {
+  const day = etDateString(addETDays(nowDate, -1));
+  const dayStart = etMidnight(day);
+  const [yesterday, baseline] = await Promise.all([
+    loadCosts(dayStart, etMidnight(etDateString(nowDate)), { conn }),
+    loadCosts(etMidnight(etDateString(addETDays(nowDate, -1 - AI_SPEND_BASELINE_DAYS))), dayStart, { conn }),
+  ]);
+  if (!yesterday.priced || yesterday.byLane.size === 0) throw didNotReport();
+  const total = laneSum(yesterday, 'usd');
+  const average = laneSum(baseline, 'usd') / AI_SPEND_BASELINE_DAYS;
+  const unpriced = laneSum(yesterday, 'unpricedCalls');
+  const unpricedAverage = laneSum(baseline, 'unpricedCalls') / AI_SPEND_BASELINE_DAYS;
+  if (total < AI_SPEND_MIN_USD || total < AI_SPEND_MULTIPLE * average) {
+    if (unpriced >= AI_UNPRICED_MIN_CALLS && unpriced > AI_SPEND_MULTIPLE * unpricedAverage) throw didNotReport();
+    return { items: [] };
+  }
+  const notCounted = unpriced || unpricedAverage
+    ? `. Calls with no price are not counted: ${unpriced} that day, about ${Math.round(unpricedAverage)} a day before` : '';
+  return {
+    items: [{
+      key: `ai-spend:${day}`,
+      bucket: 'adam',
+      title: `AI spend was ${usdCents(total)} on ${shortDay(day)}`,
+      detail: `Normal is ${usdCents(average)} a day (average of the ${AI_SPEND_BASELINE_DAYS} days before)${notCounted}`,
+      dollarImpact: 0,
+      urgent48h: true,
+      link: '/admin/agents',
+    }],
+  };
+}
+
+async function checkReviewWaits(conn, nowDate) {
+  const rows = await conn('google_reviews')
+    .where('reviewer_name', '<>', '_stats')
+    .modify(whereNeedsRealReply)
+    .whereNull('missing_since')
+    .whereRaw('COALESCE(dismissed, false) = false')
+    // The day Google posted it: a review we imported late has already waited.
+    .whereRaw('COALESCE(review_created_at, created_at) < ?', [new Date(nowDate.getTime() - REVIEW_WAIT_DAYS * DAY_MS)])
+    .select('id', 'star_rating');
+  if (!rows.length) return { items: [] };
+  const lowest = Math.min(...rows.map((r) => num(r.star_rating)));
+  return {
+    items: [{
+      key: `review-waits:${hashIds(rows.map((r) => r.id))}`,
+      bucket: 'adam',
+      title: `${plural(rows.length, 'Google review')} with no reply for over ${REVIEW_WAIT_DAYS} days`,
+      detail: `Lowest: ${plural(lowest, 'star')}`,
+      dollarImpact: 0,
+      urgent48h: false,
+      alwaysOpen: true,
+      link: '/admin/reviews',
+    }],
+  };
+}
+
+async function checkPaidLeadWaits(conn, nowDate, loadCallbacks = paidCallbacks) {
+  // With the gate off paidCallbacks() returns [], which would read as "nobody waits".
+  if (!isEnabled('callCommitments')) throw didNotReport();
+  const rows = await loadCallbacks(conn, new Date(nowDate.getTime() - PAID_LEAD_WAIT_HOURS * HOUR_MS));
+  if (!rows.length) return { items: [] };
+  return {
+    items: [{
+      key: `paid-lead-waits:${hashIds(rows.map((r) => r.callId))}`,
+      bucket: 'office',
+      title: `${plural(rows.length, 'paid ad lead waits', 'paid ad leads wait')} over ${PAID_LEAD_WAIT_HOURS} hours for a call back`,
+      detail: `Oldest: ${rows[0].campaign}, due ${shortDay(etDateString(new Date(rows[0].dueAt)))}`,
+      dollarImpact: 0,
+      urgent48h: true,
+      priorityPin: true,
+      link: '/admin/communications',
+    }],
+  };
+}
+
+// At 5:30 AM yesterday's spend is not imported yet (6:00 to 6:15), so the newest full day is two days back.
+async function fridayAdLine(conn, nowDate, loadResults = adResults) {
+  const since = etDateString(addETDays(nowDate, -8));
+  const until = etDateString(addETDays(nowDate, -2));
+  const period = `${shortDay(since)} to ${shortDay(until)}`;
+  const jobs = await conn('job_health').whereIn('job_name', AD_IMPORT_JOBS).select('job_name', 'last_success_at');
+  const dayAfter = etMidnight(etDateString(addETDays(nowDate, -1)));
+  const imported = jobs.filter((j) => j.last_success_at && new Date(j.last_success_at) >= dayAfter);
+  if (imported.length < AD_IMPORT_JOBS.length) return `Ads, ${period}: did not report.`;
+  const { rows, totals } = await loadResults({ since, until, conn });
+  const perWon = costPerWon(totals.spend, totals.booked);
+  const lsa = lsaSpend(rows.map((r) => ({ campaign_type: r.platform, last30d: { spend: r.spend } })));
+  const pace = Math.round((lsa / LSA_WEEKLY_BUDGET_USD) * 100);
+  return `Ads, ${period}: ${usdCents(totals.spend)} spent, ${totals.booked} won`
+    + `${perWon == null ? '' : `, ${usdCents(perWon)} per won customer`}.`
+    + ` Local Service Ads: ${usdCents(lsa)} of ${usd(LSA_WEEKLY_BUDGET_USD)} a week (${pace}%).`;
+}
+
+module.exports = {
+  declinedCardSql,
+  checkDeclinedCards,
+  checkAiSpend,
+  checkReviewWaits,
+  checkPaidLeadWaits,
+  fridayAdLine,
+};

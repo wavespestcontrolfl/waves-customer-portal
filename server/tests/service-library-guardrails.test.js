@@ -648,4 +648,51 @@ describe('service library guardrails', () => {
       default_products: '[not json',
     })).rejects.toMatchObject({ status: 400, message: 'default_products must be valid JSON' });
   });
+
+  // Close-out rules (owner 2026-12-21): a guessed row is held to a fresh guess, not its stored
+  // boxes, and the stored boxes can lag the guess. Live, a foam termite row showed a report only
+  // while its visits were held to a product log, 2 photos and a customer notice.
+  const laggingFoam = (source) => serviceRow({
+    service_key: 'termite_foam', name: 'Termite Foam Service', category: 'termite',
+    closeout_requirements_source: source, requires_service_report: true, requires_application_log: false,
+    required_photo_count: 0, requires_customer_signature: false, requires_customer_notice: false,
+  });
+  const IN_FORCE_FOAM = { requires_service_report: true, requires_application_log: true, required_photo_count: 2,
+    requires_customer_signature: false, requires_customer_notice: true };
+
+  test('changing one close-out box on a guessed service keeps the other rules in force', async () => {
+    const before = laggingFoam('inferred_v1');
+    const query = servicesQuery(before, before);
+    db.mockImplementation(() => query);
+    await serviceLibrary.updateService(before.id, { requires_customer_signature: true });
+    expect(query.update.mock.calls[0][0]).toMatchObject({
+      ...IN_FORCE_FOAM, requires_customer_signature: true, closeout_requirements_source: 'manual',
+    });
+  });
+
+  test('changing one close-out box on a hand-set service keeps its other boxes as set', async () => {
+    const before = laggingFoam('manual');
+    const query = servicesQuery(before, before);
+    db.mockImplementation(() => query);
+    await serviceLibrary.updateService(before.id, { requires_customer_signature: true });
+    expect(query.update.mock.calls[0][0]).toMatchObject({ requires_service_report: true, requires_application_log: false,
+      required_photo_count: 0, requires_customer_signature: true, requires_customer_notice: false, closeout_requirements_source: 'manual' });
+  });
+
+  test('the Service Library reads each service with the close-out rules in force', async () => {
+    const list = require('../routes/admin-services').stack
+      .find((layer) => layer.route?.path === '/' && layer.route.methods.get).route.stack.at(-1).handle;
+    const spy = jest.spyOn(serviceLibrary, 'getServices')
+      .mockResolvedValue({ services: [laggingFoam('inferred_v1'), laggingFoam('manual')], total: 2 });
+    const res = { json: jest.fn() };
+    try {
+      await list({ query: {} }, res, (error) => { throw error; });
+    } finally {
+      spy.mockRestore();
+    }
+    const [guessed, handSet] = res.json.mock.calls[0][0].services;
+    expect(guessed).toMatchObject({ requires_application_log: false, closeout_in_force: { ...IN_FORCE_FOAM, guessed: true } });
+    expect(handSet.closeout_in_force).toEqual({ requires_service_report: true, requires_application_log: false,
+      required_photo_count: 0, requires_customer_signature: false, requires_customer_notice: false, guessed: false });
+  });
 });

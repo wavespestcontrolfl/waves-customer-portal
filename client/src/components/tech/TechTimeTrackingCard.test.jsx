@@ -47,12 +47,12 @@ describe('TechTimeTrackingCard', () => {
 
   it.each([
     ['no truck, not on shift: Clock in', { truckTracksMe: false }, 'Not on shift yet', /No truck GPS yet. Clock in when you start work/, 'Clock in'],
-    ['no truck, on shift: Clock out', { truckTracksMe: false, clockedIn: true }, 'On shift', /Clock out after your last stop/, 'Clock out'],
+    ['no truck, on shift: Clock out', { truckTracksMe: false, clockedIn: true }, 'On shift', /Clock out when your work day is done/, 'Clock out'],
     ['truck, not on shift: GPS does it', {}, 'Not on shift yet', /starts your shift at your first stop/, undefined],
     ['truck, at a stop with no shift: Clock in', {}, 'Not on shift yet', /You are at your stop. Tap Clock in/, 'Clock in', 'on_site'],
     ['truck, a stop left after clock-out: Clock in', { todaySummary: { shiftMinutes: 300, jobCount: 4 } }, 'Clocked out', /Clock in again before your next stop/, 'Clock in'],
     ['truck, on shift: GPS ends it', { clockedIn: true }, 'On shift', /ends it after your last stop/, undefined, 'on_site'],
-    ['truck, on shift, automatic clock-out off: Clock out', { clockedIn: true, truckClockOutActive: false }, 'On shift', /Clock out after your last stop/, 'Clock out'],
+    ['truck, on shift, automatic clock-out off: Clock out', { clockedIn: true, truckClockOutActive: false }, 'On shift', /Clock out when your work day is done/, 'Clock out'],
   ])('%s', async (_, over, line, note, button, stopStatus) => {
     show([status(over)], stopStatus);
     expect(await screen.findByText(line)).toBeInTheDocument();
@@ -69,6 +69,17 @@ describe('TechTimeTrackingCard', () => {
     render(<TechTimeTrackingCard nextStop={null} />);
     expect(await screen.findByText(line)).toBeInTheDocument();
     expect(screen.getByText(note)).toBeInTheDocument();
+    expect(clockButton()).toBe(button);
+  });
+
+  // GPS closes a shift only after a completed visit: a shop day would never end by itself.
+  it.each([
+    ['a visit done today: GPS ends it', true, /ends it after your last stop/, undefined],
+    ['no visit done (shop or supplier day): Clock out', false, 'Clock out when your work day is done.', 'Clock out'],
+  ])('truck, on shift, no stop left, %s', async (_, visitDone, note, button) => {
+    vi.stubGlobal('fetch', vi.fn(async () => response(200, status({ clockedIn: true }))));
+    render(<TechTimeTrackingCard nextStop={null} visitDone={visitDone} />);
+    expect(await screen.findByText(note)).toBeInTheDocument();
     expect(clockButton()).toBe(button);
   });
 

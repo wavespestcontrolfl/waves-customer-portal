@@ -61,9 +61,10 @@ function shiftLine({ clockedIn, onBreak, shiftStart, todaySummary }, nextStop) {
 // The truck's GPS sets the shift for a technician whose own truck is linked. `action`
 // is a step GPS cannot do for this person. `byHand` is the backup inside My hours, for
 // work GPS cannot see: a shop or supplier stop, or a tracker fault.
-function clockSteps({ clockedIn, truckTracksMe, truckClockOutActive, todaySummary }, nextStop) {
-  if (clockedIn && truckTracksMe && truckClockOutActive) return { note: 'Truck GPS ends it after your last stop.', action: null, byHand: 'out' };
-  if (clockedIn) return { note: nextStop ? 'Clock out after your last stop.' : 'Clock out when your work day is done.', action: 'out', byHand: null };
+function clockSteps({ clockedIn, truckTracksMe, truckClockOutActive, todaySummary }, nextStop, visitDone) {
+  // GPS closes a shift only after a completed visit (truck-end-apply), so a shop or supplier day keeps the button.
+  if (clockedIn && truckTracksMe && truckClockOutActive && (nextStop || visitDone)) return { note: 'Truck GPS ends it after your last stop.', action: null, byHand: 'out' };
+  if (clockedIn) return { note: 'Clock out when your work day is done.', action: 'out', byHand: null };
   const ended = Number(todaySummary?.shiftMinutes) > 0;
   // GPS starts one shift a day, so a stop left after clock-out takes a tap.
   if (ended && nextStop) return { note: 'Clock in again before your next stop.', action: 'in', byHand: null };
@@ -116,8 +117,8 @@ function LegacyActiveTimers({ clockedIn, onBreak, currentJob, nextStop, disabled
   );
 }
 
-function ClockCardBody({ status, nextStop, busy, feedback, act }) {
-  const { note, action } = clockSteps(status, nextStop);
+function ClockCardBody({ status, nextStop, visitDone, busy, feedback, act }) {
+  const { note, action } = clockSteps(status, nextStop, visitDone);
   const disabled = Boolean(busy);
   const minutes = status.todaySummary?.shiftMinutes;
   return (
@@ -150,7 +151,7 @@ function ClockCard({ loading, status, load, feedback, ...body }) {
   );
 }
 
-export default function TechTimeTrackingCard({ nextStop }) {
+export default function TechTimeTrackingCard({ nextStop, visitDone = false }) {
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState('');
@@ -206,10 +207,10 @@ export default function TechTimeTrackingCard({ nextStop }) {
   // reload until it settles, at any page move (lib/reloadHolds.js).
   const act = (...args) => holdReloadWhileSending('time-clock', () => sendPunch(...args));
 
-  const byHand = status ? clockSteps(status, nextStop).byHand : null;
+  const byHand = status ? clockSteps(status, nextStop, visitDone).byHand : null;
   return (
     <>
-      <ClockCard loading={loading} status={status} nextStop={nextStop} busy={busy} feedback={feedback} act={act} load={load} />
+      <ClockCard loading={loading} status={status} nextStop={nextStop} visitDone={visitDone} busy={busy} feedback={feedback} act={act} load={load} />
       <TechMyHoursCard>
         {byHand && (
           <div className="tf-by-hand">

@@ -2,6 +2,7 @@
  * LONE-STOP DAY CLEARING PASS (owner 2026-12-21):
  * Runs AFTER pass 2 and BEFORE two-stop-clear to clear true 1-stop tech-days onto
  * active non-Sunday workdays when real Google roads confirm >= minDayMoveDriveSavingMinutes.
+ * Looks LIGHT_DAY_MAX_DAYS_OUT days ahead (two-stop-clear.js).
  * Enforces broad source check (sole live/held/unassigned/completed/live-hold row),
  * narrow destination check (>= 1 assigned active stop for destination tech, non-Sunday,
  * non-wet, <= 480 min, >= 15 min margin, no pref/tech/workload regression), real Google
@@ -169,12 +170,13 @@ async function verifyLoneDestInTrx(trx, destExpected, excludeIds) {
   return !(await techDayHasLocatedBlock(trx, destExpected.techId, destExpected.date));
 }
 
-function groupLoneCandidateBuckets(pairEligible, quarantinedIds, claimedIds, priorLoneStopIds) {
+function groupLoneCandidateBuckets(pairEligible, quarantinedIds, claimedIds, priorLoneStopIds, today = null) {
   const buckets = new Map();
   for (const entry of pairEligible.values()) {
     const id = String(entry.service.id);
     if ((quarantinedIds && quarantinedIds.has(id)) || (claimedIds && claimedIds.has(id))) continue;
     if (!isEligibleEntry(entry.service, entry.evalResult)) continue;
+    if (!twoStopClear.inLightDayWindow(entry.service.scheduled_date, today)) continue;
     const key = ts().techDayKey(entry.service.technician_id, entry.service.scheduled_date);
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(entry);
@@ -389,7 +391,7 @@ async function tryClearOneLoneStopDay(entry, run, helpers, state) {
 async function runLoneStopClearPass(run, helpers) {
   if (!isEnabled(run.config) || !run.pairEligible?.size || run.priorLoneStopClearFailed === true) return 0;
   const maxPerRun = Number(run.config.loneStopClearMaxPerRun) || 0;
-  const buckets = groupLoneCandidateBuckets(run.pairEligible, run.quarantinedIds, run.claimedPairIds, run.priorLoneStopClearIds);
+  const buckets = groupLoneCandidateBuckets(run.pairEligible, run.quarantinedIds, run.claimedPairIds, run.priorLoneStopClearIds, run.today);
   const state = { clearedSourceDays: new Set(), touchedDestDays: new Set(), dryRunMovedIds: new Set() };
   let cleared = 0;
   for (const [bucketKey, [entry]] of buckets) {
