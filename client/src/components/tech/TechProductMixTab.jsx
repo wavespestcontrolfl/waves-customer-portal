@@ -138,26 +138,29 @@ function MixResultBanner({ result, site, rate, product, serviceLine, carrier }) 
 function useInventoryProducts(serviceLine) {
   const [products, setProducts] = useState(() => readCachedProducts());
   const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setFailed(false);
     const qs = serviceLine ? `&serviceLine=${encodeURIComponent(serviceLine)}` : '';
     fetch(`${API_BASE}/tech/knowledge/reference?section=products${qs}`, {
       headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
     })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!active || !Array.isArray(data?.products)) return;
+        if (!active) return;
+        if (!Array.isArray(data?.products)) { setFailed(true); return; }
         setProducts(data.products);
         saveCachedProducts(data.products);
       })
-      .catch(() => {})
+      .catch(() => { if (active) setFailed(true); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [serviceLine]);
 
-  return { products, loading };
+  return { products, loading, failed };
 }
 
 function ProductSiteCalculator({ product, sites, site, setSiteKey, rate, setRate, inputs, setInputs, serviceLine }) {
@@ -195,8 +198,17 @@ function ProductSiteCalculator({ product, sites, site, setSiteKey, rate, setRate
   );
 }
 
+function InventoryLoadNote({ failed, saved }) {
+  if (!failed) return null;
+  return (
+    <div role="alert" className="tf-alert">
+      {saved ? 'Inventory could not be refreshed. This is the list saved on this device.' : 'Inventory could not be loaded. Reopen this tab to try again.'}
+    </div>
+  );
+}
+
 export default function TechProductMixTab({ serviceLine = null }) {
-  const { products, loading } = useInventoryProducts(serviceLine);
+  const { products, loading, failed } = useInventoryProducts(serviceLine);
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState('');
   const [siteKey, setSiteKey] = useState('');
@@ -221,6 +233,7 @@ export default function TechProductMixTab({ serviceLine = null }) {
 
   return (
     <div className="tf-stack">
+      <InventoryLoadNote failed={failed} saved={products.length > 0} />
       <div className="tf-card tf-card-main">
         <h3>All-Inventory Mix Calculator</h3>
         <p className="tf-muted">Pick any active chemical to compute tank, surfactant (% v/v), or bag amounts (no mL for sprays).</p>

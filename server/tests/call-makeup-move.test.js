@@ -761,8 +761,7 @@ describe('processor wiring', () => {
     expect(rowBranch).toBeGreaterThan(makeupBranch);
     const block = source.slice(makeupBranch, rowBranch);
     expect(block).toContain("makeup.applyCallMakeupMove({ conn: db, call, plan: svc.__makeup, procToken, procGeneration })");
-    expect(block).toContain("svc.__makeup.action === 'apply'");
-    expect(block).toContain('appointmentResult = await settleMakeup(');
+    expect(block).toContain('settleMakeup(pendingCrmLink.mayMoveVisit(svc.__makeup)');
   });
 
   test('the reprocess check runs after every earlier veto, before the booking branch', () => {

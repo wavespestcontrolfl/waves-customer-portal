@@ -90,6 +90,41 @@ describe("composer opened from a technician's Text link", () => {
   });
 });
 
+describe("the number a text leaves from", () => {
+  const OWN = "+15555550100";
+  // Its own customer phone: a saved draft is kept per recipient and holds the number it was written on.
+  const freshLink = textLink.replace(encodeURIComponent(PHONE), encodeURIComponent("+19415550125"));
+  const base = () => fetch.getMockImplementation();
+  const answer = (extra) => { const plain = base(); fetch.mockImplementation(async (url, options) => {
+    const path = new URL(String(url), "http://localhost").pathname;
+    const hit = Object.keys(extra).find((k) => path.endsWith(k));
+    return hit ? new Response(JSON.stringify(extra[hit]), { status: 200, headers: { "Content-Type": "application/json" } }) : plain(url, options);
+  }); };
+  const line = { line: { number: OWN, formatted: "(555) 555-0100" }, canCall: true };
+
+  it("starts on the technician's own number and offers only that and the offices", async () => {
+    answer({ "/tech/line": line, "/communications/sender": { fromNumber: OWN, label: "Your Waves number", reason: "own_line", replaceableLines: [] } });
+    mount("technician", freshLink);
+    const sender = await screen.findByRole("combobox", { name: "Send from" });
+    await waitFor(() => expect(sender).toHaveValue(OWN));
+    expect([...sender.querySelectorAll("optgroup")].map((g) => g.label)).toEqual(["Your number", "Office"]);
+  });
+
+  it("drops a number the technician may not text from", async () => {
+    answer({ "/tech/line": line });
+    mount("technician", `${freshLink}&fromNumber=${encodeURIComponent("+19412838194")}`);
+    const sender = await screen.findByRole("combobox", { name: "Send from" });
+    await waitFor(() => expect(sender.querySelector('optgroup[label="Your number"]')).not.toBeNull());
+    await waitFor(() => expect(sender).toHaveValue(""));
+  });
+
+  it("keeps every number for the office", async () => {
+    mount("admin", textLink);
+    const sender = await screen.findByRole("combobox", { name: "Send from" });
+    expect(sender.querySelectorAll("optgroup").length).toBeGreaterThan(2);
+  });
+});
+
 describe("control size", () => {
   // Messages controls are 44 px at every width (phone-first contract): the page sets the shared comfortable
   // density, so a computer with a mouse no longer gets the old 28 and 36 px button sizes.

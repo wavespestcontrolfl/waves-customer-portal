@@ -13,7 +13,7 @@ Migrate one page or shared component at a time. Leave the surrounding style inta
 3. **Put creation above the sections.** Show one full-width create action for the active phone view. Two actions share the available width equally with an 8px gap. A lone way out can share the title row. See [header placement](#header-placement).
 4. **Give three or more actions one swipe row.** Keep action labels on one line and all actions directly reachable. Keep payment methods, safety choices and answer sets fully visible in grids. See [sliders](#sliders).
 5. **Show one page title.** Remove the duplicate blue heading, introductory paragraphs and redundant clock or date. Keep field labels, amounts, deadlines, safety instructions, warnings, errors and helpful empty states.
-6. **Show a magnifying glass in an empty search box.** Use `SearchInput` without visible label or placeholder. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
+6. **Show the Waves face in an empty search box.** Use `SearchInput`, which draws it (`WavesFace`, owner 2026-12-22), without visible label or placeholder. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
 7. **Put search first.** Replace redundant filters only after proving search finds the same records. Show work queues as sections. Put any remaining phone list filters behind one Filters button beside search. Keep a useful sort order and preserve typed queries.
 8. **Use shared typography and spacing.** Follow [Typography](#typography) and [Page geometry and spacing](#page-geometry-and-spacing). Use the shared Waves theme and 14px card corners.
 9. **Show sections directly.** Use one text-only swipe row per level. Add the smaller second row only for genuine subsections of the selected section. Preserve deep links, keyboard access and the current selection.
@@ -41,7 +41,7 @@ Place the active create action before navigation, then show sections, search and
 
 ## Search and dictation
 
-- Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput` with a magnifier, an accessible name and no placeholder. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
+- Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput`, which draws the Waves face, with an accessible name and no placeholder. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
 - Use `MobileListFilters` when criteria remain. Expose the expanded state and active count. Clear filters without clearing search or changing sort. Omit the trigger when sections and search cover every criterion. Keep the list's existing query scope and paging.
 - Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text.
 
@@ -51,9 +51,10 @@ The following scopes use the full shared admin component foundation rather than 
 
 - `/admin/service-library`: one searchable catalog list and one service form at every width, Mixing, Mix safety, Truck cards, and Discounts.
 - `/admin/agents`: Overview, Runs and Models, plus the direct-link tabs Drafts, Shadow (including voice profiles, sealed exams and pathology review) and Dispatch.
+- `/admin/referrals`: Overview, Queue, Promoters, Payouts and Settings, with the Submit, Enroll and Convert dialogs.
 - `/admin/lawn-assessments?tab=field`: the assessment hub's field panel, photo/scoring review and turf-profile editor.
 
-These promotions cover presentation and component structure only. Existing data, fields, requests, actions, permissions and approval boundaries remain authoritative. They do not promote any customer-facing report or shared tech-app component. Blog, Reports and Referrals retain their existing scope until explicitly decided separately.
+These promotions cover presentation and component structure only. Existing data, fields, requests, actions, permissions and approval boundaries remain authoritative. They do not promote any customer-facing report or shared tech-app component. Blog and Reports retain their existing scope until explicitly decided separately.
 
 ## Safety rules
 

@@ -70,4 +70,23 @@ describe('navigation-guard', () => {
     go.mockRestore();
   });
 
+  it('keeps the hash change of a refused move from the page, and lets the next one through', () => {
+    installHistoryGuard();
+    const page = vi.fn();
+    window.addEventListener('hashchange', page);
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    unregisterAll.push(registerHistoryGuard((event) => (event.state.idx === 1 ? 1 : 0)));
+    const pop = (idx) => window.dispatchEvent(new PopStateEvent('popstate', { state: { idx } }));
+    const hash = () => window.dispatchEvent(new Event('hashchange'));
+
+    pop(1);
+    hash();
+    expect(page).not.toHaveBeenCalled();
+    pop(2);
+    hash();
+    expect(page).toHaveBeenCalledTimes(1);
+    window.removeEventListener('hashchange', page);
+    go.mockRestore();
+  });
+
 });

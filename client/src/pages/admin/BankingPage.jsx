@@ -1,9 +1,9 @@
+// admin-ui-standard: v1
 import {
   Button,
   Field,
   Input,
   Badge,
-  Card,
   UiSurface,
   ActionFeedback,
   Table,
@@ -611,11 +611,14 @@ function ReconciliationTab() {
   const [actuals, setActuals] = useState({});
   const [notes, setNotes] = useState({});
   const [reconciling, setReconciling] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+  // null = not chosen yet: a single waiting payout shows its form at once.
+  const [picked, setPicked] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const d = await adminFetch("/admin/banking/reconciliation");
-      setItems(Array.isArray(d) ? d : d.payouts || []);
+      setItems(d.payouts || []);
       setLoadError(null);
     } catch (e) {
       // A failed load must be distinguishable from "nothing outstanding" —
@@ -648,6 +651,7 @@ function ReconciliationTab() {
           }),
         });
         await load();
+        setPicked(null);
       } catch (e) {
         reportError(e, "banking:reconcile");
         setActionError("Reconciliation failed: " + e.message);
@@ -658,6 +662,10 @@ function ReconciliationTab() {
       setPendingAction("");
     }
   };
+  // The work comes first. What is already matched (the bank import does most of it) is a short list under it.
+  const waiting = items.filter((item) => !item.reconciled);
+  const done = items.filter((item) => item.reconciled);
+  const openId = picked ?? (waiting.length === 1 ? waiting[0].id : "");
   return (
     <div>
       {actionError && (
@@ -665,227 +673,132 @@ function ReconciliationTab() {
           {actionError}
         </ActionFeedback>
       )}
-      {loading && (
-        <div
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            padding: 16,
-            textAlign: "center",
-          }}
-        >
-          Loading reconciliation data...
-        </div>
-      )}
-
+      {loading && <ActionFeedback className="mb-4">Loading reconciliation data…</ActionFeedback>}
       {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>
-            Couldn't load reconciliation ({loadError}) — outstanding payouts may
-            be hidden.
-          </span>
-          <Button
-            onClick={load}
-            type="button"
-            className="min-w-11"
-            disabled={!!pendingAction}
-          >
-            Retry
-          </Button>
-        </div>
+        <ActionFeedback error onRetry={load} className="mb-4">
+          Couldn't load reconciliation ({loadError}) — outstanding payouts may be hidden.
+        </ActionFeedback>
       )}
-
-      {!loading && !loadError && items.length === 0 && (
-        <div
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            padding: 20,
-            textAlign: "center",
-          }}
-        >
-          No payouts to reconcile
-        </div>
-      )}
-
-      {items.map((item) => {
-        const expected = item.amount;
-        const typedCents = depositCents(actuals[item.id], expected);
-        const discrepancy = typedCents ? (typedCents - Math.round(expected * 100)) / 100 : 0;
-        const amountError = actuals[item.id] && !typedCents
-          && (expected < 0 ? "This payout took money out: type it with a minus sign" : "Dollars and cents above $0");
-        return (
-          <Card
-            key={item.id}
-            style={{
-              padding: "14px 18px",
-              marginBottom: 8,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
-              <div
-                style={{
-                  flex: 1,
-                  minWidth: 150,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: "var(--text-primary, #09090B)",
-                  }}
+      {!loading && !loadError && items.length === 0 && <ActionFeedback>No payouts to reconcile</ActionFeedback>}
+      {waiting.length > 0 && (
+        <MoneySectionCard title="To reconcile" right={payoutCount(waiting.length)}>
+          {waiting.map((item) => {
+            const expected = item.amount;
+            const open = openId === item.id;
+            const typedCents = depositCents(actuals[item.id], expected);
+            const difference = typedCents ? (typedCents - Math.round(expected * 100)) / 100 : 0;
+            return (
+              <div key={item.id} role="group" aria-label={`Payout arriving ${fmtDay(item.arrival_date)}`}>
+                {/* One line per payout until it is opened: a list of open forms hid the reconciled list on a phone. */}
+                <button
+                  type="button"
+                  className="money-row money-row-link u-focus-ring min-h-11 w-full text-left"
+                  aria-expanded={open}
+                  aria-controls={open ? `reconcile-${item.id}` : undefined}
+                  onClick={() => setPicked(open ? "" : item.id)}
                 >
-                  {fmtDay(item.arrival_date)}
-                </div>{" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-tertiary, #71717A)",
-                    marginTop: 2,
-                  }}
-                >
-                  Expected:{" "}
-                  <span className="u-nums"
-                    style={{
-                      color: "var(--text-primary, #27272A)",
-                    }}
-                  >
-                    {fmtM(expected)}
+                  <span className="money-row-main money-row-label">{`Arrival ${fmtDay(item.arrival_date)}`}</span>{" "}
+                  <span className="money-subline">
+                    Expected: <strong className="money-row-value">{fmtM(expected)}</strong>
                   </span>
-                </div>{" "}
-              </div>
-              {item.reconciled ? (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                  }}
-                >
-                  <span
-                    style={{
-                      color: "var(--text-primary, #18181B)",
-                      fontSize: 16,
-                    }}
-                  >
-                    &#10003;
-                  </span>{" "}
-                  <div
-                    style={{
-                      fontSize: 14,
-                      color: "var(--text-tertiary, #71717A)",
-                    }}
-                  >
-                    <div>
-                      Actual:{" "}
-                      <span className="u-nums"
-                        style={{
-                          color: "var(--text-primary, #18181B)",
-                        }}
+                  {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                </button>
+                {open && (
+                  <div id={`reconcile-${item.id}`} className="money-row-detail">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field
+                        label="Actual amount"
+                        className="min-w-0"
+                        error={actuals[item.id] && !typedCents
+                          ? (expected < 0 ? "This payout took money out: type it with a minus sign" : "Dollars and cents above $0")
+                          : undefined}
                       >
-                        {fmtM(item.actual_amount)}
-                      </span>
-                    </div>{" "}
-                    <div>
-                      {fmtD(item.reconciled_at)} by{" "}
-                      {item.reconciled_by || "admin"}
-                    </div>{" "}
-                  </div>{" "}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div>
-                    {" "}
-                    <Field label="Actual Amount" className="min-w-0" error={amountError}>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        placeholder={String(expected || "")}
-                        value={actuals[item.id] || ""}
-                        onChange={(e) =>
-                          setActuals((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        style={{
-                          width: 120,
-                        }}
-                        disabled={!!pendingAction}
-                      />
-                    </Field>{" "}
-                  </div>
-                  {discrepancy !== 0 && (
-                    <div className="u-nums"
-                      style={{
-                        fontSize: 14,
-                        color:
-                          discrepancy > 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
-                        alignSelf: "flex-end",
-                        padding: "8px 0",
-                      }}
-                    >
-                      {discrepancy > 0 ? "+" : ""}
-                      {fmtM(discrepancy)}
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={actuals[item.id] || ""}
+                          onChange={(e) =>
+                            setActuals((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full"
+                          disabled={!!pendingAction}
+                        />
+                      </Field>
+                      <Field label="Notes" className="min-w-0">
+                        <Input
+                          value={notes[item.id] || ""}
+                          onChange={(e) =>
+                            setNotes((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full"
+                          disabled={!!pendingAction}
+                        />
+                      </Field>
                     </div>
-                  )}
-                  <div>
-                    {" "}
-                    <Field label="Notes" className="min-w-0">
-                      <Input
-                        value={notes[item.id] || ""}
-                        onChange={(e) =>
-                          setNotes((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Optional notes"
-                        style={{
-                          width: 160,
-                        }}
-                        disabled={!!pendingAction}
-                      />
-                    </Field>{" "}
-                  </div>{" "}
-                  <Button
-                    onClick={() => handleReconcile(item.id, expected)}
-                    disabled={
-                      !!pendingAction ||
-                      reconciling === item.id ||
-                      !typedCents
-                    }
-                    style={{
-                      alignSelf: "flex-end",
-                    }}
-                    type="button"
-                    variant="primary"
-                    loading={reconciling === item.id}
-                    className="min-w-11"
-                  >
-                    {"Reconcile"}
-                  </Button>{" "}
+                    {difference !== 0 && (
+                      <div className={cn("u-nums mt-2", difference < 0 && "text-alert-fg")}>
+                        Difference: {difference > 0 ? "+" : ""}
+                        {fmtM(difference)}
+                      </div>
+                    )}
+                    <Button
+                      onClick={() => handleReconcile(item.id, expected)}
+                      disabled={!!pendingAction || reconciling === item.id || !typedCents}
+                      variant="primary"
+                      loading={reconciling === item.id}
+                      className="mt-3 w-full sm:w-auto"
+                    >
+                      Reconcile
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </MoneySectionCard>
+      )}
+      {done.length > 0 && (
+        <MoneySectionCard title="Reconciled">
+          {(showAll ? done : done.slice(0, 10)).map((item) => {
+            // Uploads and links made on the Tax page are written by the bank import too. Its notes hold row ids, not words.
+            const byImport = String(item.reconciled_by || "").startsWith("bank-import");
+            // No amount on record counts at the expected amount, as the bank import counts it (bank-import.js).
+            const actual = item.actual_amount ?? item.amount;
+            const off = Math.round(actual * 100) !== Math.round(item.amount * 100);
+            return (
+              <div key={item.id} className="money-row">
+                <div className="money-row-main">
+                  <div className="money-row-label">{`Arrival ${fmtDay(item.arrival_date)}`}</div>
+                  <div className="money-subline">
+                    {byImport ? "Bank import" : "Entered here"} on {fmtD(item.reconciled_at)}
+                    {!byImport && item.reconciliation_notes ? ` · ${item.reconciliation_notes}` : ""}
+                  </div>
+                  {off && <div className="text-alert-fg">Expected {fmtM(item.amount)}</div>}
                 </div>
-              )}
-            </div>{" "}
-          </Card>
-        );
-      })}
+                <strong className="money-row-value">{fmtM(actual)}</strong>
+              </div>
+            );
+          })}
+          {done.length > 10 && (
+            <div className="money-card-section-pad">
+              <Button
+                variant="ghost"
+                className="w-full"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((shown) => !shown)}
+              >
+                {showAll ? "Show the latest 10" : `Show all ${done.length}`}
+              </Button>
+            </div>
+          )}
+        </MoneySectionCard>
+      )}
     </div>
   );
 }

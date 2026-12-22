@@ -79,6 +79,7 @@ const staticGets = (user) => ({
   '/api/admin/protocols/scripts': { scripts: [] },
   '/api/admin/protocols': { protocols: [] },
   '/api/tech/line': { line: null },
+  '/api/tech/office-chat': { enabled: false },
   '/api/tech/notifications': { notifications: [], cards: [], unread: 0 },
   '/api/tech/timetracking/status': { status: 'clocked_out', clockedIn: false, shift: null, entries: [], todayMinutes: 0 },
   '/api/tech/timetracking/pending-signoff': { pending: [], entries: [] },

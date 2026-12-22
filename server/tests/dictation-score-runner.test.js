@@ -190,6 +190,10 @@ describe('dictation-score-runner', () => {
 
   test('fails closed when word bank is empty for bank arms and distinguishes OpenAI request errors from silence', async () => {
     const { loadBankContext, runArmOnClip } = require('../scripts/run-dictation-score-test');
+    const wordBank = require('../services/dictation-word-bank');
+    const built = jest.spyOn(wordBank, 'refreshDictationWordBank').mockResolvedValue({ terms: [{ term: 'Talstar' }] });
+    expect(await loadBankContext({ requireBank: true })).toEqual(['Talstar']); // the default loader, as the scripts run it
+    built.mockRestore();
     await expect(loadBankContext({ requireBank: true, getBank: async () => ({ terms: [] }) })).rejects.toThrow(/0 terms/);
     const terms = await loadBankContext({ requireBank: true, getBank: async () => ({ terms: [{ term: 'Taurus SC' }] }) });
     expect(terms).toEqual(['Taurus SC']);

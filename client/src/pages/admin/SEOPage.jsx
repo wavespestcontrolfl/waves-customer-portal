@@ -12,6 +12,7 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import NamedSearchesTable from "../../components/admin/NamedSearchesTable";
+import { SourceLabel, sourceMark } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import {
   ActionFeedback,
@@ -2217,8 +2218,10 @@ function LlmRecentAnswersCard({ llmDash, data }) {
             {m.benchmark_id && `${m.benchmark_id} · `}
             {m.query}
             <span className="block text-ink-secondary">
-              {aeoStatus(m)} · {m.llm_platform} · {m.model_version} ·{" "}
-              {String(m.check_date).slice(0, 10)}
+              <SourceLabel kind={m.llm_platform}>
+                {aeoStatus(m)} · {m.llm_platform} · {m.model_version} ·{" "}
+                {String(m.check_date).slice(0, 10)}
+              </SourceLabel>
             </span>
           </summary>
           <p className="whitespace-pre-wrap break-words [line-height:1.6]">
@@ -2649,6 +2652,12 @@ function aeoStatus(row) {
   if (row.waves_cited_urls.length) return "Linked citation";
   return row.waves_mentioned ? "Mention only" : "No Waves mention or citation";
 }
+// Group rows read "engine · model" (daily rows put the date first); other groups have no logo.
+function EngineLabel({ children }) {
+  const kind = String(children).split(" · ").find((part) => sourceMark({ kind: part }));
+  return <SourceLabel kind={kind}>{children}</SourceLabel>;
+}
+
 function EntityFactsTable({ label, rows, first = "Group" }) {
   const scored = rows.filter((row) => row.observed > 0);
   return (
@@ -2687,7 +2696,7 @@ function EntityFactsTable({ label, rows, first = "Group" }) {
             <TBody>
               {scored.map((row) => (
                 <TR key={row.key}>
-                  <TD className="[padding:8px] break-words">{row.key}</TD>
+                  <TD className="[padding:8px] break-words"><EngineLabel>{row.key}</EngineLabel></TD>
                   <TD data-label="Facts right" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.factAccuracy)}
                   </TD>
@@ -2748,7 +2757,7 @@ function AeoRateTable({ label, rows }) {
             <TBody>
               {rows.map((row) => (
                 <TR key={row.key}>
-                  <TD className="[padding:8px] break-words">{row.key}</TD>
+                  <TD className="[padding:8px] break-words"><EngineLabel>{row.key}</EngineLabel></TD>
                   <TD data-label="Linked" className="[padding:8px] whitespace-nowrap">
                     {aeoRate(row.citationRate)}
                   </TD>

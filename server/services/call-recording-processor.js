@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { heardAboutFromCallReferral } = require('./heard-about');
+const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFillIfEmpty, heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -61,6 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
+const { strongLinkMayBook, visitOfCall, newNumberBooking, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -5890,13 +5891,12 @@ async function missingFirstNameCardStillOpen(conn, callLogId) {
   return !!card;
 }
 
-// Is this call's card for `reasonCode` still open? Finalization judges an early-filed card's review
-// reason on this, so staff settling it first never reopens call_log.review_status.
-async function callCardStillOpen(conn, callLogId, reasonCode) {
-  const card = await conn('triage_items')
-    .where({ call_log_id: callLogId, reason_code: reasonCode })
-    .whereIn('status', ['open', 'in_progress']).first('id');
-  return !!card;
+// Which of these review reasons, raised earlier in the pass, no longer have an open card? Finalization judges an early-filed
+// card's reason on this, so staff settling it first never reopens call_log.review_status.
+async function settledCardReasons(conn, callLogId, raised, reasons) {
+  const open = await conn('triage_items').where({ call_log_id: callLogId }).whereIn('reason_code', reasons)
+    .whereIn('status', ['open', 'in_progress']).pluck('reason_code');
+  return reasons.filter((r) => raised.includes(r) && !open.includes(r));
 }
 
 async function findCustomerForCallContact(phone, extracted = {}, opts = {}) {
@@ -6762,6 +6762,14 @@ const STAMPED_LEAD_RESTORE_FIELDS = [
   'is_qualified', 'status', 'next_follow_up_at', 'customer_id',
 ];
 
+// Puts a field back only while it still holds this call's value. An answer staff
+// ever picked is theirs, even when it is the same answer this call wrote.
+function stampedLeadRestoreSql(f) {
+  const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
+  const guard = f === 'heard_about' ? ` AND NOT ${STAFF_EDITED_HEARD_ABOUT_SQL}` : '';
+  return `${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast}${guard} THEN ?${cast} ELSE ${f} END`;
+}
+
 // Key-sorted deep copy so two JSON values that are structurally equal
 // serialize to the SAME string. The prior side of a ledger snapshot comes
 // back through PostgreSQL's JSONB (which re-keys objects), while the
@@ -6819,11 +6827,12 @@ const FILL_ONLY_LEAD_FIELDS = ['phone', 'first_name', 'last_name', 'email', 'add
 
 function dropFilledLeadColumns(leadUpdates, lockedLead) {
   if (!lockedLead || !leadUpdates) return leadUpdates;
-  const stillEmpty = (v) => v === null || v === undefined || v === '';
+  // heard_about '' = staff cleared it, and it stays cleared (heard-about.js).
+  const stillEmpty = (v, f) => v === null || v === undefined || (v === '' && f !== 'heard_about');
   let out = leadUpdates;
   for (const f of FILL_ONLY_LEAD_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(out, f)) continue;
-    if (stillEmpty(lockedLead[f])) continue;
+    if (stillEmpty(lockedLead[f], f)) continue;
     if (out === leadUpdates) out = { ...leadUpdates };
     delete out[f];
   }
@@ -7341,8 +7350,7 @@ async function clearStampAndRestoreLead(call, procToken, callSid, existingTrx = 
       for (const f of STAMPED_LEAD_RESTORE_FIELDS) {
         if (!Object.prototype.hasOwnProperty.call(writtenState, f)) continue;
         if (ownedByLater.has(f)) continue;
-        const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
-        frags.push(`${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast} THEN ?${cast} ELSE ${f} END`);
+        frags.push(stampedLeadRestoreSql(f));
         binds.push(writtenState[f] ?? null, (Object.prototype.hasOwnProperty.call(priorState, f) ? priorState[f] : null) ?? null);
       }
       if (frags.length) {
@@ -11757,8 +11765,10 @@ async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVe
   }).catch((err) => logger.warn(`[call-proc] verbatim robocall silent_voicemail upsert failed for ${maskSid(callSid)}: ${err?.code || err?.name || 'error'}`));
 }
 
-async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
+async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult: passResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
   try {
+    // A visit an earlier pass of this call booked still counts as its booking.
+    const appointmentResult = { ...passResult, ...await visitOfCall(db, { pending: pendingCrmAddressLink, call, customerId }) };
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
     let decidedDisposition = null;
@@ -11791,7 +11801,7 @@ async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v
       legacy: extracted,
       spamVerdict: spamVerdictResult,
       outcome: {
-        appointmentCreated: !!appointmentResult?.scheduledServiceId,
+        appointmentCreated: !!appointmentResult.scheduledServiceId,
         // A street-level address hold is booked only once the office confirms.
         appointmentPendingReview,
         customerId: customerId || null,
@@ -16384,10 +16394,11 @@ const CallRecordingProcessor = {
     };
     // fileFamilyAccountCard never throws; it reports a failed card write here, and a callback match whose
     // card could not be written retries the call instead of finalizing it (callbackSpokenNumberSuggested).
+    const crmArgs = { conn: db, call, procToken, extracted, v2CanonicalExtraction, v2ApprovedExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText };
     const { promotedBuyer, crmAddrLink } = await resolveStep3LinksForCall({
       skipCustomerForAiOrTollFree,
       buyerArgs: { db, call, procToken, extracted, v2Extraction: v2CanonicalExtraction, secondaryContacts: callSecondaryContacts, contactPhone: phone, customerId, explicitUnlink, customerLinkOverride, v2NonCustomerCallNature, withoutAnsweringStaffName, backfillLinkedCustomerFromExtraction, resolveLocation, twilioNumbers: TWILIO_NUMBERS, applyContactNormalization, capitalizeName, logger },
-      crmArgs: { conn: db, call, procToken, extracted, v2CanonicalExtraction, statedAddress: v2StatedServiceAddressRaw, additionalProps: callAdditionalProps, transcription, callerAni: firstExternalPhone(call.from_phone), customerId, explicitUnlink, customerLinkOverride, isOutbound: isOutboundCall(call), callAniCannotText },
+      crmArgs,
     });
     if (promotedBuyer.claimLost) return abandonToPeer('promoted buyer creation');
     const buyerPromotedAsCustomer = promotedBuyer.promoted; if (buyerPromotedAsCustomer) { customerId = promotedBuyer.customerId; createdCustomerFromCall = promotedBuyer.createdCustomerFromCall; }
@@ -17550,10 +17561,9 @@ const CallRecordingProcessor = {
     // side effects (a fresh booking, a follow-up, a default technician,
     // a card-request text, reminder repairs) are held while the dispute
     // stands.
-    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts });
+    const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
     ({ callerPhoneUnverified, callSecondaryContacts } = pendingCrmLink);
-    const verifiableAni = firstExternalPhone(call.from_phone);
-    if (customerId && verifiableAni && !createdCustomerFromCall && !isOutboundCall(call)) {
+    if (customerId && crmArgs.callerAni && !createdCustomerFromCall && !isOutboundCall(call)) {
       try {
         // CONTACT_MATCH_PHONE_COLS plus secondary_phone: the matcher's column
         // set omits it deliberately, but for IDENTITY an ANI stored in the
@@ -17562,35 +17572,36 @@ const CallRecordingProcessor = {
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
         const linked = await db('customers').where({ id: customerId })
           .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
-        const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
+        const phoneOnFile = voiceEligibleIdentityMatch(linked, crmArgs.callerAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {
           callerPhoneUnverified = true;
-          await db('triage_items')
-            .insert(buildTriageItem({
-              callLogId: call.id,
-              flag: 'caller_phone_not_on_file',
-              onFileAddress,
-              extraction: v2CanonicalExtraction,
-              severity: 'advisory',
-              extraPayload: {
-                caller_phone: verifiableAni,
-                matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
-                on_file_phone: linked.phone || null,
-              },
-            }))
-            .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
-            .ignore();
-          // Mirror into the bridge list: the finalizer sets
-          // call_log.review_status='open' from bridgeNeedsConfirmation, and
-          // the lead timeline's CONFIRM-BEFORE-DISPATCH note reads it too —
-          // without this, a mismatch-only call looks fully processed
-          // (codex round-2 P2).
-          if (!bridgeNeedsConfirmation.includes('caller_phone_not_on_file')) {
+          // Not a second time when this call's new-number booking card asks it, or staff took the number off there.
+          if (!await numberCardAsks(db, call.id, customerId)) {
+            await db('triage_items')
+              .insert(buildTriageItem({
+                callLogId: call.id,
+                flag: 'caller_phone_not_on_file',
+                onFileAddress,
+                extraction: v2CanonicalExtraction,
+                severity: 'advisory',
+                extraPayload: {
+                  caller_phone: crmArgs.callerAni,
+                  matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
+                  on_file_phone: linked.phone || null,
+                },
+              }))
+              .onConflict(db.raw('(call_log_id, reason_code) WHERE status IN (\'open\', \'in_progress\')'))
+              .ignore();
+            // Mirror into the bridge list: the finalizer sets
+            // call_log.review_status='open' from bridgeNeedsConfirmation, and
+            // the lead timeline's CONFIRM-BEFORE-DISPATCH note reads it too —
+            // without this, a mismatch-only call looks fully processed
+            // (codex round-2 P2).
             bridgeNeedsConfirmation.push('caller_phone_not_on_file');
+            logger.info(`[call-proc] Caller ANI not on any phone slot of linked customer ${customerId} — advisory identity-confirm card opened for ${maskSid(callSid)}`);
           }
-          logger.info(`[call-proc] Caller ANI not on any phone slot of linked customer ${customerId} — advisory identity-confirm card opened for ${maskSid(callSid)}`);
         }
       } catch (e) {
         // Fail CLOSED: we couldn't prove the number is on file, so the
@@ -19059,7 +19070,8 @@ const CallRecordingProcessor = {
             if (composedLeadAddress && isEmpty(current?.address)) leadUpdates.address = composedLeadAddress;
             if (extracted.city && isEmpty(current?.city)) leadUpdates.city = extracted.city;
             if (extracted.zip && isEmpty(current?.zip)) leadUpdates.zip = extracted.zip;
-            if (callHeardAbout && isEmpty(current?.heard_about)) leadUpdates.heard_about = callHeardAbout;
+            // Offered always; each write below keeps an answer, or a cleared box, the lead has.
+            if (callHeardAbout) leadUpdates.heard_about = callHeardAbout;
             // Multi-service calls: matched_service is single-slot, so append the
             // requested families it doesn't cover ("pest and lawn" must not
             // price as pest-only). Fill-if-empty semantics unchanged.
@@ -19834,7 +19846,7 @@ const CallRecordingProcessor = {
                 currentStampedLeadId = String(leadId);
               }
             } else {
-              enriched = await enrichmentWrite.update(leadUpdates);
+              enriched = await enrichmentWrite.update({ ...leadUpdates, ...heardAboutFillIfEmpty(db, { heardAbout: callHeardAbout }) });
             }
             // A same-call row is excluded from the remint below because a
             // claim between lookup and write usually means an admin linked
@@ -21142,7 +21154,7 @@ const CallRecordingProcessor = {
     v2RoutingBlocked = resolveEffectiveRoutingBlocked(v2RoutingBlocked, { extraction: v2CanonicalExtraction, buyerPromotedAsCustomer, catalogRow: callBookingCatalogRow, serviceResolution, forceAssessment: v2ForceAssessmentService });
     if (require('../config/feature-gates').callFlexTimeAutoBookLive()
       && v2FlexTimeCandidate && !v2RoutingBlocked && customerId && !extracted.is_spam
-      && canCreateAppointmentFromCall && !isMarinTranscriptOnlyCall) {
+      && bookingGate.mayPickFlexTime && !isMarinTranscriptOnlyCall) {
       const flexOutcome = await require('./call-flex-time-booking').prepareFlexBookingForCall({
         conn: db,
         callId: call.id,
@@ -21204,9 +21216,10 @@ const CallRecordingProcessor = {
       }
     }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
-      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: bookingGate.skippedReason };
+      const skip = await notBooked(db, { pending: pendingCrmLink.shouldFileSkippedBookingCard(), reason: bookingGate.skippedReason, call, customerId });
+      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: skip.reason };
       logger.info(`[call-proc] Skipping appointment auto-create for ${callSid}: ${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`);
-      await fileSkippedBookingCard({ onlyIf: pendingCrmLink.shouldFileSkippedBookingCard(), call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
+      await fileSkippedBookingCard({ onlyIf: skip.askOffice, call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
     }
     // Geographic hard veto inputs, resolved only when the legacy booking would
     // otherwise create a visit. The on-file customer row is read here (before
@@ -21875,7 +21888,7 @@ const CallRecordingProcessor = {
               // child to stamp. Reused rows are left as-is (see the note below).
               const v2CallerForPayer = v2CanonicalExtraction?.caller || {};
               const callerPhonesForPayer = [contactPhone, extracted.phone, v2CallerForPayer.phone_e164, v2CallerForPayer.phone_raw_spoken];
-              const callBookingPayerId = buyerPromotedAsCustomer ? null : await resolveCallBillingPayer(
+              const callBookingPayerId = buyerPromotedAsCustomer ? null : await pendingCrmLink.verifiedOnly(() => resolveCallBillingPayer(
                 callSecondaryContacts, v2CanonicalExtraction,
                 {
                   emails: resolveCallerEmailsForPayerCheck({
@@ -21884,7 +21897,7 @@ const CallRecordingProcessor = {
                   phones: callerPhonesForPayer,
                 },
                 call,
-              );
+              ));
               // Which property is this visit FOR? The booking transaction below resolves it
               // (resolveCallBookingPropertyLinkage, read only) from the inputs set here. They are set BEFORE the
               // transaction because the WDO inspection's table price (owner 2026-11-27 "yes booking") reads the same
@@ -21940,6 +21953,7 @@ const CallRecordingProcessor = {
                 customerId,
                 resolveLinkage: () => resolveCallBookingPropertyLinkage(customerId, callBookingLinkageInput, db, onFileAuthority),
               });
+              const newNumber = newNumberBooking({ pending: pendingCrmLink.pending, customerId, link: crmAddrLink, crmArgs });
               const svc = await db.transaction(async (trx) => {
                 const commitBillingHoldInTrx = (row) => persistUnresolvedBillingHoldInTrx({
                   trx, scheduledServiceId: row?.id, isMarinTranscriptOnlyCall,
@@ -21957,6 +21971,7 @@ const CallRecordingProcessor = {
                 const { lockCustomerComms } = require('../utils/customer-comms-lock');
                 if (customer?.id) {
                   await lockCustomerComms(trx, customer.id);
+                  await newNumber.recheck(trx);
                   // Revalidate UNDER the fence (r26): the pre-transaction
                   // read/validation may predate an undo this acquire just
                   // waited out — an inherited address/name could be gone.
@@ -22448,6 +22463,7 @@ const CallRecordingProcessor = {
                   serviceType,
                   trx,
                 });
+                await newNumber.found(trx, existing);
                 // The street-level proof binds only while it was computed against THIS customer.
                 const holdBinds = !!v2StreetLevelHold && resolveOnFileAddressAuthority({
                   usesOnFileAddress: v2UsesOnFileAddress,
@@ -22865,9 +22881,8 @@ const CallRecordingProcessor = {
                 const attachable = await findAttachableCallAppointment({
                   customerId, scheduledDate, serviceType, trx,
                 });
-                const attachMatch = attachable.row && attachCandidateMatchesProperty(attachable.row, propertyLinkage)
-                  ? attachable.row
-                  : null;
+                const attachMatch = await newNumber.found(trx, attachable.row && attachCandidateMatchesProperty(attachable.row, propertyLinkage)
+                  ? attachable.row : null);
                 if (attachMatch
                   && (attachMatch.status !== 'confirmed'
                     || !attachCandidateSlotAgrees(attachMatch, { scheduledDate, windowStart }))) {
@@ -23553,10 +23568,10 @@ const CallRecordingProcessor = {
                 }
                 const [created] = await trx('scheduled_services')
                   .insert(insertData)
-                  .onConflict('idempotency_key')
-                  .ignore()
+                  .onConflict('idempotency_key').ignore()
                   .returning('*');
                 if (created) {
+                  await newNumber.booked(trx, created);
                   // Inspection credit: a booked phone sale is a REAL
                   // customer booking — durable evidence, same transaction
                   // (Codex #3178 r6 P0). The hourly sweep mints from it.
@@ -23670,6 +23685,7 @@ const CallRecordingProcessor = {
                   };
                 }
                 if (existingByKey) {
+                  await newNumber.found(trx, existingByKey);
                   reusedExistingSchedule = true;
                   await promoteReusedRowToStreetLevelHold(trx, existingByKey, promoteArgs);
                   logger.info(`[call-proc] Idempotency conflict for ${callSid}; reusing existing scheduled service ${existingByKey.id}`);
@@ -23702,7 +23718,7 @@ const CallRecordingProcessor = {
                   return appendExcludedAccessNoteOnReusedRow(trx, existingByKey, excludedSellerAccessContacts, { callId: call.id, skip: existingByKeySkipped });
                 }
                 throw new Error('Idempotency conflict but no existing row found by key — unexpected state');
-              });
+              }).catch(heldResult);
               if (svc && svc.__held) {
                 // Booking held for human review (same-day duplicate or a
                 // previously-cancelled auto-booking). No schedule row, no SMS,
@@ -23758,7 +23774,7 @@ const CallRecordingProcessor = {
                   } catch (alertErr) {
                     logger.warn(`[call-proc] agreed one-time job alert failed for ${maskSid(callSid)}: ${alertErr.code || alertErr.name || 'error'}`);
                   }
-                } else if (svc.__held.reason !== 'on_file_house_number_conflict') await db('triage_items')
+                } else if (!['on_file_house_number_conflict', 'pending_crm_address_link', ALREADY_BOOKED].includes(svc.__held.reason)) await db('triage_items')
                   .insert(buildTriageItem({
                     callLogId: call.id,
                     flag: svc.__held.reason,
@@ -23806,7 +23822,7 @@ const CallRecordingProcessor = {
               } else if (svc && svc.__makeup) {
                 // The booking transaction found a missed recurring visit and
                 // inserted nothing: move it now, or hold (never a new visit).
-                appointmentResult = await settleMakeup(svc.__makeup.action === 'apply'
+                appointmentResult = await settleMakeup(pendingCrmLink.mayMoveVisit(svc.__makeup)
                   ? await callMakeupStep('move', callSid, (makeup) => makeup.applyCallMakeupMove({ conn: db, call, plan: svc.__makeup, procToken, procGeneration }))
                   : { outcome: 'needs_review', reason: svc.__makeup.reason, visitId: svc.__makeup.visitId || null });
               } else {
@@ -23997,7 +24013,7 @@ const CallRecordingProcessor = {
               // the booking.
               await require('./call-visit-recipient').recordForCall({
                 scheduledServiceId: svc.id,
-                customerId,
+                customerId: pendingCrmLink.verifiedCustomerId,
                 call,
                 contactPhone,
                 extracted,
@@ -25555,7 +25571,7 @@ const CallRecordingProcessor = {
     if (CALL_EXTRACTION_V2_DRIVES_ROUTING && v2ApprovedExtraction && extracted.appointment_confirmed) {
       const bookedServiceId = appointmentResult?.scheduledServiceId || null;
       // Held bookings already opened their own reason-specific card above.
-      const heldReasons = new Set(['existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
+      const heldReasons = new Set([ALREADY_BOOKED, 'existing_appointment_same_date', 'ambiguous_existing_appointment', 'auto_booking_previously_cancelled', 'open_reservice_callback_exists', 'reservice_eligibility_lapsed', 'reservice_property_uncovered', 'on_file_proof_customer_mismatch', 'arranger_slot_elapsed_pre_insert', 'makeup_move_applied']);
       if (isMarinTranscriptOnlyCall) heldReasons.add('marin_live_handles_booking');
       // The house-number hold has its own card only when that card actually
       // landed (a thrown insert or a lost claim holds the booking without
@@ -26414,18 +26430,13 @@ const CallRecordingProcessor = {
       // it, and a stale reason must not reopen a call with no open card.
       const streetLevelStillHeld = !bridgeNeedsConfirmation.includes('street_level_address_review')
         || (!!appointmentResult?.scheduledServiceId && await isStreetLevelHoldVisit(appointmentResult.scheduledServiceId, trx));
-      // …and the same for the owed-first-name reason: an office Resolve / Dismiss (or the
-      // auto-resolve sweep) may have closed the card since this pass filed it, and a
-      // closed card's reason must not reopen review. Judged under the lock just taken.
-      const firstNameStillOwed = !bridgeNeedsConfirmation.includes('missing_first_name')
-        || await missingFirstNameCardStillOpen(trx, call.id);
-      // …and the no-text line card, filed early at the hold decision (staff may have settled it since).
-      const textCardStillOpen = !bridgeNeedsConfirmation.includes('text_number_differs')
-        || await callCardStillOpen(trx, call.id, 'text_number_differs');
+      // …and the same for three cards filed early in the pass: the owed first name, the no-text line, and the
+      // number not on file (which a new-number booking replaces). The office or the auto-resolve sweep may have
+      // closed one since, and a closed card's reason must not reopen review. Judged under the lock just taken.
+      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', ALREADY_BOOKED]);
       const reviewReasonCount = bridgeNeedsConfirmation
         .filter((r) => (r !== 'street_level_address_review' || streetLevelStillHeld)
-          && (r !== 'missing_first_name' || firstNameStillOwed)
-          && (r !== 'text_number_differs' || textCardStillOpen)).length;
+          && !settledReasons.includes(r)).length;
       // Keep the established leads -> call_log lock order. The transition
       // below must commit only with this processing token's final verdict.
       if (liveLeadConversation) await trx('leads').where({ id: leadId }).forUpdate().first('id');
@@ -27821,6 +27832,7 @@ function legacyDisputeServiceIntent(extracted) {
 }
 
 CallRecordingProcessor._test = {
+  applyZeroTriageLayers,
   notifyNewCallLead,
   eitherSpellingSuppressed,
   callMakeupStep,
@@ -27998,6 +28010,7 @@ CallRecordingProcessor._test = {
   phoneReuseStillValidOnLockedRow,
   shouldStampCallLeadLinkage,
   snapshotStampedLeadStates,
+  stampedLeadRestoreSql,
   resolveCallAdditionalProperties,
   resolveCallQuoteSignals,
   shouldTriggerEstimatorForCall,
@@ -28034,6 +28047,7 @@ CallRecordingProcessor._test = {
   preAdoptionPriceFields,
   resolveKnownCallerCustomer,
   v2IsoToEtWallClock,
+  settledCardReasons,
   phoneNearMissOfAni,
   isUsableContactPhone,
   labeledTranscriptPreservesWords,

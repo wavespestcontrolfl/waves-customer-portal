@@ -93,18 +93,18 @@ describe('Assets tab specs rendering', () => {
     await screen.findByText('Backpack sprayer');
 
     const nestedCard = within(cardOf('Backpack sprayer'));
-    const ordersBadge = nestedCard.getByText('orders: amazon: A, home depot: B, sprayer depot: C');
+    const ordersBadge = nestedCard.getByText('Orders: amazon: A, home depot: B, sprayer depot: C');
     expect(ordersBadge).toBeInTheDocument();
     expect(ordersBadge).toHaveClass('max-w-full', 'whitespace-normal', '[overflow-wrap:anywhere]');
-    expect(nestedCard.getByText('tips: flat fan, pin stream')).toBeInTheDocument();
-    expect(nestedCard.getByText('capacity: 4 gal')).toBeInTheDocument();
-    expect(nestedCard.getByText('psi: 45')).toBeInTheDocument();
-    expect(nestedCard.getByText('cordless: true')).toBeInTheDocument();
+    expect(nestedCard.getByText('Tips: flat fan, pin stream')).toBeInTheDocument();
+    expect(nestedCard.getByText('Capacity: 4 gal')).toBeInTheDocument();
+    expect(nestedCard.getByText('PSI: 45')).toBeInTheDocument();
+    expect(nestedCard.getByText('Cordless: Yes')).toBeInTheDocument();
     expect(nestedCard.queryAllByRole('link')).toHaveLength(0);
 
     const jsonCard = within(cardOf('Handheld duster'));
-    expect(jsonCard.getByText('tank gal: 2')).toBeInTheDocument();
-    expect(jsonCard.getByText('orders: amazon: https://example.com/item')).toBeInTheDocument();
+    expect(jsonCard.getByText('Tank gal: 2')).toBeInTheDocument();
+    expect(jsonCard.getByText('Orders: amazon: https://example.com/item')).toBeInTheDocument();
     expect(jsonCard.queryAllByRole('link')).toHaveLength(0);
 
     const badJsonCard = within(cardOf('Legacy spreader'));

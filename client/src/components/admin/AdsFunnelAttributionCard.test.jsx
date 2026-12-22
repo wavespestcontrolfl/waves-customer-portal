@@ -48,13 +48,15 @@ describe("AdsFunnelAttributionCard", () => {
       if (url.endsWith("/admin/ads/funnel?period=30d")) {
         return failFunnel ? json({ error: "boom" }, 500) : json({ funnel: { lead: 5 }, totalLeads: 5, totalRevenue: 900, roas: 3 });
       }
-      return json({ totalRevenue: 900, sources: [{ source: "Google Ads", revenue: 900, roas: 3 }] });
+      return json({ totalRevenue: 900, sources: [{ source: "Google Ads", sourceKey: "google_ads", revenue: 900, roas: 3 }, { source: "Unattributed (web)", sourceKey: "website", revenue: 0 }] });
     }));
 
     render(<AdsFunnelAttributionCard />);
     fireEvent.click(screen.getByRole("button", { name: "Show funnel & sources" }));
     expect(await screen.findByText(/Couldn't load funnel/)).toBeInTheDocument();
     expect(screen.getByText("Google Ads")).toBeInTheDocument();
+    expect(screen.getByText("Google Ads").parentElement.querySelector("img")).not.toBeNull();
+    expect(screen.getByText("Unattributed (web)").parentElement.querySelector("img")).toBeNull();
 
     failFunnel = false;
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));

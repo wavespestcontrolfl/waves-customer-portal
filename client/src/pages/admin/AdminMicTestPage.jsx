@@ -284,7 +284,7 @@ function PromptRecordCard({
         </div>
         <div
           data-testid="mic-test-prompt"
-          className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-panel)] p-4 text-[18px] leading-[1.55] font-medium text-ink-primary md:text-[20px]"
+          className="rounded-[12px] border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-4 text-[18px] leading-[1.55] font-medium text-ink-primary md:text-[20px]"
         >
           {currentLine.say}
         </div>
@@ -332,7 +332,7 @@ function LineProgressGrid({ lines, speaker, pass, activeIndex, savedMap, clipsLo
             const toneClass = active
               ? "border-[var(--waves-ocean)] bg-[var(--waves-ocean)] text-[var(--surface-page)] font-semibold"
               : done
-                ? "border-[var(--waves-ocean)] bg-[var(--surface-panel)] text-ink-primary"
+                ? "border-[var(--waves-ocean)] bg-[var(--surface-hover)] text-ink-primary"
                 : "border-[var(--border-subtle)] bg-[var(--surface-card)] text-ink-secondary";
             return (
               <button

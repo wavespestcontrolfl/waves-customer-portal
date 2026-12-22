@@ -132,7 +132,7 @@ function RestaurantTable({ rows }) {
                   {REASON_LABELS[row.reason] || row.reason}
                   {row.findings.length > 0 && (
                     <ul className="m-0 mt-1 list-none p-0 text-ui-body text-ink-secondary">
-                      {row.findings.map((finding, index) => <li key={`${finding.code}-${index}`}>{finding.text || finding.code}</li>)}
+                      {row.findings.map((finding, index) => <li key={`${finding.code}-${index}`}>{String(finding.text || finding.code || "").replace(/\*\*/g, "")}</li>)}
                     </ul>
                   )}
                 </TD>

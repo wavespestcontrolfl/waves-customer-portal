@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import VisitSopButtons from "./VisitSop";
+import SopStepReports from "./SopStepReports";
+
+const sop = {
+  available: true, revision: "1a2b3c4d5e", products: [], safetyRules: ["Wear gloves"], primaryLines: ["Knock on the door", "Treat the outside"], secondaryLines: [], notes: [],
+  service: { id: "s1", name: "Fixture Pest Service", month: null, visitTitle: "Fixture Pest Service", pdfUrl: "/api/admin/protocols/programs?serviceId=s1&pdf=1" },
+  labels: { sections: ["Safety", "Steps", "If needed", "Notes"], notice: "Fixture notice" },
+};
+const answer = (body, ok = true, status = 200) => ({ ok, status, json: async () => body, headers: new Headers() });
+const calls = (fetchMock) => fetchMock.mock.calls.map(([url, init]) => [String(url).replace(/^.*\/admin/, "/admin"), init?.method || "GET"]);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+describe("SOP on the visit", () => {
+  function open(respond, photos = answer({ photos: [] })) {
+    const fetchMock = vi.fn(async (url, init) => (String(url).includes("/protocols/photos") ? photos : respond(url, init)));
+    vi.stubGlobal("fetch", fetchMock);
+    render(<VisitSopButtons services={[{ id: "v1", serviceType: "Fixture Pest Service" }]} />);
+    fireEvent.click(screen.getByRole("button", { name: "SOP" }));
+    return fetchMock;
+  }
+
+  it("opens the visit's own SOP with one tap", async () => {
+    const fetchMock = open(async () => answer(sop));
+    expect(await screen.findByText("Treat the outside")).toBeInTheDocument();
+    expect(calls(fetchMock).filter(([url]) => !url.includes("/photos"))).toEqual([["/admin/protocols/visit-sop/v1", "GET"]]);
+  });
+
+  it.each([["an error", answer({}, false, 500)], ["no list", answer({})]])("keeps the SOP open when the pictures answer with %s", async (_name, photos) => {
+    open(async () => answer(sop), photos);
+    expect(await screen.findByText("Photos did not load.")).toBeInTheDocument();
+    expect(screen.getByText("Treat the outside")).toBeInTheDocument();
+  });
+
+  it("names each service when a stop has several", () => {
+    render(<VisitSopButtons services={[{ id: "v1", serviceType: "Pest" }, { id: "v2", serviceType: "Lawn" }]} />);
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["SOP: Pest", "SOP: Lawn"]);
+  });
+
+  it("says why there is no SOP, and offers no report", async () => {
+    open(async () => answer({ available: false, unavailableReason: "No grass type is on file." }));
+    expect(await screen.findByText("No grass type is on file.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "This step is wrong" })).not.toBeInTheDocument();
+  });
+
+  it("reports one step with its revision, and keeps the words when the send fails", async () => {
+    let fail = true;
+    const fetchMock = open(async (url, init) => (init?.method !== "POST" ? answer(sop) : fail ? answer({ error: "Fixture refusal" }, false, 409) : answer({ id: "r1" }, true, 201)));
+    fireEvent.click(await screen.findByRole("button", { name: "This step is wrong" }));
+    const send = screen.getByRole("button", { name: "Send" });
+    expect(send).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Step"), { target: { value: "Treat the outside" } });
+    fireEvent.change(screen.getByLabelText("What is wrong"), { target: { value: "Inside comes first" } });
+    fireEvent.click(send);
+    expect(await screen.findByText("Fixture refusal")).toBeInTheDocument();
+    expect(screen.getByLabelText("What is wrong")).toHaveValue("Inside comes first");
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect(await screen.findByText("Sent to the office.")).toBeInTheDocument();
+    expect(JSON.parse(fetchMock.mock.calls.at(-1)[1].body)).toEqual({ revision: "1a2b3c4d5e", step: "Treat the outside", note: "Inside comes first" });
+  });
+});
+
+describe("open step reports", () => {
+  const report = { id: "r1", revision: "1a2b3c4d5e", step: "Treat the outside", note: "Inside comes first", created_at: "2026-12-21T15:00:00Z", service_name: "Fixture Pest Service", technician_name: "Fixture tech", visit_date: "2026-12-20" };
+
+  it("shows nothing when nothing is open", async () => {
+    const fetchMock = vi.fn(async () => answer({ reports: [] }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { container } = render(<SopStepReports />);
+    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(container).toBeEmptyDOMElement();
+  });
+
+  it("closes a report and drops it from the list", async () => {
+    let open = [report];
+    const fetchMock = vi.fn(async (_url, init) => { if (init?.method === "POST") open = []; return answer({ reports: open }); });
+    vi.stubGlobal("fetch", fetchMock);
+    render(<SopStepReports />);
+    fireEvent.click(await screen.findByRole("button", { name: "Mark as fixed" }));
+    await waitFor(() => expect(screen.queryByText("Inside comes first")).not.toBeInTheDocument());
+    expect(calls(fetchMock)).toContainEqual(["/admin/protocols/step-reports/r1/close", "POST"]);
+  });
+});

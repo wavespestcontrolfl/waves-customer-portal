@@ -681,6 +681,25 @@ describe('handleLeadInquiry — lead-creation guards', () => {
     expect(state.updates.filter((u) => u.table === 'leads')).toEqual([]);
   });
 
+  test('how the sender found us is saved from their own email, never from a relay alert or a forwarder', async () => {
+    const classification = () => makeClassification({
+      extracted: { person_name: 'Sam Homeowner', email: 'sam.homeowner@gmail.com', phone: '941-555-9876', referral_source: 'Nextdoor' },
+    });
+    let state = setupDb();
+    await handleLeadInquiry(makeEmail({ from_address: 'sam.homeowner@gmail.com' }), classification());
+    expect(insertsFor(state, 'leads')[0].row.heard_about).toBe('nextdoor');
+    for (const from_address of ['notifications@leadrelay.example.com', 'pat.forwarder@gmail.com', 'hello@nextdoor.com']) {
+      state = setupDb();
+      const { extracted } = classification();
+      if (from_address.endsWith('nextdoor.com')) extracted.email = null;
+      await handleLeadInquiry(makeEmail({ from_address }), makeClassification({ extracted }));
+      expect(insertsFor(state, 'leads')[0].row.heard_about).toBeNull();
+    }
+    state = setupDb();
+    await handleLeadInquiry(makeEmail({ from_address: 'sam.homeowner@gmail.com', subject: 'Fwd: ants in the kitchen' }), classification());
+    expect(insertsFor(state, 'leads')[0].row.heard_about).toBeNull();
+  });
+
   test('existing open lead still links instead of creating (unchanged behavior)', async () => {
     const state = setupDb({ leads: [{ id: 'lead-77' }, { id: 'lead-77' }] });
 

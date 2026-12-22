@@ -22,10 +22,6 @@ import { registerSaveCardRelay } from "../native/wavesAdminSaveCard";
 import { Button } from "./ui";
 import { AdminMobileTitleContext } from "./admin/AdminMobileTitleContext";
 import {
-  Bell,
-  QrCode,
-  Search,
-  Sparkles,
 } from "lucide-react";
 import useIsMobile from "../hooks/useIsMobile";
 import useDictationPending from "../hooks/dictationPending";
@@ -51,6 +47,7 @@ import CallScreenPop from "./admin/CallScreenPop";
 import { clearEmailDrafts } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
+import { SolidBell, SolidQrCode, WavesFace } from "./WavesIcons";
 import AdminWorkspaceNavigation from "./admin/AdminWorkspaceNavigation";
 import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
 import { useTechNavigationLock } from "./tech/TechNavigationLock";
@@ -233,12 +230,15 @@ function WorkspaceStatus({ status, transition }) {
   );
 }
 
+// Pages with no menu entry still name themselves in the phone top bar.
+const UNLISTED_PAGE_TITLES = { "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
+
 function useWorkspaceViewport(location) {
   const isMobile = useIsMobile();
   if (!isMobile) return { isMobile, phoneTitle: "" };
   const phoneTitle = location.pathname === "/admin/more"
     ? ADMIN_NAV_ITEMS.more.label
-    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || "";
+    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || UNLISTED_PAGE_TITLES[location.pathname] || "";
   return { isMobile, phoneTitle };
 }
 
@@ -252,16 +252,16 @@ function MobilePageTitle({ title }) {
 
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
-// The top bar's lead-form code. The bar is its own layer under the bottom tabs, so the drawer is
+// The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
 // drawn on the shell itself. A wider screen has no top bar, so the button sits in the sidebar there.
-function QuoteButton({ user, sidebar = false }) {
+function CodesButton({ user, sidebar = false }) {
   const [shell, setShell] = useState(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
-    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 flex-1 !justify-start"><QrCode size={18} aria-hidden />Quote</Button> : <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><SolidQrCode />Codes</Button> : <button type="button" aria-label="Show a code" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
       onClick={open}>
-      <QrCode size={20} strokeWidth={1.75} aria-hidden />
+      <SolidQrCode />
     </button>}
     {shell && createPortal(<Suspense fallback={null}><div className="tech-field">
       <TechWalkupQrDrawer open onClose={() => setShell(null)} staffProfile={user} />
@@ -269,16 +269,7 @@ function QuoteButton({ user, sidebar = false }) {
   </>;
 }
 
-function AskWavesBar({ onOpen }) {
-  return (
-    <button type="button" onClick={onOpen} className="admin-ask-bar u-focus-ring">
-      <Sparkles size={18} strokeWidth={1.75} aria-hidden />
-      <span>Ask Waves</span>
-    </button>
-  );
-}
-
-function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile, onAsk }) {
+function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, phoneTitle, isMobile }) {
   const location = useLocation();
   const navigation = useNavigationType();
   const phoneLists = Boolean(isMobile && user?.id && user.role === "admin");
@@ -286,7 +277,6 @@ function WorkspaceOutlet({ user, unreadConversations, needsReplyConversations, p
   useTabTimingSession(user?.id);
   return (
     <AdminMobileTitleContext.Provider value={phoneTitle}>
-      {isMobile && <AskWavesBar onOpen={onAsk} />}
       <Outlet context={{ user, unreadConversations, needsReplyConversations: phoneLists ? needsReplyConversations : null, phoneLists, returnTab }} />
       <ScheduleSaveNotice />
     </AdminMobileTitleContext.Provider>
@@ -497,15 +487,13 @@ export default function AdminLayoutV2() {
     navigate("/admin/login", { replace: true });
   };
 
-  // The page-data provider takes this opener as a context value, so it has to
-  // be stable across renders.
-  const openPalette = useCallback(() => { if (fieldBusy) return; paletteRef.current?.open(); }, [fieldBusy]);
   const openPageFinder = useCallback(() => { if (fieldBusy) return; paletteRef.current?.openNavigation(); }, [fieldBusy]);
 
   // /admin/today keeps the admin top bar and tab bar on a phone, like every
   // other page (owner 2026-10-05); the navigation hold below covers them.
   const mainPadding = MAIN_PADDING[Number(isMobile)];
-  const fieldHold = { onClickCapture: holdWhileFieldBusy, "aria-busy": fieldBusy || undefined };
+  // Enter is held too: in the Ask Waves box it sends the question, like the button.
+  const fieldHold = { onClickCapture: holdWhileFieldBusy, onKeyDownCapture: (event) => { if (event.key === "Enter") holdWhileFieldBusy(event); }, "aria-busy": fieldBusy || undefined };
   // The redirect effect runs after render. Apply its existing role policy to
   // the outlet too, so a restricted child's effects cannot run for one frame.
   // An offline-pass session is ready for the field workspace only: off Today
@@ -518,7 +506,7 @@ export default function AdminLayoutV2() {
   const routeKey = `${location.pathname}${location.search}${location.hash}`;
 
   return (
-    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider open={openPalette}>
+    <AdminPortalShellContext.Provider value="admin-shell-v2"><IntelligenceBarPageDataProvider>
     <AdminNavigationProvider key={user?.id || 'unverified'} user={user} enabled={sessionReady} agentEstimateEnabled={agentEstimateEnabled}>
     <CustomerSmsProvider
       isAdmin={smsSession.isAdmin}
@@ -562,15 +550,15 @@ export default function AdminLayoutV2() {
           }}
         >
           {/* No menu button: on a phone the Settings tab is the one full menu
-              (owner 2026-10-29), so the top bar keeps search, Quote and the bell.
-              Ask is the bar under it on every screen (owner 2026-12-21). */}
+              (owner 2026-10-29), so the top bar keeps search, the codes and the bell.
+              Ask Waves is the box at the top of every page. */}
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 38, width: "auto", marginLeft: 4, flexShrink: 0 }} />
           <MobilePageTitle title={phoneTitle} />
-          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><Search size={20} aria-hidden /></Button>
-          <QuoteButton user={user} />
+          <Button density="comfortable" variant="ghost" onClick={openPageFinder} aria-label="Search pages" className="admin-mobile-topbar-action !px-3"><WavesFace style={{ color: "var(--waves-navy)" }} /></Button>
+          <CodesButton user={user} />
           {/* Only the verified bell starts polling, once per page. */}
           {sessionReady ? <><GlassesStatusPill /><NotificationBell type="admin" /></> : (
-            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-ink-secondary"><Bell size={22} /></span>
+            <span aria-hidden="true" className="flex h-11 w-11 shrink-0 items-center justify-center text-[color:var(--waves-navy)]"><SolidBell /></span>
           )}
         </div>
       )}
@@ -597,7 +585,7 @@ export default function AdminLayoutV2() {
             overflowY: "hidden",
           }}
         >
-          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} onAsk={openPalette} quoteAction={<QuoteButton user={user} sidebar />} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
+          <AdminWorkspaceNavigation user={user} sessionReady={sessionReady} codesAction={<CodesButton user={user} sidebar />} onSearch={openPageFinder} onLogout={handleLogout} unreadCount={unreadConversations} />
         </aside>
       )}
 
@@ -625,8 +613,9 @@ export default function AdminLayoutV2() {
       >
         {canRenderRoute ? (
           <>
+            <GlobalCommandPalette ref={paletteRef} user={user} hold={fieldHold} />
             <PendingAlertBanner path={pendingAlert.path} onOpen={pendingAlert.open} onDismiss={pendingAlert.dismiss} />
-            <WorkspaceOutlet isMobile={isMobile} onAsk={openPalette} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
+            <WorkspaceOutlet isMobile={isMobile} user={user} unreadConversations={unreadConversations} needsReplyConversations={needsReply} phoneTitle={phoneTitle} />
           </>
         ) : (
           <WorkspaceStatus status={authStatus} transition={transition} />
@@ -656,8 +645,6 @@ export default function AdminLayoutV2() {
         </nav>
       )}
 
-      {/* Global ⌘K palette */}
-      <GlobalCommandPalette ref={paletteRef} user={user} />
       {/* One Waves mic on every staff text box with none of its own. */}
       {sessionReady ? <FocusedBoxMic /> : null}
       {/* Global admin-only inbound call screen-pop (GATE_CALL_SCREEN_POP, dark by default; never technicians). */}

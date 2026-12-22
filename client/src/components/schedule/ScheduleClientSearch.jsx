@@ -16,7 +16,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, TIMEZONE } from '../../lib/timezone';
-import { cn, SearchInput } from '../ui';
+import { Button, cn, SearchInput } from '../ui';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { formatTimeWindow } from './timeWindow';
 
@@ -54,11 +54,85 @@ function groupByCustomer(services) {
   return Array.from(groups.values());
 }
 
+// Debounced search. Omitting `status` lets the endpoint apply its default
+// (exclude cancelled/rescheduled) so only live upcoming appointments show.
+// `loadMore` adds the next page; `more` is its state: idle, loading or failed.
+const PAGE_SIZE = 50;
+const NO_VISITS = { results: [], total: 0, page: 0, loading: false, error: null, more: 'idle' };
+
+function fetchVisits(q, page, signal) {
+  return adminFetch(
+    `/admin/schedule/list?search=${encodeURIComponent(q)}&from=${etDateString()}&limit=${PAGE_SIZE}&page=${page}&suggest=1`,
+    { signal },
+  );
+}
+
+function useUpcomingVisits(query) {
+  const q = query.trim();
+  const [state, setState] = useState(NO_VISITS);
+  const requestRef = useRef(null);
+
+  useEffect(() => {
+    if (q.length < 2) {
+      setState(NO_VISITS);
+      return undefined;
+    }
+    const request = new AbortController();
+    requestRef.current = request;
+    setState({ ...NO_VISITS, loading: true });
+    const t = setTimeout(() => {
+      fetchVisits(q, 1, request.signal)
+        .then((d) => {
+          if (!request.signal.aborted) setState({ ...NO_VISITS, results: d.services || [], total: d.total || 0, page: 1 });
+        })
+        .catch((e) => {
+          if (!request.signal.aborted) setState({ ...NO_VISITS, error: e.message || 'Search failed' });
+        });
+    }, 250);
+    return () => {
+      request.abort();
+      clearTimeout(t);
+    };
+  }, [q]);
+
+  const loadMore = () => {
+    const { signal } = requestRef.current;
+    const page = state.page + 1;
+    setState((prev) => ({ ...prev, more: 'loading' }));
+    fetchVisits(q, page, signal)
+      .then((d) => {
+        if (signal.aborted) return;
+        setState((prev) => {
+          const seen = new Set(prev.results.map((svc) => svc.id));
+          const added = (d.services || []).filter((svc) => !seen.has(svc.id));
+          return { ...prev, results: [...prev.results, ...added], total: d.total || 0, page, more: 'idle' };
+        });
+      })
+      .catch(() => {
+        if (!signal.aborted) setState((prev) => ({ ...prev, more: 'failed' }));
+      });
+  };
+  return { ...state, loadMore };
+}
+
+// The server pages the results; this says how many are showing and gets the rest.
+function MoreVisits({ page, total, more, onMore }) {
+  if (page * PAGE_SIZE >= total) return null;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+      <span role={more === 'failed' ? 'alert' : 'status'} className={cn('text-14', more === 'failed' ? 'text-alert-fg' : 'text-ink-secondary')}>
+        {more === 'failed' ? 'Could not load more. Try again.' : `Showing ${page * PAGE_SIZE} of ${total}`}
+      </span>
+      <Button type="button" density="comfortable" disabled={more === 'loading'} onClick={onMore}>
+        {more === 'loading' ? 'Loading…' : 'Show more'}
+      </Button>
+    </div>
+  );
+}
+
 export default function ScheduleClientSearch({ onSelect, className, autoFocus = false }) {
   const [query, setQuery] = useState('');
-  const [results, setResults] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState(null);
+  const { results, total, page, loading, error, more, loadMore } = useUpcomingVisits(query);
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
   const inputRef = useRef(null);
@@ -73,42 +147,6 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
     document.addEventListener('pointerdown', handle, true);
     return () => document.removeEventListener('pointerdown', handle, true);
   }, []);
-
-  // Debounced search. Omitting `status` lets the endpoint apply its default
-  // (exclude cancelled/rescheduled) so only live upcoming appointments show.
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setResults([]);
-      setError(null);
-      setLoading(false);
-      return;
-    }
-    const request = new AbortController();
-    setLoading(true);
-    const t = setTimeout(() => {
-      adminFetch(
-        `/admin/schedule/list?search=${encodeURIComponent(q)}&from=${etDateString()}&limit=50&suggest=1`,
-        { signal: request.signal },
-      )
-        .then((d) => {
-          if (request.signal.aborted) return;
-          setResults(d.services || []);
-          setError(null);
-          setLoading(false);
-        })
-        .catch((e) => {
-          if (request.signal.aborted) return;
-          setError(e.message || 'Search failed');
-          setResults([]);
-          setLoading(false);
-        });
-    }, 250);
-    return () => {
-      request.abort();
-      clearTimeout(t);
-    };
-  }, [query]);
 
   const clear = useCallback(() => {
     setQuery('');
@@ -202,6 +240,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
                 ))}
               </div>
             ))}
+          <MoreVisits {...{ page, total, more }} onMore={loadMore} />
         </div>
       )}
     </div>

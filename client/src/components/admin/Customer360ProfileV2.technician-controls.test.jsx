@@ -4,7 +4,7 @@
 // offers neither a Call button nor the requests panel. Admins keep both.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
@@ -85,5 +85,39 @@ describe.each([
     await screen.findAllByText(/Avery/);
     expect(await screen.findByTestId('customer-requests-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /^Call$/ })).toBeInTheDocument();
+  });
+});
+
+describe('Billing for a technician', () => {
+  const PAYMENT = {
+    id: 'pay-1', amount: '120.00', status: 'paid', processor: 'stripe', payment_date: '2026-12-20', card_brand: 'visa', last_four: '4242',
+  };
+  const mountTech = (user) => {
+    const requests = [];
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const path = String(url).split('?')[0];
+      requests.push(path);
+      if (path.endsWith('/customer-a')) return response({ ...customerDetail(), payments: [PAYMENT] });
+      return response({ comms: [], commitments: [], timeline: [], enabled: true, has_more: false });
+    }));
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician', ...user }));
+    render(<MemoryRouter><Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} /></MemoryRouter>);
+    return requests;
+  };
+
+  it('one who handles billing sees the payments and can open Refund, without the office billing panels', async () => {
+    const requests = mountTech({ canManageBilling: true });
+    fireEvent.click(await screen.findByRole('tab', { name: 'Billing' }));
+    expect(await screen.findByText('Payment History (1)')).toBeInTheDocument();
+    expect(screen.queryByText('Lifetime Revenue')).not.toBeInTheDocument();
+    expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path))).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'Refund' }));
+    expect(await screen.findByLabelText('Refund amount')).toHaveValue(120);
+  });
+
+  it('any other technician has no Billing tab', async () => {
+    mountTech({});
+    await screen.findByRole('tab', { name: 'Property' });
+    expect(screen.queryByRole('tab', { name: 'Billing' })).not.toBeInTheDocument();
   });
 });

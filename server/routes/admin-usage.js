@@ -65,7 +65,7 @@ const RELOAD_BLOCKERS = new Set([
   'estimate-send', 'in-person-card-handoff', 'invoice-send', 'mark-prepaid',
   'misting-layout', 'photo-assessment', 'prepay-switch', 'prepay-switch-abort',
   'prepay-switch-collecting', 'prepay-switch-confirm', 'push-setup', 'recap-upload',
-  'schedule-notice', 'tap-to-pay', 'text-attachment', 'text-draft', 'time-clock',
+  'schedule-notice', 'staff-chat', 'tap-to-pay', 'text-attachment', 'text-draft', 'time-clock',
   'visit-step', 'visual-note', 'zone-map',
 ]);
 const EVENT_TYPES = new Set(['page_view']);

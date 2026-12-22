@@ -13,6 +13,10 @@ const ROWS = [
   { id: 4, path: 'wiki/_summaries.md', title: 'Summaries', category: 'index', summary: 's', content: 'every article', tags: '[]', backlinks: '[]', source_documents: '[]', visible_to_techs: true, status: 'active', active: true },
 ];
 const mockQuery = jest.fn();
+// The rows the service would return for these options: the route's own filters, nothing more.
+const mockRowsFor = (opts) => ROWS
+  .filter((r) => (!opts.visibleToTechs || r.visible_to_techs === true) && !(opts.hideInternalWiki && String(r.path || '').startsWith('wiki/_')))
+  .map((r) => ({ ...r }));
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/knowledge/wiki-compiler', () => ({}));
@@ -58,9 +62,12 @@ jest.mock('../models/db', () => jest.fn((table) => {
   return qb;
 }));
 jest.mock('../services/knowledge-base', () => ({
-  search: jest.fn(async (q, opts) => ROWS.filter((r) => (!opts.visibleToTechs || r.visible_to_techs === true) && !String(r.path || '').startsWith('wiki/_')).map((r) => ({ ...r }))),
+  searchPage: jest.fn(async (q, opts) => {
+    const results = mockRowsFor(opts);
+    return { results, total: results.length };
+  }),
   list: jest.fn(async (opts) => {
-    const entries = ROWS.filter((r) => (!opts.visibleToTechs || r.visible_to_techs === true)).map((r) => ({ ...r }));
+    const entries = mockRowsFor(opts);
     return { entries, total: entries.length };
   }),
   getById: jest.fn(async (id) => { const r = ROWS.find((x) => String(x.id) === String(id)); return r ? { ...r } : undefined; }),
@@ -119,6 +126,30 @@ describe('/kb (admin-kb)', () => {
       expect(field.body.entry.content).toBe('**Sample Herbicide**\nSignal Word: Caution');
       expect(field.body.audits).toEqual([]);
       for (const hidden of [2, 3, 4]) expect((await get(baseUrl, `/kb/${hidden}`, 'technician')).status).toBe(404);
+    });
+  });
+
+  test('a technician page and its total count the same rows: the service is asked to leave out internal wiki summaries', async () => {
+    const KBService = require('../services/knowledge-base');
+    await withServer(async (baseUrl) => {
+      const list = await get(baseUrl, '/kb', 'technician');
+      expect(KBService.list).toHaveBeenLastCalledWith(expect.objectContaining({ visibleToTechs: true, hideInternalWiki: true }));
+      expect(list.body.total).toBe(list.body.entries.length);
+      const search = await get(baseUrl, '/kb/search?q=herbicide', 'technician');
+      expect(KBService.searchPage).toHaveBeenLastCalledWith('herbicide', expect.objectContaining({ visibleToTechs: true, hideInternalWiki: true }));
+      expect(search.body.total).toBe(search.body.results.length);
+    });
+  });
+
+  test('a search reads one page at a time and reports how many entries match in all', async () => {
+    const KBService = require('../services/knowledge-base');
+    await withServer(async (baseUrl) => {
+      const third = await get(baseUrl, '/kb/search?q=herbicide&limit=50&page=3', 'admin');
+      expect(KBService.searchPage).toHaveBeenLastCalledWith('herbicide', expect.objectContaining({ limit: 50, offset: 100, allStatuses: true, partialWords: true }));
+      expect([third.body.total, third.body.page]).toEqual([4, 3]);
+      await get(baseUrl, '/kb/search?q=herbicide&page=junk', 'admin');
+      expect(KBService.searchPage).toHaveBeenLastCalledWith('herbicide', expect.objectContaining({ limit: 20, offset: 0 }));
+      expect(KBService.searchPage.mock.calls.at(-1)[1]).not.toHaveProperty('hideInternalWiki');
     });
   });
 

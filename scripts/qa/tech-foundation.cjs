@@ -85,7 +85,7 @@ async function main() {
           '/api/admin/schedule/reminders': { reminders: [] },
           '/api/admin/schedule/reminders/teammates': { teammates: [] },
           '/api/tech/notifications': { notifications: [] },
-          '/api/tech/line': { line: null },
+          '/api/tech/line': { line: null }, '/api/tech/office-chat': { enabled: false },
           '/api/admin/intelligence-bar/quick-actions': { actions: [] },
           '/api/tech/answers': { kinds: [] },
           '/api/tech/snap-id': { enabled: false, modes: [] },

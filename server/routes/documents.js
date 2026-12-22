@@ -239,7 +239,7 @@ function generateServiceReportPDF(customer, service, products, res, extra = {}) 
   doc.pipe(res);
 
   const L = 40, R = 572, W = R - L;
-  const customerName = `${customer.first_name} ${customer.last_name}`;
+  const customerName = [customer.first_name, customer.last_name].filter(Boolean).join(' ');
   const visitDuration = getVisitDuration(service);
   const isCallback = service.is_callback || (service.service_type && service.service_type.toLowerCase().includes('callback'));
   // An included rodent trap check is a callback of the trapping job, not of

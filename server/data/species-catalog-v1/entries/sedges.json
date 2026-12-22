@@ -516,5 +516,125 @@
       "common_problems": [],
       "frond_pattern_note": null
     }
+  },
+  {
+    "slug": "annual-sedge",
+    "kind": "weed",
+    "common_name": "Annual Sedge",
+    "aka": [],
+    "aliases": [
+      "annual sedge",
+      "cyperus compressus"
+    ],
+    "scientific_name": "Cyperus compressus",
+    "rank": "species",
+    "group": "sedges",
+    "subgroup": null,
+    "site_category": "Lawn weeds",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Roll the stem between your fingers: triangular, not round",
+      "Seed head is a cluster of flat, greenish, sometimes glossy spikes up to 1 inch long",
+      "Grows as a separate clump and spreads by seed",
+      "Shows up most where soil stays wet"
+    ],
+    "look_alikes": [
+      {
+        "slug": "yellow-nutsedge",
+        "difference": "Annual sedge has flat green spikes and spreads by seed; yellow nutsedge has a golden-yellow seed head and small tubers underground.",
+        "next_photo": "A close-up of the seed head, and the roots of one dug-up plant.",
+        "photo_can_confirm": true
+      },
+      {
+        "slug": "globe-sedge",
+        "difference": "Annual sedge seed heads are flat spikes; globe sedge seed heads are round, like small globes.",
+        "next_photo": "A close-up of the seed head from the side.",
+        "photo_can_confirm": true
+      }
+    ],
+    "where": [
+      "lawn-garden"
+    ],
+    "looks": [
+      "weed"
+    ],
+    "verdict": "watch",
+    "role": "weed",
+    "risk": "low",
+    "action": "fix_conditions",
+    "season_basis": "unverified",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [],
+    "service": {
+      "line": "lawn",
+      "key": null,
+      "label": "Lawn Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "low",
+    "copy": {
+      "what_it_means": "A clumping lawn sedge that comes up from seed and favors soil that stays wet. A technician tells it apart from nutsedge first, because nutsedge regrows from underground tubers, then checks watering and drainage before recommending an approach.",
+      "fact": "Most Florida sedges are perennials. Annual sedge is an exception: it spreads by seed."
+    },
+    "tech_notes": "Dig one plant. Tubers or runners mean nutsedge or kyllinga, not annual sedge. Correct wet spots, run times and drainage. Per label if herbicide is used.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://journals.flvc.org/edis/article/download/131514/135085/236314",
+      "https://gardeningsolutions.ifas.ufl.edu/care/weeds-and-invasive-plants/sedges/",
+      "https://ask.ifas.ufl.edu/publication/EP141"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The plant description comes from UF/IFAS ENH1231, now an archive copy. No UF/IFAS page gives its months, so the season is marked unverified with no peak.",
+      "approval_hash": "d18ca1c561bf84e6dc0240e90365c7a0f682d6c9f926ceeb86310d5cf4ae0904"
+    },
+    "plant": {
+      "type": "sedge",
+      "life_cycle": "annual_warm",
+      "spreads_by": [
+        "seed"
+      ],
+      "id_cues": [
+        "Triangular stem",
+        "Flat, greenish spikes in a cluster, up to 1 inch long",
+        "Separate clumps, no tubers when dug"
+      ],
+      "common_problems": [],
+      "frond_pattern_note": null
+    }
   }
 ]

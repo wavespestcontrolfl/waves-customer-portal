@@ -675,7 +675,7 @@ function GateDescription({ gate: { name, description, summary } }) {
   if (!description) return null;
   return (
     <>
-      <div className="mt-1 text-ui-caption text-ink-secondary">{summary || description}</div>
+      <div className="mt-1 break-words text-ui-caption text-ink-secondary">{summary || description}</div>
       {summary && summary !== description && (
         <details>
           <summary aria-label={`Details for ${name}`} className="inline-flex min-h-11 cursor-pointer items-center text-ui-caption font-medium text-ink-primary underline sm:min-h-8 u-focus-ring">
@@ -1413,7 +1413,7 @@ function KpiTargetsSettingsTab() {
 
       <Card>
         <CardBody className="p-0">
-          <Table className="min-w-[760px]" aria-label="KPI targets">
+          <Table layout="records" aria-label="KPI targets">
             <THead>
               <TR>
                 <TH>Metric</TH>
@@ -1430,11 +1430,11 @@ function KpiTargetsSettingsTab() {
                 const isDirty = !!dirty[metric];
                 return (
                   <TR key={metric}>
-                    <TD>
-                      {KPI_METRIC_LABELS[metric]}
-                      {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}
+                    <TD data-label="Metric">
+                      <span>{KPI_METRIC_LABELS[metric]}
+                      {isDirty && <Badge tone="neutral" className="ml-2">Unsaved</Badge>}</span>
                     </TD>
-                    <TD>
+                    <TD data-label="Target">
                       <Input
                         type="number"
                         step="any"
@@ -1445,7 +1445,7 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD>
+                    <TD data-label="Direction">
                       <Select
                         value={e.lowerIsBetter ? "lower" : "higher"}
                         aria-label={`${KPI_METRIC_LABELS[metric]} direction`}
@@ -1456,7 +1456,7 @@ function KpiTargetsSettingsTab() {
                         <option value="lower">Lower is better</option>
                       </Select>
                     </TD>
-                    <TD>
+                    <TD data-label="Amber band %">
                       <Input
                         type="number"
                         min="0"
@@ -1468,7 +1468,7 @@ function KpiTargetsSettingsTab() {
                         className="w-28 u-nums"
                       />
                     </TD>
-                    <TD className="text-ink-secondary">
+                    <TD data-label="Last updated" className="text-ink-secondary">
                       {stored?.updatedAt
                         ? `${formatETDate(stored.updatedAt)}${stored.updatedBy ? ` · ${stored.updatedBy}` : ""}`
                         : stored ? "seeded" : "no target set"}

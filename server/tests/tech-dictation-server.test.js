@@ -611,6 +611,14 @@ describe('server dictation endpoint', () => {
     });
   });
 
+  test('a dictated search drops the closing punctuation, so the words match what is on file', async () => {
+    mockTranscribe.mockResolvedValue({ text: 'Miramar.' });
+    await withServer(async (baseUrl) => {
+      const search = await clip(baseUrl, { token: 'admin', query: { channel: 'search' } });
+      expect(await search.json()).toMatchObject({ text: 'Miramar', rawText: 'Miramar.' });
+    });
+  });
+
   test('paid endpoint is rate-limited per caller bucket', async () => {
     await withServer(async (baseUrl) => {
       let last;

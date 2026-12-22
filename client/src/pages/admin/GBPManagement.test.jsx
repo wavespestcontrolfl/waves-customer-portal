@@ -10,7 +10,7 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import GBPManagement from "./GBPManagement";
+import GBPManagement, { plainGbpValue } from "./GBPManagement";
 
 const response = (body, status = 200) =>
   Promise.resolve(
@@ -81,6 +81,17 @@ const open = async () => {
   render(<GBPManagement />);
   await screen.findByRole("button", { name: /Fixture Bradenton/ });
 };
+
+describe("plainGbpValue", () => {
+  it("shows a photo count and plain hours, and leaves everything else as it came", () => {
+    expect(plainGbpValue("photos", JSON.stringify([{ name: "places/example", widthPx: 1 }]))).toBe("1 photo");
+    expect(plainGbpValue("regular_hours", JSON.stringify({ monday: { open: "08:00", close: "17:30" } }))).toBe("Mon 8:00 AM to 5:30 PM");
+    const odd = JSON.stringify({ monday: { open: "00:00", close: null } });
+    expect(plainGbpValue("regular_hours", odd)).toBe(odd);
+    expect(plainGbpValue("photos", null)).toBeNull();
+    expect(plainGbpValue("website_url", "https://example.com")).toBe("https://example.com");
+  });
+});
 
 describe("Google profile workspace", () => {
   it("saving a non-first location keeps it selected with its refreshed data", async () => {

@@ -21,7 +21,7 @@ router.get('/status', (req, res) => {
 });
 
 // POST /api/admin/claude-ideas — the box's free "Send to Claude" button (owner 2026-11-03). Body:
-// { text, page: { route }, ids: { customer_id, property_id, estimate_id, appointment_id, product_id, viewed_date }, pasted }.
+// { text, page: { route }, ids: { customer_id, property_id, estimate_id, appointment_id, product_id, invoice_id, lead_id, viewed_date }, pasted }.
 // Makes NO model call: writes one admin notification row into Claude's queue, where the Mac launcher opens a Claude tab
 // (services/admin-claude-ideas.js). 400 for a missing or over-long idea, 200 `duplicate` when the same idea is still open,
 // 422 when the row is suppressed. Sends nothing to anyone.

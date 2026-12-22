@@ -7,11 +7,9 @@ import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
 import { matchingProducts, productSearch } from "./fieldProductSearch";
 
 import { adminFetch } from "../../lib/adminFetch";
+import { DICTATED_EVENT, insertDictatedText } from "../../lib/dictationInsert";
 
 vi.mock("../../lib/adminFetch", () => ({ adminFetch: vi.fn() }));
-vi.mock("../tech/DictationButton", () => ({
-  default: ({ onAppend }) => <button type="button" onClick={() => onAppend("Training A mix rate for ants on turf with backpack")}>Dictate</button>,
-}));
 const services = [
   { id: "one", name: "Monthly service", category: "mosquito", available: true },
   { id: "two", name: "Lawn visit", category: "lawn_care", available: true, checklist: true },
@@ -230,7 +228,12 @@ it("answers dictated words at once, with no Search button to press", async () =>
   render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
   await screen.findByText("Monthly service");
   expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+  const box = screen.getByRole("searchbox");
+  expect(box.closest("[data-own-mic]")).toBeNull();
+  act(() => {
+    insertDictatedText(box, "Training A mix rate for ants on turf with backpack");
+    box.dispatchEvent(new Event(DICTATED_EVENT, { bubbles: true }));
+  });
   expect(await screen.findByText("Reviewed passage")).toBeVisible();
 });
 

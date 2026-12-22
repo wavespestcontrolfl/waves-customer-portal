@@ -8,6 +8,7 @@ import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
 import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
 import AdminSectionNav from '../../components/admin/AdminSectionNav';
 import SafeMarkdown from '../../components/SafeMarkdown';
+import LawnGuide from '../../components/protocols/LawnGuide';
 import PestIdList, { PestIdRow } from '../../components/protocols/PestIdList';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -21,17 +22,27 @@ const SECTIONS = [
   { key: 'mix-safety', label: 'Mix safety' },
 ];
 
-function flattenReference(data, displayedPrograms = []) {
+// ?section=articles is the "Guides" link on a lawn visit: it puts the guides above the protocols.
+const LINKED_VIEWS = { articles: { heading: 'Guides', protocolsOrder: 1 } };
+
+// The programs listed above as SOPs are left out, except for the words a link searched (?q=): their text matches only here.
+function flattenReference(data, displayedPrograms, query, linkedQuery) {
+  // Guide rows show the name only (owner 2026-12-22).
+  const guides = (data.guides || []).map((item) => ({
+    uid: `guide:${item.id}`,
+    kind: 'guides',
+    title: item.title,
+    searchText: [item.title, item.category, item.content, ...item.numbers.rows.map((row) => row.label)].join(' ').toLowerCase(),
+    data: item,
+  }));
   const articles = (data.articles || []).map((item) => ({
     uid: `article:${item.id}`,
     kind: 'articles',
-    badge: 'Guide',
     title: item.title,
-    subtitle: item.category,
     searchText: [item.title, item.category, item.summary, item.content, ...(item.tags || [])].join(' ').toLowerCase(),
     data: item,
   }));
-  const protocols = (data.protocols || []).filter(p => !displayedPrograms.includes(p.id)).map((item) => ({
+  const protocols = (data.protocols || []).filter((p) => (linkedQuery && query === linkedQuery) || !displayedPrograms.includes(p.id)).map((item) => ({
     uid: `protocol:${item.id}`,
     kind: 'protocols',
     badge: 'Protocol',
@@ -81,10 +92,11 @@ function flattenReference(data, displayedPrograms = []) {
     kind: 'species',
     title: item.title,
     subtitle: item.category,
-    searchText: [item.title, item.category, item.whatItMeans, item.techNotes, ...(item.aliases || [])].join(' ').toLowerCase(),
+    searchText: [item.title, item.category, item.whatItMeans, item.techNotes, ...(item.aliases || []), ...(item.fieldChecks || [])].join(' ').toLowerCase(),
     data: item,
   }));
-  return { articles, protocols, products, species, all: [...articles, ...protocols, ...products, ...species] };
+  const allGuides = [...guides, ...articles];
+  return { articles: allGuides, protocols, products, species, all: [...allGuides, ...protocols, ...products, ...species] };
 }
 
 function ProductSpreaderBlock({ spreader }) {
@@ -313,7 +325,7 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
         aria-expanded={expanded}
         style={{
           display: 'flex',
-          alignItems: 'flex-start',
+          alignItems: item.badge ? 'flex-start' : 'center',
           justifyContent: 'space-between',
           gap: 10,
           width: '100%',
@@ -328,14 +340,15 @@ function ReferenceItemCard({ item, expanded, onToggle }) {
       >
         <span style={{ minWidth: 0, flex: 1 }}>
           <strong style={{ display: 'block', fontSize: 16 }}>{item.title}</strong>
-          <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 14 }}>
+          {item.badge && <span className="tf-muted" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4, fontSize: 14 }}>
             <span className="tf-tag">{item.badge}</span>
             {item.subtitle && <span>{item.subtitle}</span>}
-          </span>
+          </span>}
         </span>
         <span aria-hidden="true" style={{ fontSize: 14, fontWeight: 700, paddingTop: 2, color: 'var(--tf-ocean)' }}>{expanded ? 'Hide' : 'Show'}</span>
       </button>
 
+      {expanded && item.kind === 'guides' && <LawnGuide guide={item.data} theme={TECH_ARTICLE_THEME} />}
       {expanded && item.kind === 'articles' && <ArticleBody article={item.data} />}
       {expanded && item.kind === 'protocols' && <ProtocolBody protocol={item.data} />}
       {expanded && item.kind === 'products' && <ProductBody product={item.data} />}
@@ -366,11 +379,13 @@ export default function TechFieldReferencePage() {
   const visit = searchParams.get('visit');
   const backPath = `${techBase}/tools${visit ? `?visit=${encodeURIComponent(visit)}` : ''}`;
 
-  const [section, setSection] = useState('all');
-  const [query, setQuery] = useState('');
+  const linked = { section: 'all', q: '', ...Object.fromEntries(searchParams) };
+  const view = LINKED_VIEWS[linked.section] || { heading: 'More results', protocolsOrder: 0 };
+  const [section, setSection] = useState(linked.section);
+  const [query, setQuery] = useState(linked.q);
   const [expandedId, setExpandedId] = useState(null);
   const [glanceProgramKeys, setGlanceProgramKeys] = useState([]);
-  const [data, setData] = useState({ articles: [], protocols: [], products: [], species: [] });
+  const [data, setData] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [retryKey, setRetryKey] = useState(0);
@@ -389,12 +404,7 @@ export default function TechFieldReferencePage() {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
         if (!controller.signal.aborted) {
-          setData({
-            articles: json.articles || [],
-            protocols: json.protocols || [],
-            products: json.products || [],
-            species: json.species || [],
-          });
+          setData(json);
         }
       } catch (err) {
         if (!controller.signal.aborted) {
@@ -408,7 +418,8 @@ export default function TechFieldReferencePage() {
   }, [retryKey]);
 
   const toggle = (uid) => setExpandedId((prev) => (prev === uid ? null : uid));
-  const buckets = useMemo(() => flattenReference(data, glanceProgramKeys), [data, glanceProgramKeys]);
+  const ready = !loading && !error;
+  const buckets = useMemo(() => flattenReference(data, glanceProgramKeys, query, linked.q), [data, glanceProgramKeys, query, linked.q]);
   const visibleItems = useMemo(() => {
     const pool = buckets[section] || buckets.all;
     const needle = query.trim().toLowerCase();
@@ -419,23 +430,17 @@ export default function TechFieldReferencePage() {
   return (
     <div className="tf-page" style={{ display: 'flex', flexDirection: 'column', gap: 16, minWidth: 0 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-        <button
-          type="button"
-          className="tf-button tf-btn-outline"
-          onClick={() => navigate(backPath)}
-        >
-          Tools
-        </button>
+        <button type="button" className="tf-button tf-btn-outline" onClick={() => navigate(backPath)}>Tools</button>
         <h1 style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
       </div>
 
       {/* Pest ID has its own search at the top. The panel stays loaded behind it, so its picks are still there on the way back. */}
-      <div hidden={section === 'species'}>
+      <div hidden={section === 'species'} style={{ order: view.protocolsOrder }}>
         <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} onCatalogKeys={setGlanceProgramKeys} />
       </div>
 
       <section aria-label={section === 'species' ? 'Pest ID' : 'More results'} style={{ display: 'grid', gap: 12, paddingTop: 8, minWidth: 0 }}>
-        {section !== 'species' && <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>}
+        {section !== 'species' && <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>{view.heading}</h2>}
         <AdminSectionNav workspace items={SECTIONS} active={section} label="Reference sections" className="ui-workspace-nav">
           {SECTIONS.map((tab) => (
             <button
@@ -461,10 +466,10 @@ export default function TechFieldReferencePage() {
           </div>
         )}
 
-        {section === 'species' && !loading && !error && (
+        {section === 'species' && ready && (
           <PestIdList items={buckets.species} query={query} onQueryChange={setQuery} expandedId={expandedId} onToggle={toggle} />
         )}
-        {!['mix-safety', 'species'].includes(section) && !loading && !error && (
+        {!['mix-safety', 'species'].includes(section) && ready && (
           <ReferenceResults items={visibleItems} emptyText={emptyText(query, section)} expandedId={expandedId} onToggle={toggle} />
         )}
       </section>

@@ -253,7 +253,7 @@ describe('off-session charge primitives — the hold check is default-ON', () =>
   // holdRows are what the collections_flags query returns (the fake below does
   // not evaluate SQL predicates — discrimination is covered by the lookup
   // tests above and the real-Postgres suite).
-  function setup({ holdRows = [], holdThrows = false, invoiceExtra = {}, cardExtra = {} } = {}) {
+  function setup({ holdRows = [], holdThrows = false, numberCard = null, invoiceExtra = {}, cardExtra = {} } = {}) {
     jest.resetModules();
     const events = [];
     jest.dontMock('../services/stripe');
@@ -270,6 +270,10 @@ describe('off-session charge primitives — the hold check is default-ON', () =>
         if (table === 'invoices') return { ...invoice, ...invoiceExtra };
         if (table === 'payment_methods') return { ...card, ...cardExtra };
         if (table === 'customers') return { id: 'cust-1', stripe_customer_id: 'cus-1' };
+        if (table === 'triage_items') {
+          if (numberCard === 'unreadable') throw new Error('triage unreadable');
+          return numberCard;
+        }
         if (table === 'collections_flags') {
           events.push('flags-read');
           if (holdThrows) throw new Error('flags table unreadable');
@@ -499,6 +503,17 @@ describe('off-session charge primitives — the hold check is default-ON', () =>
       const { StripeService, stripeClient } = setup({ holdRows: HOLD_ROW });
       await expect(StripeService.chargeSavedPaymentMethodOffSession({ ...feeArgs, operatorOverride: true })).rejects.toMatchObject({ code: 'COLLECTION_HOLD_ACTIVE' });
       expect(stripeClient.paymentIntents.create).not.toHaveBeenCalled();
+    });
+
+    // Both rails (estimate card hold, /secure card) charge a fee here, with the visit in the metadata.
+    test.each([
+      ['no card on the visit: the fee goes through', null, /REACHED_STRIPE/, 1],
+      ['the number that booked it is not confirmed: no fee', { id: 't1' }, /not confirmed/, 0],
+      ['the card cannot be read: no fee', 'unreadable', /triage unreadable/, 0],
+    ])('new-number booking: %s', async (_label, numberCard, message, calls) => {
+      const { StripeService, stripeClient } = setup({ numberCard });
+      await expect(StripeService.chargeSavedPaymentMethodOffSession({ ...feeArgs, metadata: { scheduled_service_id: 'visit-1' } })).rejects.toThrow(message);
+      expect(stripeClient.paymentIntents.create).toHaveBeenCalledTimes(calls);
     });
   });
 });

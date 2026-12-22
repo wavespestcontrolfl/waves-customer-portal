@@ -2,7 +2,7 @@ const { rankCapitalAllocation, MIN_CONFIDENT_CUSTOMERS } = require('../services/
 const { formatSourceName } = require('../services/source-names');
 
 // One fetchChannelAttribution source row; all-in spend = ad spend + fixed cost.
-const src = (sourceKey, { adSpend = 0, fixedCost = 0, lifetimeValue = 0, customers = 0, planCustomers = 0 } = {}) => ({
+const src = (sourceKey, { adSpend = 0, fixedCost = 0, lifetimeValue = 0, customers = 0, planCustomers = 0, planLifetimeValue = 0 } = {}) => ({
   sourceKey,
   source: formatSourceName(sourceKey),
   adSpend,
@@ -11,6 +11,7 @@ const src = (sourceKey, { adSpend = 0, fixedCost = 0, lifetimeValue = 0, custome
   lifetimeValue,
   customers,
   planCustomers,
+  planLifetimeValue,
 });
 
 // Lead sources ranked for the Growth tab (dashboard plan step 3, owner 2026-12-20).
@@ -62,16 +63,16 @@ describe('rankCapitalAllocation', () => {
     expect(out.channels.find((c) => c.sourceKey === 'ai_assistant')).toMatchObject({ costPerPlanCustomer: null, profitAfterCost: 450 });
   });
 
-  test('headline: the one cost to win a customer over sources with any recorded cost; a free source never lowers it', () => {
+  test('headline: paid marketing over the plan customers it won; one-time customers and free sources never lower it', () => {
     const { headline } = rankCapitalAllocation({
       sources: [
-        src('google_ads', { adSpend: 300, lifetimeValue: 900, customers: 2 }),
-        src('google_business', { fixedCost: 100, lifetimeValue: 700, customers: 2 }),
-        src('ai_assistant', { lifetimeValue: 5000, customers: 10 }),
+        src('google_ads', { adSpend: 300, lifetimeValue: 900, customers: 5, planCustomers: 2, planLifetimeValue: 800 }),
+        src('google_business', { fixedCost: 100, lifetimeValue: 700, customers: 4, planCustomers: 2, planLifetimeValue: 600 }),
+        src('ai_assistant', { lifetimeValue: 5000, customers: 10, planCustomers: 10, planLifetimeValue: 5000 }),
       ],
     });
-    // (300 + 100) / (2 + 2) = $100; first-year profit (900 + 700) / 4 = $400; 1600 / 400 = 4:1.
-    expect(headline).toEqual({ blendedLtvCac: 4, blendedCustomers: 4, blendedCac: 100, blendedLtv: 400, paidSpend: 400 });
+    // (300 + 100) / (2 + 2) = $100; plan first-year profit (800 + 600) / 4 = $350; 1400 / 400 = 3.5:1.
+    expect(headline).toEqual({ blendedLtvCac: 3.5, blendedPlanCustomers: 4, blendedCac: 100, blendedLtv: 350, paidSpend: 400 });
   });
 
   test(`small-N guard: under ${MIN_CONFIDENT_CUSTOMERS} customers is low confidence`, () => {
@@ -88,6 +89,6 @@ describe('rankCapitalAllocation', () => {
   test('empty attribution → no channels, null headline figures', () => {
     const out = rankCapitalAllocation({ sources: [] });
     expect(out.channels).toEqual([]);
-    expect(out.headline).toEqual({ blendedLtvCac: null, blendedCustomers: 0, blendedCac: null, blendedLtv: null, paidSpend: 0 });
+    expect(out.headline).toEqual({ blendedLtvCac: null, blendedPlanCustomers: 0, blendedCac: null, blendedLtv: null, paidSpend: 0 });
   });
 });

@@ -194,11 +194,15 @@ describe('codex r45', () => {
     // A bare link with no claimable draft is withheld rather than sent unfenced (codex r47 P1).
     expect(block).toContain('if ((bookingUrl || websiteEstimateUrl) && !draftEstimateId) {');
     expect(block.indexOf('if ((bookingUrl || websiteEstimateUrl) && !draftEstimateId) {')).toBeLessThan(block.indexOf('if (draftEstimateId && (bookingUrl || websiteEstimateUrl)) {'));
-    expect(block).toContain('.whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)');
-    expect(block).toContain('.whereRaw(DELIVERY_CLAIM_NOT_LIVE_SQL)');
-    expect(block).toContain("jsonb_build_object('delivering_at', ?::text, 'delivering_token', ?::text)");
-    const release = src.indexOf('adminEstimates.clearEstimateDeliveryClaim(draftEstimateId, quoteDeliveryClaimToken)');
-    expect(release).toBeGreaterThan(src.indexOf('Customer SMS failed'));
+    expect(block).toContain("quoteDeliveryClaimToken = await require('../services/quote-delivery-claim').takeQuoteDeliveryClaim(draftEstimateId);");
+    const helper = require('fs').readFileSync(require.resolve('../services/quote-delivery-claim'), 'utf8');
+    expect(helper).toContain('.whereRaw(ADDRESS_UNVERIFIED_ABSENT_SQL)');
+    expect(helper).toContain('.whereRaw(DELIVERY_CLAIM_NOT_LIVE_SQL)');
+    expect(helper).toContain("jsonb_build_object('delivering_at', ?::text, 'delivering_token', ?::text)");
+    const release = src.indexOf('releaseQuoteDeliveryClaim(draftEstimateId, quoteDeliveryClaimToken)');
+    const text = src.indexOf('wizardPriceShown({');
+    expect(text).toBeGreaterThan(claim);
+    expect(release).toBeGreaterThan(text);
     // …held through the HTTP handoff: released right before the JSON send (codex r49 P1).
     expect(release).toBeGreaterThan(src.lastIndexOf('    const response = {'));
     // …AFTER the response is written (codex r50 P1): the link reaches the client before the claim goes.
@@ -312,12 +316,16 @@ describe('codex r48', () => {
     expect(src).toContain('if (recovered && (!recovered.address_line1 || flagCoversAddress(recovered, normalizedAddress))) priorAddressUnverified = recovered;');
   });
   test('/calculate claims a grouped draft\'s link-visible siblings under the group lock and releases them', () => {
-    const src = require('fs').readFileSync(require.resolve('../routes/public-quote'), 'utf8');
-    const claim = src.slice(src.indexOf('let quoteDeliveryClaimToken = null;'), src.indexOf('await sendQuoteRequestEmail({'));
-    expect(claim.indexOf("['estimate-group-send', String(groupRow.estimate_group_id)]")).toBeLessThan(claim.indexOf('.forUpdate()'));
-    expect(claim).toContain('if (siblings.some((sib) => estimateOffCustomerSurface({ estimate_data: sib.estimate_data }))) return false;');
+    const src = require('fs').readFileSync(require.resolve('../services/quote-delivery-claim'), 'utf8');
+    const claim = src.slice(src.indexOf('async function takeQuoteDeliveryClaim('), src.indexOf('async function releaseQuoteDeliveryClaim('));
+    const groupLock = claim.indexOf("['estimate-group-send', String(groupRow.estimate_group_id)]");
+    expect(groupLock).toBeGreaterThan(0);
+    expect(groupLock).toBeLessThan(claim.indexOf('.forUpdate()'));
+    expect(claim.indexOf('.forUpdate()')).toBeLessThan(claim.indexOf('lockVisibleSiblings(trx'));
+    expect(src).toContain('if (siblings.some((sib) => estimateOffCustomerSurface({ estimate_data: sib.estimate_data }))) return null;');
+    expect(claim).toContain('if (!siblingIds) return false;');
     expect(claim).toContain("throw Object.assign(new Error('sibling delivery claim unavailable'), { code: 'SIBLING_CLAIM_UNAVAILABLE' });");
-    expect(src).toContain('await adminEstimates.clearGroupSiblingDeliveryClaims(groupRow, quoteDeliveryClaimToken);');
+    expect(src).toContain('await adminEstimates.clearGroupSiblingDeliveryClaims(groupRow, token);');
   });
 });
 
@@ -375,7 +383,7 @@ describe('codex r51', () => {
   });
   test('every link-visible sibling selector includes the renderer\'s sending state', () => {
     const fs = require('fs');
-    for (const mod of ['../routes/public-quote', '../services/estimate-extension', '../routes/admin-estimates']) {
+    for (const mod of ['../services/quote-delivery-claim', '../services/estimate-extension', '../routes/admin-estimates']) {
       const src = fs.readFileSync(require.resolve(mod), 'utf8');
       expect(src).toContain(".whereIn('status', ['sending', 'sent', 'viewed', 'expired'])");
     }

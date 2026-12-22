@@ -159,14 +159,23 @@ describe('monthly series for the scorecard trend lines', () => {
     const rows = run(1, 12, (n) => (n === 12 ? { cash_revenue: 2000, book_gross_profit: 500, owner_paid_profit: 100, recurring_revenue: 900 } : {}));
     const series = view.monthlySeries(view.splitWindows(rows));
     expect(series).toHaveLength(12);
-    expect(series[0]).toEqual({ month: '2025-01-01', revenue: 1000, recurringSharePct: 50, grossMarginPct: 40, ownerProfitPct: 20 });
-    expect(series[11]).toEqual({ month: '2025-12-01', revenue: 2000, recurringSharePct: 75, grossMarginPct: 25, ownerProfitPct: 5 });
+    expect(series[0]).toMatchObject({ month: '2025-01-01', revenue: 1000, recurringSharePct: 50, grossMarginPct: 40, ownerProfitPct: 20 });
+    expect(series[11]).toMatchObject({ month: '2025-12-01', revenue: 2000, recurringSharePct: 75, grossMarginPct: 25, ownerProfitPct: 5 });
   });
 
   test('a month that did not store a column is blank there, never a zero', () => {
     const rows = run(1, 12, (n) => (n === 1 ? { book_gross_profit: null, owner_paid_profit: null, eligible_job_revenue: null, cash_revenue: null } : {}));
     expect(view.monthlySeries(view.splitWindows(rows))[0])
-      .toEqual({ month: '2025-01-01', revenue: null, recurringSharePct: null, grossMarginPct: null, ownerProfitPct: null });
+      .toMatchObject({ month: '2025-01-01', revenue: null, recurringSharePct: null, grossMarginPct: null, ownerProfitPct: null, spend: null });
+  });
+
+  test('a month\'s spending adds up to its revenue, and is blank when a cost sits in two places', () => {
+    const month = { cash_revenue: '10000', book_gross_profit: '5500', owner_field_allowance: '2500', owner_allowance: '1000', office_cost: '1800', owner_paid_profit: '1200' };
+    const spend = view.monthSpend(month);
+    expect(spend).toEqual({ fieldPay: 2500, jobs: 2000, officePay: 1000, office: 800, other: 2500, profit: 1200 });
+    expect(Object.values(spend).reduce((sum, amount) => sum + amount, 0)).toBe(10000);
+    expect(view.monthSpend({ ...month, owner_paid_profit: '-300' })).toMatchObject({ other: 4000, profit: -300 }); // a loss still shows
+    expect(view.monthSpend({ ...month, office_cost: '6000' })).toBeNull();
   });
 });
 
