@@ -17553,8 +17553,7 @@ const CallRecordingProcessor = {
     // stands.
     const pendingCrmLink = resolvePendingCrmLinkState({ call, customerId, linkedThisPass: crmAddrLink.linked, callerPhoneUnverified, callSecondaryContacts, bookingAllowed: await strongLinkMayBook(db, { customerId, link: crmAddrLink, crmArgs }) });
     ({ callerPhoneUnverified, callSecondaryContacts } = pendingCrmLink);
-    const verifiableAni = firstExternalPhone(call.from_phone);
-    if (customerId && verifiableAni && !createdCustomerFromCall && !isOutboundCall(call)) {
+    if (customerId && crmArgs.callerAni && !createdCustomerFromCall && !isOutboundCall(call)) {
       try {
         // CONTACT_MATCH_PHONE_COLS plus secondary_phone: the matcher's column
         // set omits it deliberately, but for IDENTITY an ANI stored in the
@@ -17563,7 +17562,7 @@ const CallRecordingProcessor = {
         const identityPhoneCols = [...CONTACT_MATCH_PHONE_COLS, 'secondary_phone'];
         const linked = await db('customers').where({ id: customerId }).whereNotExists(removedNumberCard(db, call.id))
           .first(['first_name', 'last_name', 'service_preferences', ...identityPhoneCols]);
-        const phoneOnFile = voiceEligibleIdentityMatch(linked, verifiableAni, identityPhoneCols);
+        const phoneOnFile = voiceEligibleIdentityMatch(linked, crmArgs.callerAni, identityPhoneCols);
         // Not for a no-text line: "save this number to the account" is the opposite ask
         // (the text_number_differs card above covers the phones).
         if (linked && !phoneOnFile && !callAniCannotText) {
@@ -17576,7 +17575,7 @@ const CallRecordingProcessor = {
               extraction: v2CanonicalExtraction,
               severity: 'advisory',
               extraPayload: {
-                caller_phone: verifiableAni,
+                caller_phone: crmArgs.callerAni,
                 matched_customer_name: [linked.first_name, linked.last_name].filter(Boolean).join(' ') || null,
                 on_file_phone: linked.phone || null,
               },
@@ -26419,17 +26418,12 @@ const CallRecordingProcessor = {
       // it, and a stale reason must not reopen a call with no open card.
       const streetLevelStillHeld = !bridgeNeedsConfirmation.includes('street_level_address_review')
         || (!!appointmentResult?.scheduledServiceId && await isStreetLevelHoldVisit(appointmentResult.scheduledServiceId, trx));
-      // …and the same for the owed-first-name reason: an office Resolve / Dismiss (or the
-      // auto-resolve sweep) may have closed the card since this pass filed it, and a
-      // closed card's reason must not reopen review. Judged under the lock just taken.
-      const firstNameStillOwed = !bridgeNeedsConfirmation.includes('missing_first_name')
-        || await missingFirstNameCardStillOpen(trx, call.id);
-      // …and the no-text line card, filed early at the hold decision (staff may have settled it since).
-      // The same for the "number not on file" card, which a new-number booking replaces.
-      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['text_number_differs', 'caller_phone_not_on_file']);
+      // …and the same for three cards filed early in the pass: the owed first name, the no-text line, and the
+      // number not on file (which a new-number booking replaces). The office or the auto-resolve sweep may have
+      // closed one since, and a closed card's reason must not reopen review. Judged under the lock just taken.
+      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file']);
       const reviewReasonCount = bridgeNeedsConfirmation
         .filter((r) => (r !== 'street_level_address_review' || streetLevelStillHeld)
-          && (r !== 'missing_first_name' || firstNameStillOwed)
           && !settledReasons.includes(r)).length;
       // Keep the established leads -> call_log lock order. The transition
       // below must commit only with this processing token's final verdict.

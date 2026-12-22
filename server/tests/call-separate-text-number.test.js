@@ -380,7 +380,7 @@ describe('processor wiring (source pins; nothing automatic uses the dictated num
   });
 
   test('finalization judges the early-filed text card by its CURRENT state, so a settled card never reopens review_status', () => {
-    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['text_number_differs', 'caller_phone_not_on_file']);");
+    expect(src).toContain("const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file']);");
     expect(src).toContain('&& !settledReasons.includes(r)).length;');
     // judged after the per-call lock taken for the final write
     expect(src.indexOf('await lockTriageCall(trx, call.id);\n      // A street-level hold')).toBeLessThan(src.indexOf('const settledReasons'));

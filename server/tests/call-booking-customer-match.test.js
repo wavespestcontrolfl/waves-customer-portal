@@ -286,9 +286,8 @@ describe('FIX 1 wiring in processRecording (structural pin)', () => {
   test('finalization counts the owed-first-name reason toward review_status only while its card is still open (judged under the triage lock)', () => {
     const start = source.indexOf('await lockTriageCall(trx, call.id);\n      // A street-level hold');
     const block = source.slice(start, source.indexOf('// Keep the established leads -> call_log lock order', start));
-    expect(block).toContain("const firstNameStillOwed = !bridgeNeedsConfirmation.includes('missing_first_name')");
-    expect(block).toContain('await missingFirstNameCardStillOpen(trx, call.id)');
-    expect(block).toContain("(r !== 'missing_first_name' || firstNameStillOwed)");
+    expect(block).toContain("await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name',");
+    expect(block).toContain('&& !settledReasons.includes(r)');
   });
 
   test('the customer-create branch opens only behind the first-name gate and the exact-match predicate', () => {

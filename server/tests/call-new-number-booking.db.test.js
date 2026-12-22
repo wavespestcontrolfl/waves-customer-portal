@@ -416,6 +416,12 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await settled()).toEqual([]);
     await file();
     expect(await settled()).toEqual(['caller_phone_not_on_file']);
+    // The owed first name is judged the same way: open or claimed counts, closed does not.
+    const owed = () => settledCardReasons(trx, callId, ['missing_first_name'], ['missing_first_name', ...reasons]);
+    await trx('triage_items').insert({ call_log_id: callId, reason_code: 'missing_first_name', status: 'in_progress', category: 'customer_field_conflict', severity: 'advisory', payload: '{}' });
+    expect(await owed()).toEqual([]);
+    await trx('triage_items').where({ call_log_id: callId, reason_code: 'missing_first_name' }).update({ status: 'dismissed' });
+    expect(await owed()).toEqual(['missing_first_name']);
   });
 
   test('a number the account lost, as a merge can do, still waits for Remove', async () => {
