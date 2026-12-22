@@ -6,7 +6,8 @@
  * Captures nothing unless GATE_DICTATION_PILOT_CAPTURE holds a date that has not passed AND the
  * caller is an admin login. Everything sits under `dictation-pilot/<ET date>/`, AES256, 7 days.
  * No customer, visit or staff id is stored. Card numbers, phone numbers, emails and private links
- * (pay, reschedule, estimate ...) are taken out of every text field, and a clip whose words held a card number is stored without its audio.
+ * (pay, reschedule, estimate ...) are taken out of every text field, and a clip whose words held one
+ * is stored without its audio.
  * No DB tables, no public URLs; words never reach the logs.
  */
 const crypto = require('crypto');
@@ -25,8 +26,8 @@ const {
 
 const PILOT_PREFIX = 'dictation-pilot/';
 const RETENTION_DAYS = 7;
-// The purge runs once a night, so it takes what would pass 7 days before the next one.
-const PURGE_AGE_DAYS = RETENTION_DAYS - 1;
+// The purge runs every 6 hours. Taking objects 12 hours early means one missed run still ends inside 7 days.
+const PURGE_AGE_MS = (RETENTION_DAYS * 24 - 12) * 3600000;
 const MAX_TEXT_CHARS = 20000;
 const MAX_EDIT_PAIRS = 20;
 const MAX_CLIPS_PER_EDIT = 50;
@@ -37,10 +38,32 @@ const ALLOWED_EXTS = new Set([...DICTATION_AUDIO_TYPES.values()].map((name) => n
 const EDIT_SURFACES = new Set(['sms', 'visit_note']);
 const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 
+// What a person SAYS, which the shared contact redactor (written forms) does not know: digits one at a
+// time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
+// number, and "name at gmail dot com".
+const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,4})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,4})){1,}\b/gi;
+const SAID_EMAIL_RE = /\b[\w.+-]+\s+at\s+[\w-]+\s+dot\s+(?:com|net|org|edu|gov|us)\b/gi;
+const LOCAL_PHONE_RE = /^\d{3}[\s.-]+\d{4}$/;
+function maskSaidNumber(run) {
+  const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
+  const digits = parts.join('').length;
+  const isPhone = digits >= 10 || LOCAL_PHONE_RE.test(run) || (digits >= 7 && parts.every((p) => p.length === 1));
+  return isPhone ? '[redacted-phone]' : run;
+}
+
 /** Every word this pilot keeps or compares goes through here: links first, while their digits are still whole. */
 function cleanPilotText(text) {
-  const { text: noCards, count } = scrubPansDetailed(redactString(String(text || ''), newState()));
-  return { text: redactContact(noCards), cards: count };
+  const links = newState();
+  const { text: noCards, count } = scrubPansDetailed(redactString(String(text || ''), links));
+  const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber).replace(SAID_EMAIL_RE, '[redacted-email]');
+  return { text: clean, cards: count, contacts: links.links + links.privateLinks > 0 || clean !== noCards };
+}
+
+// The recording would still speak what the text no longer shows, so it is not kept. The transcriber masks
+// cards before we see the words, so its own count (`panCount`) is the main card signal.
+function audioWithheldFor(panCount, texts) {
+  if (Number(panCount) > 0 || texts.some((t) => t.cards > 0)) return 'card_number';
+  return texts.some((t) => t.contacts) ? 'contact_or_link' : null;
 }
 const countOrZero = (v) => (Number.isInteger(v) && v >= 0 && v <= MAX_TEXT_CHARS ? v : 0);
 
@@ -90,15 +113,13 @@ async function savePilotClip(input, deps = {}) {
   if (!Buffer.isBuffer(input.buffer) || !input.buffer.length) throw storageError(400, 'Empty clip audio');
   const heard = cleanPilotText(input.heard);
   const formatted = cleanPilotText(input.formattedText);
-  // The recording would still speak a card number the text no longer shows, so it is not kept. The
-  // transcriber masks before we see the words, so its own count (`panCount`) is the main signal.
-  const cardHeard = Number(input.panCount) > 0 || heard.cards + formatted.cards > 0;
+  const audioWithheld = audioWithheldFor(input.panCount, [heard, formatted]);
   const base = `${PILOT_PREFIX}${etDate}/${clipId}`;
   const meta = {
     clipId,
     etDate,
-    audioKey: cardHeard ? null : `${base}.${ext}`,
-    audioWithheld: cardHeard ? 'card_number' : null,
+    audioKey: audioWithheld ? null : `${base}.${ext}`,
+    audioWithheld,
     mimeType: input.mimeType,
     bytes: input.buffer.length,
     durationSeconds: Number(input.durationSeconds) || 0,
@@ -187,11 +208,11 @@ async function loadPilotAudio(key, deps = {}) {
 const loadPilotJson = async (key, deps = {}) => JSON.parse((await loadPilotAudio(key, deps)).toString('utf8'));
 
 /**
- * Deletes every pilot object that is past 7 days, or would be before the next nightly run. Runs whatever the gate says
- * (scheduler.js runNightlyRetentionSweeps). Throws when S3 refuses any delete.
+ * Deletes every pilot object about to reach 7 days. Runs every 6 hours whatever the gate says
+ * (scheduler.js runDictationPilotPurge). Throws when S3 refuses any delete.
  */
 async function deleteExpiredPilotClips({ now = new Date(), dryRun = false } = {}, deps = {}) {
-  const cutoffMs = now.getTime() - PURGE_AGE_DAYS * 86400000;
+  const cutoffMs = now.getTime() - PURGE_AGE_MS;
   const oldestDate = etDateString(addETDays(now, -RETENTION_DAYS));
   const items = await listKeysUnder(PILOT_PREFIX, deps);
   const expired = items.filter(({ Key, LastModified }) => {

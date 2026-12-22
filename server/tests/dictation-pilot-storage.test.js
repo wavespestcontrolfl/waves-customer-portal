@@ -70,6 +70,23 @@ describe('dictation pilot storage', () => {
   });
 
   test.each([
+    ['a phone number', 'call 941-555-0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'],
+    ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'],
+    ['a private link', 'pay portal.wavespestcontrol.com/l/Ab12'],
+  ])('%s is taken out of the words and keeps the recording out', async (_name, words) => {
+    const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
+    expect(meta).toMatchObject({ audioKey: null, audioWithheld: 'contact_or_link' });
+    expect(meta.heard).toMatch(/\[(?:redacted-phone|redacted-email|private link removed)\]$/);
+    expect(s3.store.size).toBe(1);
+    expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe(meta.heard);
+  });
+
+  test('ordinary visit words with numbers keep their text and audio', async () => {
+    const words = 'Used 6 ounces of Talstar on 12/22/2026 at 2:30, 1,200 square feet, two or three spots, gate code 7731, one two three';
+    expect(await savePilotClip(clip({ heard: words, formattedText: words }), deps)).toMatchObject({ heard: words, formattedText: words, audioWithheld: null });
+  });
+
+  test.each([
     ['clip id', { clipId: '../secret' }], ['extension', { ext: 'exe' }], ['audio', { buffer: Buffer.alloc(0) }], ['date', { etDate: '../x' }],
   ])('refuses a clip with a bad %s', async (_name, over) => {
     await expect(savePilotClip(clip(over), deps)).rejects.toThrow();
@@ -93,12 +110,12 @@ describe('dictation pilot storage', () => {
     await expect(loadPilotAudio(`${PILOT_PREFIX}2026-12-22/../../x.json`, deps)).rejects.toThrow(/Invalid/);
   });
 
-  test('deletes what would pass 7 days before the next nightly run, and fails loudly when S3 refuses', async () => {
+  test('deletes 12 hours before the 7-day limit so one missed 6-hour run stays inside it, and fails loudly when S3 refuses', async () => {
     const now = new Date('2026-12-30T14:15:00Z');
     const add = (key, LastModified) => s3.store.set(`${PILOT_PREFIX}${key}`, { LastModified: new Date(LastModified) });
     add('2026-12-22/old-path.json', '2026-12-30T00:00:00Z');
-    add('2026-12-24/old-write.json', '2026-12-24T14:00:00Z');
-    add('2026-12-24/fresh.json', '2026-12-24T15:00:00Z');
+    add('2026-12-24/old-write.json', '2026-12-24T02:00:00Z');
+    add('2026-12-24/fresh.json', '2026-12-24T03:00:00Z');
     s3.store.set('dictation-score-test/other.json', { LastModified: new Date('2026-01-01T00:00:00Z') });
     expect(await deleteExpiredPilotClips({ now, dryRun: true }, deps)).toEqual({ scanned: 3, expired: 2, deleted: 0 });
     expect(s3.store.size).toBe(4);
