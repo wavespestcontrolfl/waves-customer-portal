@@ -2299,16 +2299,16 @@ function RSSTab({ showToast, onPublished }) {
           {checking ? "Checking..." : "Check & Auto-Publish New"}
         </Button>{" "}
       </div>{" "}
-      <div className="grid gap-2">
+      <div className="grid grid-cols-1 gap-2">
         {items.map((item, i) => (
           <Card
             key={i}
-            className="mb-0 flex justify-between items-center gap-4"
+            className="mb-0 flex flex-wrap justify-between items-center gap-4"
           >
             {" "}
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 basis-48 min-w-0">
               {" "}
-              <div className="text-ui-body font-medium text-zinc-900 mb-1">
+              <div className="text-ui-body font-medium text-zinc-900 mb-1 break-words">
                 {item.title}
               </div>{" "}
               <div className="text-ui-body text-ink-secondary mb-1 overflow-hidden text-ellipsis whitespace-nowrap">

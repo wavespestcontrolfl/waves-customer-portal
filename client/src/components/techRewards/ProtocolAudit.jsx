@@ -38,13 +38,13 @@ const productAmount = p => [
 
 function Products({ products }) {
   if (!products.length) return <p className="m-0 text-ui-caption text-ink-secondary">No products on the record.</p>;
-  return <Table aria-label="Products on the record">
+  return <Table layout="records" aria-label="Products on the record">
     <THead><TR><TH>Product</TH><TH>Amount</TH><TH>Targets</TH></TR></THead>
     <TBody>
       {products.map((p, i) => <TR key={`${p.name}-${i}`}>
-        <TD>{p.name}</TD>
-        <TD>{productAmount(p) || 'Not recorded'}</TD>
-        <TD>{p.targets.length ? p.targets.join(', ') : 'None listed'}</TD>
+        <TD data-label="Product">{p.name}</TD>
+        <TD data-label="Amount">{productAmount(p) || 'Not recorded'}</TD>
+        <TD data-label="Targets">{p.targets.length ? p.targets.join(', ') : 'None listed'}</TD>
       </TR>)}
     </TBody>
   </Table>;

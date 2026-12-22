@@ -455,7 +455,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                         <Button
                           type="button"
                           onClick={() => deleteDraft(s.id)}
-                          className=""
+                          className="max-lg:col-span-full max-lg:justify-self-start"
                           variant="ghost"
                         >
                           Delete
@@ -465,7 +465,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                         <Button
                           type="button"
                           onClick={() => resumeSend(s)}
-                          className=""
+                          className="max-lg:col-span-full max-lg:justify-self-start"
                         >
                           {s.sending_stale ? "Recover stalled send" : "Resume"}
                         </Button>
@@ -474,7 +474,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
                         <Button
                           type="button"
                           onClick={() => cancelSchedule(s.id)}
-                          className=""
+                          className="max-lg:col-span-full max-lg:justify-self-start"
                           variant="ghost"
                         >
                           Cancel schedule
@@ -1205,7 +1205,7 @@ export function SubscribersView({ mobileActionTarget }) {
                 <span
                   className={cn(
                     "u-nums text-ui-body",
-                    active ? "text-zinc-300" : "text-ink-tertiary",
+                    active ? "text-current" : "text-ink-secondary",
                   )}
                 >
                   {count}
