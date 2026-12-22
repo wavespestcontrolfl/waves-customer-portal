@@ -148,7 +148,9 @@ it('a late bill is a record card: the customer leads and every other value carri
   const row = (await screen.findByText('Example Customer A')).closest('tr');
   expect(row.closest('.ui-records-table')).not.toBeNull();
   expect([...row.querySelectorAll('td[data-label]')].map((cell) => cell.getAttribute('data-label'))).toEqual(['Invoice', 'Amount', 'Due date', 'Days overdue', 'Bucket']);
-  expect(within(row).getByText('Over 90 days')).toBeInTheDocument();
+  // the age reads in words; the bucket repeats it, so a phone card leaves that row out
+  expect(within(row).getByText('143 days')).toBeInTheDocument();
+  expect(within(row).getByText('Over 90 days').closest('td').className).toContain('max-[1100px]:!hidden');
   expect(screen.getByText('1 invoice')).toBeInTheDocument();
   expect(screen.queryByText('Accounts Receivable Aging')).not.toBeInTheDocument();
 });

@@ -4241,12 +4241,13 @@ function ExportsTab() {
             style={{
               padding: "16px 18px",
               display: "flex",
-              flexDirection: "column",
-              gap: 8,
+              flexDirection: isMobile ? "row" : "column",
+              alignItems: isMobile ? "center" : "stretch",
+              gap: isMobile ? 12 : 8,
             }}
           >
             {" "}
-            <div>
+            <div style={{ flex: "1 1 0", minWidth: 0 }}>
               <div
                 style={{
                   fontSize: 14,
@@ -4274,7 +4275,8 @@ function ExportsTab() {
               }
               disabled={!!pendingAction || downloading === exp.type}
               style={{
-                marginTop: "auto",
+                marginTop: isMobile ? 0 : "auto",
+                flexShrink: 0,
               }}
               type="button"
               loading={downloading === exp.type}
@@ -4415,9 +4417,9 @@ function AccountsReceivableTab() {
                         color: over90 ? "var(--waves-ring-alert)" : "var(--text-primary)",
                       }}
                     >
-                      {inv.daysOverdue}d
+                      {dayCount(inv.daysOverdue)}
                     </TD>
-                    <TD data-label="Bucket">
+                    <TD data-label="Bucket" className="max-[1100px]:!hidden">
                       <Badge tone={over90 ? "alert" : "neutral"}>{bucketLabels[inv.bucket]}</Badge>
                     </TD>
                   </TR>
@@ -6603,13 +6605,13 @@ export default function TaxPage() {
                     </div>
                     {days < 0 ? (
                       <span className="money-pill-overdue text-alert-fg u-nums">
-                        {Math.abs(days)}d overdue
+                        {dayCount(-days)} overdue
                       </span>
                     ) : days === 0 ? (
                       <span className="money-pill-soon u-nums">Due today</span>
                     ) : days <= 14 ? (
                       <span className="money-pill-soon u-nums">
-                        In {days} day{days === 1 ? "" : "s"}
+                        In {dayCount(days)}
                       </span>
                     ) : (
                       <strong className="money-row-value">In {days} days</strong>
