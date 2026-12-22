@@ -691,7 +691,7 @@ function LawnFactsTab({ showToast }) {
           ))}
           </fieldset>
           </DialogBody>
-          <DialogFooter className="grid grid-cols-2 gap-2 max-md:portrait:pb-[140px]">
+          <DialogFooter className="grid grid-cols-2 gap-2">
             <Button variant="primary" className="w-full" disabled={saving} onClick={() => save(false)}>Save</Button>
             <Button variant="primary" className="w-full" disabled={saving} onClick={() => save(true)}>Save + Approve</Button>
           </DialogFooter>
@@ -882,7 +882,7 @@ function LawnContentModulesTab({ showToast }) {
           </Field>
           </fieldset>
           </DialogBody>
-          <DialogFooter className="grid grid-cols-2 gap-2 max-md:portrait:pb-[140px]">
+          <DialogFooter className="grid grid-cols-2 gap-2">
             <Button variant="primary" className="w-full" disabled={saving} onClick={() => save()}>Save</Button>
             <Button variant="primary" className="w-full" disabled={saving} onClick={() => save("approved")}>Save + Approve</Button>
           </DialogFooter>
