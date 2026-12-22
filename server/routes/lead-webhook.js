@@ -50,7 +50,9 @@ const {
 } = require('../services/lead-webhook-intake');
 const {
   blockIfAutomatedEstimateDuplicate,
+  systemWriteFields,
   withAutomatedEstimatePhoneLock,
+  writeFormDraft,
 } = require('../services/estimate-automation-duplicates');
 const {
   automationNote,
@@ -76,7 +78,7 @@ const { determineLeadSource } = require('../services/lead-source-classify');
 const { printSourceByKey } = require('../services/print-lead-sources');
 const { sourceEvidenceFromAttribution } = require('../services/lead-source-evidence');
 const { GOOGLE_ADS_WEB_FORM_NAME } = require('../services/lead-source-resolver');
-const { sanitizeHeardAbout, sanitizeHeardAboutPrompt } = require('../services/heard-about');
+const { heardAboutFillIfEmpty, sanitizeHeardAbout, sanitizeHeardAboutPrompt } = require('../services/heard-about');
 
 function applyLeadEstimateAutomationGate(readiness = {}) {
   if (isEnabled('leadEstimateAutomation')) return readiness;
@@ -659,8 +661,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       // The visitor just submitted from a browser carrying this unit id — a
       // call-pipeline lead attaching to a web submission gains the join too.
       ...(anonId ? { anon_id: anonId } : {}),
-      ...(heardAbout ? { heard_about: heardAbout } : {}),
-      ...(heardAboutPrompt ? { heard_about_prompt: heardAboutPrompt } : {}),
+      // An answer already on the lead (staff, or the call) stays, and so does a cleared box.
+      ...heardAboutFillIfEmpty(db, { heardAbout, heardAboutPrompt }),
       // A commercial submission attaching to an open call lead promotes that
       // row too — the call pipeline leaves these columns at their defaults.
       ...commercialLeadFields(estimateAutomationReadiness),
@@ -2431,20 +2433,18 @@ async function refreshLeadTriageDraftEstimate({
     customer, body, readiness: triageReadiness,
     measurements: await pendingLeadMeasurements(createdEstimateId),
   });
-  const estimateUpdateQuery = scopeDraftServiceInterest(
-    db('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
+  await writeFormDraft(createdEstimateId, (dbi) => scopeDraftServiceInterest(
+    dbi('estimates').where({ id: createdEstimateId, source: 'lead_webhook', status: 'draft' }).whereNull('archived_at'),
     createdEstimateServiceInterest,
-  );
-  await estimateUpdateQuery.update({
+  ).update({
     service_interest: triageServiceInterestUpdate,
     ...draftTotalsInsertFields(triageDraftEstimate),
     pricing_authority: triageDraftEstimate?.automation?.status === 'generated' ? 'SERVER' : null,
-    estimate_data: JSON.stringify(triageDraftEstimate?.estimateData || {
+    ...systemWriteFields(dbi, triageDraftEstimate?.estimateData || {
       automation: {
         leadEstimateAutomation: triageReadiness,
         draftEstimateAutomation: triageDraftEstimate?.automation || null,
       },
     }),
-    updated_at: new Date(),
-  });
+  }));
 }

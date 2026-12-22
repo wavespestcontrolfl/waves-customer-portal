@@ -15,6 +15,7 @@ import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
 import ActionSlider from "../../components/admin/ActionSlider";
 import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./compliance/complianceShared";
+import SoloClearanceTab from "./compliance/SoloClearanceTab";
 import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
 
 const APPLICATION_PAGE_SIZE = 25;
@@ -464,6 +465,7 @@ const COMPLIANCE_TABS = [
   { key: "log", label: "Applications" },
   { key: "limits", label: "Limits" },
   { key: "licenses", label: "Licenses" },
+  { key: "work-alone", label: "Work alone", adminOnly: true },
   { key: "credentials", label: "Credentials", adminOnly: true },
   { key: "field-ai", label: "Field AI", adminOnly: true },
 ];
@@ -486,11 +488,12 @@ export default function CompliancePage() {
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
-      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
+      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-7" : "grid-cols-2 lg:grid-cols-4"} />
     {tab === "dashboard" && <DashboardTab token={token} />}
     {tab === "log" && <ApplicationLogTab token={token} />}
     {tab === "limits" && <ProductLimitsTab token={token} />}
     {tab === "licenses" && <LicensesTab token={token} />}
+    {tab === "work-alone" && isAdmin && <SoloClearanceTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
     {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
     </MobileActionScope></UiSurface>;

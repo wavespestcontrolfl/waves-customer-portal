@@ -17,6 +17,7 @@ const { baseQuantityUnit, normalizeInventoryUnit } = require('../services/invent
 const { spreaderForMixRow, spreaderInfoForProduct } = require('../services/spreader-settings');
 const { resolveProductUseSites } = require('../services/product-use-rates');
 const { photoFile, photosForSpecies } = require('../services/species-library-photos');
+const { fieldChecksForSpecies } = require('../services/species-field-checks');
 
 const RETIRED_MIRROR_SOURCES = ['auto-sync', 'wiki-sync', 'wiki-import'];
 const isMlUnit = (unit) => normalizeInventoryUnit(baseQuantityUnit(unit)) === 'ml';
@@ -286,10 +287,11 @@ function loadReferenceSpecies(query) {
       traits: Array.isArray(e.traits) ? e.traits : [],
       techNotes: e.tech_notes ? technicianText(e.tech_notes) : null,
       aliases: [...new Set([...(e.aliases || []), ...(e.aka || [])].map(clean).filter(Boolean))],
+      fieldChecks: fieldChecksForSpecies(e.slug),
       libraryPhotos: photosForSpecies(e.slug),
     }))
     .filter((item) => matchesQuery([
-      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '),
+      item.title, item.category, item.verdict, item.whatItMeans, item.techNotes, item.aliases.join(' '), ...item.fieldChecks,
     ], query));
 }
 

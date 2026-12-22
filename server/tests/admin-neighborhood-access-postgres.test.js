@@ -154,6 +154,8 @@ postgres('admin neighborhood gate-code routes', () => {
     await entry(c, { code: '8888' });
 
     expect((await list('?q=gum')).body.neighborhoods.map((n) => n.name)).toEqual(['Gum Landing']);
+    // A dictated or typed sentence end still finds the neighborhood.
+    expect((await list('?q=Gum+Landing.')).body.neighborhoods.map((n) => n.name)).toEqual(['Gum Landing']);
     expect((await list('?q=XING')).body.neighborhoods.map((n) => n.name)).toEqual(['Fern Crossing']);
     // LIKE wildcards in the search are literal text.
     expect((await list(`?q=${encodeURIComponent('%')}`)).body.neighborhoods.map((n) => n.name)).toEqual(['Hickory 100% Club']);

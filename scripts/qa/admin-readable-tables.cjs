@@ -32,13 +32,19 @@ function fixtures(url, method) {
     case "/api/admin/feature-flags": return { flags: { bid_desk: true } };
     case "/api/admin/notifications/unread-count": return { count: 0 };
     case "/api/admin/communications/unread-count": return { count: 0, conversations: 0 };
+    case "/api/tech/dictation/availability": return { available: false };
     case "/api/admin/banking/balance": return { total_available: 1500, total_pending: 100, total_instant_available: 500, next_payout: { amount: 1234.56, arrival_date: "2026-09-09" } };
     case "/api/admin/banking/stats": return { mtd_deposited: 14690.67, payout_count: 2 };
-    case "/api/admin/banking/payouts": return { payouts, pages: 1 };
+    case "/api/admin/banking/payouts": {
+      // Like the server: a status in the address narrows the list (the Exports preview asks for paid payouts).
+      const status = url.searchParams.get("status");
+      const rows = payouts.filter((p) => !status || p.status === status);
+      return { payouts: rows, total: rows.length, page: 1, pages: 1 };
+    }
     case "/api/admin/banking/payouts/payout-example": return {
       payout: payouts[0], transactions: [{ id: "transaction-example", amount: 120, fee: 3.48, net: 116.52, type: "charge", description: "Synthetic scheduled service invoice payment", customer_name: "Avery Example", created: "2026-09-08T14:00:00Z" }],
     };
-    case "/api/admin/banking/reconciliation": return { payouts: [{ ...payouts[0], expected_amount: 12345.67 }] };
+    case "/api/admin/banking/reconciliation": return { payouts: [payouts[0]] };
     case "/api/admin/bid-desk/": return { bids: [bid, { ...bid, id: "bid-second", historical: false, due_confirmed: true, needs_date_confirmation: false, source: "buildingconnected", project_title: "Example Park Service", package_name: null, days_left: 12 }] };
     case "/api/admin/bid-desk/bid-example": return { bid, emails: [{ email_id: "email-example", kind: "invite", subject: "Example maintenance bid", from_name: "Avery Example", received_at: "2026-09-01T12:00:00Z" }] };
     default: return undefined;
@@ -108,7 +114,7 @@ async function geometry(table, { records, singleLine = [] } = {}) {
         const bounds = row.getBoundingClientRect();
         return { height: bounds.height, left: bounds.left, right: bounds.right, display: getComputedStyle(row).display };
       }),
-      cells: rows.flatMap((row) => [...row.cells]).map((cell) => {
+      cells: rows.flatMap((row) => [...row.cells]).filter((cell) => cell.getClientRects().length > 0).map((cell) => {
         const bounds = cell.getBoundingClientRect();
         return { text: cell.textContent.trim().slice(0, 90), left: bounds.left, right: bounds.right, scrollWidth: cell.scrollWidth, width: cell.clientWidth, boxes: lineBoxes(cell), splitWords: splitWords(cell) };
       }),
@@ -156,10 +162,10 @@ async function resize(page, viewport) {
 
 async function exercise(page, server, report, device) {
   await page.goto(`${server.baseUrl}/admin/banking`);
-  const payoutButton = page.getByRole("button", { name: "Payout payout-example", exact: true });
+  const payoutButton = page.getByRole("button", { name: "Payout 9/8/2026, $12,345.67", exact: true });
   await payoutButton.waitFor();
   await waitForFonts(page);
-  const commandStyle = await page.locator(".ui-command-action").first().evaluate((node) => ({ transform: getComputedStyle(node).textTransform, appearance: getComputedStyle(node).appearance }));
+  const commandStyle = await page.getByRole("button", { name: "Standard payout", exact: true }).first().evaluate((node) => ({ transform: getComputedStyle(node).textTransform, appearance: getComputedStyle(node).appearance }));
   assert.equal(commandStyle.transform, "none", "Header actions use the same sentence case as other buttons");
   assert.equal(commandStyle.appearance, "none", "Header action keeps authored styling in WebKit");
   const payoutsTable = payoutButton.locator("xpath=ancestor::table[1]");
@@ -171,7 +177,7 @@ async function exercise(page, server, report, device) {
   await resize(page, viewport);
   await shot(page, report, `${device}-payouts`, payoutsTable);
   await payoutButton.click();
-  const transactions = page.getByRole("table", { name: "Transactions for payout payout-example", exact: true });
+  const transactions = page.getByRole("table", { name: "Transactions in the payout of 9/8/2026", exact: true });
   await transactions.waitFor();
   assert.equal(await payoutButton.getAttribute("aria-expanded"), "true");
   for (const width of [320, 390, 820, 1440]) {

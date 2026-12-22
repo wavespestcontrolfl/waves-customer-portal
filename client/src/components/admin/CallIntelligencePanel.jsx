@@ -333,12 +333,12 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                 value={relink.query}
                 onChange={async (e) => {
                   const query = e.target.value;
-                  setRelink((r) => ({ ...r, query }));
-                  // A query too short to search shows NO results: stale
+                  setRelink((r) => ({ ...r, query, results: [] }));
+                  // New text shows NO results until its own search answers: stale
                   // buttons from the previous query could relink the call
                   // to a customer the field no longer names (Codex r7 P2).
                   const seq = ++searchSeq.current;
-                  if (query.trim().length < 2) { setRelink((r) => (r ? { ...r, results: [] } : r)); return; }
+                  if (query.trim().length < 2) return;
                   try {
                     const body = await adminFetch(`/admin/customers?search=${encodeURIComponent(query.trim())}&limit=8&suggest=1&view=compact`);
                     if (seq !== searchSeq.current) return;

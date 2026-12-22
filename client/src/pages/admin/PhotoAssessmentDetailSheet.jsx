@@ -231,7 +231,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
         /* type-ahead is best-effort */
       }
     }, 250);
-    return () => { current = false; clearTimeout(t); };
+    return () => { current = false; clearTimeout(t); setFound(null); };
   }, [open, kind, query]);
 
   const results = found?.kind === kind ? found.rows : [];

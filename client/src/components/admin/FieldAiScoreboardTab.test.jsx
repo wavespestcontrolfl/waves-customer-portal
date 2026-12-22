@@ -42,7 +42,7 @@ describe('FieldAiScoreboardTab', () => {
           json: async () => ({
             totalActiveLawns: 44,
             unconfirmedCount: 1,
-            lawns: [{ customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln, Sample City', currentGrass: 'st_augustine', grassSource: 'default', confirmedAsOf: '2026-12-01T12:00:00.000Z', latestPhotoUrl: null }],
+            lawns: [{ customerId: 'cust-1', customerName: 'Alex Sample', address: '100 Example Ln, Sample City', currentGrass: 'st_augustine', grassSource: 'estimate', confirmedAsOf: '2026-12-01T12:00:00.000Z', latestPhotoUrl: null }],
           }),
         };
       }
@@ -55,8 +55,11 @@ describe('FieldAiScoreboardTab', () => {
     render(<FieldAiScoreboardTab token="tok-admin" />);
     await waitFor(() => expect(screen.getByText('80%')).toBeInTheDocument());
     expect(screen.getByText('34 / 48')).toBeInTheDocument();
-    expect(screen.getByText(/Evening spot-check/i)).toBeInTheDocument();
+    // Dates read as dates, and the source of the grass type on file reads as words.
+    expect(screen.getByText('Evening spot-check (through 2/3/2027)')).toBeInTheDocument();
     expect(screen.getByText(/Confirm active lawn grass types \(1 of 44 left\)/i)).toBeInTheDocument();
+    expect(screen.getByText('Current: St. Augustine (from the estimate)')).toBeInTheDocument();
+    expect(screen.getByText('8 of 10 lawn stops verified · target 70% or more')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Zoysia' }));
     await waitFor(() => expect(screen.getByText(/All active recurring lawns have owner-confirmed grass types/i)).toBeInTheDocument());

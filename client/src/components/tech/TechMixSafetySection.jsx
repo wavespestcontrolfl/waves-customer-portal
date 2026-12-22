@@ -98,7 +98,7 @@ function TankCheckerCard({ products }) {
         <div className="tf-muted" style={{ fontSize: 13, marginTop: 2 }}>Warnings only — never blocks a visit. Check every product label.</div>
       </div>
       <div style={{ display: 'grid', gap: 8 }}>
-        <SearchInput density="touch" aria-label="Filter tank mix products" value={filter} onChange={(e) => setFilter(e.target.value)} />
+        <SearchInput density="touch" aria-label="Filter tank mix products" value={filter} onChange={(e) => { setFilter(e.target.value); setSelectedId(''); }} />
         <div style={ROW_STYLE}>
           <select aria-label="Pick a product to check" className="tf-input" style={{ flex: '1 1 200px', minHeight: 44 }} value={selectedId} onChange={(e) => setSelectedId(e.target.value)} disabled={tankIds.length >= TANK_MAX}>
             <option value="">Pick a product…</option>

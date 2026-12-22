@@ -258,6 +258,7 @@
  *   GATE_MONEY_NOTICE_CATCHUP=true (owner 2026-11-06, "jobs 1-6": three money-notice jobs catch up after one lost daily tick. Autopay pre-charge reminders also match a phone customer whose charge is 2 or 1 days away and who has no reminder in the last 25 days; annual-prepay renewal notices (30/15/7) and termite bond renewal texts (30/15/7) match a notice whose day passed at most 3 days ago and is still unsent; invoice follow-ups get a second Tue-Fri run at 1:16 PM ET under the same lock, which sends only touches still due today and skips a row an interrupted send left claimed. Read at call time via moneyNoticeCatchupLive(), strict 'true', dark by default; off = each job matches only its exact day as before. Kill switch: unset.)
  *   GATE_IB_RECORD_PAYMENT=true (the Intelligence Bar's record_payment write tool, owner ruling 2026-10-12 "yes to all recommendations" on the Stage 3 plan: an admin can record money ALREADY RECEIVED outside the portal (cash, check, Zelle, Venmo, PayPal or other) against one open invoice on a confirm card (never owner-direct), by running the Invoices page's own Record payment handler (POST /admin/invoices/:id/record-payment) in process. Settles the whole amount due and sends NO receipt (a receipt is the separate resend_receipt tool or the Invoices page). It never charges a card, creates a Stripe payment, refunds or voids; read at call time via ibRecordPaymentLive(), strict === 'true', dark by default, needs GATE_IB_PLATFORM; kill: unset)
  *   GATE_IB_RECORD_PAYMENT_PARTIAL=true (the Intelligence Bar's record_payment card may record PART of a bill (an amount less than the balance due) when GATE_PARTIAL_PAYMENTS is on too, owner 2026-10-28/29 "the bar does what the Invoices page does": the same recordManualPayment writer, a bar-only internal marker, the Invoices page's part-payment refusals, and the amount owed the card showed pinned and re-checked at Confirm. Never a receipt, never a card charge; read at call time via ibRecordPaymentPartialLive(), strict === 'true', dark by default; needs GATE_IB_RECORD_PAYMENT, GATE_IB_PLATFORM and GATE_PARTIAL_PAYMENTS; kill: unset)
+ *   GATE_IB_VOICE_FAST=true (needs GATE_IB_PLATFORM; the Intelligence Bar's short path for SPOKEN commands, owner "yes" 2026-12-21 to glasses build 3. It has a gate because each spoken command is a paid model call, well under 1 cent on Haiku 5.5. The server checks a $25 a month limit for all glasses builds before each call (services/intelligence-bar/voice-spend.js); at the limit, on an error, or for an action the short path does not know, the command takes the usual path with the same words. Every result is a confirm card or one short question: a spoken command on this path never saves without the card. Typed text never takes it. Read at call time via ibVoiceFastLive(), strict 'true', dark by default; off = no read, no call, spoken commands as before. Kill: unset.)
  *   GATE_IB_ACCEPT_ESTIMATE=true (the Intelligence Bar's accept_estimate marks one sent or viewed estimate accepted from the bar, exactly as the estimate page's Mark accepted does (same handler, same conversion), always behind a confirm card that shows the service lines, the monthly bill before and after, the billing lane and tier, and every customer message; owner ruling 2026-10-07 Q5. Read at call time via ibAcceptEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, changing nothing.)
  *   GATE_IB_SEND_ESTIMATE=true (the Intelligence Bar's send_estimate sends ONE existing unsent draft estimate to the customer from the bar, through the same handler the estimate page's Send dialog uses (same preview, review pins, send attempt record and pricing-authority gate), always behind a confirm card that shows the recipient, channel, the exact message and the totals; owner ruling 2026-11-24. Read at call time via ibSendEstimateLive(), strict 'true', dark by default; off = the tool is not offered and a forced call refuses, sending nothing.)
  *   GATE_SERIES_MOVE_CARRIES_VISIT=true (staff whole-schedule moves carry each grouped visit partner to the new stop in the same transaction instead of refusing with VISIT_SERIES_MOVE_UNSUPPORTED; read at call time via seriesMoveCarriesVisitLive(), dark by default; customer self-serve moves unchanged; frozen visits still refuse)
@@ -330,6 +331,7 @@
  *   GATE_SIGNUP_SINGLE_EMAIL=true (ONE email at recurring signup: the accepted-onboarding email also carries the property and the plan (no payment section: the "Auto Pay is set up" email stays its own email, owner 2026-09-30), and the separate membership.started / welcome emails are skipped ONLY when that combined email was accepted for sending — each still sends if it was not; same-day later acceptances get a short per-property email; the welcome TEXT is unchanged; strict === 'true', read at call time; dark in dev AND prod)
  *   GATE_LEAD_ESTIMATE_AUTOMATION=true    (generate priced lead draft estimates)
  *   GATE_LEAD_ESTIMATE_AUTO_SEND=true    (auto-send generated lead estimates)
+ *   GATE_QUOTE_TOOL_TEXT_SINCE=<ISO-8601 with a zone> (owner 2026-12-21 "build quote text", dark by default, owner flips: it changes a text to customers. On from that time: [1] a web-form draft made after it that only our own automation wrote no longer blocks the website quote tool minutes later, so the person gets their quote and link; [2] the quote tool's "your quote is ready" text waits 10 minutes and goes only to a person who has not booked, accepted, added a card, paid or been in touch; [3] at most one such text a day per phone, checked again right before it goes; [4] the older form draft can no longer price or send itself beside that quote. Est. cost: no added text, $0. Missing, unreadable or future = off. Kill = unset.)
  *   GATE_WIZARD_SUPERSEDES_FORM_DRAFT=true (owner 2026-11-21, "build": an old web-form draft estimate that has no price and that nobody touched no longer blocks the website quote wizard. The wizard makes its own estimate beside it, so the person gets the booking link on the page, in the email and by text. The old draft is not changed and stays in the list. Still blocks: any other open estimate for the phone, a draft with a price, a draft that was changed after it was made, a draft of another person or for another address, a draft younger than 30 minutes, a draft that waits for the customer's answer. While on, every address check also reads six words inside a street name as one street, short or in full: Point/Pt, Glen/Gln, Grove/Grv, Beach/Bch, Vista/Vis, Shores/Shrs; that is how the web form and the wizard write one street in two ways. Off = the old draft blocks as before and the address checks are as before. It can text a customer, so the flip is the owner's. Kill: unset.)
  *   GATE_LEAD_TURNSTILE=true    (enforce Cloudflare Turnstile on the public lead webhook)
  *   GATE_LAWN_ASSESSMENT=true   (public lawn-assessment photo funnel — paid vision per upload)
@@ -4732,6 +4734,8 @@ const gates = {
   // replays the Dispatch cancel handler. Ships DARK; also needs GATE_IB_CANCEL_APPOINTMENT. For logGateStatus only;
   // the canonical call-time reader is ibCancelWithEffectsLive() below.
   ibCancelWithEffects: process.env.GATE_IB_CANCEL_WITH_EFFECTS === 'true',
+  // Intelligence Bar short path for spoken commands. For logGateStatus only; the call-time reader is ibVoiceFastLive() below.
+  ibVoiceFast: process.env.GATE_IB_VOICE_FAST === 'true',
   // Intelligence Bar move of a recurring-plan visit together with its later visits (gap #22): the card lists every
   // visit's old and new date and Confirm runs the Dispatch board's own staff move. Ships DARK; also needs
   // GATE_ADMIN_COLLECTIVE_MOVE. For logGateStatus only; the call-time reader is ibSeriesMoveLive() below.
@@ -5309,6 +5313,12 @@ function callbackSourceTechLive() {
 // CALL time. Strict `=== 'true'`, dark in every environment. Sends nothing to a customer.
 function customerTextToVisitTechLive() {
   return process.env.GATE_CUSTOMER_TEXT_TO_VISIT_TECH === 'true';
+}
+
+// Intelligence Bar short path for spoken commands (services/intelligence-bar/voice-fast.js), read at CALL time.
+// Strict `=== 'true'`, dark in every environment: each command is a paid model call.
+function ibVoiceFastLive() {
+  return process.env.GATE_IB_VOICE_FAST === 'true';
 }
 
 // Intelligence Bar accept_estimate (services/intelligence-bar/estimate-accept-tools.js),
@@ -7942,6 +7952,8 @@ module.exports.ibStaffAutopayOffLive = ibStaffAutopayOffLive;
 module.exports.moneyNoticeCatchupLive = moneyNoticeCatchupLive;
 // GATE_STAFF_DOC_PREFILL reader, on its own line.
 module.exports.staffDocPrefillLive = staffDocPrefillLive;
+// GATE_IB_VOICE_FAST reader, on its own line.
+module.exports.ibVoiceFastLive = ibVoiceFastLive;
 // GATE_IB_ACCEPT_ESTIMATE reader, on its own line.
 module.exports.ibAcceptEstimateLive = ibAcceptEstimateLive;
 // GATE_IB_SEND_ESTIMATE reader, on its own line.
@@ -8328,6 +8340,15 @@ module.exports.callPromiseAiNoCustomerLive = callPromiseAiNoCustomerLive;
 module.exports.planRateLedgerReconcileLive = planRateLedgerReconcileLive;
 // GATE_LEAD_DRAFT_PROPERTY_LOOKUP reader, on its own line so gate PRs never conflict.
 module.exports.leadDraftPropertyLookupLive = leadDraftPropertyLookupLive;
+// GATE_QUOTE_TOOL_TEXT_SINCE read at CALL time (owner 2026-12-21 "build quote text", DARK by default). An ISO
+// time with a zone: on from that time, for website quotes run and form drafts made after it; unset, unreadable
+// or still ahead = off. Kill = unset. What it does: services/quote-tool-text.js, quote-text-stops.js.
+function quoteToolTextSinceDate(env = process.env, now = new Date()) {
+  const since = strictIsoDate(env.GATE_QUOTE_TOOL_TEXT_SINCE);
+  return since && since.getTime() <= now.getTime() ? since : null;
+}
+module.exports.quoteToolTextSinceDate = quoteToolTextSinceDate;
+
 // GATE_WIZARD_SUPERSEDES_FORM_DRAFT reader, on its own line so gate PRs never conflict.
 module.exports.wizardSupersedesFormDraftLive = wizardSupersedesFormDraftLive;
 // GATE_MANUAL_ACCEPT_CONSUMER_NOTICE_SEND reader, on its own line so gate PRs never conflict.
@@ -9380,8 +9401,9 @@ function unifiedCardAddTriggerLive() {
   return unifiedCardAddTriggerMode() === 'live';
 }
 const STRICT_ISO_WITH_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-function unifiedCardAddSinceDate() {
-  const raw = String(process.env.GATE_UNIFIED_CARD_ADD_SINCE || '').trim();
+// A complete ISO time on a day that exists (JavaScript reads Feb 30 as Mar 2), else null.
+function strictIsoDate(value) {
+  const raw = String(value || '').trim();
   if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
   const parsed = new Date(raw);
   if (!Number.isFinite(parsed.getTime())) return null;
@@ -9389,6 +9411,9 @@ function unifiedCardAddSinceDate() {
   const check = new Date(Date.UTC(y, m - 1, d));
   if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
   return parsed;
+}
+function unifiedCardAddSinceDate() {
+  return strictIsoDate(process.env.GATE_UNIFIED_CARD_ADD_SINCE);
 }
 // GATE_UNIFIED_CARD_ADD_TRIGGER readers, on their own lines so gate PRs never conflict.
 module.exports.unifiedCardAddTriggerMode = unifiedCardAddTriggerMode;

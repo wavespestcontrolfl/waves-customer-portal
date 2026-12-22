@@ -460,7 +460,7 @@ function serviceTechnicianId(service) {
 }
 
 import {
-  serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop, resolveTrackingStop,
+  serviceWindowLabel, groupServicesIntoStops, currentStopOf, findSelectedStop,
   resolveSelectedService, quickMoveReasonForStop, visitActionService,
   TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT,
 } from './routeStops';
@@ -487,25 +487,6 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
     subtitle: target.subtitle,
     quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
   });
-}
-
-function useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive = true, pending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit }) {
-  const routeLive = !loading && !scheduleError && !routeNotice && feedLive;
-  const isAdminRole = (staffProfile?.role || techRole) === 'admin';
-  const ctxRef = useRef(null);
-  ctxRef.current = { stops, todayET, routeLive, pending, isAdminRole };
-  return useCallback((notice) => {
-    const match = resolveTrackingStop(notice, ctxRef.current);
-    if (!match) return null;
-    const fresh = () => resolveTrackingStop(notice, ctxRef.current);
-    const canMessage = Boolean(buildScheduleMessageTarget(match.service, ctxRef.current.isAdminRole));
-    return {
-      onQuickMove: () => { const live = fresh(); if (live) openQuickMove(live.service, 'running_late'); },
-      onMessage: canMessage ? () => { const live = fresh(); if (live) openStopMessagesSheet(openMessages, live.service, ctxRef.current.isAdminRole); } : null,
-      onEnRoute: match.canEnRoute ? () => { const live = fresh(); if (live?.canEnRoute) drivewayBridge.handleEnRoute(live.service.id); } : null,
-      onOpenStop: () => { const live = fresh(); if (live) openFieldVisit(live.stop, live.service); },
-    };
-  }, [stops, todayET, routeLive, pending, isAdminRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit]);
 }
 
 export default function TechHomePage({ section = 'today' }) {
@@ -1058,7 +1039,7 @@ export default function TechHomePage({ section = 'today' }) {
   const notifyTerminalVisit = useCallback((msg) => void confirm(msg, { title: 'Visit already closed', confirmLabel: 'OK', cancelLabel: null }), [confirm]);
   const todayET = etDateString();
   const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
-  const { feedLive, alertTarget, readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = computeArrivalAlertView({ alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending, todayET, loading, scheduleError, routeNotice, routePending });
+  const { alertTarget, readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = computeArrivalAlertView({ alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending, todayET, loading, scheduleError, routeNotice, routePending });
   const navigationBusy = [routePending, callBridgeBusy, detailService, pinnedAlertService, alertTarget?.status === 'ready', ...fastSheets, createProjectHasPendingPhotos, projectEditorDirty].some(Boolean);
   useLayoutEffect(() => {
     setNavigationBusy?.(navigationBusy);
@@ -1256,7 +1237,6 @@ export default function TechHomePage({ section = 'today' }) {
     ...(socialPostEnabled ? [{ label: 'Social Post', description: 'Prepare field photos for a post', icon: 'social', onClick: () => navigate(`${base}/social-post${visitSearch}`) }] : []),
   ];
   const isAdminRole = [staffProfile?.role, techRole, staff?.role].find(Boolean) === 'admin';
-  const resolveTrackingActions = useTrackingCardActions({ stops, todayET, loading, scheduleError, routeNotice, feedLive, pending: routePending, staffProfile, techRole, openQuickMove, openMessages, drivewayBridge, openFieldVisit });
   const closeActiveDetailSheet = buildCloseActiveDetailSheet({ detailService, alertVisitId, clearPinnedAlert, setDetailService, closeAlertVisit });
   const activeArrivalAlert = buildArrivalAlertProps({
     target: activeSheetAlertTarget, isAdminRole, callBridge, onClose: closeActiveDetailSheet, onQuickMove: openQuickMove,
@@ -1280,12 +1260,11 @@ export default function TechHomePage({ section = 'today' }) {
         techLine={techLine}
         request={techRequest}
         onReplySending={setNoticeReplySending}
-        resolveTrackingActions={resolveTrackingActions}
         onTrackingNoticesChange={setTrackingFeed}
-        onStormReview={(payload) => {
-          const svc = myServices.find((s) => String(s.id) === String(payload.job_id));
-          openQuickMove(svc || { id: payload.job_id, customer_name: payload.city ? `${payload.city} stop` : 'Upcoming stop', service_type: payload.service_type || null }, 'weather_rain');
-        }}
+        onVisitMoved={refreshRoute}
+        onEnRoute={(visit) => drivewayBridge.handleEnRoute(visit.id)}
+        onQuickMove={(visit, reason) => openQuickMove(myServices.find((s) => String(s.id) === String(visit.id))
+          || { id: visit.id, customer_name: visit.customerName, service_type: visit.serviceType }, reason)}
       />
         <TechFieldHome
           section={section} stops={stops} nextStop={fieldNextStop} inlineReminders={techInlineReminders.inline}

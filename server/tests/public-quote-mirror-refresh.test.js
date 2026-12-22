@@ -97,7 +97,8 @@ describe('withoutFormShellBlock (GATE_WIZARD_SUPERSEDES_FORM_DRAFT)', () => {
     expect(await run(formShell)).toBeNull();
     // The run's own customer, email and address go with it: a draft of another
     // contact or for another property keeps the block.
-    expect(onlyUntouchedWebFormShellsOpen).toHaveBeenCalledWith(trx, RUN);
+    // since: null = GATE_QUOTE_TOOL_TEXT_SINCE is off, so only drafts over 30 minutes old count.
+    expect(onlyUntouchedWebFormShellsOpen).toHaveBeenCalledWith(trx, { ...RUN, since: null });
   });
 
   test('gate on: when anything else is open, or the draft is not untouched, the block stands', async () => {
