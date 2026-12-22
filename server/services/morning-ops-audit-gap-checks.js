@@ -8,6 +8,8 @@
 const { etDateString } = require('../utils/datetime-et');
 const { autopayActivePredicate } = require('./autopay-eligibility');
 const { billByInvoiceInvoice } = require('./bill-by-invoice');
+const { invoicePayerOwnership } = require('./invoice-payer-ownership');
+const { OPEN_SELF_PAY_SQL } = require('./open-balance');
 const { isInvoiceCardChargeSkippedAtCloseout } = require('./closeout-card-skip');
 const { githubGet, repoPath } = require('./intelligence-bar/github-ops-tools');
 const { num, usd, plural, hashIds, didNotReport } = require('./morning-ops-audit-list-checks');
@@ -21,36 +23,37 @@ const DEPLOYED_FILE = /^((server|client|shared|packages|assets|video|scripts|doc
 const GITHUB_MAX_FILES = 300;
 
 // Late bills AutoPay should have charged and nothing ever tried. Left out, because AutoPay is not meant to charge them:
-// a yearly prepay, a visit still ahead, a bill older than the saved card or bank account, a customer billed by invoice,
+// a bill someone else pays or may pay, a yearly prepay, a visit still ahead, a bill older than the saved card or bank account, a customer billed by invoice,
 // and a visit closed with "do not charge the saved card".
 async function loadNeverTriedBills(conn, nowDate) {
   const today = etDateString(nowDate);
   const active = autopayActivePredicate(nowDate);
   const res = await conn.raw(`
-    SELECT i.*,
-           GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0)::numeric AS open_total
-    FROM invoices i
-    JOIN customers c ON c.id = i.customer_id
-    WHERE i.archived_at IS NULL
-      AND i.status IN ('sent', 'viewed', 'overdue')
-      AND GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) > 0
-      AND i.due_date < ?::date - INTERVAL '7 days'
-      AND i.annual_prepay_term_id IS NULL
-      AND COALESCE(i.service_date, i.due_date) < ?::date
+    SELECT invoices.*,
+           GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0)::numeric AS open_total
+    FROM invoices
+    JOIN customers c ON c.id = invoices.customer_id
+    WHERE invoices.archived_at IS NULL
+      AND ${OPEN_SELF_PAY_SQL}
+      AND GREATEST(invoices.total - COALESCE(invoices.credit_applied, 0) - COALESCE(invoices.amount_paid, 0), 0) > 0
+      AND invoices.due_date < ?::date - INTERVAL '7 days'
+      AND invoices.annual_prepay_term_id IS NULL
+      AND COALESCE(invoices.service_date, invoices.due_date) < ?::date
       AND EXISTS (
         SELECT 1 FROM payment_methods saved
-        WHERE saved.customer_id = c.id AND saved.autopay_enabled = true AND saved.created_at <= i.created_at
+        WHERE saved.customer_id = c.id AND saved.autopay_enabled = true AND saved.created_at <= invoices.created_at
       )
-      AND NOT EXISTS (SELECT 1 FROM stripe_invoice_charge_attempts a WHERE a.invoice_id = i.id)
+      AND NOT EXISTS (SELECT 1 FROM stripe_invoice_charge_attempts a WHERE a.invoice_id = invoices.id)
       AND NOT EXISTS (
         SELECT 1 FROM payments p
-        WHERE p.customer_id = c.id AND i.id::text IN (p.metadata->>'invoice_id', p.metadata->>'waves_invoice_id')
+        WHERE p.customer_id = c.id AND invoices.id::text IN (p.metadata->>'invoice_id', p.metadata->>'waves_invoice_id')
       )
       AND ${active.sql}
   `, [today, today, active.binding]);
   const bills = [];
   for (const row of res?.rows || []) {
-    const exempt = await billByInvoiceInvoice(conn, row)
+    const exempt = (await invoicePayerOwnership(row, conn)) !== null
+      || await billByInvoiceInvoice(conn, row)
       || (await isInvoiceCardChargeSkippedAtCloseout(conn, row, { failClosed: true })).skipped;
     if (!exempt) bills.push(row);
   }

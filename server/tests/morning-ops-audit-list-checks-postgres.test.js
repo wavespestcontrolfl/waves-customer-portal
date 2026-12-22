@@ -156,6 +156,20 @@ postgres('morning email checks on real tables', () => {
       return visitId;
     };
 
+    test.each([
+      ['the customer has a payer', async (payerId) => trx('customers').where({ id: customerId }).update({ payer_id: payerId })],
+      ['the visit has a payer', async (payerId, visitId) => trx('scheduled_services').where({ id: visitId }).update({ payer_id: payerId })],
+      ['the bill was moved to a payer', async (_payerId, visitId) => trx('invoices').where({ scheduled_service_id: visitId })
+        .update({ scheduled_send_error: 'payer_billed:synthetic' })],
+    ])('a bill someone else pays stays in the late line: %s', async (_label, assign) => {
+      const visitId = await visitBill();
+      expect(await neverTried()).toHaveLength(1);
+      const [payer] = await trx('payers').insert({ display_name: 'Synthetic Payer' }).returning('id');
+      await assign(payer.id, visitId);
+      expect(await neverTried()).toEqual([]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
+    });
+
     test('a customer billed by invoice stays in the late line', async () => {
       const estimateId = randomUUID();
       await trx('estimates').insert({
