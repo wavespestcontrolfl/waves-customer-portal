@@ -43088,7 +43088,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "MWxrQuzVSwL-UxnNO729IF6yeQAZwBj9V1lZaEJ2WHI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "PfT63MSfup1Ok53odXc2sp_oeHs3fAJs9wPjleaaE88",
+      "exception": {
+        "review": "Banking audit 2026-12-21 (owner 2026-12-19 admin audit program): the Exports tab preview asks for paid payouts only (status=paid), the same set GET /admin/banking/export writes to the file, and reads their count from the answer. Covered by AdminFinanceFoundation.test.jsx.",
+        "reason": "Existing authenticated read-only GET /admin/banking/payouts; it only gains the status query parameter the route already accepts. Method, authorization and server contract are unchanged, and it writes nothing."
+      }
     },
     {
       "id": "fdedb7071e13210c5a6d44a9",
