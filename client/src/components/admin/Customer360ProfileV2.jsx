@@ -32,6 +32,7 @@ import {
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
+import ContactRequestReview from "../visit/ContactRequestReview";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
@@ -4986,7 +4987,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk, onContactDecided }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5051,6 +5052,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </a>
         )}
       </div>
+      {isAdmin && <ContactRequestReview request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
           <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
@@ -10233,12 +10235,12 @@ export default function Customer360ProfileV2({
       customerId={customerId}
       header={
         <CustomerWorkspaceHeader
-          c={c}
-          isAdmin={isAdmin}
+          c={c} isAdmin={isAdmin}
           unreadConversations={unreadConversations}
           onEdit={openEditModal}
           onMessage={openMessages}
           onSendLink={sendLink}
+          onContactDecided={reloadCustomer}
           // The popup covers the shell's own Ask button.
           onAsk={embedded ? undefined : openIntelligenceBar}
         />

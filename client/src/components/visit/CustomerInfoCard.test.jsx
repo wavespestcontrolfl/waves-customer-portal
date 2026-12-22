@@ -4,6 +4,9 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import CustomerInfoCard from './CustomerInfoCard';
 
+// Reads and saves on its own path (SecondContactSection.test.jsx).
+vi.mock('./SecondContactSection', () => ({ default: () => null }));
+
 const PATH = '/admin/visit-customer-info/svc-1';
 const facts = () => ({
   customerId: 'c1', editable: true, reason: null, secondHome: false,
