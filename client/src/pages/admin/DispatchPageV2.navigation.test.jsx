@@ -346,6 +346,18 @@ it.each([['phone admin', 390, 'admin'], ['phone technician', 390, 'technician'],
   act(() => clearScheduleSaveNotices());
 });
 
+it('List opens the editor in place for the office on desktop', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'admin' }));
+  vi.stubGlobal('innerWidth', 1440);
+  const row = { ...enabledStandalone, customerName: 'Fixture', scheduledDate: '2026-09-30', status: 'confirmed' };
+  fetch.mockImplementation(async (url) => ({ ok: true, json: async () => String(url).includes('/schedule/list') ? { services: [row], total: 1 } : { alerts: [] } }));
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: /Open appointment: Fixture/ }));
+  expect(await screen.findByText('Editing service service-standalone')).toBeInTheDocument();
+});
+
 it('the mobile Week list opens the Protocol panel, as the Day list does', async () => {
   vi.stubGlobal('innerWidth', 390);
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
