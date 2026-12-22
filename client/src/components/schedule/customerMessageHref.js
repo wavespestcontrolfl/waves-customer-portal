@@ -37,10 +37,8 @@ export function buildScheduleMessageTarget(svc, isAdminRole) {
   const id = firstTrimmed([svc.customerId, svc.customer_id]) || null;
   const phone = firstTrimmed([svc.customerPhone, svc.customer_phone, svc.phone]);
   const firstName = firstTrimmed([svc.customerName, svc.customer_name]);
-  const greetingFirstName = id ? (firstTrimmed([svc.customerFirstName]) || null) : null;
   return {
     customer: { id, firstName, lastName: '', phone },
-    greetingFirstName,
     subtitle: stopSubtitle(svc),
   };
 }

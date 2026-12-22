@@ -155,7 +155,7 @@ function assertValidCueAndQuota(cue, now) {
     };
   }
   if (count >= MAX_DAILY_CALLS) {
-    throw makeStatusError(`Daily AI review rewrite limit reached (${MAX_DAILY_CALLS}/day). Type your note or use a Quick mention chip.`, 429, 'daily_cap_reached');
+    throw makeStatusError(`Daily AI review rewrite limit reached (${MAX_DAILY_CALLS}/day). Type your note.`, 429, 'daily_cap_reached');
   }
   return { cleanCue, earlyReturn: null };
 }

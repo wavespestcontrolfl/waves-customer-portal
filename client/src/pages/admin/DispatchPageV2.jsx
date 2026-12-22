@@ -66,7 +66,6 @@ import { withVisitProducts } from "../../components/schedule/VisitProductCatalog
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
-import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
@@ -586,10 +585,6 @@ function useTechnicianSender(target, isAdmin) {
 
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   const sender = useTechnicianSender(target, isAdmin);
-  const quickReplies = useMemo(
-    () => (target && !target.onSiteVisitId ? buildScheduleQuickReplies(target.greetingFirstName) : null),
-    [target],
-  );
   if (!target) return null;
   return (
     <CustomerSmsPanel
@@ -598,7 +593,6 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
       subtitle={sender ? [target.subtitle, `From ${formatPhone(sender)}`].filter(Boolean).join(" · ") : target.subtitle}
       fromNumber={sender || undefined}
       onSiteVisitId={target.onSiteVisitId || null}
-      quickReplies={quickReplies}
       link={target.link}
       layout="sheet"
       isAdmin={isAdmin}
