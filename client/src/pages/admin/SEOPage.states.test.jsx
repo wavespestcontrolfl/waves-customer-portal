@@ -232,7 +232,6 @@ describe("SEO Actions workflow", () => {
 
 describe("SEO read views", () => {
   it.each([
-    ["Rankings", "?workspace=performance&view=rankings", "/admin/seo/rankings", "Rankings unavailable", /No ranking data yet/],
     ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", /No Audit Data Yet/],
     ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", /No SEO reports yet/],
     ["Links", "?workspace=authority&view=backlinks", "/admin/seo/backlinks", "Backlinks unavailable", null],

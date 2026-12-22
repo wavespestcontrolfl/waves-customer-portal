@@ -9555,7 +9555,7 @@ function EstimateToolViewV2({
             {reopenNotice && <ActionFeedback error>{reopenNotice}</ActionFeedback>}
             {saveError && <ActionFeedback error>{saveError}</ActionFeedback>}
             {/* Action buttons */}
-            <div className="ui-record-actions">
+            <div className="u-mobile-slider ui-record-actions">
               {" "}
               <Button
                 onClick={() => doGenerate()}

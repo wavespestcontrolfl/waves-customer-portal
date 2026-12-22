@@ -78,11 +78,11 @@ describe('tree & shrub schema', () => {
     for (const section of ['Observed conditions', 'Palm module', 'Shrub & ornamental module', 'Bed & pre-emergent module']) {
       expect(primarySections.has(section)).toBe(false);
     }
-    // Only scope + condition are typed by hand — treatments derive from
-    // products, everything condition-grade comes from the AI photo review.
-    expect(REQUIRED_FINDINGS_FIELDS.tree_shrub).toEqual([
-      'plant_groups', 'landscape_condition',
-    ]);
+    // Nothing is typed by hand on the primary form (owner 2026-12-22); a
+    // companion section still needs scope, condition and treatments.
+    expect(findingsSchemaForType('tree_shrub').requiredFields).toEqual([]);
+    expect(findingsSchemaForType('tree_shrub', { companion: true }).requiredFields)
+      .toEqual(['plant_groups', 'landscape_condition', 'treatments_completed']);
     // Next-step chip picker/requirement retired (owner ruling 2026-09-27).
     expect(findingsSchemaForType('tree_shrub').nextStepRequired).toBeUndefined();
   });
@@ -450,7 +450,7 @@ describe('palm capture fields (owner 2026-10-23)', () => {
 
   test('nothing is required: a submission with no palm field passes the required-core check', () => {
     expect(validate({}).ok).toBe(true);
-    expect(REQUIRED_FINDINGS_FIELDS.tree_shrub).toEqual(['plant_groups', 'landscape_condition']);
+    expect(REQUIRED_FINDINGS_FIELDS.tree_shrub).toEqual([]);
     for (const key of ['palm_count_total', 'palm_count_large', 'palm_types_seen', 'palm_symptoms']) {
       expect(byKey[key].required).toBe(false);
       expect(byKey[key].requiredUnless).toBeFalsy();
@@ -548,6 +548,16 @@ describe('palm capture fields (owner 2026-10-23)', () => {
 });
 
 describe('snapshot', () => {
+  test('a visit with no scope and no condition still tells what was done, and claims no condition', () => {
+    const values = { treatments_completed: 'Foliar treatment, Fertilizer' };
+    expect(validateTypedFindings({ type: 'tree_shrub', values, expectedType: 'tree_shrub', enforceRequired: true }).ok).toBe(true);
+    const { todaysResult } = buildTypedReportSnapshot({
+      projectType: 'tree_shrub', values, serviceKey: 'tree_shrub_program', serviceLabel: 'Tree & Shrub Care Program', visitSequence: 2, activity: null,
+    });
+    expect(todaysResult.headline).toBe('Tree & Shrub Care Program completed today');
+    expect(todaysResult.body).toBe('We completed a foliar treatment and applied ornamental fertilizer today.');
+  });
+
   test('internal compliance fields never reach customer findings; values persist', () => {
     const snapshot = buildTypedReportSnapshot({
       projectType: 'tree_shrub',

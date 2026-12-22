@@ -392,7 +392,6 @@ function EmergencyTabPanel() {
   const outletContext = useOutletContext();
   return (
     <EmergencyContactsView
-      variant="communications"
       active
       reporterId={outletContext?.user?.id || null}
     />
@@ -711,7 +710,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
         </div>
       </div>
       {expanded && (
-        <div className="mt-2 ml-7 flex flex-wrap gap-2">
+        <div className="u-mobile-slider mt-2 ml-7 flex flex-wrap gap-2">
           {contactPhone && canCall && (
             <Button
               size="sm"

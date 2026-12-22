@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { getAdminUser } from "../../lib/adminAuth";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Navigate, useOutletContext, useSearchParams } from "react-router-dom";
 import { Library, MessageSquare, Plus } from "lucide-react";
@@ -30,11 +31,7 @@ const ALL_TABS = [
 const OWNER_ONLY_TABS = new Set(["company-facts", "health"]);
 
 function readCachedRole() {
-  try {
-    return JSON.parse(localStorage.getItem("waves_admin_user") || "null")?.role || null;
-  } catch {
-    return null;
-  }
+  return getAdminUser()?.role || null;
 }
 
 function resolveTab(searchParams, isAdminRole) {

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { getAdminUser } from "../../lib/adminAuth";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { ThumbsUp } from "lucide-react";
@@ -15,11 +16,7 @@ import { likeableMessageId, sendOfficeLike } from "../../lib/smsLikes";
 // shell's Outlet context, else the stored login; unknown shows the button, as
 // useCanAccessCalls does.
 function storedStaffRole() {
-  try {
-    return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role || null;
-  } catch {
-    return null;
-  }
+  return getAdminUser()?.role || null;
 }
 
 // A click texts a thumbs-up to the customer (the server's like route), so the

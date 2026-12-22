@@ -1,28 +1,37 @@
 import { addressesIn } from "./replyAddress";
 
-// The Cc and Bcc a send carries: only the lines that hold something.
-export const filledCopies = (copies) => Object.fromEntries(["cc", "bcc"]
+// What a send carries beside its text: the Cc and Bcc lines that hold something.
+const filledLines = (copies) => Object.fromEntries(["cc", "bcc"]
   .map((name) => [name, (copies?.[name] || "").trim()]).filter(([, line]) => line));
 
-// The draft fields for a scheduled email taken back: none when it had no copies.
-export const restoredCopies = ({ cc = "", bcc = "" }) => (cc || bcc ? { cc, bcc } : null);
+// A draft and a scheduled email hold `files`; what was sent holds only their ids.
+const fileIds = (email) => email?.files?.map(({ id }) => id) || email?.fileIds || [];
+
+// Those lines, and its files.
+export const filledCopies = (copies) => ({ ...filledLines(copies), ...(fileIds(copies).length && { fileIds: fileIds(copies) }) });
+
+// The draft fields for a scheduled email taken back: none when it had no copies or files.
+export const restoredCopies = ({ cc = "", bcc = "", files }) => (cc || bcc || files?.length
+  ? { ...((cc || bcc) && { cc, bcc }), ...(files?.length && { files }) } : null);
 
 const forwardId = (email) => email?.forward?.id || email?.forwardEmailId || null;
 
-// Whether two emails go to the same extra people, however the lines are typed, and forward the same email.
-export const sameCopies = (a, b) => forwardId(a) === forwardId(b) && ["cc", "bcc"].every((name) =>
+const filePrint = (email) => fileIds(email).slice().sort().join();
+
+// Whether two emails go to the same extra people, however the lines are typed, with the same files and forwarded email.
+export const sameCopies = (a, b) => forwardId(a) === forwardId(b) && filePrint(a) === filePrint(b) && ["cc", "bcc"].every((name) =>
   addressesIn(a?.[name]).sort().join() === addressesIn(b?.[name]).sort().join());
 
-// The same comparison, for a stored fingerprint: nothing when an email has no copies and forwards nothing.
-export const copiesPrint = (email) => [...Object.entries(filledCopies(email)).map(([name, line]) => `${name}:${addressesIn(line).sort().join()}`), forwardId(email)].filter(Boolean);
+// The same comparison, for a stored fingerprint: nothing when an email has none of these.
+export const copiesPrint = (email) => [...Object.entries(filledLines(email)).map(([name, line]) => `${name}:${addressesIn(line).sort().join()}`), forwardId(email), filePrint(email)].filter(Boolean);
 
-// A reply's text and its Cc and Bcc go together.
+// A reply's text and its Cc, Bcc and files go together.
 export const withReply = (drafts, id, text, copies = null) => ({
   ...drafts, replies: { ...drafts.replies, [id]: text }, copies: { ...drafts.copies, [id]: copies || undefined },
 });
 
-// A new email needs someone to go to, and words unless it forwards something.
-export const composeReady = ({ to, body, forward }) => Boolean(to.trim() && (body.trim() || forward));
+// A new email needs someone to go to, words unless it forwards something, and no file still uploading.
+export const composeReady = ({ to, body, forward }, uploads = []) => Boolean(to.trim() && (body.trim() || forward) && !uploads.length);
 
 // A new email that forwards `message`, ready for a recipient.
 export function forwardDraft(message) {

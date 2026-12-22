@@ -28,7 +28,6 @@ import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
-import AskBarTools from "./AskBarTools";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
@@ -68,12 +67,15 @@ import { retainTaskReceipt } from "../../utils/ibTaskReceipts";
 import ToolActivityList from "./ToolActivityList";
 import { renderAnswerInline } from "./answerInline";
 import KnowledgeGapPrompt, { useKnowledgeGaps } from "./KnowledgeGapPrompt";
-import { filesToImageParts, MAX_ATTACHMENTS } from "../../utils/ibImages";
 import { formatETDateTime } from "../../lib/timezone";
 import { getAdminUser } from "../../lib/adminAuth";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
 import AdminPageFinder from "./AdminPageFinder";
+import AskBarTools from "./AskBarTools";
+import { WavesFace } from "../WavesIcons";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
+import useAskAttachments from "../../hooks/useAskAttachments";
+import useAskText from "../../hooks/useAskText";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Thread id the operator dismissed with "New chat" — a reload must not
@@ -361,7 +363,8 @@ function stuckAnswerFrom(data, { ask, held, taskId, exchange }) {
 }
 
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
-function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
+// `askDraft`: the unsent question carried across pages (useAskText). Photos stay with their page.
+function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const isTechnician = user?.role === "technician" || (!user && getAdminUser()?.role === "technician");
   const canFindPages = Boolean(useAdminNavigation());
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -374,8 +377,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   // The answer or History is unfolded under the box. Folding it keeps the conversation.
   const [panelOpen, setPanelOpen] = useState(false);
   const [question, setQuestion] = useState(null);
-  const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
+  const { prompt, setPrompt, sentRef, dictationUsedRef, pastedRef } = useAskText(askDraft, loading);
   const [response, setResponse] = useState(null);
   const [pendingActions, setPendingActions] = useState([]);
   // Tap-to-answer buttons from the live reply (payload `choices`, server
@@ -409,8 +412,6 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const answerSeqRef = useRef(0);
   const answerClaudeRef = useRef(null);
   answerClaudeRef.current = answerClaude;
-  const dictationUsedRef = useRef(false); // a dictated chunk is in the message being composed
-  const pastedRef = useRef(false); // text pasted or dropped into the message being composed
   dictationPendingRef.current = dictationPending;
   // Operator-facing lines for what this exchange ran.
   const [toolActivity, setToolActivity] = useState([]);
@@ -467,15 +468,10 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const [historyFailed, setHistoryFailed] = useState({});
   const [threadOpenError, setThreadOpenError] = useState(null);
   const historyLoadRef = useRef(0);
-  const [attachments, setAttachments] = useState([]);
-  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const { attachments, attachmentsLoading, attachmentsLoadingRef, attachmentNotice, addAttachments, removeAttachment, resetAttachments } = useAskAttachments();
   useAskDraftHold(prompt, attachments.length, attachmentsLoading);
-  // Why picked files did not attach (unreadable, or past the photo limit).
-  const [attachmentNotice, setAttachmentNotice] = useState(null);
   const inputRef = useRef(null);
   const barRef = useRef(null);
-  const attachmentConversionRef = useRef(0);
-  const attachmentsLoadingRef = useRef(false);
   const location = useLocation();
   useAutoGrowTextarea(inputRef, prompt, composerMaxHeight);
 
@@ -486,7 +482,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const dictationContext = ibPageData?.customer_id ? { customerId: String(ibPageData.customer_id) } : undefined;
   // The mic itself drops words spoken for another customer; an open invoice or lead it does not know, so it remounts.
   const micKey = [micEpoch, ibPageData?.invoice_id, ibPageData?.lead_id].join(":");
-  const { notifyMutation, askSlot, closeRecordRef } = useIntelligenceBarActions();
+  const { notifyMutation, askSlot, closeRecordRef, askPhotoRef } = useIntelligenceBarActions();
   const context = detectContext(location.pathname, location.search, location.hash, user);
 
   const openPageSearch = () => { if (canFindPages) setNavigationOpen(true); };
@@ -534,18 +530,6 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       listeners.forEach(([name, run]) => document.removeEventListener(name, run, true));
     };
   }, [open]);
-
-  const setAttachmentBusy = useCallback((busy) => {
-    attachmentsLoadingRef.current = busy;
-    setAttachmentsLoading(busy);
-  }, []);
-
-  const resetAttachments = useCallback(() => {
-    attachmentConversionRef.current += 1;
-    setAttachments([]);
-    setAttachmentNotice(null);
-    setAttachmentBusy(false);
-  }, [setAttachmentBusy]);
 
   // The free "Send to Claude" beside Ask: no model call, nothing on the Ask path.
   // Admin-only endpoint: skip probing /admin/claude-ideas/status for technicians.
@@ -825,6 +809,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       const busy = [loading, submittingRef.current, attachmentsLoadingRef.current, dictationPendingRef.current].some(Boolean);
       if (!q || busy) return;
       submittingRef.current = true;
+      sentRef.current = q;
       // Always the thread this palette holds: the server alone decides whether
       // an idle thread starts a new conversation (threadRolledOver on the reply),
       // so a retry goes out byte for byte as first sent.
@@ -899,6 +884,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
         if (answered) {
           dictationUsedRef.current = false;
           pastedRef.current = false;
+          sentRef.current = "";
           setPrompt("");
           resetAttachments();
         }
@@ -1023,30 +1009,17 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       .catch(() => setTasksAvailable(false));
   }, [open, isTechnician]);
 
-  const addAttachments = useCallback(
-    async (files) => {
-      const conversionId = attachmentConversionRef.current + 1;
-      attachmentConversionRef.current = conversionId;
-      setAttachmentBusy(true);
-      setAttachmentNotice(null);
-      try {
-        const { parts, failed, skipped } = await filesToImageParts(files, attachments.length);
-        if (attachmentConversionRef.current === conversionId) {
-          if (parts.length) setAttachments((prev) => [...prev, ...parts].slice(0, MAX_ATTACHMENTS));
-          setAttachmentNotice(attachmentProblem(failed, skipped));
-        }
-      } finally {
-        if (attachmentConversionRef.current === conversionId) {
-          setAttachmentBusy(false);
-        }
-      }
-    },
-    [attachments.length, setAttachmentBusy],
-  );
-
-  const removeAttachment = useCallback((index) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+  // A photo from the Schedule search lands here with its typed words, unsent (owner 2026-12-22). Those words may be
+  // dictated or pasted, so they carry both flags. False while a question runs (its answer clears the box) or
+  // an earlier photo still loads (a second batch would drop it).
+  useImperativeHandle(askPhotoRef, () => (files, text) => {
+    if (submittingRef.current || attachmentsLoadingRef.current) return false;
+    focusBar();
+    appendTranscript(text);
+    if (text) pastedRef.current = true;
+    addAttachments(files);
+    return true;
+  });
 
   const handleKeyDown = (e) => {
     // isComposing / keyCode 229 is the Enter that confirms an IME
@@ -1132,6 +1105,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       onFocus={stayOpen} onBlur={onBarBlur} onKeyDown={onBarKeyDown}>
       {attachments.length > 0 && <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />}
       <div className="ask-bar__line">
+        <WavesFace className="ask-bar__face" />
         <textarea
           data-own-mic="true"
           ref={inputRef}
@@ -1143,11 +1117,11 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
           onKeyDown={handleKeyDown}
           onPaste={notePastedText}
           onDrop={notePastedText}
-          placeholder={panelShown ? "Ask a follow-up" : "Ask Waves"}
+          placeholder={barHint(panelShown, inUse)}
           enterKeyHint="send"
         />
         {!loading && (
-          <AskBarTools open={open} shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
+          <AskBarTools shown={inUse} hasText={Boolean(prompt.trim())} busy={choicesDisabled} attaching={attachmentsLoading}
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
               key={micKey}
@@ -1196,6 +1170,12 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
     )}
     {askSlot ? createPortal(bar, askSlot) : bar}
   </>;
+}
+
+// At rest the box shows only the Waves face; its words come up once it is tapped.
+function barHint(panelShown, inUse) {
+  if (panelShown) return "Ask a follow-up";
+  return inUse ? "Waves AI" : undefined;
 }
 
 // What unfolds under the box. `admin-palette-dialog` gives the legacy inline
@@ -1273,21 +1253,6 @@ function ChoiceButtons({ choices, onChoose, disabled: locked }) {
       ))}
     </div>
   );
-}
-
-// What to tell the operator about picked files that did not attach; null
-// when every file attached.
-function attachmentProblem(failed, skipped) {
-  const notes = [];
-  if (failed.length === 1) {
-    notes.push(`${failed[0]} could not be attached because it is not a readable image. Attach a JPG or PNG, or a screenshot of it.`);
-  } else if (failed.length) {
-    notes.push(`${failed.length} files could not be attached because they are not readable images. Attach JPGs or PNGs, or screenshots of them.`);
-  }
-  if (skipped) {
-    notes.push(`A question can carry ${MAX_ATTACHMENTS} photos; ${skipped} ${skipped === 1 ? "was" : "were"} not added.`);
-  }
-  return notes.length ? notes.join(" ") : null;
 }
 
 // Thumbnail strip for attached photos, with per-item remove.

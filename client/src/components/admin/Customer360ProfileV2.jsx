@@ -35,6 +35,7 @@ import ContactRequestReview from "../visit/ContactRequestReview";
 import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
+import { MakerName } from "./BrandLogo";
 import { CardLabel, GmailMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
@@ -5961,7 +5962,7 @@ function accessPrefsFormatPetsStructured(petsStructured) {
 // Renders one key/value row; empty/missing important values read as a
 // muted "Not set" instead of the row disappearing, so staff can see what's
 // missing at a glance rather than assume it was never asked.
-function AccessPrefRow({ label, value }) {
+function AccessPrefRow({ label, value, maker = false }) {
   const isEmpty =
     value === null ||
     value === undefined ||
@@ -5977,7 +5978,7 @@ function AccessPrefRow({ label, value }) {
           isEmpty ? "text-ink-secondary" : "text-ink-primary",
         )}
       >
-        {isEmpty ? "Not set" : Array.isArray(value) ? value.join(", ") : value}
+        {isEmpty ? "Not set" : <MakerName of={maker ? value : ""}>{Array.isArray(value) ? value.join(", ") : value}</MakerName>}
       </span>{" "}
     </div>
   );
@@ -6231,7 +6232,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
       <AccessPrefRow label="Run Minutes / Zone" value={p.irrigation_run_minutes} />
       <AccessPrefRow label="Watering Days" value={p.watering_days} />
       <AccessPrefRow label="Controller Location" value={p.irrigation_controller_location} />
-      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} />
+      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} maker />
       {p.irrigation_controller_brand === "hunter" && (
         <AccessPrefRow label="Timer Model" value={CONTROLLER_MODELS[p.irrigation_controller_model]} />
       )}
@@ -7699,13 +7700,10 @@ function CustomerProfileEditor({
           )}
         </DialogBody>
         <DialogFooter>
-              <Button
-            variant="ghost"
-                onClick={() => setEditOpen(false)}
-                disabled={savingEdit || deletingCustomer}
-              >
+          <div className="u-mobile-slider flex w-full justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditOpen(false)} disabled={savingEdit || deletingCustomer}>
                 Cancel
-          </Button>
+              </Button>
               <Button
                 onClick={async () => {
                   setSavingEdit(true);
@@ -7809,6 +7807,7 @@ function CustomerProfileEditor({
           >
             Delete customer
           </Button>
+          </div>
         </DialogFooter>
       </Dialog>
       {confirmDialog}

@@ -498,7 +498,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
   setViewMode, isMobile, shiftDate, onAppointment, totals, children }) {
   const viewSwitch = <PhoneViewSwitch viewMode={viewMode} onViewModeChange={setViewMode} />;
   if (phoneDay) return (
-    <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
+    <PhoneScheduleDay date={date} onSelect={setDate}
       viewSwitch={viewSwitch} onAppointment={onAppointment}>
       {children}
     </PhoneScheduleDay>
@@ -644,12 +644,12 @@ function dayLabels(services = []) {
   }));
 }
 
-function PendingSchedule({ date, place, recent, outlet, day, onShiftDay, onToday }) {
+function PendingSchedule({ date, place, recent, outlet, day, onToday }) {
   const phoneDay = outlet?.phoneLists && day;
   const preview = place?.options.date === date ? place : phoneDay ? recent : null;
   return (
     <>
-      {phoneDay && <PendingDayControls date={date} onShiftDay={onShiftDay} onToday={onToday} />}
+      {phoneDay && <PendingDayControls date={date} onToday={onToday} />}
       <PhoneListPreview place={preview} fallbackName="Visit">
         <PhoneListLoading>Loading schedule…</PhoneListLoading>
       </PhoneListPreview>
@@ -1568,7 +1568,7 @@ export default function DispatchPageV2({
   if (loading && !isReferencePanel)
     return (
       <PendingSchedule date={date} place={place} recent={recentDay} outlet={outlet} day={onDayBoard}
-        onShiftDay={shiftDate} onToday={() => setDate(formatDateISO(new Date()))} />
+        onToday={() => setDate(formatDateISO(new Date()))} />
     );
   if (error && !isReferencePanel) {
     if (isRateLimitError(error)) {

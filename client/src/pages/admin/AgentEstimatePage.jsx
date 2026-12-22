@@ -1000,7 +1000,7 @@ export default function AgentEstimatePage() {
                   )}
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <AskBarTools open shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
+                    <AskBarTools shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
                       addAttachments={intelligence.addAttachments}>
                       <DictationButton onAppend={intelligence.appendTranscript} onDone={sendSpoken} disabled={askDisabled}
                         title="Tap to talk" size={38} />

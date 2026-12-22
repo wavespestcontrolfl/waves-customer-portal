@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { applyFieldView } from "../lib/fieldViewRole";
 import { useLocation, useNavigate } from "react-router-dom";
 import {
   clearStaffDeviceData,
@@ -25,6 +26,8 @@ export const AUTH_CHECK_TIMEOUT_MS = 15000;
 
 const SESSION_KEYS = ["waves_admin_token", "adminToken", "waves_admin_user"];
 
+const sameOrNew = (known, next) => (JSON.stringify(known) === JSON.stringify(next) ? known : next);
+
 // The admin shell's staff-session state machine: verifies the stored token
 // against /admin/auth/me, and decides which pages the verified (or offline)
 // session may open. `status` is checking | ready | error; `offline` is true
@@ -37,7 +40,7 @@ export default function useStaffSession() {
   const location = useLocation();
   const [session, setSession] = useState({ user: null, status: "checking", offline: false });
   // Bumped to rerun the check: another tab signed in (the old login's answer
-  // must not apply), or the page moved between Today and the rest of the app.
+  // must not apply), or the token was renewed.
   const [verifyRun, setVerifyRun] = useState(0);
   const locationRef = useRef(location);
   locationRef.current = location;
@@ -46,8 +49,8 @@ export default function useStaffSession() {
   const verifiedTokenRef = useRef(null);
   const onField = isFieldPath(location.pathname);
   const onOfflineCore = isOfflineCorePath(location.pathname);
-  const wasOnOfflineCore = useRef(onOfflineCore);
 
+  const verifiedOpen = () => sessionRef.current.status === "ready" && !sessionRef.current.offline;
   const patch = (next) => setSession((current) => ({ ...current, ...next }));
   const restart = (next) => { patch(next); setVerifyRun((n) => n + 1); };
   // Token, stored profile, saved route and pass go; `to` is where the person
@@ -62,6 +65,18 @@ export default function useStaffSession() {
     navigate(to, { replace: true, state });
   };
 
+  // A page move keeps a verified session's page open while the check below runs
+  // again behind it. Any other session waits for that check: one that failed,
+  // or an offline pass, which opens Offline Core routes only (Codex #5573 r8).
+  useEffect(() => {
+    setSession((current) => {
+      const open = current.status === "ready" && (onOfflineCore || !current.offline);
+      return open || current.status === "checking" ? current : { user: null, status: "checking", offline: false };
+    });
+  }, [location.pathname]);
+
+  // Runs at mount and on every page move, so a login switched off, or given
+  // another role, is noticed at the next page.
   useEffect(() => {
     const token = getAdminAuthToken();
     if (!token) {
@@ -95,12 +110,15 @@ export default function useStaffSession() {
         endSession(adminLoginUrl(signInReturnLocation(location)));
         return;
       }
+      // No verdict (no signal, a server restart) leaves a verified session open
+      // on its page. The API still checks every request.
+      if (verifiedOpen() && err?.status !== 403 && !isTokenExpiredJwt(token)) return;
       // Judged on the path NOW: navigating off Offline Core routes while the
       // check was pending must not open an online-only admin page from the pass.
       const stored = offlineAllowed && isOfflineCorePath(locationRef.current.pathname) && err?.status === undefined
         ? loadStaffOfflinePass(token)
         : null;
-      patch(stored ? { user: stored, offline: true, status: "ready" } : { status: "error" });
+      patch(stored ? { user: applyFieldView(stored), offline: true, status: "ready" } : { status: "error" });
     };
 
     if (isTokenExpiredJwt(token)) {
@@ -150,7 +168,8 @@ export default function useStaffSession() {
             return;
           }
           verifiedTokenRef.current = token;
-          patch({ user: profile, offline: false, status: "ready" });
+          // An unchanged profile keeps its object: the page on screen sees no new user.
+          patch({ user: sameOrNew(sessionRef.current.user, applyFieldView(profile)), offline: false, status: "ready" });
           // A failed cache write must not leave a stale copy behind.
           try {
             localStorage.setItem("waves_admin_user", JSON.stringify(profile));
@@ -170,7 +189,7 @@ export default function useStaffSession() {
       // A superseded field check must not linger in a dead zone.
       abort?.abort();
     };
-  }, [navigate, verifyRun]);
+  }, [navigate, verifyRun, location.pathname]);
 
   // Keep verifiedTokenRef synced with same-tab silent refreshes so a later
   // cross-tab renewal still recognizes the exact same active session.
@@ -209,25 +228,6 @@ export default function useStaffSession() {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, []);
-
-  // One rule for moving between Offline Core routes and online-only admin
-  // pages (Codex #5573 r9, r10, r12, r21): a real move across that boundary
-  // with a check that is not ready re-runs it as the destination's check
-  // (bounded on Offline Core, unbounded elsewhere).
-  useEffect(() => {
-    const moved = onOfflineCore !== wasOnOfflineCore.current;
-    wasOnOfflineCore.current = onOfflineCore;
-    if (moved && session.status !== "ready") {
-      restart({ status: "checking" });
-    }
-  }, [onOfflineCore]);
-
-  // An offline-pass session is ready for Offline Core routes only: leaving
-  // Offline Core re-runs the online check before any online-only admin page
-  // mounts (Codex #5573 r8).
-  useEffect(() => {
-    if (session.offline && !onOfflineCore) restart({ user: null, offline: false, status: "checking" });
-  }, [session.offline, onOfflineCore]);
 
   // GATE_ADMIN_MFA_ENFORCE switched on under an open session answers staff
   // calls 403 MFA_ENROLLMENT_REQUIRED: the token stays for the setup page;

@@ -353,7 +353,7 @@ export function TechRouteReminderCard({ reminder, busy = false, onStatusChange, 
         {reminder.address && <span className="tf-muted">{reminder.address}</span>}
         {reminder.notes && <span className="tf-muted">{reminder.notes}</span>}
         {showMissingPinHint(reminder) && <span className="tf-muted">No map pin — drive time not counted</span>}
-        <span style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
+        <span className="u-mobile-slider flex flex-wrap" style={{ gap: 8, marginTop: 6 }} onClick={(e) => e.stopPropagation()}>
           {reminder.address && (
             <a href={directionsHref(reminder.address)} target="_blank" rel="noopener noreferrer" className="tf-button" style={{ minHeight: 44 }}>
               Directions

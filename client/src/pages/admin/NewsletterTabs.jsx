@@ -1177,13 +1177,9 @@ export function SubscribersView({ mobileActionTarget }) {
         </div>{" "}
         <div className="p-4 border-b border-hairline border-zinc-100 flex items-center gap-2 flex-wrap">
           <div className="relative w-full md:order-last md:w-72 md:ml-auto">
-            {" "}
-            <SearchInput
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              aria-label="Search email…"
-            />{" "}
+            <SearchInput value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search email…" />
           </div>{" "}
+          <div role="group" aria-label="Filter subscribers" className="u-mobile-slider flex flex-wrap items-center gap-2">
           {["active", "pending", "unsubscribed", "bounced", "all"].map((f) => {
             const active = filter === f;
             const count =
@@ -1213,6 +1209,7 @@ export function SubscribersView({ mobileActionTarget }) {
               </Button>
             );
           })}
+          </div>
         </div>
         {status && (
           <ActionFeedback error={statusError} className="mx-4 mt-3">

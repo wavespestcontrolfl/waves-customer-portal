@@ -25,19 +25,21 @@ async function main() {
     const vite = new URL(server.baseUrl.replace('http:', 'ws:'));
     await page.routeWebSocket(url => url.origin !== vite.origin || url.pathname !== '/', socket => socket.close());
     page.on('pageerror', (error) => report.pageErrors.push(error.message));
-    await page.addInitScript(() => {
-      localStorage.setItem('waves_admin_token', 'synthetic-local-token');
+    // Shaped like a staff token (Field view reads its id and role); no real signature.
+    const claims = Buffer.from(JSON.stringify({ type: 'access', technicianId: `fixture-${role}`, role, tokenVersion: 1, exp: 4102444800 })).toString('base64url');
+    await page.addInitScript((token) => {
+      localStorage.setItem('waves_admin_token', token);
       const fetchOriginal = window.fetch.bind(window);
       window.fetch = (input, options) => String(input).endsWith('/admin/usage/track')
         ? Promise.resolve(new Response('{}', { status: 200 })) : fetchOriginal(input, options);
       if (navigator.serviceWorker) navigator.serviceWorker.register = async () => ({ scope: 'synthetic-local-test' });
-    });
+    }, `synthetic.${claims}.token`);
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url());
       if (url.origin !== server.baseUrl || url.pathname.startsWith('/socket.io')) return route.abort();
       if (!url.pathname.startsWith('/api/')) return route.continue();
       const api = url.pathname.slice(4);
-      report.requests.push({ path: api, method: route.request().method() });
+      report.requests.push({ path: api, method: route.request().method(), fieldView: route.request().headers()['x-waves-field-view'] || null });
       const fixtures = {
         '/health': { status: 'ok', gates: {} },
         '/admin/auth/me': { id: `fixture-${role}`, name: 'Fixture operator', role },
@@ -57,6 +59,17 @@ async function main() {
         '/admin/estimates/source-performance': { sources: [] },
         '/admin/intelligence-bar/quick-actions': { actions: [] },
         '/admin/intelligence-bar/threads/latest': { thread: null },
+        '/admin/schedule': { services: [], technicians: [] },
+        '/admin/dispatch/board': { technicians: [], services: [] },
+        '/admin/schedule/reminders': { reminders: [] },
+        '/admin/schedule/recurring-alerts': {},
+        '/admin/schedule/held-visits': {},
+        '/tech/office-chat': { messages: [] },
+        '/tech/notifications': { notifications: [] },
+        '/tech/timetracking/pending-signoff': { pending: null },
+        '/tech/truck-check': { due: false },
+        '/tech/line': { enabled: false },
+        '/tech/staff-documents/availability': { available: false },
         '/admin/claude-ideas/status': { enabled: false },
         '/admin/intelligence-bar/tasks': { tasks: [] },
         '/admin/intelligence-bar/waiting': { waiting: [] },
@@ -270,9 +283,9 @@ async function main() {
       && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
-    await workspaces.getByRole('link', { name: 'Today', exact: true }).waitFor();
-    check('Phone Menu Field section lists Today and Forms',
-      await workspaces.getByRole('link', { name: 'Today', exact: true }).getAttribute('href') === '/admin/today'
+    await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).waitFor();
+    check('Phone Menu Field section lists Time clock and truck check, and Forms',
+      await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).getAttribute('href') === '/admin/today'
       && await workspaces.getByRole('link', { name: 'Forms', exact: true }).getAttribute('href') === '/admin/projects');
     await shot(mobile, 'mobile-directory-390');
     check('Phone has no menu button, no side menu, and no horizontal overflow',
@@ -281,17 +294,35 @@ async function main() {
       && await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
 
     const fieldViewSwitch = mobileMain.getByRole('switch', { name: 'Field view', exact: true });
+    // The switch loads the app again: a technician's landing page, tabs and menu, and the server is asked for a technician's answers.
+    const sentAsTechnician = () => report.requests.filter(({ fieldView }) => fieldView === 'technician').length;
+    check('An admin outside Field view sends no Field view header', sentAsTechnician() === 0);
     await fieldViewSwitch.click();
-    await mobileTabs.getByRole('link', { name: 'Today', exact: true }).waitFor();
-    check('Field view replaces Quotes with Today on the phone tab bar',
-      await fieldViewSwitch.getAttribute('aria-checked') === 'true'
-      && await mobileTabs.getByRole('link', { name: 'Quotes', exact: true }).count() === 0);
-    await workspaces.getByRole('button', { name: 'Sales', exact: true }).click();
-    check('Field view moves Quotes into Sales and removes Today from the directory',
-      await workspaces.getByRole('link', { name: 'Quotes', exact: true }).isVisible()
-      && await workspaces.getByRole('link', { name: 'Today', exact: true }).count() === 0);
-    await fieldViewSwitch.click();
+    await mobile.waitForURL(/\/admin\/dispatch/);
+    const strip = mobile.getByRole('region', { name: 'Field view', exact: true });
+    await strip.waitFor();
+    await mobile.getByRole('tab', { name: 'Schedule', exact: true }).or(mobile.getByRole('link', { name: 'Schedule', exact: true })).first().waitFor();
+    check('Field view asks the server for technician answers', sentAsTechnician() > 0);
+    await shot(mobile, 'field-view-landing-390');
+    await mobile.goto(`${server.baseUrl}/admin/more`);
+    await fieldViewSwitch.waitFor();
+    check('Field view shows the technician tabs and menu',
+      (await hrefs(mobileTabs.getByRole('link'))).join(',') === '/admin/schedule,/admin/communications,/admin/customers,/admin/inventory,/admin/more'
+      && await fieldViewSwitch.getAttribute('aria-checked') === 'true'
+      && await mobileMain.getByRole('button', { name: /^(Money|Sales|Growth)$/ }).count() === 0
+      && await mobileMain.getByRole('link', { name: 'Agents', exact: true }).count() === 0);
+    const [barBox, stripBox, titleBox] = await Promise.all([mobile.locator('.admin-mobile-topbar'), strip, mobileMain.locator('h1, [data-testid="ask-waves"], input, textarea').first()].map((el) => el.boundingBox()));
+    check('The Field view strip sits right under the top bar and covers nothing',
+      Math.abs(stripBox.y - (barBox.y + barBox.height)) <= 1 && (!titleBox || titleBox.width <= 1 || titleBox.y >= stripBox.y + stripBox.height)
+      && await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    await shot(mobile, 'field-view-menu-390');
+    await mobile.goto(`${server.baseUrl}/admin/invoices`);
+    await mobile.waitForURL(/\/admin\/dispatch/);
+    check('An office page is closed in Field view', true);
+    await strip.getByRole('button', { name: 'Back to admin', exact: true }).click();
     await mobileTabs.getByRole('link', { name: 'Quotes', exact: true }).waitFor();
+    await mobile.waitForURL(/\/admin\/dispatch\?tab=schedule|\/admin\/schedule/);
+    check('One tap goes back to admin, on the admin landing page', await strip.count() === 0);
 
     await mobile.goto(`${server.baseUrl}/admin/customers`);
     const topSearch = mobile.getByRole('button', { name: 'Search pages', exact: true });
