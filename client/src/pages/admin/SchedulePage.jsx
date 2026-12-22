@@ -10769,12 +10769,14 @@ function InjectionLabelFields({ rate, band, pickKey, onPick, select, colors }) {
   const hint = { fontSize: 14, color: colors.muted };
   // A palm is dosed from the label's canopy-spread table, never the tree
   // rate per inch of trunk.
-  const palm = Boolean(pickedBand(rate, pickKey)?.palm);
+  const picked = pickedBand(rate, pickKey);
+  const palm = Boolean(picked?.palm);
   return (
     <>
       {palm ? (
         <div style={hint}>
           Label: <strong style={{ color: colors.text }}>palms are dosed per palm from the label's canopy-spread table</strong>
+          {picked.palmDose && ` (${picked.palmDose})`}
         </div>
       ) : (
         <div style={hint}>
