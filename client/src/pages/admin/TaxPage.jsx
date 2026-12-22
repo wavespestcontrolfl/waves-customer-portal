@@ -4834,6 +4834,8 @@ function AccountsReceivableTab() {
 // BANK IMPORT TAB (GATE_BANK_IMPORT)
 // ═══════════════════════════════════════════════════════════════
 
+// The shared yellow button rule covers button and a, not a file label.
+const UPLOAD_LABEL_STYLE = { background: "var(--waves-gold)", borderColor: "var(--waves-gold-border)", color: "var(--waves-gold-ink)", borderRadius: 10, fontWeight: 600 };
 const BANK_STATUS_COLORS = {
   unmatched: "var(--text-secondary)",
   matched_expense: "var(--text-primary)",
@@ -5888,11 +5890,9 @@ export function BankImportTab() {
         <label
           className={buttonStyles({
             density: "comfortable",
-            className:
-              "relative cursor-pointer focus-within:ring-2 focus-within:ring-zinc-500",
+            className: "relative cursor-pointer focus-within:ring-2 focus-within:ring-zinc-500",
           })}
-          // The yellow button rule covers button and a, not a file label.
-          style={{ background: "var(--waves-gold)", borderColor: "var(--waves-gold-border)", color: "var(--waves-gold-ink)", borderRadius: 10, fontWeight: 600 }}
+          style={UPLOAD_LABEL_STYLE}
         >
           {busy === "upload" ? "Importing…" : "Upload statement CSV"}
           <input
