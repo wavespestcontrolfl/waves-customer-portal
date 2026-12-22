@@ -378,6 +378,108 @@ final class WavesPayGlassesTests: XCTestCase {
         XCTAssertTrue(NativeBridge.messageTypes.contains("glassesQueueDelete"))
     }
 
+    // Part 4 on the real glasses: a 30 s clip was lost. One frame with a repeated or earlier time fails the whole clip.
+    func testClipSurvivesAFrameWithARepeatedTime() async throws { try await assertClipSurvives { $0 == 40 ? 39 : $0 } }
+    func testClipSurvivesAFrameWithAnEarlierTime() async throws { try await assertClipSurvives { $0 == 40 ? 35 : $0 } }
+
+    private func assertClipSurvives(_ frameTime: (Int) -> Int) async throws {
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("test-times-\(UUID().uuidString).mp4")
+        defer { try? FileManager.default.removeItem(at: outURL) }
+        let writer = try SilentVideoClipWriter(outputURL: outURL, width: 160, height: 160, maxSeconds: 15)
+        for i in 0..<72 {
+            _ = writer.append(try makeDummyVideoBuffer(ptsSeconds: Double(frameTime(i)) / 24, width: 160, height: 160))
+            try await Task.sleep(nanoseconds: 4_000_000)
+        }
+        let (url, durationMs) = try await writer.finish()
+        XCTAssertGreaterThan(durationMs, 2500)
+        let videoTracks = try await AVURLAsset(url: url).loadTracks(withMediaType: .video)
+        XCTAssertEqual(videoTracks.count, 1)
+    }
+
+    // MARK: - Parked GPS lock
+
+    private func position(_ t: TimeInterval, metersNorth: Double = 0, speed: Double = -1, accuracy: Double = 8) -> CLLocation {
+        CLLocation(
+            coordinate: CLLocationCoordinate2D(latitude: 27.3364 + metersNorth / 111_000, longitude: -82.5307), altitude: 0,
+            horizontalAccuracy: accuracy, verticalAccuracy: 8, course: -1, speed: speed, timestamp: Date().addingTimeInterval(t)
+        )
+    }
+
+    // Measured 2026-12-21: standing still, iOS sends one position every 15 s with no speed.
+    func testStandingStillWithoutSpeedOpensTheLockAndKeepsItOpen() {
+        let bridge = GlassesBridge()
+        bridge.applyLocation(position(-20))
+        XCTAssertFalse(bridge.isStationaryVerified, "One position proves nothing.")
+        bridge.applyLocation(position(-17.9, metersNorth: 1))
+        XCTAssertFalse(bridge.isStationaryVerified, "Two positions under 3 s apart prove nothing.")
+        bridge.applyLocation(position(-16.5, metersNorth: 1))
+        XCTAssertTrue(bridge.isStationaryVerified)
+        bridge.applyLocation(position(-1, metersNorth: 3))
+        XCTAssertTrue(bridge.isStationaryVerified)
+        XCTAssertEqual(try XCTUnwrap(bridge.lastSpeedAt).timeIntervalSinceNow, -1, accuracy: 0.5)
+    }
+
+    func testMovementWithoutSpeedClosesTheLock() {
+        let bridge = GlassesBridge()
+        bridge.applyLocation(position(-12)); bridge.applyLocation(position(-8))
+        XCTAssertTrue(bridge.isStationaryVerified)
+        bridge.applyLocation(position(-6, metersNorth: 30))
+        XCTAssertFalse(bridge.isStationaryVerified)
+    }
+
+    func testDrivingSpeedClosesTheLockAndSlowGpsCannotReopenItAtOnce() {
+        let bridge = GlassesBridge()
+        bridge.applyLocation(position(-9, speed: 12))
+        XCTAssertFalse(bridge.isStationaryVerified)
+        bridge.applyLocation(position(-5, metersNorth: 1))
+        XCTAssertFalse(bridge.isStationaryVerified, "Within 10 s of real movement a position without speed opens nothing.")
+        XCTAssertTrue(bridge.isMovingForAudio)
+        bridge.applyLocation(position(0, speed: 0))
+        XCTAssertTrue(bridge.isStationaryVerified)
+    }
+
+    func testBadAccuracyClosesTheLock() {
+        let bridge = GlassesBridge()
+        bridge.applyLocation(position(-2, speed: 0))
+        XCTAssertTrue(bridge.isStationaryVerified)
+        bridge.applyLocation(position(-1, accuracy: 200))
+        XCTAssertFalse(bridge.isStationaryVerified)
+    }
+
+    func testThePairInUseStaysUntilItsLinkDrops() {
+        XCTAssertEqual(GlassesGuardrails.preferredDevice(connected: [true, true], current: 1), 1)
+        XCTAssertEqual(GlassesGuardrails.preferredDevice(connected: [false, true], current: 0), 1)
+        XCTAssertEqual(GlassesGuardrails.preferredDevice(connected: [false, false], current: 1), 1)
+        XCTAssertEqual(GlassesGuardrails.preferredDevice(connected: [false, false], current: nil), 0)
+        XCTAssertNil(GlassesGuardrails.preferredDevice(connected: [], current: nil))
+    }
+
+    func testSpeechEndsOnItsOwnWordsAndNeedsNoMicrophone() async {
+        let bridge = GlassesBridge()
+        var ends = 0
+        bridge.onHardwareEvent = { if $0["event"] as? String == "speechFinished" { ends += 1 } }
+        bridge.applySpeed(0)
+        XCTAssertTrue(bridge.speak("Photo saved."))
+        XCTAssertEqual(AVAudioSession.sharedInstance().category, .playback)
+        XCTAssertTrue(AVAudioSession.sharedInstance().categoryOptions.contains(.duckOthers))
+        bridge.handleSpeechEnded(ObjectIdentifier(bridge))
+        XCTAssertEqual(ends, 0, "The end of older words is not the end of these.")
+        bridge.stopSpeaking()
+        XCTAssertEqual(ends, 1, "A stop ends the words at once.")
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        XCTAssertEqual(ends, 1, "The later report from iOS does not end them twice.")
+    }
+
+    func testInstalledBuildHasBluetoothKeysAndNoWiFiKeys() {
+        let info = Bundle.main.infoDictionary ?? [:]
+        XCTAssertEqual(info["UISupportedExternalAccessoryProtocols"] as? [String], ["com.meta.ar.wearable"])
+        let modes = info["UIBackgroundModes"] as? [String] ?? []
+        XCTAssertTrue(modes.contains("external-accessory") && modes.contains("location") && modes.contains("audio"))
+        for key in ["WiFiAwareServices", "NSAccessorySetupKitSupports", "NSBonjourServices", "NSLocalNetworkUsageDescription"] {
+            XCTAssertNil(info[key], key)
+        }
+    }
+
     private func makeDummyVideoBuffer(ptsSeconds: Double, width: Int, height: Int) throws -> CMSampleBuffer {
         var pb: CVPixelBuffer?
         CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, nil, &pb)
