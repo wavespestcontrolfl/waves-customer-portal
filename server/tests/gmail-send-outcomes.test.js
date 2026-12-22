@@ -47,6 +47,7 @@ test('Cc and Bcc go out as headers, and only when given', async () => {
 test('a forward uploads the original with its files, and Bcc still reaches Gmail', async () => {
   acceptedData = { id: 'synthetic-message' };
   const forward = { html: '<div>Original</div>', attachments: [{ filename: 'pl\u00e1n.pdf', contentType: 'application/pdf', content: Buffer.from('pdf bytes') },
+    { contentType: 'application/pdf', content: Buffer.from('unnamed bytes') },
     { filename: 'logo.png', contentType: 'image/png', cid: 'logo@fixture', contentDisposition: 'inline', content: Buffer.from('png bytes') }] };
   await gmail.sendMessage('fixture@example.test', 'Fwd: Synthetic', '<p>See below</p>', null, null, { cc: 'a@example.test', bcc: 'c@example.test', forward });
   expect(requests).toHaveLength(1);
@@ -55,7 +56,7 @@ test('a forward uploads the original with its files, and Bcc still reaches Gmail
   for await (const chunk of requests[0].data) chunks.push(Buffer.from(chunk));
   const sent = Buffer.concat(chunks).toString();
   for (const piece of ['To: fixture@example.test', 'Cc: a@example.test', 'Bcc: c@example.test', '<p>See below</p><div>Original</div>',
-    Buffer.from('pdf bytes').toString('base64'), '<logo@fixture>', Buffer.from('png bytes').toString('base64')]) expect(sent).toContain(piece);
+    Buffer.from('pdf bytes').toString('base64'), 'filename=attachment-2.pdf', Buffer.from('unnamed bytes').toString('base64'), '<logo@fixture>', Buffer.from('png bytes').toString('base64')]) expect(sent).toContain(piece);
 });
 
 test('an unanswered forward stays uncertain, like any other send', async () => {
@@ -67,11 +68,14 @@ test('an unanswered forward stays uncertain, like any other send', async () => {
 test('a message lists attachments and inline pictures, and keeps an attached email whole', async () => {
   const inline = { mimeType: 'image/png', filename: '', headers: [{ name: 'Content-ID', value: '<logo@fixture>' }, { name: 'Content-Disposition', value: 'inline' }], body: { data: Buffer.from('png').toString('base64url'), size: 3 } };
   const eml = { mimeType: 'message/rfc822', filename: 'old.eml', body: { attachmentId: 'a1', size: 9 }, parts: [{ mimeType: 'application/pdf', filename: 'inner.pdf', body: { attachmentId: 'a2', size: 5 } }] };
-  acceptedData = { id: 'm', payload: { mimeType: 'multipart/mixed', parts: [{ mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', filename: '', body: { data: 'eA', size: 1 } }, inline] }, eml] } };
+  const unnamed = { mimeType: 'application/pdf', filename: '', headers: [{ name: 'Content-Disposition', value: 'attachment' }], body: { attachmentId: 'a3', size: 7 } };
+  const invite = { mimeType: 'text/plain', filename: '', headers: [{ name: 'Content-Disposition', value: 'attachment' }], body: { attachmentId: 'a4', size: 4 } };
+  acceptedData = { id: 'm', payload: { mimeType: 'multipart/mixed', parts: [{ mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', filename: '', body: { data: 'eA', size: 1 } }, inline] }, eml, unnamed, invite] } };
   const files = await gmail.listMessageFiles('m');
   expect(files.map(({ load, ...file }) => file)).toEqual([
-    { filename: 'image', contentType: 'image/png', size: 3, cid: 'logo@fixture', contentDisposition: 'inline' },
-    { filename: 'old.eml', contentType: 'message/rfc822', size: 9 }]);
+    { contentType: 'image/png', size: 3, cid: 'logo@fixture', contentDisposition: 'inline' },
+    { filename: 'old.eml', contentType: 'message/rfc822', size: 9 },
+    { contentType: 'application/pdf', size: 7 }, { contentType: 'text/plain', size: 4 }]);
   expect((await files[0].load()).toString()).toBe('png');
 });
 

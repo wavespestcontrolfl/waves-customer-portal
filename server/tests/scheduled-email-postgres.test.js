@@ -150,7 +150,7 @@ jest.setTimeout(30000);
 
   test('a scheduled forward reads the original when it goes out', async () => {
     const forwardEmailId = randomUUID();
-    const { body } = await queue({ forwardEmailId, body: '', draftText: '' });
+    const { body } = await queue({ forwardEmailId, body: null, draftText: undefined });
     expect((await call('GET', '/scheduled')).body.emails[0]).toMatchObject({ forwardEmailId });
     await makeDue(body.scheduled.id);
     await sendDueScheduledEmails();

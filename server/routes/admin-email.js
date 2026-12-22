@@ -455,6 +455,7 @@ router.post('/send', async (req, res) => {
 const SCHEDULE_ET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const isUuid = (value) => typeof value === 'string' && UUID_RE.test(value);
+const textOf = (value) => (typeof value === 'string' ? value : '');
 const isClientKey = (value) => typeof value === 'string' && /^[\w-]{8,64}$/.test(value);
 const SCHEDULE_MAX_DAYS = 366;
 const CANCELLABLE = ['scheduled', 'failed', 'outcome_unknown'];
@@ -527,7 +528,7 @@ router.post('/schedule', async (req, res) => {
       return res.status(400).json({ error, keyChecked: true });
     }
     const [row] = await db('scheduled_emails').insert({
-      to_address: trimmedTo, cc_address: cc, bcc_address: bcc, subject: String(subject || '').trim() || '(no subject)', body_html: body, draft_text: draftText,
+      to_address: trimmedTo, cc_address: cc, bcc_address: bcc, subject: String(subject || '').trim() || '(no subject)', body_html: textOf(body), draft_text: textOf(draftText),
       thread_id: threadId || null, reply_email_id: replyEmailId || null, forward_email_id: forwardEmailId, send_at: when, created_by: req.technicianId || null, client_key: clientKey,
     }).onConflict('client_key').ignore().returning('*');
     const saved = row || await db('scheduled_emails').where({ client_key: clientKey }).first();

@@ -263,21 +263,24 @@ function ownAddress() {
   return sanitizeHeaderValue(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
 }
 
-// Every file a message carries, inline pictures included (those have a cid), with a loader for
-// its bytes. Read live: the synced rows do not record which files are inline.
+// Every file a message carries, with a loader for its bytes: each part that is not its text, or
+// is marked as an attachment. Inline pictures have a cid; a file sent without a name has no
+// filename. Read live: the synced rows skip unnamed files and do not record which are inline.
 async function listMessageFiles(messageId) {
   const gmail = await getGmail();
   const { data } = await gmail.users.messages.get({ userId: 'me', id: messageId, format: 'full' });
   // An attached email is one file: what is inside it stays inside it.
-  const parts = (part) => (part.filename ? [part] : [part, ...(part.parts || []).flatMap(parts)]);
+  const leaves = (part) => (/^multipart\//i.test(part.mimeType) ? (part.parts || []).flatMap(leaves) : [part]);
   const header = (part, name) => (part.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
-  return parts(data.payload || {}).map((part) => ({ part, cid: header(part, 'content-id').replace(/^\s*<|>\s*$/g, '') }))
-    .filter(({ part, cid }) => part.filename || (cid && /^image\//i.test(part.mimeType)))
-    .map(({ part, cid }) => ({
-      filename: part.filename || 'image', contentType: part.mimeType, size: part.body?.size || 0,
-      ...(cid && { cid, contentDisposition: /^inline/i.test(header(part, 'content-disposition')) ? 'inline' : 'attachment' }),
+  const isFile = (part) => part.filename || !/^text\/(plain|html)$/i.test(part.mimeType) || /^\s*attachment/i.test(header(part, 'content-disposition'));
+  return leaves(data.payload).filter(isFile).map((part) => {
+    const cid = header(part, 'content-id').replace(/^\s*<|>\s*$/g, '');
+    return {
+      filename: part.filename || undefined, contentType: part.mimeType, size: part.body?.size || 0,
+      ...(cid && { cid, contentDisposition: /^\s*inline/i.test(header(part, 'content-disposition')) ? 'inline' : 'attachment' }),
       load: async () => (part.body?.attachmentId ? getAttachment(messageId, part.body.attachmentId) : Buffer.from(part.body?.data || '', 'base64url')),
-    }));
+    };
+  });
 }
 
 // The From header of every message this client sends (the Intelligence Bar's compose_email card shows it).
