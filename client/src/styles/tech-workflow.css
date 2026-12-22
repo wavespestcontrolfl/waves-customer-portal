@@ -589,6 +589,7 @@
 .tech-lawn-sheet .ui-action.tech-visit-action.tech-product-remove { color: var(--tech-muted); }
 /* "Also in this month's protocol": the window's products as one hairline list. */
 .tech-spot-area { display: flex; flex-direction: column; gap: 8px; }
+.tech-weed-ask { margin: 0; }
 .tech-lawn-sheet .tech-protocol-addons { border: 1px solid var(--tech-border); border-radius: var(--tech-lawn-card-radius); background: var(--tech-card); overflow: hidden; box-shadow: var(--tech-card-shadow); }
 .tech-lawn-sheet .tech-protocol-addons-head { padding: 12px 14px 10px; border-bottom: 1px solid var(--tech-border); }
 .tech-lawn-sheet .tech-protocol-addons-title { margin: 0; font-size: 14px; font-weight: 600; color: var(--tech-title-color); }

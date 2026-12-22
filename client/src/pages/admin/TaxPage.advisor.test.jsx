@@ -23,7 +23,7 @@ beforeEach(() => {
       latestReport: null,
     },
     '/admin/tax/pnl?period=mtd': { revenue: { total: 0 }, cogs: { total: 0 }, grossProfit: 0, operatingExpenses: { total: 0 }, netIncome: 0 },
-    '/admin/tax/accounts-receivable': { summary: { total: 0, count: 0, over90: 0 }, invoices: [] },
+    '/admin/tax/accounts-receivable': { summary: { total: 0, count: 0, over_90: 0 }, invoices: [] },
     '/admin/tax/filings': { filings: [{ id: 'f1', title: 'FL DR-15 Q1', filingType: 'dr15_sales_tax', periodLabel: 'Q1 2099', dueDate: '2099-04-20', status: 'upcoming' }] },
     '/admin/tax/advisor/reports': { reports: [] },
     '/admin/tax/advisor/alerts?status=new': { alerts: [], counts: {} },

@@ -139,7 +139,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
   );
 }
 
-function RecentlyDoneSection({
+export function RecentlyDoneSection({
   isAdminRole, doneOpen, toggleDone, doneLoading, doneError, doneNote, doneRows, doneNext,
   loadDone, reopenDone, displayTitle, timeAgo,
 }) {

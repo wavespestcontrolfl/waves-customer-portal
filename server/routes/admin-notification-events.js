@@ -19,6 +19,7 @@ function fallbackEvent(eventKey) {
     fires_when: '',
     source: '',
     channels_expected: [],
+    email_template_keys: [],
   };
 }
 
@@ -34,6 +35,16 @@ async function tableExists(table) {
 async function hasColumn(table, column) {
   if (!(await tableExists(table))) return false;
   return db.schema.hasColumn(table, column);
+}
+
+// The catalog's emails by template key. Email templates are admin-only
+// (admin-email-templates), so a technician's list carries none.
+async function emailTemplatesByKey(req) {
+  if (req.techRole !== 'admin' || !(await tableExists('email_templates'))) return new Map();
+  const rows = await db('email_templates')
+    .whereIn('template_key', catalog.flatMap((event) => event.email_template_keys))
+    .select('id', 'template_key', 'name', 'status');
+  return new Map(rows.map((row) => [row.template_key, row]));
 }
 
 // GET /api/admin/notification-events
@@ -79,6 +90,7 @@ router.get('/', async (req, res, next) => {
       ...[...eventKeys].filter((eventKey) => !catalogMap.has(eventKey)).sort(),
     ];
 
+    const emails = await emailTemplatesByKey(req);
     const events = orderedKeys.map((eventKey) => {
       const meta = catalogMap.get(eventKey) || fallbackEvent(eventKey);
       const smsTemplates = smsByEvent.get(eventKey) || [];
@@ -86,6 +98,7 @@ router.get('/', async (req, res, next) => {
         ...meta,
         status: eventStatus(smsTemplates),
         sms_templates: smsTemplates,
+        email_templates: meta.email_template_keys.map((key) => emails.get(key)).filter(Boolean),
       };
     });
 

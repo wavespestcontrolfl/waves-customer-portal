@@ -1131,7 +1131,7 @@ async function ringMissedCallIfUnanswered(callSid) {
     const quietUnknown = Boolean(quiet && !row.customer_id);
     try {
       stats = await triggerNotification('customer_missed_call', {
-        customerId: row.customer_id || null,
+        customerId: row.customer_id,
         // A quieted call matched a robodialer rule: its bell row says so, so the
         // list tells it apart from a real missed call (owner 2026-11-19 "YES BUILD").
         name: row.customer_id
@@ -1171,6 +1171,7 @@ async function ringMissedCallIfUnanswered(callSid) {
     // written. The voicemail path runs the same supersede when IT claims, so
     // both orderings converge on one alert per call.
     await retireAfterDelivery(row.id, stillMissedFinal, stillMissedIgnoringVisit);
+    noteCallForSpeech(row);
     return true;
   } catch (err) {
     logger.warn(`[missed-call-bell] failed for call ${String(callSid).slice(-6)}: ${err.message}`);
@@ -1277,13 +1278,37 @@ async function retireCalledBackMissedCalls({ limit = 100 } = {}) {
 
 // Open customer_missed_call bells, joined to their call (bell age inside the
 // retire window). The one base query for every retirement here.
-function openMissedCallBells() {
+function openMissedCallBells(since = new Date(Date.now() - RETIRE_WINDOW_MS)) {
   return db('notifications')
     .join('call_log', db.raw("call_log.id::text = notifications.metadata->'payload'->>'callLogId'"))
     .where({ 'notifications.recipient_type': 'admin', 'notifications.category': 'missed_call' })
     .whereRaw("notifications.metadata->>'triggerKey' = 'customer_missed_call'")
     .whereNull('notifications.done_at')
-    .where('notifications.created_at', '>', new Date(Date.now() - RETIRE_WINDOW_MS));
+    .where('notifications.created_at', '>', since);
+}
+
+/**
+ * Calls from these customers that still need somebody (services/spoken-alerts.js): the bell is open and unread, nobody
+ * has got through since, and the customer's visit has not moved. The last two are asked here too, because the sweep
+ * that closes such a bell runs every 2 minutes. `callLogId` narrows it to one call.
+ */
+function callsStillMissed({ customerIds, since, until, callLogId = null }) {
+  return openMissedCallBells(since)
+    .where('notifications.created_at', '<=', until).whereNull('notifications.read_at')
+    .whereIn('call_log.customer_id', customerIds)
+    .modify((q) => { if (callLogId) q.where('call_log.id', callLogId); })
+    .whereRaw(CALLED_BACK_DEFER_SQL).modify(whereNoVisitUnderway)
+    .distinct('call_log.id', 'call_log.customer_id', 'call_log.created_at')
+    .orderBy('call_log.created_at');
+}
+
+// What Waves would say in the glasses about this call (spoken-alerts.js, dry run: only written down). After the bell,
+// never waited for, and a failure never reaches it.
+function noteCallForSpeech({ id: callLogId, customer_id: customerId }) {
+  if (!customerId) return;
+  void Promise.resolve()
+    .then(() => require('./spoken-alerts').noteMissedCall({ callLogId }))
+    .catch((err) => logger.warn(`[missed-call-bell] spoken alert note failed (${err.code || err.name || 'error'})`));
 }
 
 async function retireOpenMissedCalls({ clause, resolution, limit }) {
@@ -1411,6 +1436,7 @@ async function closeContactedMissedCalls() {
 }
 
 module.exports = {
+  callsStillMissed,
   retireCalledBackMissedCalls,
   closeContactedMissedCalls,
   missedCallEligible,

@@ -1,0 +1,49 @@
+# The tests that match a push, on a GitHub runner instead of the Mac that pushed.
+#
+# Until 2026-12-21 the pre-push hook ran them on the owner's Mac, in one two-slot line
+# shared by 40+ sessions. Measured that evening: the line was 96% full, a run waited
+# about 10 minutes, and the push check used 41 of 116 test minutes in an hour.
+#
+# One job per push, never the full suite: running every `tests` job on each push jammed
+# the 40-job account ceiling until 2026-11-28. A newer push cancels the older run.
+# This does not replace `tests`, which must still be green on the head before a merge.
+# Undo: revert the commit that added this file (the hook then runs them locally again).
+name: push-tests
+
+on:
+  push:
+    branches-ignore: [main, 'dependabot/**']
+
+concurrency:
+  group: push-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  related:
+    name: related tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      NODE_ENV: test
+      JWT_SECRET: ci-only-test-secret
+      # Same heap limit as `server-unit` in tests.yml, for the same whole-app scan.
+      NODE_OPTIONS: --max-old-space-size=6144
+      RELATED_TESTS_VITEST_WORKERS: '3'
+    steps:
+      # Full history without file contents: the check compares the push with origin/main.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
+      - uses: ./.github/actions/npm-install
+      # --strict: a check that could not run is a failure here, never a pass.
+      - name: Tests related to this push
+        run: node scripts/run-related-tests.js --strict --base origin/main --head HEAD

@@ -64,6 +64,7 @@ jest.mock('../services/sms-auto-send', () => ({
   hasActiveAutoSendClaim: jest.fn(async () => false),
 }));
 jest.mock('../config/feature-gates', () => ({
+  techQuickLinkTextsLive: () => false,
   isEnabled: () => true,
   gateEnvTimestamp: () => null,
   gates: {},
@@ -260,7 +261,7 @@ describe('POST /admin/communications/customer-link', () => {
     db.mockReset();
   });
 
-  test('403 for technicians — minting customer links is admin-only', async () => {
+  test('403 for a technician text link while the switch is off', async () => {
     await withServer(async (baseUrl) => {
       const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'referral' }, 'tech');
       expect(res.status).toBe(403);

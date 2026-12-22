@@ -61,10 +61,10 @@ export default function ReportArchivePanel() {
   const [search, setSearch] = useState("");
   const { reports, hasMore, status, more, retry } = useReportArchive(search.trim());
   return <div className="space-y-3 font-sans text-14">
-    <form data-own-mic="true" role="search" aria-label="Past service reports" className="flex items-center gap-2" onSubmit={e => e.preventDefault()}>
-      <SearchInput aria-label="Search reports" value={search} density="comfortable" className="flex-1 min-h-12"
-        onChange={e => setSearch(e.target.value)} />
-      <DictationButton size={48} title="Dictate search" onAppend={said => setSearch(q => (q ? q + " " + said : said))} />
+    <form data-own-mic="true" role="search" aria-label="Past service reports" onSubmit={e => e.preventDefault()}>
+      <SearchInput aria-label="Search reports" value={search} density="comfortable" className="min-h-12"
+        onChange={e => setSearch(e.target.value)}
+        mic={<DictationButton size={44} title="Dictate search" onAppend={said => setSearch(q => (q ? q + " " + said : said))} />} />
     </form>
     {status === "loading" && <p role="status" className="text-ink-secondary">Loading reports…</p>}
     {status === "error" && <div role="alert" className="space-y-2 text-ink-primary">

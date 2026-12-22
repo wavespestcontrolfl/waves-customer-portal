@@ -4,4 +4,5 @@
 // two cannot drift.
 export const TECH_LINE_NUMBERS = [
   { number: "+19413529161", formatted: "(941) 352-9161", label: "Tech line 1" },
+  { number: "+19412077661", formatted: "(941) 207-7661", label: "Tech line 2" },
 ];

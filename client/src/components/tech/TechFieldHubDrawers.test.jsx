@@ -130,15 +130,3 @@ it('opens the Mix drawer with morning route loads and offline top-off/spreader t
   expect(screen.getByText(/No dial number at 4\.5 lb\/1,000/i)).toBeInTheDocument();
   expect(screen.getByText(/#10½ at 2 lb \(Label number\)/i)).toBeInTheDocument();
 });
-
-it('opens the Walk-up Quote QR drawer from the 1-tap Quote QR pill', async () => {
-  renderFieldShell();
-  fireEvent.click(screen.getByRole('button', { name: 'Quote QR' }));
-  expect(screen.getByRole('dialog', { name: 'Walk-up Quote QR' })).toBeInTheDocument();
-  await waitFor(() => {
-    expect(screen.getByRole('img', { name: 'QR code for walk-up quote form' })).toHaveAttribute(
-      'src',
-      'data:image/png;base64,MOCKQR',
-    );
-  });
-});

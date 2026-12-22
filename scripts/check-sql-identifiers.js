@@ -14,6 +14,7 @@
 const path = require('path');
 const { execFileSync } = require('child_process');
 const acorn = require('acorn');
+const { reportOutcome } = require('./lib/check-outcome');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const DEFAULT_PG_URL = 'postgresql://localhost/waves_test';
@@ -336,6 +337,7 @@ async function main() {
     opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(`[sql-identifiers] note: ${e.message} — skipping.`);
+    reportOutcome('crashed', e.message);
     return 0;
   }
 
@@ -349,11 +351,13 @@ async function main() {
     }).split('\n').map((s) => s.trim()).filter((f) => TARGET_FILE_RE.test(f));
   } catch (e) {
     console.error(`[sql-identifiers] note: git diff failed (${e.message}) — skipping.`);
+    reportOutcome('skipped', 'git could not compare the commit with the base');
     return 0;
   }
 
   if (changed.length === 0) {
     console.error('[sql-identifiers] OK: no changed non-test server files.');
+    reportOutcome('none');
     return 0;
   }
 
@@ -361,6 +365,7 @@ async function main() {
   const { schema, reason } = await loadSchemaFromPostgres(pgUrl, opts.head);
   if (!schema || schema.size === 0) {
     console.error(`[sql-identifiers] note: Postgres schema skipped (${reason || 'empty schema'}) — carrying on.`);
+    reportOutcome('skipped', `test database: ${reason || 'empty schema'}`);
     return 0;
   }
 
@@ -379,18 +384,21 @@ async function main() {
 
   if (findings.length === 0) {
     console.error(`[sql-identifiers] OK: ${changed.length} changed server file(s) match Postgres schema.`);
+    reportOutcome('ran', 'passed');
     return 0;
   }
 
   console.error(`[sql-identifiers] BLOCKED: ${findings.length} unknown table/column reference(s):`);
   for (const f of findings) console.error(`[sql-identifiers]   ${f.file}:${f.line}  ${f.message}`);
   console.error('[sql-identifiers] Fix the table/column name or bypass with SKIP_SQL_IDENTIFIER_CHECK=1.');
+  reportOutcome('blocked', `${findings.length} unknown table or column name(s)`);
   return 1;
 }
 
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => {
     console.error(`[sql-identifiers] note: unexpected error (${e.message}) — carrying on.`);
+    reportOutcome('crashed', e.message);
     process.exit(0);
   });
 }

@@ -443,10 +443,14 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     await lapses(visitTo({ status: 'cancelled' }), visitTo({ status: 'pending' }));
     await lapses(visitTo({ status: 'rescheduled' }), visitTo({ status: 'pending' }));
     await lapses(visitTo({ status: 'skipped' }), visitTo({ status: 'pending' }));
-    // The call's duration posted after the proof: the booking was made while
-    // the call was still going (codex #5081 r8 P2).
     const callTo = (patch) => () => db('call_log').where({ id: call.id }).update(patch);
-    await lapses(callTo({ duration_seconds: 20 * 60 }), callTo({ duration_seconds: null }));
+    // Booked while the call was still going keeps the promise (owner 2026-12-22: counted from the call's start);
+    // a visit already on the books when the call began does not.
+    await callTo({ duration_seconds: 20 * 60 })();
+    expect(await cc.listSlotKeptCallIds(db)).not.toContain(call.id);
+    expect(await cc.refreshFulfillment(db, call.id)).toMatchObject({ reopened: 0 });
+    await callTo({ duration_seconds: null })();
+    await lapses(visitTo({ created_at: new Date(new Date(call.created_at).getTime() - 60 * 1000) }), visitTo({ created_at: new Date(Date.now() - 60 * 1000) }));
     await lapses(visitTo({ window_start: '16:30' }), visitTo({ window_start: '15:00' }));
     // Entered once the slot had come: a record of it, not the booking (codex #5081 r6 P2).
     await lapses(visitTo({ created_at: new Date(Date.parse(threePm) + 60 * 60 * 1000) }), visitTo({ created_at: new Date(Date.now() - 60 * 1000) }));
@@ -959,6 +963,35 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     } finally {
       await db('leads').whereIn('id', [leadA.id, leadB.id]).del();
       await db('estimates').where({ id: est.id }).del();
+    }
+  });
+
+  test('listOpenCommitments: search matches every word in the name, promise, kind or note, and a number only when phones are allowed', async () => {
+    const [cust] = await db('customers').insert({ first_name: 'José Jiří', last_name: "O'Quill-Åsa", phone: '+15555550189' }).returning('id');
+    cleanup.customerIds.push(cust.id);
+    const [call] = await db('call_log').insert({
+      twilio_call_sid: 'CA' + '8'.repeat(30) + 's1', direction: 'inbound', from_phone: '+15555550189', to_phone: OUR_NUMBER, status: 'completed', customer_id: cust.id,
+    }).returning('id');
+    cleanup.callIds.push(call.id);
+    await cc.upsertCommitments(db, call.id, [
+      { party: 'waves', kind: 'send_report', description: 'Email the 100% complete termite_letter', evidence: [] },
+      { party: 'customer', kind: 'send_photos', description: 'Text photos of the lanai', evidence: [] },
+    ], { generation: 1 });
+    const find = async (text, opts = {}) => (await cc.listOpenCommitments(db, { customerId: cust.id, search: { text, ...opts } })).map((r) => r.kind).sort();
+    const both = ['send_photos', 'send_report'];
+    expect(await find('jose')).toEqual(both);
+    expect(await find('José O’Quill')).toEqual(both);
+    for (const typed of ['Jiří', 'JIRI', 'Åsa', 'asa']) expect(await find(typed)).toEqual(both);
+    expect(await find('LANAI quill')).toEqual(['send_photos']);
+    expect(await find('send report')).toEqual(['send_report']);
+    expect(await find('lanai termite')).toEqual([]);
+    // Typed wildcards are only punctuation, never "anything".
+    expect(await find('termite%letter')).toEqual(['send_report']);
+    expect(await find('termite%photos')).toEqual([]);
+    expect(await cc.listOpenCommitments(db, { customerId: cust.id, party: 'waves', search: { text: 'lanai' } })).toEqual([]);
+    for (const typed of ['(555) 555-0189', '+15555550189', '0189']) {
+      expect(await find(typed, { phones: true })).toEqual(both);
+      expect(await find(typed)).toEqual([]);
     }
   });
 
