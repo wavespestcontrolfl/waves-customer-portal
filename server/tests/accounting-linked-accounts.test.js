@@ -52,6 +52,12 @@ describe('pairing card payments with the checking rows that paid them', () => {
     expect([...later.strayPayoffIds]).toEqual(['chk-1']);
   });
 
+  test('a payment to another issuer never takes the business card\'s payment of the same amount', () => {
+    const r = pair([payoff('chk-1', '2026-03-02', '100.00', 'AMEX PAYMENT')], [cardPayment('card-1', '2026-03-02', '100.00')]);
+    expect(r.cardByPayoffId.size).toBe(0);
+    expect([[...r.strayPayoffIds], [...r.ownerPaidIds]]).toEqual([['chk-1'], ['card-1']]);
+  });
+
   test('does not pair the same amount paid weeks apart', () => {
     const r = pair([payoff('chk-1', '2026-03-20', '100.00')], [cardPayment('card-1', '2026-03-02', '100.00')]);
     expect(r.cardByPayoffId.size).toBe(0);

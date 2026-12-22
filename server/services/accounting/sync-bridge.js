@@ -4233,9 +4233,9 @@ function cutoverForBankFlow(cutovers, bankAcct, cls, accountsByCode, txnDate) {
   const bankCutover = coveredTo(bankAcct.accountId, bankAcct.accountCode);
   if (cls.kind !== 'card_payoff') return bankCutover;
   const cardCutover = coveredTo(cls.debitAccountId, cls.debitAccountCode || SYSTEM_CODES.CREDIT_CARD_PRIMARY);
+  if (!cls.cardTxnDate) return maxIsoDate(bankCutover, cardCutover);
   // The card's covered balance already holds this payment, so the pair must not post again.
-  if (cls.cardTxnDate && cls.cardTxnDate <= cardCutover) return txnDate;
-  return maxIsoDate(bankCutover, cardCutover);
+  return cls.cardTxnDate <= cardCutover ? txnDate : bankCutover;
 }
 
 function bankFlowExpenseJoinSql(conn, bankCaps) {
@@ -4389,7 +4389,7 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bank
 
 async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   if (!bankCaps.hasBankTxns) return;
-  await linkExpensePaymentsToBank(ctx, from, to);
+  await linkExpensePaymentsToBank(ctx, from, to, plaidGlLookup);
   const [cutovers, cardAccounts, links] = await Promise.all([
     loadBankFlowCutovers(conn),
     loadCreditCardGlAccounts(conn),
@@ -4442,9 +4442,8 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
       continue;
     }
 
-    // A card payment counts from the day the card received it; checking may clear it later.
-    const [flowDate] = [cls.cardTxnDate, txnDate].filter(Boolean).sort();
-    const { entryDate, adjustmentDate } = resolveBankFlowDates(flowDate, bt, ctx, minOpenDate);
+    // A card payment counts from the day the card received it, whichever side cleared first.
+    const { entryDate, adjustmentDate } = resolveBankFlowDates(cls.cardTxnDate || txnDate, bt, ctx, minOpenDate);
     const keyBase = `bank-flow:bt:${bt.id}`;
     const buildEntry = (idempotencyKey) => plaidReconcile.buildBankFlowEntry({
       bt,

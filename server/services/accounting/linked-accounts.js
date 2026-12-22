@@ -120,7 +120,7 @@ function linksForRow(links, bankAcct) {
  * row is matched to something else, so month-end matching can clear the line and the close
  * check can see it. Lines already matched to a statement never change.
  */
-async function linkExpensePaymentsToBank({ conn, dryRun }, from, to) {
+async function linkExpensePaymentsToBank({ conn, dryRun }, from, to, lookup) {
   if (dryRun) return;
   await conn.raw(
     `UPDATE gl_journal_lines l SET bank_transaction_id = NULL
@@ -130,16 +130,20 @@ async function linkExpensePaymentsToBank({ conn, dryRun }, from, to) {
         AND e.entry_date BETWEEN ?::date AND ?::date AND l.reconciliation_id IS NULL`,
     [from, to],
   );
+  const homes = (await conn('bank_transactions').distinct('account_type', 'account_label', 'plaid_account_id'))
+    .map((r) => ({ ...r, code: resolveBankTxnGlAccount(r, lookup).accountCode }));
   for (const [sourceType, rowKey] of [['expense', 'matched_expense_id'], ['expense_refund', 'id']]) {
     await conn.raw(
       `UPDATE gl_journal_lines l SET bank_transaction_id = bt.id
-         FROM gl_journal_entries e, bank_transactions bt, gl_accounts a
+         FROM gl_journal_entries e, bank_transactions bt, gl_accounts a,
+              jsonb_to_recordset(?::jsonb) AS home(account_type text, account_label text, plaid_account_id text, code text)
         WHERE e.id = l.entry_id AND a.id = l.account_id AND bt.??::text = e.source_id
           AND e.source_type = ? AND e.status = 'posted' AND e.reversed_by_entry_id IS NULL
           AND e.entry_date BETWEEN ?::date AND ?::date
-          AND a.sub_type = CASE bt.account_type WHEN 'card' THEN 'credit_card' ELSE 'checking' END
+          AND (home.account_type, home.account_label, home.plaid_account_id) IS NOT DISTINCT FROM (bt.account_type, bt.account_label, bt.plaid_account_id)
+          AND a.code = home.code
           AND l.bank_transaction_id IS NULL AND l.reconciliation_id IS NULL`,
-      [rowKey, sourceType, from, to],
+      [JSON.stringify(homes), rowKey, sourceType, from, to],
     );
   }
 }

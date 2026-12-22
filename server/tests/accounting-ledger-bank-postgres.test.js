@@ -105,6 +105,34 @@ postgres('Ledger sync against linked bank accounts (real PostgreSQL)', () => {
     ].sort());
   });
 
+  test('a purchase that moves to the payroll account puts the bank row on that account only', async () => {
+    const live = await insert('plaid_accounts', {
+      account_label: 'synthetic-payroll-3333', account_type: 'bank', mask: '3333', account_id: randomUUID(), name: 'Synthetic 3333', sync_from: '2021-01-01',
+      plaid_item_id: (await trx('plaid_items').where({ institution_name: 'Synthetic Bank' }).first('id')).id,
+    });
+    await trx('gl_accounts').where({ code: '1020' }).update({ plaid_account_id: live.id });
+    const exp = await expense('2021-03-05', 50, { payment_method: 'invoice' });
+    await sync();
+    await matched(exp, '2021-03-05', { account_label: 'synthetic-payroll-3333', account_type: 'bank', matched_at: NOON('2021-05-10'), updated_at: NOON('2021-05-10') });
+
+    await sync();
+
+    expect((await booked(exp.id)).sort()).toEqual([
+      '2021-03-05 1010 -5000', '2021-03-05 5200 5000', '2021-05-10 1010 5000', '2021-05-10 1020 -5000 bank',
+    ].sort());
+  });
+
+  test('a card payment that checking cleared first counts from the day the card received it, past a matched card statement', async () => {
+    const card = await trx('gl_accounts').where({ code: '2000' }).first('id');
+    await insert('gl_reconciliations', { account_id: card.id, statement_end_date: '2021-03-31', ending_balance_cents: 0, status: 'reconciled' });
+    const fromChecking = await bankRow('2021-03-31', -250, { ...CHECKING, description: 'CAPITAL ONE' });
+    await bankRow('2021-04-02', 250, { description: 'CAPITAL ONE MOBILE PYMT' });
+
+    await sync();
+
+    expect(await booked(fromChecking.id)).toEqual(['2021-04-02 2000 25000 bank', '2021-04-02 1010 -25000 bank']);
+  });
+
   test('a card payment posts once, on the day the card received it, with both bank rows on it', async () => {
     const onCard = await bankRow('2021-03-08', 250, { description: 'CAPITAL ONE MOBILE PYMT' });
     const fromChecking = await bankRow('2021-03-10', -250, { ...CHECKING, description: 'CAPITAL ONE' });

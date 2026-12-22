@@ -157,9 +157,11 @@ const dayNumber = (day) => Math.round(Date.parse(`${day}T00:00:00Z`) / 86400000)
 function pairCardPayments({ checkingRows = [], cardRows = [], today }) {
   const slim = (r) => ({
     id: r.id, day: r.txn_date, cents: toCents(r.amount), direction: String(r.direction || '').toLowerCase(), text: r.description, account: r.account,
+    issuer: cardBrandFromText(r.description),
   });
   const byDay = (a, b) => (a.day < b.day ? -1 : Number(a.day > b.day));
-  const near = (a, b) => a.cents === b.cents && Math.abs(dayNumber(a.day) - dayNumber(b.day)) <= CARD_PAIR_DAYS;
+  const near = (a, b) => a.cents === b.cents && Math.abs(dayNumber(a.day) - dayNumber(b.day)) <= CARD_PAIR_DAYS
+    && (!a.issuer || !b.issuer || a.issuer === b.issuer);
   const card = cardRows.map(slim).sort(byDay);
   const open = new Set(card.filter((r) => r.direction === 'credit' && isCardPayoffDescription(r.text)));
   for (const ret of card.filter((r) => r.direction === 'debit' && RETURNED_CARD_PAYMENT_RE.test(r.text))) {
