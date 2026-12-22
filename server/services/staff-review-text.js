@@ -1,8 +1,7 @@
 /**
  * Text a review link from the app (owner 2026-12-21, "ok go, build"). GATE_STAFF_REVIEW_TEXT, off by default.
  *
- * - One known customer, the number on file only. The sender writes the middle sentence; the greeting, "Waves", the
- *   question and the link are fixed, and the Wrap-up wording checks apply.
+ * - One known customer, the number on file only. The sender writes the middle sentence; the Wrap-up wording checks apply.
  * - A technician: only his own visit of the last 60 days, named by visit id, and only while it is the customer's latest
  *   visit, because the review bonus goes to the technician on the text. One text per visit, on top of the usual
  *   30-day and 3-in-6-months limits.
@@ -67,7 +66,6 @@ async function visitContext(visit) {
 const lastAskAt = (customerId, since) => require('./review-ask-history').lastAskOfAnyKindAt(customerId, since);
 const askedOn = (at) => `${formatETDate(at)} at ${formatETTime(at)}`;
 
-// What stops a technician that does not stop the office.
 async function technicianStop(req, { visit, customer }) {
   const newest = await byNewest(staffPastVisitFilter({ techRole: 'admin' }, db('scheduled_services'))
     .where('scheduled_services.customer_id', customer.id)).first('scheduled_services.id', 'scheduled_services.technician_id');
@@ -109,7 +107,7 @@ async function loadDraft(req, ids) {
 }
 
 const lastFour = (phone) => String(phone || '').replace(/\D/g, '').slice(-4);
-// Stands for the full number the sender was shown. The screen gets four digits; Send must bring this key back.
+// The screen gets four digits and this key for the full number; Send must bring the key back.
 const numberKey = ({ customer, contact }) => (process.env.JWT_SECRET && contact.phone
   ? crypto.createHmac('sha256', process.env.JWT_SECRET).update(`staff-review-text:${customer.id}:${contact.phone}`).digest('base64url') : null);
 // The street name alone. Any other number or a lone letter left in it may be a unit: then no street is shown.
@@ -189,8 +187,7 @@ async function refuseOutcome(result, customerId) {
   throw new ReviewTextRefusal(result.outcome === 'blocked' ? 409 : 502, 'The text was not sent. Show the code instead.');
 }
 
-// A staff text goes now or not at all: this send's own row, if left waiting, is closed, so nothing goes later by itself,
-// on a changed number or after the switch is turned off. Never another person's row: theirs may be going out right now.
+// A staff text goes now or not at all: this send's own waiting row is closed. Never another person's: it may be going out.
 const closeWaiting = async (requestId) => requestId && db('review_requests')
   .where({ id: requestId, status: 'pending' }).whereNull('sms_sent_at')
   .update({ status: 'suppressed', scheduled_for: null });
@@ -216,7 +213,6 @@ async function send(req, body) {
   if (draft.stop) throw cannotSend(draft.stop);
   if (!body.numberKey || body.numberKey !== numberKey(draft)) throw numberChanged();
   const text = checkedText(body.middle, draft);
-  const office = !isTechnicianRequest(req);
   const result = await require('./review-request').sendGatedAsk({
     customerId: draft.customer.id,
     body: text,
@@ -228,7 +224,7 @@ async function send(req, body) {
     scheduledServiceId: draft.visit?.id || null,
     triggeredBy: 'staff_review_text',
     skipLegacyFollowup: true, // one text; the Day-3 reminder is not part of what the sender agreed to
-    strictChannel: true, staffComposer: office, allowActiveSequence: true, manageRetryVia: 'none',
+    strictChannel: true, staffComposer: !isTechnicianRequest(req), allowActiveSequence: true, manageRetryVia: 'none',
     approvedPhone: draft.contact.phone,
     shownAskAt: body.lastAskedAt || null, // a second tap after a slow answer stops here
   });
