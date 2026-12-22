@@ -5,8 +5,9 @@ import { resolve } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
-import { BrandLogo, BrandName, PayeeName } from './BrandLogo';
+import { BrandLogo, BrandName, MakerName, PayeeName } from './BrandLogo';
 import { brandLogo } from '../../lib/brandLogos';
+import { makerLogo } from '../../lib/makerBrands';
 
 afterEach(cleanup);
 
@@ -31,8 +32,10 @@ test('every shipped logo is used, and every mapped file is shipped', async () =>
   const folder = resolve(process.cwd(), process.cwd().endsWith('client') ? '.' : 'client', 'public/brands');
   const source = await import('../../lib/brandLogos.js?raw');
   const money = await import('../../lib/moneyBrands.js?raw');
+  const makers = await import('../../lib/makerBrands.js?raw');
   const mapped = [...new Set([
     ...[...source.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
+    ...[...makers.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
     ...[...money.default.matchAll(/^ {2}\[b\("([^"]+)"\)/gm)].map((m) => m[1]),
   ])].sort();
   expect(existsSync(folder)).toBe(true);
@@ -59,4 +62,24 @@ test('a payee gets a logo only when it is a brand we know', () => {
   expect(container).toHaveTextContent(/^Fuel, truck 1$/);
   rerender(<PayeeName of="Pat Example" />);
   expect(container.innerHTML).toBe('Pat Example');
+});
+
+test.each([
+  ['LESCO Crosscheck Plus', '/brands/siteone.jpg'],
+  ['LESCO / SiteOne', '/brands/siteone.jpg'],
+  ['Bayer / Envu', '/brands/envu.png'],
+  ['FlowZone', '/brands/flowzone.jpg'],
+  ['Control Solutions, Inc.', '/brands/control-solutions.ico'],
+  ['Rain Bird', '/brands/rain-bird.ico'],
+  ['Fordham Supply', null],
+  ['Works with FlowZone tanks', null],
+  ['Udor', null],
+  [undefined, null],
+])('finds the maker of %s', (text, logo) => expect(makerLogo(text)).toBe(logo));
+
+test('an unknown maker stays plain text', () => {
+  const { container, rerender } = render(<MakerName of="Udor">Udor KAPPA-55</MakerName>);
+  expect(container.innerHTML).toBe('Udor KAPPA-55');
+  rerender(<MakerName of="Ford">Ford Transit</MakerName>);
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/ford.svg');
 });

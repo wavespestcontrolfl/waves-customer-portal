@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { cn } from "../ui";
 import { brandLogo } from "../../lib/brandLogos";
+import { makerLogo } from "../../lib/makerBrands";
 import { payeeLogo } from "../../lib/moneyBrands";
 
 // `website` is the vendor's own site, never a product or price page (that can be another store).
@@ -32,15 +33,23 @@ export function BrandName({ name, website }) {
   );
 }
 
-// A payee on the money screens: the logo when `of` (the vendor's name or the bank's text)
-// is a brand we know, else only the text, so a person never gets a letter tile.
-export function PayeeName({ of, children = of }) {
-  const logo = payeeLogo(of);
+// The logo when there is one, else only the text: a person or an unknown company never gets a letter tile.
+function KnownName({ logo, children }) {
   if (!logo) return children;
   return (
     <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle">
-      <BrandLogo logo={logo} name={of} size="sm" />
+      <BrandLogo logo={logo} size="sm" />
       <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
     </span>
   );
+}
+
+// A payee on the money screens. `of` is the vendor's name or the bank's text.
+export function PayeeName({ of, children = of }) {
+  return <KnownName logo={payeeLogo(of)}>{children}</KnownName>;
+}
+
+// Who makes a product, a machine or a sprinkler timer. `of` is the maker's name, or text that opens with it.
+export function MakerName({ of, children = of }) {
+  return <KnownName logo={makerLogo(of)}>{children}</KnownName>;
 }
