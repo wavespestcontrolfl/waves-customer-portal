@@ -51,9 +51,8 @@ const ADMIN_SHELL_URL = '/__waves/admin-shell';
 // A download that stalls on a weak signal must not hold the try open: after
 // 60 s the rest are cancelled, and the try reads false.
 const DOWNLOAD_MS = 60000;
-// The shell remounts the provider on every page change, and each mount asks
-// again. A failed try answers those calls for 5 minutes before one runs
-// again: with full storage, every try downloads the files it cannot store.
+// The admin frame asks again on every page change. A failed try answers those
+// calls for 5 minutes before one runs again: with full storage, every try downloads the files it cannot store.
 const RETRY_MS = 5 * 60 * 1000;
 let pageWarm = null;
 let failedAt = 0;

@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { confirmLeaveIfGuarded } from '../lib/navigation-guard.js';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
+import usePageState from '../hooks/usePageState';
 import useModalFocus from '../hooks/useModalFocus';
 import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptionalNavigate';
 import { useBiometricLock } from './BiometricGate';
@@ -173,14 +174,15 @@ const CUSTOMER_TRIGGER = {
 };
 
 // sessionReady (admin layout): false while the staff session is still being verified.
-export default function NotificationBell({ type = 'admin', customerId, sessionReady = true }) {
+// pathname (admin layout): the page on screen. The bell outlives a page move; its open panel does not.
+export default function NotificationBell({ type = 'admin', customerId, sessionReady = true, pathname }) {
   // type: 'admin' or 'customer'
   // For admin: polls /api/admin/notifications/unread-count
   // For customer: polls /api/notifications/unread-count
 
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePageState(false, pathname);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [page, setPage] = useState(1);

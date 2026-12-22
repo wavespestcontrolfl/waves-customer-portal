@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import useAdminNavigation, { AdminNavigationProvider } from './useAdminNavigation';
 import { warmFieldViewLanding } from '../lib/fieldView';
@@ -53,6 +53,13 @@ describe('Field view preference', () => {
     mount({ id: 'acct-3', role: 'technician' });
     expect(warmFieldViewLanding).toHaveBeenCalledTimes(1);
     expect(warmFieldViewLanding).toHaveBeenCalledWith();
+  });
+  it('asks again on every page, so a failed try is not the last one', () => {
+    let go;
+    function Mover() { go = useNavigate(); return null; }
+    render(<MemoryRouter initialEntries={['/admin/today']}><AdminNavigationProvider user={{ id: 'acct-3', role: 'technician' }} enabled><Mover /></AdminNavigationProvider></MemoryRouter>);
+    act(() => go('/admin/customers'));
+    expect(warmFieldViewLanding).toHaveBeenCalledTimes(2);
   });
   it('is off by default', () => {
     mount({ id: 'acct-1', role: 'admin' });
