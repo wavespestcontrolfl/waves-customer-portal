@@ -9,7 +9,7 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { Button, Card, Input, Select, UiSurface } from "../ui";
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { filterOutInlinedReminders } from "./inlineReminders";
 
@@ -516,12 +516,6 @@ export function EditReminderModal({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState(null);
   useEffect(() => { setError(null); }, [reminder?.id]);
-  useEffect(() => {
-    if (!reminder || !onClose) return undefined;
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [reminder, onClose]);
   if (!reminder) return null;
 
   const runPatch = async (patch, failMsg) => {
@@ -540,28 +534,19 @@ export function EditReminderModal({
   };
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Edit reminder"
-      className="ui-dialog fixed inset-0 z-[120] flex items-start justify-center overflow-y-auto bg-black/40 px-3 pt-8 pb-44"
-      onClick={onClose}
-    >
-      <Card
-        className="w-full max-w-lg p-4 shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-18 font-semibold text-ink-primary">Edit Reminder</h2>
-          <Button density="comfortable" variant="ghost"
-            type="button"
-            onClick={onClose}
-            aria-label="Close edit reminder" className="ui-icon-action"
-          >
-            <X className="h-5 w-5" aria-hidden="true" />
-          </Button>
-        </div>
-        <p className="mt-1 text-[14px] text-ink-secondary">
+    <Dialog open onClose={onClose}>
+      <DialogHeader className="flex items-center justify-between gap-2 px-4 py-3 border-[var(--border-default)]">
+        <DialogTitle className="font-semibold">Edit Reminder</DialogTitle>
+        <Button density="comfortable" variant="ghost"
+          type="button"
+          onClick={onClose}
+          aria-label="Close edit reminder" className="ui-icon-action shrink-0"
+        >
+          <X className="h-5 w-5" aria-hidden="true" />
+        </Button>
+      </DialogHeader>
+      <DialogBody className="p-4 max-md:portrait:pb-[140px]">
+        <p className="mt-0 text-14 text-ink-secondary">
           Timed stops reserve their slot · no customer texts
         </p>
         <AddReminderForm
@@ -579,8 +564,8 @@ export function EditReminderModal({
           onDismiss={() => runPatch({ status: "dismissed" }, "Could not dismiss reminder.")}
           onCancel={onClose}
         />
-      </Card>
-    </div>
+      </DialogBody>
+    </Dialog>
   );
 }
 
