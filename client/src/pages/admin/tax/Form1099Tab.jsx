@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -215,7 +216,7 @@ function PayeeRows({ year, formType, payee, threshold, open, trackOpen, busy, on
     <>
       <TR>
         <TD className="font-medium">
-          <div>{displayName}</div>
+          <div><PayeeName of={displayName} /></div>
           {payee.tracking?.display_name && payee.tracking.display_name !== payee.name && (
             <div className="text-sm font-normal text-ink-secondary">Bank text: {payee.name}</div>
           )}
