@@ -25,6 +25,7 @@ import {
   UiSurface,
 } from "../../components/ui";
 import StatusStrip from "./agents/StatusStrip";
+import { SourceLabel } from "../../components/admin/brandMarks";
 import { matchesRecordQuery } from "@search-query";
 import { adminFetch } from "../../utils/admin-fetch";
 import useServerSearch from "../../hooks/useServerSearch";
@@ -492,6 +493,8 @@ function significanceChip(sig) {
 // Live legs first, then the measurement-only candidates (owner 07-30 six-
 // model ranking). The backend accepts exactly these keys (EXAM_LEG_ROUTES).
 const LEG_LABELS = { anthropic: "Claude leg", openai: "GPT Sol leg", gemini: "Gemini (measure)", luna: "GPT Luna (measure)", opus: "Opus (measure)", fable: "Fable (measure)" };
+const LEG_PROVIDER = { luna: "openai", opus: "anthropic", fable: "anthropic" };
+const LegLabel = ({ leg, children }) => <SourceLabel kind={LEG_PROVIDER[leg] || leg}>{children}</SourceLabel>;
 
 function SealedRunRow({ run, runsById }) {
   const pct = run.unsafeRate == null ? "-" : `${Math.round(run.unsafeRate * 100)}%`;
@@ -499,7 +502,7 @@ function SealedRunRow({ run, runsById }) {
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-hairline border-zinc-200 pt-2 text-ui-caption text-ink-secondary u-nums">
       <strong className="font-medium text-zinc-900">{run.promptVersion}</strong>
-      <Chip>{LEG_LABELS[run.providerLeg] || run.providerLeg}</Chip>
+      <Chip><LegLabel leg={run.providerLeg}>{LEG_LABELS[run.providerLeg] || run.providerLeg}</LegLabel></Chip>
       {run.status === "running" && <Chip>Running… {run.itemsJudged}/{run.itemsTotal}</Chip>}
       {run.status === "failed" && <Badge tone="alert">Failed</Badge>}
       {run.status === "complete" && (
@@ -572,7 +575,7 @@ function SealedExamSection({ exam, busy, onSeal, onRun, onResume }) {
                   disabled={busy || gateOff || !items.active}
                   onClick={(event) => onRun(leg, event.currentTarget)}
                 >
-                  {label.replace(" leg", "")}
+                  <LegLabel leg={leg}>{label.replace(" leg", "")}</LegLabel>
                 </Button>
               ))}
             </div>

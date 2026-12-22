@@ -1221,10 +1221,10 @@ async function hasRecurringLawnEvidence(customerId, { now = new Date() } = {}) {
 // inches even while the series is still unstamped. Tier / lawn_type remain
 // the fast path in routes/property.js. (2026-08-27: a lawn customer's portal
 // showed no Inches field on the day of her service.)
-async function hasLawnServiceEvidence(customerId, { now = new Date() } = {}) {
+async function hasLawnServiceEvidence(customerId, { now = new Date(), conn = db } = {}) {
   if (!customerId) return false;
   const lawnServiceCutoff = etDateString(addETDays(now, -LAWN_SERVICE_RECENCY_DAYS));
-  const row = await db('scheduled_services as ss')
+  const row = await conn('scheduled_services as ss')
     .where('ss.customer_id', customerId)
     .whereNotIn('ss.status', NON_LIVE_VISIT_STATUSES)
     .where('ss.scheduled_date', '>=', lawnServiceCutoff)
@@ -1241,9 +1241,9 @@ async function hasLawnServiceEvidence(customerId, { now = new Date() } = {}) {
 // surfaces (Weekly Inches, the watering-plan card the plan push links to)
 // accept this too via customerQualifiesForLawnInches — otherwise the email's
 // schedule ask and the plan push dead-end for an opted-in customer.
-async function hasIrrigationEmailOptIn(customerId) {
+async function hasIrrigationEmailOptIn(customerId, { conn = db } = {}) {
   if (!customerId) return false;
-  const row = await db('customer_tags')
+  const row = await conn('customer_tags')
     .where('customer_id', customerId)
     .whereRaw('LOWER(tag) = ?', [IRRIGATION_EMAIL_OPT_IN_TAG])
     .first('id');

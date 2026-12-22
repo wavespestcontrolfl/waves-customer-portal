@@ -1,0 +1,3 @@
+[
+  {"id":"a8d2ec0fe1e060bc027cb0df","module":"EstimatesPageV2.jsx","ui":{"file":"client/src/pages/admin/EstimatesPageV2.jsx","line":216,"handler":"fetchEstimateAnalyticsRows"},"operation":{"method":"GET","endpoint":"/admin/estimates","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"eh9SAbroEZXWFeL9jffcPEh61HC3d1oN38tLwrSyDlM","exception":{"review":"Quote totals (desktop and phone): archived accepted estimates for the won counts.","reason":"Read only (GET /admin/estimates), the read desktop already made. No Intelligence Bar support is claimed."}}
+]

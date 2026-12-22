@@ -118,10 +118,13 @@ const rowsOf = (result) => (result && result.rows) || [];
  * non-cancelled booked visit by weekEnd) that has none.
  */
 function salesRateTermsSql(date, unverifiedNonRecurringSql = "e.accepted_service_mode = 'one_time'") {
+  // A scanned Quote QR sale never pays until an admin verified this very sale (owner 2026-12-21).
   // Exclude recurring 2-half milestone plans & unverified 2027+ recurring sales; 2027+ non-recurring fallback is 500 bps.
   return `
       LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
       CROSS JOIN LATERAL (SELECT CASE
+        WHEN e.sold_by_source = 'scan'
+             AND (p.technician_id, p.customer_id, p.accepted_on) IS DISTINCT FROM (t.id, e.customer_id, ${date}) THEN NULL
         WHEN p.id IS NOT NULL AND p.is_recurring
              AND (COALESCE(p.first_year_value_cents, 0) > 0
                   OR ${date} >= ?::date

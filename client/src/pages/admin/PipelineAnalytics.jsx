@@ -832,7 +832,7 @@ export default function PipelineAnalytics({
                   />
                   <span>{row.label}</span>
                 </div>
-                <div className="u-nums text-zinc-900">{row.sent}</div>
+                <div className="u-nums text-zinc-900">{row.sent}<span className="md:hidden"> {row.sent === 1 ? "offer" : "offers"}</span></div>
                 <div className="flex items-center gap-2">
                   <progress
                     className="h-1 w-full accent-zinc-900"
@@ -840,7 +840,7 @@ export default function PipelineAnalytics({
                     max="100"
                     aria-label={`${row.label} acceptance rate`}
                   />
-                  <div className="text-ui-body text-ink-tertiary u-nums">
+                  <div className="shrink-0 whitespace-nowrap text-ui-body text-ink-tertiary u-nums">
                     {row.acceptancePct}% · {row.won}/{row.sent}
                   </div>
                 </div>

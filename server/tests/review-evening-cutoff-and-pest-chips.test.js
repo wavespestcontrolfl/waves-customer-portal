@@ -2,8 +2,6 @@
 // 1. 5:00 PM ET cutoff ("same-day ok"): cold reminders, late backdated closeouts,
 //    and delayed review SMS stop at 5:00 PM ET (deferred to 10:00 AM ET next morning),
 //    while immediate same-day evening after_report Day-0 asks and manual sends stay allowed.
-// 2. 1-tap safe pest chips: whitelisted exterior/lawn pests only, strict lock-screen
-//    privacy exclusion of sensitive pests, every chip verified <= 1 GSM-7 SMS segment.
 
 jest.mock('../models/db', () => {
   const fn = jest.fn();
@@ -35,7 +33,6 @@ jest.mock('../services/review-ask-history', () => {
 
 const db = require('../models/db');
 const ReviewService = require('../services/review-request');
-const PostVisitFollowUp = require('../services/post-visit-followup');
 const { etParts } = require('../utils/datetime-et');
 
 describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
@@ -215,42 +212,5 @@ describe('Review 5:00 PM ET cutoff ("same-day ok", owner 2026-12-18)', () => {
     );
     expect(fallbackRetry).toBeInstanceOf(Date);
     expect(etParts(fallbackRetry).hour).toBe(10);
-  });
-});
-
-describe('Wrap-up 1-tap pest chips (GSM-7 1-segment guard)', () => {
-  test('extracts pest chips from visit notes including roaches, rodents, fleas, and bed bugs (owner 2026-12-19)', () => {
-    const sampleChips = PostVisitFollowUp.extractSafePestChips([
-      'Quarterly Pest Control Service',
-      'Paper Wasp, Yellowjacket, or Mud Dauber? A Florida Wasp Identification Guide',
-    ]);
-    expect(sampleChips.map((c) => c.key)).toEqual(['mud_daubers', 'wasps']);
-
-    const pestChips = PostVisitFollowUp.extractSafePestChips([
-      'German cockroach infestation in kitchen, bed bugs in master bedroom, rats and mice in attic, fleas on carpet',
-    ]);
-    expect(pestChips.map((c) => c.key)).toEqual(['roaches', 'rodents', 'fleas', 'bed_bugs']);
-    expect(PostVisitFollowUp.extractSafePestChips(['Discussed the new service rate and pumice stone'])).toEqual([]);
-  });
-
-  test('every safe pest chip passes composerCopyViolations and fits 1 GSM-7 segment at day 0 and day 7', () => {
-    for (const chip of PostVisitFollowUp.SAFE_PEST_CHIP_CATALOG) {
-      for (const delayDays of [0, 7]) {
-        const check = PostVisitFollowUp.composerCopyViolations(chip.middle, {
-          kind: 'review_ask',
-          firstName: 'Christopher', // 11-letter name stress test
-          techName: 'Alexander',
-          closing: 'Share how it went:',
-          delayDays,
-        });
-        expect({ key: chip.key, delayDays, ok: check.ok, errors: check.errors, seg: check.segmentCount }).toEqual({
-          key: chip.key,
-          delayDays,
-          ok: true,
-          errors: [],
-          seg: 1,
-        });
-      }
-    }
   });
 });

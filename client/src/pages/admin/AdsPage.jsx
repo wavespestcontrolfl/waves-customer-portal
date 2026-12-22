@@ -679,7 +679,7 @@ function AdvisorGradeCard({ data }) {
           <div className="text-ui-body text-ink-primary">{data.overall_assessment}</div>
           {data.model && (
             <div data-qa="advisor-model" className="text-ui-body text-ink-secondary">
-              Written by {data.model}{data.provider ? ` (${data.provider})` : ""}
+              <SourceLabel kind={data.provider}>Written by {data.model}{data.provider ? ` (${data.provider})` : ""}</SourceLabel>
             </div>
           )}
         </div>

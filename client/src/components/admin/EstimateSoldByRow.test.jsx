@@ -67,6 +67,7 @@ describe('EstimateSoldByRow', () => {
   });
 
   it('words a creator credit without a flag or a truck', () => {
+    expect(soldByDetail({ source: 'scan', technicianId: 't1', name: 'Sample Alpha' })).toBe('the customer scanned their quote code');
     expect(soldByDetail({ source: 'creator', technicianId: 't1', name: 'Sample Alpha', gpsDistanceM: null, flaggedAt: null }))
       .toBe('made the estimate in the technician tool');
   });

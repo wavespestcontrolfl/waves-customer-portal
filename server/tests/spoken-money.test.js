@@ -4,6 +4,7 @@
  * every row is a thing a staff mic hears; "same" means the text must come back unchanged.
  */
 const { normalizeSpokenMoney, dictatedAmountsNote, wordsToNumber } = require('../utils/spoken-money');
+const { expectCpuUnder } = require('./helpers/cpu-cost');
 
 const SAME = Symbol('same');
 
@@ -288,9 +289,6 @@ describe('scan cap and cost', () => {
   ])('a 20,000-character worst case (%s) stays well under 100 ms', (_name, unit) => {
     const text = unit.repeat(Math.ceil(20000 / unit.length)).slice(0, 20000);
     normalizeSpokenMoney(text.slice(0, 500)); // warm the regexes
-    const started = process.hrtime.bigint();
-    normalizeSpokenMoney(text);
-    const ms = Number(process.hrtime.bigint() - started) / 1e6;
-    expect(ms).toBeLessThan(100);
+    expectCpuUnder(100, () => normalizeSpokenMoney(text));
   });
 });

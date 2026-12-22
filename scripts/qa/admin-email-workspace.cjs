@@ -7,6 +7,9 @@ const { previewServer, launchBrowser, waitForFonts, evidence } = require('./brow
 const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
 const output = path.join(root, '.tmp/email-workspace', baseline ? 'before' : 'after');
+// Inbox rows carry only what the real list route selects: a field it leaves out must be missing here too.
+const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g);
+const listRow = (mail) => Object.fromEntries(Object.entries(mail).filter(([name]) => listColumns.includes(name)));
 const stamp = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const fixtureMail = [
   { id: '00000000-0000-4000-8000-000000000001', gmail_thread_id: 'thread-a', from_address: 'avery@example.invalid', from_name: 'Avery Sample', subject: 'A question before tomorrow’s visit', snippet: 'Should I move the patio furniture before you arrive?', body_text: 'Hi Waves,\n\nShould I move the patio furniture before you arrive tomorrow? The side gate will be unlocked and the dog will be inside.\n\nThanks,\nAvery', classification: 'customer_request', is_read: false, is_starred: false, received_at: stamp(6), to_address: 'office@example.invalid', has_attachments: true, attachments: [{ id: 'fixture-file', gmail_attachment_id: 'fixture-attachment', filename: 'Patio notes.pdf', size_bytes: 24576 }] },
@@ -58,7 +61,7 @@ async function main() {
       else if (api === '/admin/notifications/unread-count') body = { count: 0 };
       else if (api === '/admin/communications/unread-count') body = { conversations: 0 };
       else if (api === '/admin/usage/track') body = {};
-      else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected }; }
+      else if (api === '/admin/email/oauth/status') { await state.statusHold; body = { connected: state.connected, address: 'office@waves.invalid' }; }
       else if (api === '/admin/email/signature') body = { signature: '<div><b>Waves Pest Control</b><br>(941) 555-0100<br>www.wavespestcontrol.com</div>' };
       else if (api === '/admin/email/reclassify-options') body = { categories: [] };
       else if (api === '/admin/email/oauth/auth-url') body = { url: `${server.baseUrl}/synthetic-oauth` };
@@ -68,7 +71,7 @@ async function main() {
         let emails = state.emails.filter((mail) => !search || `${mail.subject} ${mail.from_name}`.toLowerCase().includes(search));
         if (url.searchParams.get('category') === 'unread') emails = emails.filter((mail) => !mail.is_read);
         if (url.searchParams.get('category') === 'starred') emails = emails.filter((mail) => mail.is_starred);
-        body = { emails, total: state.total ?? emails.length };
+        body = { emails: emails.map(listRow), total: state.total ?? emails.length };
       }
       else if (api === '/admin/email/stats') body = { total: 42, unread: 7, today: 12, vendor: 4, starred: 3 };
       else if (api === '/admin/email/daily-digest') body = { total_received: 12, leads_created: 2, spam_quarantined: 1, invoices_processed: 2, domains_blocked_today: 0 };
@@ -398,6 +401,51 @@ async function main() {
           if (width === 390) assert.equal(await reply.count(), 0, 'A sent reply closes its screen');
           else assert.equal(await reply.inputValue(), '');
           await shot(page, `sent-reply-${width}`);
+          await page.close();
+        });
+        await scenario(`Reply all, Cc and Bcc reach everyone and survive a reload at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          const group = { ...a, to_address: 'office@waves.invalid, Sam <sam@example.invalid>', cc_address: 'jo@example.invalid' };
+          state.emails = [group, ...state.emails.filter((mail) => mail.id !== a.id)]; state.history = [group];
+          await inbox(page); await openMail(page);
+          await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
+          await openReply(page);
+          await shot(page, `reply-before-all-${width}`);
+          await page.getByRole('button', { name: 'Reply all', exact: true }).click();
+          const cc = page.getByLabel('Cc', { exact: true }), bcc = page.getByLabel('Bcc', { exact: true });
+          assert.equal(await cc.inputValue(), 'sam@example.invalid, jo@example.invalid');
+          await bcc.fill('records@example.invalid');
+          await page.getByRole('textbox', { name: 'Reply', exact: true }).fill('Thanks, everyone.');
+          await geometry(page, `Reply all ${width}`);
+          await shot(page, `reply-all-${width}`);
+          await page.reload();
+          await page.getByText('Cc: jo@example.invalid', { exact: true }).waitFor();
+          await openReply(page);
+          assert.equal(await bcc.inputValue(), 'records@example.invalid');
+          await page.getByRole('button', { name: 'Send reply', exact: true }).click();
+          await page.getByText('Reply sent.', { exact: true }).waitFor();
+          const { to, cc: sentCc, bcc: sentBcc } = state.sends[0];
+          assert.deepEqual([to, sentCc, sentBcc], [a.from_address, 'sam@example.invalid, jo@example.invalid', 'records@example.invalid']);
+          await page.close();
+        });
+        await scenario(`Forward carries the original and asks only for a recipient at ${width}`, async () => {
+          const { page, state } = await openPage(width);
+          await inbox(page); await openMail(page);
+          await shot(page, `forward-button-${width}`);
+          await page.getByRole('button', { name: 'Forward', exact: true }).click();
+          const dialog = page.getByRole('dialog', { name: 'New email', exact: true });
+          await dialog.getByText('Attached: Patio notes.pdf', { exact: true }).waitFor();
+          assert.equal(await dialog.getByLabel('Subject', { exact: true }).inputValue(), `Fwd: ${a.subject}`);
+          const send = dialog.getByRole('button', { name: 'Send', exact: true });
+          assert.equal(await send.isDisabled(), true, 'A forward needs a recipient');
+          await dialog.getByLabel(/^To\b/).fill('sam@example.invalid');
+          await dialog.getByLabel('Subject', { exact: true }).click();
+          await geometry(page, `Forward ${width}`);
+          await dialog.getByText('Added under your message', { exact: true }).scrollIntoViewIfNeeded();
+          await shot(page, `forward-${width}`);
+          await send.click();
+          await dialog.waitFor({ state: 'hidden' });
+          assert.equal(state.sends[0].forwardEmailId, a.id);
           await page.close();
         });
         await scenario(`Compose recovery, customer lookup, Quick Links and focus at ${width}`, async () => {

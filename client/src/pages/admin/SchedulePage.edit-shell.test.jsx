@@ -588,7 +588,7 @@ it('open times: a row on another technician\'s route books that technician (tech
   render(<EditServiceModal service={assigned} technicians={[{ id: 't1', name: 'Fixture Tech' }, { id: 't2', name: 'Second Fixture' }]} onClose={vi.fn()} onSaved={vi.fn()} />);
   expect(screen.getByDisplayValue('Fixture Tech')).toBeInTheDocument();
   fireEvent.click(screen.getByTestId('find-open-times-btn'));
-  fireEvent.click(screen.getAllByTestId('open-time-row').find((row) => row.textContent.includes('Second Fixture')));
+  fireEvent.click(screen.getAllByTestId('open-time-row')[0]);
   expect(screen.getByDisplayValue('Second Fixture')).toBeInTheDocument();
   expect(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]')).toHaveValue('2035-01-03');
   expect(writes()).toHaveLength(0);
