@@ -141,6 +141,13 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     ['the quote is declined', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ status: 'declined' })],
     ['the quote is archived', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ archived_at: new Date() })],
     ['the address is on hold', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ estimate_data: JSON.stringify({ addressUnverified: true }) })],
+    ['the office corrected the phone on the lead', 'phone_changed', () => trx('leads').where({ id: leadId }).update({ phone: '+19415550199' })],
+    ['the office corrected the phone on the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
+    ['staff sent an older quote', 'other_quote', async () => {
+      const older = await estimate({ source: 'lead_webhook', status: 'draft', created_at: new Date(Date.now() - 60 * MINUTE) });
+      await trx('estimates').where({ id: older }).update({ status: 'sent', sent_at: new Date(Date.now() + 1000) });
+    }],
+    ['staff are sending an older quote now', 'other_quote', () => estimate({ status: 'sending', created_at: new Date(Date.now() - 60 * MINUTE) })],
     ['the quote now names another phone', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ customer_phone: '+19415550199' })],
     ['the card step was reached', 'checkout_started', () => trx('estimate_checkout_events').insert({ estimate_id: quoteId, kind: 'recurring_card' })],
     ['the booking page was started', 'checkout_started', () => trx('booking_intents').insert({ phone: digits, session_id: randomUUID(), last_activity_at: new Date() })],
@@ -285,6 +292,46 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await trx('quote_wizard_texts').where({ phone_digits: digits }).update({ decided_at: new Date(Date.now() - 25 * 60 * MINUTE) });
     await priceShown();
     expect(await run(30)).toEqual({ sent: 1 });
+  });
+
+  // A booking link to an unpublished quote: the quote is still a draft.
+  const bookable = { engineResult: { lineItems: [{ service: 'pest_control', annual: 432 }], summary: { recurringAnnual: 432 } } };
+  const draftQuote = (data = bookable) => trx('estimates').where({ id: quoteId }).update({ status: 'draft', estimate_data: JSON.stringify(data) });
+
+  test('a booking link goes only while the draft can still be booked online', async () => {
+    await draftQuote();
+    await priceShown({ published: false });
+    expect(await run()).toEqual({ sent: 1 });
+
+    await trx('quote_wizard_texts').where({ phone_digits: digits }).del();
+    await priceShown({ published: false });
+    await draftQuote({ ...bookable, quoteRequired: true });
+    expect(await run()).toEqual({ not_bookable: 1 });
+    expect(sent).toHaveLength(1);
+  });
+
+  test.each([
+    ['needs a price from the office', { link: null, estimateId: null, quoteRequired: true }],
+    ['took the link off this quote', { link: null }],
+  ])('a later run that %s drops the waiting text; a new price with a link waits again', async (_label, over) => {
+    await priceShown();
+    await priceShown(over);
+    expect(await row()).toBeUndefined();
+    expect(await run()).toEqual({});
+    await priceShown();
+    expect(await run()).toEqual({ sent: 1 });
+  });
+
+  test('switched on again: a price from before the new time never gets a text', async () => {
+    await priceShown();
+    process.env[GATE] = new Date(Date.now() + MINUTE).toISOString();
+    jest.useFakeTimers({ now: Date.now() + 2 * MINUTE, doNotFake: ['setTimeout', 'setImmediate', 'nextTick', 'clearTimeout', 'clearImmediate', 'setInterval', 'clearInterval', 'queueMicrotask'] });
+    try {
+      expect(await processWizardTexts(new Date(Date.now() + 9 * MINUTE))).toEqual({});
+      expect(sent).toHaveLength(0);
+      await priceShown();
+      expect(await processWizardTexts(new Date(Date.now() + 10.1 * MINUTE))).toEqual({ sent: 1 });
+    } finally { jest.useRealTimers(); }
   });
 
   test('switched off while a text waits: the job reads nothing', async () => {

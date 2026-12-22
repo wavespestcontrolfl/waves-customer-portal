@@ -397,20 +397,23 @@ function systemWriteFields(conn, estimateData) {
 const UNTOUCHED_SHELL_SQL = `(${DRAFT_ELIGIBLE_SQL}
   AND updated_at = created_at
   AND NOT EXISTS (SELECT 1 FROM leads WHERE leads.estimate_id = estimates.id))`;
-// Nothing but the form's own lead points at the draft, and nobody has worked
-// that lead: still new, unassigned, no activity by a person. IS NOT TRUE: a lead
-// with a missing customer or type proves nothing, so it blocks.
+// The form's own lead must be found and be unworked: still new, unassigned, no
+// activity by a person. An empty form draft is not linked to its lead (lead-webhook.js
+// linkableLeadEstimateId), so that one is found by customer, made with or after the
+// draft. No lead, or one with a missing customer or type, proves nothing: it blocks.
 const FRESH_FORM_SHELL_SQL = `(${DRAFT_UNUSED_SQL}
   AND created_at >= ?
   AND ${ONLY_AUTOMATION_WROTE_SQL}
-  AND NOT EXISTS (
-    SELECT 1 FROM leads l
+  AND COALESCE((
+    SELECT bool_and((l.lead_type = 'form_submission' AND l.status = 'new' AND l.deleted_at IS NULL
+        AND l.assigned_to IS NULL AND l.customer_id = estimates.customer_id
+        AND NOT EXISTS (SELECT 1 FROM lead_activities a
+          WHERE a.lead_id = l.id AND COALESCE(a.performed_by, '') <> 'system')) IS TRUE)
+      FROM leads l
      WHERE l.estimate_id = estimates.id
-       AND (l.lead_type = 'form_submission' AND l.status = 'new' AND l.deleted_at IS NULL
-         AND l.assigned_to IS NULL AND l.customer_id = estimates.customer_id
-         AND NOT EXISTS (SELECT 1 FROM lead_activities a
-           WHERE a.lead_id = l.id AND COALESCE(a.performed_by, '') <> 'system')) IS NOT TRUE
-  ))`;
+        OR (l.estimate_id IS NULL AND l.lead_type = 'form_submission'
+          AND l.customer_id = estimates.customer_id AND l.created_at >= estimates.created_at)
+  ), false))`;
 
 const phoneIs = (query, last10) => query.whereRaw(
   "right(regexp_replace(coalesce(customer_phone, ''), '[^0-9]', '', 'g'), 10) = ?", [last10],

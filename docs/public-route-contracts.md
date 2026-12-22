@@ -6889,8 +6889,8 @@ DARK behind `GATE_QUOTE_TOOL_TEXT_SINCE`, an ISO time with a zone; unset or
 future = everything above, unchanged). For a web-form draft made after that
 time, "older than 30 minutes, never written, no lead" is replaced by: written
 only by the form's own automation (its stamp equals the row's `updated_at`),
-and the only lead on it is the form's own, new, unassigned, with no activity
-by a person. The run locks those drafts while it writes its own estimate and
+and the form's own lead is found (linked, or by customer when the empty draft
+is not linked), new, unassigned, with no activity by a person. The run locks those drafts while it writes its own estimate and
 still never writes them. The run sends no text: it writes a waiting row, and
 ten minutes later a job sends the same "your quote is ready" text
 (`quote_wizard_booking_invite`), at most one per phone in 24 hours, and

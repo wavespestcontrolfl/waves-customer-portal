@@ -58,6 +58,12 @@ async function waitAgain(to, conn = db, now = new Date()) {
   await conn(TEXTS).where({ phone_digits: last10(to) }).whereNull('outcome').update({ due_at: new Date(now.getTime() + WAIT_MS) });
 }
 
+// The run ended with nothing to book online: a price only the office can give, or this
+// quote itself lost its link. The waiting text would promise what is no longer there.
+async function dropWaiting(to, conn = db) {
+  await conn(TEXTS).where({ phone_digits: last10(to) }).whereNull('outcome').del();
+}
+
 async function deliver({ to, body, leadId, providerPreSendCheck }) {
   // No quiet-hours requeue: public_quote_booking_sms is a customer-action entry
   // point (owner rulings 2026-08-29, 2026-11-02: a quote request is answered at
@@ -78,7 +84,7 @@ async function deliver({ to, body, leadId, providerPreSendCheck }) {
 
 // null = clear to send. A check that fails is a stop.
 const stopFor = (conn, row) => quoteTextStop(conn, {
-  estimateId: row.estimate_id, phoneDigits: row.phone_digits, openStatuses: row.details.published ? ['sent', 'viewed'] : ['draft'],
+  estimateId: row.estimate_id, leadId: row.lead_id, phoneDigits: row.phone_digits, openStatuses: row.details.published ? ['sent', 'viewed'] : ['draft'],
 }).catch((err) => {
   logger.warn(`[quote-tool-text] stop check failed, no text: ${err.code || err.name || 'error'}`);
   return 'check_failed';
@@ -127,10 +133,15 @@ async function sendUnderClaim(row) {
   return { outcome: settle.release ? 'not_sent' : 'sending' };
 }
 
-async function settleOne({ phone_digits: phoneDigits }, now) {
+// Waiting texts whose ten minutes are over. The price itself must be from after the
+// switch: rows left from an earlier time it was on never go out (no backlog).
+const dueRows = (now, since) => db(TEXTS).whereNull('outcome').where('due_at', '<=', now)
+  .where('due_at', '>=', new Date(since.getTime() + WAIT_MS));
+
+async function settleOne({ phone_digits: phoneDigits }, now, since) {
   // Committed before the checks and the send: a crash loses a text, never doubles
   // one. A person who priced again since the read has a later due_at: not taken.
-  const [row] = await db(TEXTS).where({ phone_digits: phoneDigits }).whereNull('outcome').where('due_at', '<=', now)
+  const [row] = await dueRows(now, since).where({ phone_digits: phoneDigits })
     .update({ outcome: 'sending', decided_at: now }).returning('*');
   if (!row) return 'waiting';
   const tooLate = now.getTime() - new Date(row.due_at).getTime() > TOO_LATE_MS;
@@ -142,10 +153,11 @@ async function settleOne({ phone_digits: phoneDigits }, now) {
 /** The minute job (a step of runLeadCallbackTick). Off = no read, no text. */
 async function processWizardTexts(now = new Date()) {
   const counts = {};
-  if (!require('../config/feature-gates').quoteToolTextSinceDate?.()) return counts;
-  const rows = await db(TEXTS).whereNull('outcome').where('due_at', '<=', now).orderBy('due_at').limit(50).select('phone_digits');
+  const since = require('../config/feature-gates').quoteToolTextSinceDate?.();
+  if (!since) return counts;
+  const rows = await dueRows(now, since).orderBy('due_at').limit(50).select('phone_digits');
   for (const row of rows) {
-    const outcome = await settleOne(row, now).catch((err) => {
+    const outcome = await settleOne(row, now, since).catch((err) => {
       logger.error(`[quote-tool-text] text failed: ${err.code || err.name || 'error'}`);
       return 'failed';
     });
@@ -168,15 +180,17 @@ async function sendReadyText({ to, link, leadId, estimateId, firstName, serviceL
 }
 
 /**
- * The quote tool showed this person a price. `link` is null when this run has no
- * link to give; `published`: the link is this run's own quote page. Never throws:
- * a text must not fail the quote.
+ * A quote run ended for this phone. `link` is null when it has no link to give;
+ * `estimateId`: the quote this run wrote, null when an earlier one stands;
+ * `quoteRequired`: no price, the office gives it; `published`: the link is this run's
+ * own quote page. Never throws: a text must not fail the quote.
  */
 async function wizardPriceShown(run) {
   try {
     if (!require('../config/feature-gates').quoteToolTextSinceDate?.()) {
       if (run.link) await sendReadyText(run);
     } else if (run.link && run.estimateId) await queueWizardText(run);
+    else if (run.quoteRequired || run.estimateId) await dropWaiting(run.to);
     else await waitAgain(run.to);
   } catch (err) {
     logger.error(`[public-quote] Quote text failed for lead ${run.leadId}: ${err.code || err.name || 'error'}`);

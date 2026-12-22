@@ -4496,10 +4496,10 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
         logger.error(`[public-quote] pre-SMS address recheck failed — booking SMS and response link withheld: ${smsRecheckErr.code || smsRecheckErr.name || 'error'}`);
       }
     }
-    if (normalizedPhone && !quoteRequired) {
+    if (normalizedPhone) {
       await require('../services/quote-tool-text').wizardPriceShown({
         to: normalizedPhone, firstName: contactFirstName, serviceLabel: bookingServiceLabel || serviceInterest,
-        link: smsLinkDeliverable ? bookingUrl : null, published: !!bookingUrl && bookingUrl === websiteEstimateUrl,
+        link: smsLinkDeliverable && !quoteRequired ? bookingUrl : null, quoteRequired: !!quoteRequired, published: !!bookingUrl && bookingUrl === websiteEstimateUrl,
         leadId: lead.id, estimateId: draftEstimateId,
       });
     }

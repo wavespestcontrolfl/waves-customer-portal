@@ -16,6 +16,7 @@
 const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const { toE164 } = require('../utils/phone');
 const { KEY_PREFIX: FIRST_VISIT_KEY_PREFIX } = require('./estimate-first-visit-request');
+const { wizardDraftSelfServeBookable } = require('./booking-pay-at-visit');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
 const { HUMAN_REPLY_TYPES } = require('./sms-suggest-mode');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
@@ -31,16 +32,29 @@ const SELF_SERVE_LEADS = ['form_submission', 'quote_wizard', 'lawn_diagnostic', 
 const digitsOf = (value) => String(value || '').replace(/\D/g, '').slice(-10);
 const last10Is = (column) => `RIGHT(regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10) = ?`;
 
+// Is the link still theirs and still live? The office can correct a phone on the
+// lead or the customer and not on the quote: this number may then be a stranger's.
+// A draft's link is a booking link: a later run or an edit can end that.
+async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
+  if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
+    || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
+  if (estimate.status === 'draft' && !wizardDraftSelfServeBookable(estimate)) return 'not_bookable';
+  const lead = await conn('leads').where({ id: leadId }).first('phone');
+  const customer = estimate.customer_id && await conn('customers').where({ id: estimate.customer_id }).first('phone');
+  const phones = [lead?.phone, customer?.phone || estimate.customer_phone];
+  return phones.every((phone) => digitsOf(phone) === phoneDigits) ? null : 'phone_changed';
+}
+
 /**
  * The first reason this quote's text must not go, or null.
  * @param {string[]} openStatuses the statuses in which this link is still live
  */
-async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
+async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatuses }) {
   const estimate = await conn('estimates').where({ id: estimateId })
-    .first('customer_id', 'customer_phone', 'customer_email', 'status', 'archived_at', 'accepted_at', 'declined_at', 'created_at',
-      conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
-  if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
-    || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
+    .first('source', 'service_interest', 'estimate_data', 'customer_id', 'customer_phone', 'customer_email', 'status',
+      'archived_at', 'accepted_at', 'declined_at', 'created_at', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
+  const closed = await linkStop(conn, estimate, { leadId, phoneDigits, openStatuses });
+  if (closed) return closed;
 
   const since = new Date(new Date(estimate.created_at).getTime() - WINDOW_MS);
   const byPhone = (query, column) => query.whereRaw(last10Is(column), [phoneDigits]);
@@ -93,7 +107,8 @@ async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
       .whereIn('lead_id', leadIds)],
     // The form's own unsent draft is not a quote they have.
     ['other_quote', () => byPhone(conn('estimates'), 'customer_phone').whereNot({ id: estimateId }).whereNull('archived_at')
-      .where('created_at', '>=', estimate.created_at).whereRaw("NOT (source = 'lead_webhook' AND status = 'draft')")],
+      .where((q) => q.where('created_at', '>=', estimate.created_at).orWhere('sent_at', '>=', estimate.created_at).orWhere({ status: 'sending' }))
+      .whereRaw("NOT (source = 'lead_webhook' AND status = 'draft')")],
   ];
   for (const [reason, query] of checks) {
     if (await query().first(conn.raw('1 AS hit'))) return reason;

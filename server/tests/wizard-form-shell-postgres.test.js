@@ -461,15 +461,28 @@ postgres('untouched web-form shell drafts and the quote wizard (live Postgres)',
       }],
       ['is for another property', (id) => trx('estimates').where({ id }).update({ address: '88 Other Ave, Parrish, FL 34219' })],
       ['has no clean address', (id) => trx('estimates').where({ id }).update({ address: '12 Sample St' })],
-    ])('a fresh draft that %s still blocks', async (_label, change) => {
+    ])('a fresh draft that %s still blocks', async (label, change) => {
       const id = await freshDraft();
+      if (!/ lead /.test(label)) await ownLead(id);
       await change(id);
 
       expect(await freshOnly()).toBe(false);
     });
 
-    test('an office estimate beside the fresh draft still blocks', async () => {
+    test('an empty form draft is not linked to its lead: the lead is found by customer, and must be unworked', async () => {
       await freshDraft();
+      expect(await freshOnly()).toBe(false);
+      const lead = await ownLead(null);
+      expect(await freshOnly()).toBe(true);
+      await trx('leads').where({ id: lead }).update({ status: 'contacted' });
+      expect(await freshOnly()).toBe(false);
+      await trx('leads').where({ id: lead }).update({ status: 'new' });
+      await trx('lead_activities').insert({ lead_id: lead, activity_type: 'note', description: 'called', performed_by: 'Staff' });
+      expect(await freshOnly()).toBe(false);
+    });
+
+    test('an office estimate beside the fresh draft still blocks', async () => {
+      await ownLead(await freshDraft());
       await estimate({ source: 'manual' });
 
       expect(await freshOnly()).toBe(false);
