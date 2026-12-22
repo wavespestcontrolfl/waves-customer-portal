@@ -274,7 +274,8 @@ describe("Unified Knowledge interactions", () => {
     // No captions under the card titles.
     expect(screen.getByText("Search index")).toBeInTheDocument();
     expect(screen.queryByText(/free signal|synced nightly/)).toBeNull();
-    expect(screen.getByLabelText("Knowledge health score: 85")).toBeInTheDocument();
+    // The score says what it is out of.
+    expect(screen.getByLabelText("Knowledge health score: 85")).toHaveTextContent("85of 100");
   });
 
   it("lists every health issue, and a tap on one hands its article to the page to open", async () => {
@@ -582,6 +583,24 @@ describe("Unified Knowledge interactions", () => {
     answerSave({ ...ENTRY, content: "First, saved" });
     await waitFor(() => expect(adminFetch.mock.calls.filter(([p]) => String(p).startsWith("/admin/kb?")).length).toBeGreaterThan(1));
     expect(screen.getByRole("textbox", { name: "Content" })).toHaveValue("Second, still typing");
+  });
+
+  it("shows the title once when the article opens with it as a heading; the editor keeps the saved text", async () => {
+    const saved = "# Rodent Exclusion Protocol\n\nSeal every gap.\n\n## Steps\nInspect first.";
+    adminFetch.mockResolvedValue({ entries: [{ ...ENTRY, content: saved }, { ...ENTRY, id: "kb-2", title: "Other title", content: "# Its own heading\n\nBody." }], total: 2 });
+    surface(<BrowseTab showFeedback={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+
+    expect(screen.getByText("Seal every gap.")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Steps" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Rodent Exclusion Protocol" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(screen.getByRole("textbox", { name: "Content" })).toHaveValue(saved);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    // A heading that says something else stays.
+    fireEvent.click(screen.getByRole("button", { name: /Other title/ }));
+    expect(await screen.findByRole("heading", { name: "Its own heading" })).toBeInTheDocument();
   });
 
   it("formats selected article Markdown without trapping content inside a 400px scroll box", async () => {

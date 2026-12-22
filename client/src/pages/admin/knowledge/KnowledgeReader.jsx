@@ -119,12 +119,13 @@ export function HealthCheck({ onOpenArticle }) {
         <CardHeader>
           <div className="flex flex-wrap items-center gap-4">
             <div
-              className={`flex h-16 w-16 items-center justify-center rounded-md border text-22 font-medium u-nums ${scoreBandClass(health.healthScore)}`}
+              className={`flex h-16 w-16 shrink-0 flex-col items-center justify-center rounded-md border u-nums ${scoreBandClass(health.healthScore)}`}
               aria-label={`Knowledge health score: ${health.healthScore ?? "unavailable"}`}
             >
-              {health.healthScore ?? "—"}
+              <span className="text-22 font-medium leading-none">{health.healthScore ?? "—"}</span>
+              <span className="text-ui-caption leading-tight">of 100</span>
             </div>
-            <div>
+            <div className="min-w-0 flex-1">
               <CardTitle className="text-18">Knowledge health & freshness</CardTitle>
               <p className="mt-1 text-ui-caption text-ink-secondary u-nums">
                 {health.totalArticles ?? "Unavailable"} written articles • {issuesAvailable ? issues.length : "Unavailable"} issues

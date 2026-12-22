@@ -20,7 +20,7 @@ import MobileListFilters from "../../../components/admin/MobileListFilters";
 import SafeMarkdown from "../../../components/SafeMarkdown";
 import { useUnsavedLeaveGuard } from "../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, confidenceLabel, formatDate, parseArray, plainLabel } from "./config";
+import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, confidenceLabel, formatDate, parseArray, plainLabel, withoutRepeatedTitle } from "./config";
 
 const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
 
@@ -270,7 +270,7 @@ function EntryBodySection({ editing, editable, selected, editContent, setEditCon
       </div>
     );
   }
-  return <SafeMarkdown markdown={selected.content} className={ADMIN_ARTICLE_TEXT} style={ADMIN_ARTICLE_THEME} />;
+  return <SafeMarkdown markdown={withoutRepeatedTitle(selected.content, selected.title)} className={ADMIN_ARTICLE_TEXT} style={ADMIN_ARTICLE_THEME} />;
 }
 
 function KnowledgeEntryDetail({

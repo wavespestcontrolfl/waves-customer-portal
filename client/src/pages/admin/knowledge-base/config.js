@@ -55,6 +55,14 @@ export const ADMIN_ARTICLE_THEME = {
 // Article text at the admin reading size (the shared reader sets 15px for the public pages).
 export const ADMIN_ARTICLE_TEXT = "[&_p]:text-[16px] [&_ul]:text-[16px] [&_ol]:text-[16px]";
 
+// An article that opens with its own title as a heading would show the title twice, under the card's title:
+// that one heading is left out of the reading view. The saved text and the editor keep it.
+export function withoutRepeatedTitle(content, title) {
+  const opening = /^\s*#[ \t]+([^\n]*)\n*/.exec(content || "");
+  const repeats = opening && opening[1].trim().toLowerCase() === String(title || "").trim().toLowerCase();
+  return repeats ? content.slice(opening[0].length) : content;
+}
+
 export function formatDate(value, includeTime = false) {
   if (!value) return "Never";
   const date = new Date(value);
