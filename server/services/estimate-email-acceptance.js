@@ -19,6 +19,7 @@ const CONTACT_EMAIL_COLS = ['email', 'service_contact_email', 'service_contact2_
 const ACCEPT_VETO_PATTERNS = [
   /\?/,
   /\b(?:if|unless|but|however|except|instead|maybe|might|wait|hold\s+on|pending|depends|question|change|revised?|adjust|lower|discount|cheaper|different|modify|update)\b/i,
+  /\b(?:before|once|after|until|when|whenever|provided|assuming|as\s+long\s+as|so\s+long\s+as|only\s+when|first|confirm|clarify|verify|explain|send\s+(?:me|us|over)?\s*(?:the\s+)?(?:terms|contract|details|breakdown|copy|info|information|paperwork|agreement))\b/i,
   /\b(?:check\s+with|talk\s+(?:to|with)|discuss|husband|wife|spouse|partner|hoa|board|boss|manager|landlord|think\s+about|let\s+you\s+know|get\s+back|not\s+sure)\b/i,
   /\b(?:not|no|don'?t|do\s+not|didn'?t|won'?t|can'?t|cannot|wouldn'?t|shouldn'?t|never|decline|declined|pass|cancel|close\s+out|unsubscribe|stop|another\s+company|went\s+with)\b/i,
 ];

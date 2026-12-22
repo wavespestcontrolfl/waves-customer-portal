@@ -31,6 +31,8 @@ describe('classifyEstimateEmailAcceptance (pure fail-closed)', () => {
   test.each([
     ['question', 'I approve, can we start Tuesday?'],
     ['condition', 'I approve if you can take $50 off'],
+    ['prerequisite before approving', 'Before I approve the estimate, please send the terms.'],
+    ['prerequisite once confirmed', 'I approve the quote once you confirm the appointment date.'],
     ['hesitation', 'Looks good, let me talk to my wife first'],
     ['negation/decline', 'I do not approve this estimate'],
     ['quoted acceptance only', 'Thanks!\n\nOn Mon, Dec 21, 2026 someone wrote:\n> I approve'],
