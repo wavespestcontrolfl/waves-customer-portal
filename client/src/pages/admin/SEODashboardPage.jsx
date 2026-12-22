@@ -649,7 +649,7 @@ export default function WavesSEODashboard() {
             <UiCard className="p-5 [margin-bottom:20px]">
               <SectionTitle>Keyword AI Tracking</SectionTitle>
               <div className="overflow-x-auto">
-                <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+                <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                   <THead>
                     <TR className="border-b border-hairline border-zinc-200">
                       {[
@@ -677,7 +677,7 @@ export default function WavesSEODashboard() {
                         <TD className="[padding:10px_12px] font-medium text-zinc-900">
                           {kw.keyword}
                         </TD>
-                        <TD className="[padding:10px_12px]">
+                        <TD data-label="AI Overview" className="[padding:10px_12px]">
                           {kw.aio ? (
                             <span className="text-zinc-900 font-medium">
                               Yes
@@ -686,10 +686,10 @@ export default function WavesSEODashboard() {
                             <span className="text-ink-secondary">No</span>
                           )}
                         </TD>
-                        <TD className="[padding:10px_12px]">
+                        <TD data-label="Status" className="[padding:10px_12px]">
                           <StatusDot status={kw.status} />
                         </TD>
-                        <TD
+                        <TD data-label="Cited Instead"
                           className={`px-3 py-2.5 ${
                             kw.citedBy === "--"
                               ? "font-normal text-ink-tertiary"
@@ -698,7 +698,7 @@ export default function WavesSEODashboard() {
                         >
                           {kw.citedBy}
                         </TD>
-                        <TD className="[padding:10px_12px] text-ink-secondary">
+                        <TD data-label="Provider" className="[padding:10px_12px] text-ink-secondary">
                           {kw.provider}
                         </TD>
                       </TR>
@@ -896,7 +896,7 @@ export default function WavesSEODashboard() {
               Keyword Rankings
             </SectionTitle>
             <div className="overflow-x-auto">
-              <Table className="[width:100%] [border-collapse:collapse] text-ui-body">
+              <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
                 <THead>
                   <TR className="border-b border-hairline border-zinc-200">
                     {[
@@ -927,7 +927,7 @@ export default function WavesSEODashboard() {
                       <TD className="[padding:10px_12px] font-medium text-zinc-900 whitespace-nowrap">
                         {kw.keyword}
                       </TD>
-                      <TD className="[padding:10px_12px] text-center">
+                      <TD data-label="Organic" className="[padding:10px_12px] text-center">
                         <PositionBadge pos={kw.organic} />
                         {kw.prev != null &&
                           kw.organic != null &&
@@ -940,18 +940,18 @@ export default function WavesSEODashboard() {
                             </span>
                           )}
                       </TD>
-                      <TD className="[padding:10px_12px] text-center">
+                      <TD data-label="Map Pack" className="[padding:10px_12px] text-center">
                         <PositionBadge pos={kw.mapPack} />
                       </TD>
-                      <TD className="[padding:10px_12px]">
+                      <TD data-label="Category" className="[padding:10px_12px]">
                         <span className="[padding:2px_8px] rounded-sm text-ui-body font-medium bg-zinc-100 text-ink-secondary">
                           {kw.category ? categoryLabel(kw.category) : "—"}
                         </span>
                       </TD>
-                      <TD className="[padding:10px_12px] text-ink-secondary text-ui-body">
+                      <TD data-label="City" className="[padding:10px_12px] text-ink-secondary text-ui-body">
                         {kw.city}
                       </TD>
-                      <TD className="[padding:10px_12px]">
+                      <TD data-label="Trend" className="[padding:10px_12px]">
                         <Sparkline data={kw.trend} />
                       </TD>
                     </TR>

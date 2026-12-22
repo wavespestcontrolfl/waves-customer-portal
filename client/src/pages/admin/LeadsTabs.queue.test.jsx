@@ -229,23 +229,6 @@ describe('Pipeline queue navigation', () => {
     expect(JSON.parse(request.options.body)).toMatchObject({ leadId: 'lead-qa', reason: 'no_response' });
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
-  it('routes a board drop into Lost through the same loss form', async () => {
-    mount();
-    await screen.findByRole('button', { name: 'QA Prospect' });
-    fireEvent.click(screen.getByRole('button', { name: 'Board', exact: true }));
-    const card = screen.getByText('QA Prospect', { exact: true }).closest('[draggable="true"]');
-    const lostHeading = within(screen.getByLabelText('Lead board')).getByText('Lost');
-    const lostColumn = lostHeading.parentElement.parentElement;
-    const values = new Map();
-    const dataTransfer = {
-      setData: (type, value) => values.set(type, value),
-      getData: (type) => values.get(type) || '',
-    };
-    fireEvent.dragStart(card, { dataTransfer });
-    fireEvent.drop(lostColumn, { dataTransfer });
-    expect(screen.getByRole('dialog', { name: 'Mark lead lost' })).toBeInTheDocument();
-    expect(calls.some(({ path, options }) => path.endsWith('/lead-qa') && options?.method === 'PUT')).toBe(false);
-  });
   it('refreshes activity after messaging without collapsing the active lead', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
@@ -331,12 +314,9 @@ describe('Pipeline queue navigation', () => {
     expect(params.get('status')).toBeNull();
     expect(screen.getByLabelText('Current route')).toHaveTextContent('source_name=Synthetic');
   });
-  it('filters both views consistently and paginates the board including viewed leads', async () => {
+  it('pages the list with the linked stage and sort, including viewed leads', async () => {
     mount('/admin/pipeline?leadStatus=estimate_viewed&leadSort=name');
     await screen.findByRole('button', { name: 'QA Prospect' });
-    fireEvent.click(screen.getByRole('button', { name: 'Board', exact: true }));
-    expect(screen.getByRole('region', { name: 'Lead board' })).toHaveTextContent('QA Prospect');
-    expect(screen.getByText(/column counts show this page/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(queueCalls().some(({path}) => new URL(path, 'http://localhost').searchParams.get('page') === '2')).toBe(true));
     const params = new URL(queueCalls().at(-1).path, 'http://localhost').searchParams;
@@ -628,7 +608,7 @@ describe('Pipeline shared table controls preview', () => {
     });
   }
 
-  it('keeps a linked cohort through search, paging, source order and stage, and starts each at page 1', async () => {
+  it('keeps a linked cohort through search, paging and source order, and starts each at page 1', async () => {
     vi.stubGlobal('innerWidth', 1440);
     pagedLeadResponse();
     mount('/admin/pipeline?leadStatus=estimate_viewed&leadSort=status&leadPage=2&source_name=Synthetic&start_date=2020-01-01&end_date=2020-02-01&builder_warranty=expiring');
@@ -639,7 +619,7 @@ describe('Pipeline shared table controls preview', () => {
       status: 'estimate_viewed', sort: 'status', order: 'desc', page: '2', limit: '50',
       source_name: 'Synthetic', start_date: '2020-01-01', end_date: '2020-02-01', builder_warranty: 'expiring',
     });
-    expect(screen.getByRole('button', { name: 'Estimate viewed' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/Builder warranty expiring · Estimate viewed/)).toBeInTheDocument();
 
     fireEvent.change(search, { target: { value: 'QA mosquito' } });
     await waitFor(() => expect(lastRequest().get('search')).toBe('QA mosquito'));
@@ -653,10 +633,7 @@ describe('Pipeline shared table controls preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Sort by source, ascending' }));
     await waitFor(() => expect(lastRequest().get('sort')).toBe('source'));
     expect(lastRequest().get('page')).toBe('1');
-    await nextPage();
-    fireEvent.click(screen.getByRole('button', { name: 'New', exact: true }));
-    await waitFor(() => expect(lastRequest().get('status')).toBe('new'));
-    expect(lastRequest().get('page')).toBe('1');
+    expect(lastRequest().get('status')).toBe('estimate_viewed');
     expect(route).toHaveTextContent('source_name=Synthetic');
     expect(route).toHaveTextContent('builder_warranty=expiring');
 

@@ -4,10 +4,10 @@
 // no database and no model call. The catalog wins a species disagreement (owner
 // ruling 2026-09-28), so the tool lists these ahead of the knowledge base.
 
-const catalog = require('../species-catalog');
-const { isApproved } = require('../species-catalog-approval');
-const { fieldChecksForSpecies } = require('../species-field-checks');
-const { speciesTitle } = require('../knowledge-index/connectors');
+const catalog = require('./species-catalog');
+const { isApproved } = require('./species-catalog-approval');
+const { fieldChecksForSpecies } = require('./species-field-checks');
+const { speciesTitle } = require('./knowledge-index/connectors');
 
 const MAX_SPECIES = 2;
 

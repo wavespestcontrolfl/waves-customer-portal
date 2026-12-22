@@ -40,9 +40,9 @@ describe('staff field checks', () => {
   test('only the staff list and the staff assistant read them, and the catalog entries never carry them', () => {
     const readers = sourceFiles(SERVER).filter((f) => /species-field-checks|pest-id-field-checks/.test(fs.readFileSync(f, 'utf8')));
     expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual([
-      'routes/tech-knowledge.js', 'services/intelligence-bar/species-knowledge.js', 'services/species-field-checks.js',
+      'routes/tech-knowledge.js', 'services/species-field-checks.js', 'services/species-staff-search.js',
     ]);
-    const assistant = sourceFiles(SERVER).filter((f) => /species-knowledge'/.test(fs.readFileSync(f, 'utf8')));
+    const assistant = sourceFiles(SERVER).filter((f) => /species-staff-search'/.test(fs.readFileSync(f, 'utf8')));
     expect(assistant.map((f) => path.relative(SERVER, f))).toEqual(['services/intelligence-bar/tech-tools.js']);
     expect(catalog.listEntries().filter((e) => 'field_check' in e || 'fieldChecks' in e)).toEqual([]);
   });

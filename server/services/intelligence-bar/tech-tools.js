@@ -20,7 +20,7 @@ const { openInvoiceFacts } = require('../visit-context/balance');
 const { baseQuantityUnit, normalizeInventoryUnit } = require('../inventory-units');
 const { loadActiveAliasRows, activeProductsForAlias } = require('../purchase-receipts/product-matcher');
 const { loadServiceRecordFacts, SERVICE_RECORD_COLUMNS } = require('./service-record-facts');
-const { searchApprovedSpecies } = require('./species-knowledge');
+const { searchApprovedSpecies } = require('../species-staff-search');
 
 const TECH_TOOLS = [
   {

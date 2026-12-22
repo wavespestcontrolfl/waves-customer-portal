@@ -14,7 +14,7 @@ jest.mock('../models/db', () => jest.fn(() => ({
 })));
 
 const catalog = require('../services/species-catalog');
-const { searchApprovedSpecies } = require('../services/intelligence-bar/species-knowledge');
+const { searchApprovedSpecies } = require('../services/species-staff-search');
 const { executeTechTool } = require('../services/intelligence-bar/tech-tools');
 
 const TECH = { techId: 'tech-1', techName: null };
