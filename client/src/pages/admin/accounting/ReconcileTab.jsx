@@ -31,6 +31,13 @@ const RECONCILABLE_SUB_TYPES = new Set([
   "checking", "savings", "stripe_clearing", "undeposited_funds", "credit_card", "loan_payable",
 ]);
 
+// The bank feed stamps its balance with a day or a full timestamp; the date box takes an Eastern day.
+function balanceDay(value, today) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return value;
+  const stamp = new Date(value || "");
+  return Number.isNaN(stamp.getTime()) ? today : etDateString(stamp);
+}
+
 function PlaidBalanceBanner({ snapshot, onApply }) {
   if (!snapshot || snapshot.plaid_balance_cents === null) return null;
   const masksText = snapshot.masks.map((m) => `••${m}`).join(" + ") || "linked";
@@ -116,7 +123,7 @@ function StartReconciliationDialog({ accounts, plaidSnapshots, today, onClose, o
             onApply={() => {
               setEndingBalance((plaid.plaid_balance_cents / 100).toFixed(2));
               // The balance is as of the feed's last update, which is not always today.
-              setEndDate(plaid.balance_as_of || today);
+              setEndDate(balanceDay(plaid.balance_as_of, today));
             }}
           />
         </DialogBody>
@@ -281,12 +288,9 @@ export default function ReconcileTab({ onChanged }) {
     }
   };
 
-  const unclearedPlaidCount = workspace
-    ? (workspace.lines || []).filter((l) => !l.cleared && l.plaid_backed).length
-    : 0;
-  const unclearedCount = workspace
-    ? (workspace.lines || []).filter((l) => !l.cleared).length
-    : 0;
+  const uncleared = (workspace?.lines || []).filter((l) => !l.cleared);
+  const unclearedCount = uncleared.length;
+  const unclearedPlaidCount = uncleared.filter((l) => l.plaid_backed).length;
 
   const openEditStatement = () => {
     if (!workspace) return;
@@ -460,7 +464,7 @@ export default function ReconcileTab({ onChanged }) {
       ) : (
         <>
           <div className="flex justify-end empty:hidden">
-            <MobileCreateAction variant="primary" disabled={!accounts.length} onClick={() => { setError(""); setSuccess(""); setStarting(true); }}>
+            <MobileCreateAction variant="primary" disabled={busy || !accounts.length} onClick={() => { setError(""); setSuccess(""); setStarting(true); }}>
               Start reconciliation
             </MobileCreateAction>
           </div>

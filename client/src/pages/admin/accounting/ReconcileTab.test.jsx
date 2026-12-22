@@ -118,6 +118,41 @@ describe("ReconcileTab", () => {
     expect(within(popup).getByLabelText("Statement Ending Balance ($)")).toHaveValue("");
   });
 
+  it("fills the statement date with the Eastern day of the bank feed's balance time", async () => {
+    serveReconcile({
+      plaid: [{
+        account_id: "acct-checking", plaid_balance_cents: 120000, gl_balance_cents: 120000, drift_cents: 0, matched: true,
+        partial_feed: false, masks: ["1111"], balance_as_of: "2026-11-06T02:30:00Z",
+      }],
+    });
+    render(<ReconcileTab />);
+    const popup = await openStartPopup();
+
+    fireEvent.click(within(popup).getByRole("button", { name: "Use Plaid Balance" }));
+
+    // 02:30 UTC on Nov 6 is still Nov 5 in Florida.
+    expect(within(popup).getByLabelText("Statement Ending Date")).toHaveValue("2026-11-05");
+    expect(within(popup).getByLabelText("Statement Ending Balance ($)")).toHaveValue("1200.00");
+  });
+
+  it("holds Start while a session is opening", async () => {
+    let finishOpening;
+    serveReconcile({ sessions: [SESSION] });
+    const served = global.fetch;
+    global.fetch = vi.fn((url, options) => (String(url).endsWith("/reconciliations/rec-1")
+      ? new Promise((resolve) => { finishOpening = resolve; })
+      : served(url, options)));
+    render(<ReconcileTab />);
+    const start = await screen.findByRole("button", { name: "Start reconciliation" });
+    await waitFor(() => expect(start).toBeEnabled());
+
+    fireEvent.click(await screen.findByRole("button", { name: "Resume" }));
+
+    expect(start).toBeDisabled();
+    finishOpening({ ok: true, status: 200, json: () => Promise.resolve(workspaceOf()) });
+    expect(await screen.findByRole("button", { name: "Edit Statement" })).toBeInTheDocument();
+  });
+
   it("shows a partial bank feed but does not offer its balance", async () => {
     serveReconcile({
       plaid: [{ account_id: "acct-checking", plaid_balance_cents: 120000, gl_balance_cents: 150000, drift_cents: 30000, matched: false, partial_feed: true, masks: ["1111"] }],
