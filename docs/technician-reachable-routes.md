@@ -314,6 +314,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId` | admin-visit-closeouts |
 | POST | `/api/admin/visit-closeouts/:visitId/resume` | admin-visit-closeouts |
+| GET | `/api/admin/visit-customer-info/:visitId` | admin-visit-customer-info |
+| PUT | `/api/admin/visit-customer-info/:visitId` | admin-visit-customer-info |
 | GET | `/api/admin/wiki` | admin-wiki |
 | GET | `/api/admin/wiki/:slug(*)` | admin-wiki |
 | GET | `/api/admin/wiki/log` | admin-wiki |

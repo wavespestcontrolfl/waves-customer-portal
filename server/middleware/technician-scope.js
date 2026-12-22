@@ -58,6 +58,8 @@ const TECHNICIAN_ALLOW_LIST = [
   // customer's report"). The route returns name, address, service and the report link: no price, no phone.
   { bucket: 'reports-read', methods: READ, pattern: /^\/api\/admin\/report-archive$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/admin\/visit-closeouts(\/.*)?$/ },
+  // The visit's Customer info card (sprinklers, pets): the service pins it to the caller's own visit.
+  { bucket: 'own-visits', methods: ['GET', 'HEAD', 'PUT'], pattern: /^\/api\/admin\/visit-customer-info\/[^/]+$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/services(\/.*)?$/ },
   { bucket: 'own-visits', methods: ANY, pattern: /^\/api\/tech\/line(\/.*)?$/ },
   // Instant answers (next stop, access notes, last treatment): read-only, and the
