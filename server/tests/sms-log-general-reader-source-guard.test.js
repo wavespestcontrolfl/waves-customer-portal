@@ -63,8 +63,8 @@ const WINDOW_SPAN = 15;
 const ALLOWLIST = [
   {
     file: 'services/tech-visit-texts.js',
-    snippet: "const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn('twilio_sid', sids).select('from_phone', 'message_body', 'created_at', 'twilio_sid');",
-    reason: "numberPieceSids: inbound rows named by their own MessageSid; a send reservation is always an outbound row. It returns ids only.",
+    snippet: "const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');",
+    reason: "numberPieceIds: inbound rows named by their own id or MessageSid; a send reservation is always an outbound row. It returns ids only.",
   },
   {
     file: 'services/tech-visit-texts.js',

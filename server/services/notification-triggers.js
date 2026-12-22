@@ -255,15 +255,24 @@ function technicianRowCopy(row) {
 }
 
 // A page of stored rows as a technician reads them. The first piece of a card number sent in parts was stored before the next
-// piece came, so each customer-text row is looked up again in the text log by its Twilio id.
+// piece came, so the texts behind each row are looked up again in the text log: by Twilio id, or by log id for a follow-up reminder.
 async function technicianRowCopies(rows, conn) {
+  const { numberPieceIds } = require('./tech-visit-texts');
   const read = rows.map((row) => {
-    const metadata = typeof row?.metadata === 'string' ? parseStored(row.metadata) : row?.metadata;
-    return { row, metadata, sid: CUSTOMER_TEXT_TRIGGERS.has(metadata?.triggerKey) ? metadata.payload?.twilioSid : null };
+    const metadata = (typeof row?.metadata === 'string' ? parseStored(row.metadata) : row?.metadata) || {};
+    const sids = CUSTOMER_TEXT_TRIGGERS.has(metadata.triggerKey) ? [metadata.payload?.twilioSid] : [];
+    const logIds = metadata.triggerKey === 'sms_operational_followup' ? [metadata.sms_log_id, ...(metadata.spoke_for || [])] : [];
+    return { row, metadata, sids: sids.filter(Boolean).map(String), logIds: logIds.filter(Boolean).map(String) };
   });
-  const pieces = await require('./tech-visit-texts').numberPieceSids(conn, [...new Set(read.map((item) => item.sid).filter(Boolean))]);
-  return read.map(({ row, metadata, sid }) => technicianRowCopy(pieces.has(sid)
-    ? { ...row, metadata: { ...metadata, payload: { ...metadata.payload, billing: true } } } : row));
+  const [bySid, byLogId] = await Promise.all([
+    numberPieceIds(conn, 'twilio_sid', [...new Set(read.flatMap((item) => item.sids))]),
+    numberPieceIds(conn, 'id', [...new Set(read.flatMap((item) => item.logIds))]),
+  ]);
+  return read.map(({ row, metadata, sids, logIds }) => {
+    if (logIds.some((id) => byLogId.has(id))) return technicianRowCopy({ ...row, metadata: { ...metadata, billing: true } });
+    if (sids.some((id) => bySid.has(id))) return technicianRowCopy({ ...row, metadata: { ...metadata, payload: { ...metadata.payload, billing: true } } });
+    return technicianRowCopy(row);
+  });
 }
 
 // A call alert opens the call it is about: the Calls tab reads

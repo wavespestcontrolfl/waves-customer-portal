@@ -11,7 +11,7 @@
  */
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
-const { scrubPansDetailed, scrubSegments } = require('../utils/pan-scrub');
+const { scrubPansDetailed, scrubSegments, luhnValid } = require('../utils/pan-scrub');
 const { scrubNoteText } = require('../utils/note-secret-scrubber');
 const { scrubSecretText } = require('../utils/secret-text-scrubber');
 const { isSmsReaction } = require('./sms-intent');
@@ -151,9 +151,10 @@ function isBillingBody(body) {
 const BILLING_NOTE = 'A billing message. The office has it.';
 const textForTechnician = (body, role) => (role !== 'admin' && isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
 
-// A card number can come as several short texts, and no one of them reads as a card. Two things make a text such a piece, read with
-// the same phone's other texts within half an hour: together they hold a card number (sequenceHeldIds), or it and another one are
-// numbers only. One numbers-only text alone (a gate code) is not a piece.
+// A card number can come as several short texts, and no one of them reads as a card. Read with the same phone's other texts within
+// half an hour, a text is such a piece when together they hold a card number (sequenceHeldIds, or the digits of texts in a row with
+// any words between them), or when it is numbers only and another one is too or names card details ("CVV is"). One numbers-only
+// text alone (a gate code) is not a piece.
 const NUMBERS_NEAR_MS = 30 * 60 * 1000;
 const HAS_NUMBER = /\d|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)\b/i;
 function isNumbersOnly(body) {
@@ -164,19 +165,30 @@ function isNumbersOnly(body) {
 const digitsKey = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
 const phoneForms = (phone) => [String(phone), `+1${digitsKey(phone)}`];
 
-// The logged texts near one text, without that text itself: by its sid, or with no sid the first one with the same words.
+// The logged texts near one text, without that text itself: by its sid, or with no sid (a saved card, trimmed and cut) the first with the same words.
 function nearbyTexts(text, logged) {
   const near = logged.filter((row) => digitsKey(row.from_phone) === digitsKey(text.from)
     && Math.abs(new Date(row.created_at) - new Date(text.at)) <= NUMBERS_NEAR_MS && !(text.sid && row.twilio_sid === text.sid));
-  const own = text.sid ? -1 : near.findIndex((row) => row.message_body === text.body);
+  const own = text.sid ? -1 : near.findIndex((row) => String(row.message_body || '').trim().startsWith(String(text.body || '').trim()));
   return near.filter((_row, i) => i !== own);
+}
+
+// The digits of consecutive number-carrying texts, this one among them, make a card number.
+function digitsJoinToCard(rows) {
+  const digits = rows.map((row) => ({ own: row.id === 'this', text: normalizedBody(row.message_body).replace(/\D/g, '') })).filter((row) => row.text);
+  return digits.some((_first, from) => digits.some((_last, to) => {
+    const run = digits.slice(from, to + 1);
+    const joined = run.map((row) => row.text).join('');
+    return run.length > 1 && run.some((row) => row.own) && /^[2-6]\d{12,18}$/.test(joined) && luhnValid(joined);
+  }));
 }
 
 function isPieceNear(text, logged) {
   const others = nearbyTexts(text, logged);
-  if (isNumbersOnly(text.body) && others.some((row) => isNumbersOnly(row.message_body))) return true;
+  if (isNumbersOnly(text.body) && others.some((row) => isNumbersOnly(row.message_body) || hasCardCredentials(row.message_body))) return true;
   const asRow = (id, body, at) => ({ id, direction: 'inbound', message_body: body, created_at: new Date(at) });
-  return sequenceHeldIds([asRow('this', text.body, text.at), ...others.map((row, i) => asRow(i, row.message_body, row.created_at))]).has('this');
+  const rows = [...others.map((row, i) => asRow(i, row.message_body, row.created_at)), asRow('this', text.body, text.at)].sort((a, b) => a.created_at - b.created_at);
+  return sequenceHeldIds(rows).has('this') || digitsJoinToCard(rows);
 }
 
 // Which of `texts` ({ from, body, at, sid }) are such pieces, as a list of true / false. Read from the text log and not from the
@@ -196,15 +208,16 @@ async function numberPieces(conn, texts) {
   }
 }
 
-// The same answer for texts known by their Twilio id (a saved alert holds only cleaned words): the ids that are pieces.
-async function numberPieceSids(conn, sids) {
-  if (!sids.length) return new Set();
+// The same answer for texts known by an id (a saved alert holds only cleaned words): the ids that are pieces. `column` is
+// 'twilio_sid' or 'id'.
+async function numberPieceIds(conn, column, ids) {
+  if (!ids.length) return new Set();
   try {
-    const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn('twilio_sid', sids).select('from_phone', 'message_body', 'created_at', 'twilio_sid');
+    const rows = await conn('sms_log').where({ direction: 'inbound' }).whereIn(column, ids).select('id', 'from_phone', 'message_body', 'created_at', 'twilio_sid');
     const pieces = await numberPieces(conn, rows.map((row) => ({ from: row.from_phone, body: row.message_body, at: row.created_at, sid: row.twilio_sid })));
-    return new Set(rows.filter((_row, i) => pieces[i]).map((row) => row.twilio_sid));
+    return new Set(rows.filter((_row, i) => pieces[i]).map((row) => String(row[column])));
   } catch {
-    return new Set(sids);
+    return new Set(ids);
   }
 }
 
@@ -476,4 +489,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceSids, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceIds, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
