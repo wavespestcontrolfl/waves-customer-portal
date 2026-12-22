@@ -2753,7 +2753,7 @@ async function showCardAgain(req, row, spoken = null) {
   let retired = null;
   try {
     await db.transaction(async (trx) => {
-      retired = await PendingActions.retireExpiredAction(row.id, actor, { trx, replacesStep: !!spoken });
+      retired = await PendingActions.retireExpiredAction(row.id, actor, { trx, ...(spoken ? { replacesStep: true } : {}) });
       if (!retired) throw rollback;
       const stored = proposed.prepared && sameCard(retired, row) ? await storeProposalCard({ ...proposed.prepared, trx }) : proposed;
       if (stored.failed || !stored.clientPayload) {

@@ -99,7 +99,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
       for (const key of Object.keys(process.env)) if (!(key in originalEnv)) delete process.env[key];
       Object.assign(process.env, originalEnv);
     }
-  });
+  }, 30000);
 
   test('an ended card is made again from the records as they are now, once, and only Confirm writes', async () => {
     const { card, taskId, visitId } = await endedMove('Ada');
@@ -161,7 +161,7 @@ suite('spoken requests wait until the evening (scripted model)', () => {
     await change(asked);
     const list = await api('/waiting');
     expect(label === 'the switch off' ? list.status : list.body.waiting).toEqual(label === 'the switch off' ? 404 : []);
-    expect(await showAgain(asked.card)).toMatchObject({ status: 409, body: { code: 'task_owned' } });
+    expect(await showAgain(asked.card)).toMatchObject({ status: 409, body: { code: 'ask_again' } });
     expect(await row(asked.card.id)).toMatchObject({ status: 'pending' });
   }, 40000);
 

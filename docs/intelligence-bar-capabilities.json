@@ -13,6 +13,54 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {
+      "id": "3beb371e6d36a93884f3fc76",
+      "module": "VoiceWaiting.jsx",
+      "ui": {
+        "file": "client/src/components/admin/VoiceWaiting.jsx",
+        "line": 29,
+        "handler": "VoiceWaiting"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/intelligence-bar/waiting",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "tools": [],
+      "permission": "requires_action_review",
+      "approval": "requires_action_review",
+      "inputsAndEffects": "requires_action_review",
+      "reviewedFingerprint": "LL_cse4uAVAI3Gvj4gVurrCNzRHiOINfI5avjjrvhk4",
+      "exception": {
+        "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
+        "reason": "IB transport: lists the operator's own spoken requests that still have an undecided card. It reads the bar's own card store, no business record, and the bar already holds those cards."
+      }
+    },
+    {
+      "id": "5fed7a769bd538ab175ade7c",
+      "module": "VoiceWaiting.jsx",
+      "ui": {
+        "file": "client/src/components/admin/VoiceWaiting.jsx",
+        "line": 42,
+        "handler": "VoiceWaiting"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_exception",
+      "tools": [],
+      "permission": "requires_action_review",
+      "approval": "requires_action_review",
+      "inputsAndEffects": "requires_action_review",
+      "reviewedFingerprint": "M4uZKuArtwuGF1W052n8r7aB_-J9wy6nqV707dyiw1Y",
+      "exception": {
+        "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
+        "reason": "IB card transport: the waiting list asks for an ended card again (/show-again: a fresh proposal, never a commit) or drops it (/cancel-action). Exposing either as a model tool would cross the confirmation boundary; the domain action stays its own census row."
+      }
+    },
     {"id":"ff21277316ddd3e63145d807","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":100,"handler":"OrderAddCard"},"operation":{"method":"GET","endpoint":"/admin/inventory/order-catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rsBuhHYCxOnuUgjs2rGrbHW_xkS_NX8jGeY08aKlAcE","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's product search for a person picking by eye (no prices, vendors or SKUs); the office assistant already searches products and stock with its own tools."}},
     {"id":"30700789c954d5a2f3ba869c","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":52,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WUix7YpIrQIQE8ooHufVtImHRQKkdjny8TPKTvzz8Yg","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's Add (office) and Ask (technician); the office assistant already has create_restock_request, which writes to the same list."}},
     {"id":"de17960ce7ff585d4ebf642a","module":"shared admin","ui":{"file":"client/src/pages/tech/TechHomePage.jsx","line":1259,"handler":"TechHomePage"},"operation":{"method":"GET","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"K9Bk8eu6qMGD-RFRujsue8ijLor9JaVUbgk6IYmJJlA","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"Client-side navigation from the field Tools page to the Order tab; not a server action."}},
