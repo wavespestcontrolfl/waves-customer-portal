@@ -128,8 +128,10 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
     </div>
     <div className="shrink-0 space-y-1.5 px-3 py-2">
       <Button variant="primary" onClick={onSearch} className="min-h-11 w-full !justify-start" aria-label="Search pages"><Search size={18} aria-hidden /><span className="flex-1 text-left">Search</span><kbd className="text-14 font-normal">⌘K</kbd></Button>
-      <Button variant="primary" onClick={onAsk} className="min-h-11 w-full !justify-start"><Sparkles size={18} aria-hidden />Ask</Button>
-      {quoteAction}
+      <div className="flex gap-1.5">
+        <Button variant="primary" onClick={onAsk} className="min-h-11 flex-1 !justify-start"><Sparkles size={18} aria-hidden />Ask</Button>
+        {quoteAction}
+      </div>
     </div>
     <nav aria-label="Admin workspaces" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       <PinnedWorkspaceLinks onNavigate={onClose} />

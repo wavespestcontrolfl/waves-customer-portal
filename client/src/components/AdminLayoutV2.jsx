@@ -259,7 +259,7 @@ function QuoteButton({ user, sidebar = false }) {
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const open = (event) => { if (!fieldBusy) setShell(event.currentTarget.closest(".admin-shell-v2")); };
   return <>
-    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 w-full !justify-start"><QrCode size={18} aria-hidden />Quote</Button> : <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
+    {sidebar ? <Button variant="primary" onClick={open} className="min-h-11 flex-1 !justify-start"><QrCode size={18} aria-hidden />Quote</Button> : <button type="button" aria-label="Quote" className="admin-mobile-topbar-action flex h-11 w-11 cursor-pointer items-center justify-center rounded-lg border-0 bg-transparent"
       onClick={open}>
       <QrCode size={20} strokeWidth={1.75} aria-hidden />
     </button>}
