@@ -3421,6 +3421,9 @@ const ReviewService = {
     if (serviceRecordId) {
       const existing = await db("review_requests")
         .where({ service_record_id: serviceRecordId })
+        // A staff review text sent on site, before this visit had a record, is this visit's ask too.
+        .orWhere((q) => q.where({ customer_id: customerId, triggered_by: "staff_review_text" }).where("sms_sent_at", ">", new Date(Date.now() - 30 * 86400000)))
+        .orderByRaw("sms_sent_at DESC NULLS LAST")
         .first();
       if (existing) {
         if (
@@ -5117,7 +5120,7 @@ const ReviewService = {
     // The SMS identity also waits for a contact's own YES (recipient-optin.js).
     const { resolveServiceContactSmsRecipient } = require("./recipient-optin");
     const contact = await resolveServiceContactSmsRecipient(customer);
-    if (approvedPhone && contact.phone !== approvedPhone) return { ok: false, reason: "approved_phone_drift", terminal: true };
+    if (approvedPhone && (await resolveServiceContactSmsRecipient(await db("customers").where({ id: customer.id }).first())).phone !== approvedPhone) return { ok: false, reason: "approved_phone_drift", terminal: true };
     const emailContact = getServiceContact(customer);
 
     // Load consent prefs once. Channel resolution is OPT-OUT-AWARE and honors
@@ -6206,7 +6209,7 @@ const ReviewService = {
   async _pendingOneOffAsk(customerId, { shownAskAt } = {}) {
     // Staff review text: the last ask its sender saw (null = none). Of two people sending at once, the second stops here.
     if (shownAskAt !== undefined) {
-      const at = await require("./review-ask-history").lastDeliveredAskAt(customerId, { includeReservations: false });
+      const at = await require("./review-ask-history").lastAskOfAnyKindAt(customerId);
       if (at && !(at <= new Date(shownAskAt))) return { outcome: "newer_ask" };
     }
     const inFlight = await this._unsentSendingAsk(customerId, { since: new Date(Date.now() - INLINE_CLAIM_STALE_MS) });

@@ -64,12 +64,7 @@ async function visitContext(visit) {
   return { technicianId, techName: tech?.name || null, serviceRecordId: record?.id || null };
 }
 
-// The newest review text of any kind, one typed by hand in Messages included.
-async function lastAskAt(customerId, since = new Date(0)) {
-  const { lastDeliveredAskAt, lastManualAskAt } = require('./review-ask-history');
-  const found = await Promise.all([lastDeliveredAskAt, lastManualAskAt].map((read) => read(customerId, { since, includeReservations: false })));
-  return found.filter(Boolean).sort((a, b) => b - a)[0] || null;
-}
+const lastAskAt = (customerId, since) => require('./review-ask-history').lastAskOfAnyKindAt(customerId, since);
 const askedOn = (at) => `${formatETDate(at)} at ${formatETTime(at)}`;
 
 // What stops a technician that does not stop the office.

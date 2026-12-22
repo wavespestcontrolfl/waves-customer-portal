@@ -146,6 +146,36 @@ postgres('review text from the app', () => {
     expect((await staffText.prepare(asTech(matt), { visitId })).cannotSend).toBeNull();
   });
 
+  test('a text typed by hand after the screen opened stops the send', async () => {
+    const id = await customer();
+    const ids = { visitId: await visit(id, matt) };
+    const shown = await staffText.prepare(office, ids);
+    await add('sms_log', { customer_id: id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550142', status: 'delivered', message_body: 'Would you leave us a Google review?' });
+    expect((await refusal(staffText.send(office, { ...ids, middle: shown.middle, numberKey: shown.numberKey, lastAskedAt: null }))).message).toMatch(/A review text went out/);
+    expect(texts()).toBe(0);
+  });
+
+  test('a number corrected while the text is being sent is not texted at the old one', async () => {
+    const id = await customer();
+    const visitId = await visit(id, matt);
+    require('../utils/cron-lock').runExclusive.mockImplementationOnce(async (_name, work) => {
+      await trx('customers').where({ id }).update({ phone: '+18135550142' });
+      return work();
+    });
+    expect((await refusal(sendIt(office, { visitId }))).message).toMatch(/number on file changed/);
+    expect(texts()).toBe(0);
+  });
+
+  test('after an on-site text the finish mints no second link; without one it does', async () => {
+    for (const [send, expected] of [[true, null], [false, expect.objectContaining({ url: expect.any(String) })]]) {
+      const id = await customer();
+      const visitId = await visit(id, matt, { status: 'on_site' });
+      if (send) await sendIt(asTech(matt), { visitId });
+      const serviceRecordId = await add('service_records', { customer_id: id, scheduled_service_id: visitId, technician_id: matt, service_date: day(0), service_type: 'Pest Control' });
+      expect(await Review.createInline({ customerId: id, serviceRecordId })).toEqual(expected);
+    }
+  });
+
   test('an older visit of his own is refused; the newer one goes', async () => {
     const id = await customer();
     const older = await visit(id, matt, { scheduled_date: day(-20) });
