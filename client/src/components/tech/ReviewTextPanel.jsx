@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
-import { Button, Input, Textarea } from '../ui';
+import { Button, SearchInput, Textarea } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
 
 // Text a review link to a known customer, and find that customer by name (GATE_STAFF_REVIEW_TEXT, owner 2026-12-21).
@@ -48,8 +48,7 @@ export function FindReviewCustomer({ onPick }) {
   const ready = words.length >= 2 && found.q === words;
   return (
     <div className="space-y-3">
-      <Input aria-label="Customer name" type="search" autoComplete="off" autoFocus placeholder="Customer name" value={q}
-        onChange={(event) => setQ(event.target.value)} className="!h-12 !rounded-[10px] !text-16" />
+      <SearchInput aria-label="Customer name" autoFocus value={q} onChange={(event) => setQ(event.target.value)} />
       {words.length < 2 && <p className={NOTE}>Type at least 2 letters of the name.</p>}
       {words.length >= 2 && !ready && <p role="status" className={NOTE}>Looking…</p>}
       {ready && found.error && <p role="alert" className="text-14 text-alert-fg m-0">{found.error}</p>}
@@ -142,7 +141,7 @@ function ComposeForm({ ids, draft, onSent }) {
       {!done && (
         <div className="flex gap-2">
           {draft.aiAvailable && (
-            <Button type="button" variant="secondary" className={`${BTN} flex-1`} disabled={locked || middle.trim().length < 2} onClick={ai.next}>
+            <Button type="button" variant="primary" className={`${GOLD_BTN} flex-1`} disabled={locked || middle.trim().length < 2} onClick={ai.next}>
               {ai.busy ? 'Writing…' : ai.label}
             </Button>
           )}
@@ -187,7 +186,7 @@ export function ReviewTextCompose({ visitId = null, customerId = null, onShowCod
     <div className="space-y-3 text-[var(--text-primary)]">
       {draft && <Recipient draft={draft} />}
       {stopped && <p role="alert" className="text-16 m-0">{stopped}</p>}
-      {stopped && <Button type="button" variant="secondary" className={`${BTN} w-full`} onClick={onShowCode}>Show the code</Button>}
+      {stopped && <Button type="button" variant="primary" className={`${GOLD_BTN} w-full`} onClick={onShowCode}>Show the code</Button>}
       {sent && <p role="status" className="flex items-center gap-2 text-18 font-semibold m-0"><CheckCircle2 size={24} aria-hidden="true" />Review link sent</p>}
       {sent && <Button type="button" variant="primary" className={`${GOLD_BTN} w-full`} onClick={onDone}>Done</Button>}
       {!stopped && !sent && <ComposeForm ids={ids} draft={draft} onSent={() => setSent(true)} />}
