@@ -152,7 +152,7 @@ router.get('/availability', (req, res) => {
 router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(NOT_AVAILABLE)),
   dictationLimiter, fenceContext, dictationAudioUpload(), async (req, res, next) => {
     try {
-      if (!req.file || !req.file.buffer?.length) return res.status(400).json({ error: 'No audio provided' });
+      if (!req.file?.buffer?.length) return res.status(400).json({ error: 'No audio provided' });
       const { baseType, filename } = dictationClipType(req.file);
       if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}` });
 
@@ -165,15 +165,15 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       // from its OWN stops only (the word list reads req's scope from the login, never from
       // the client).
       const hintsStart = Date.now();
-      const channel = req.dictationChannel || 'general';
-      const { prompt, keywords, recordName, cleanupContext, meta: hintsMeta } = await buildDictationHints({
+      const channel = req.dictationChannel; // always set by fenceContext
+      const { prompt, keywords, recordName, cleanupContext, meta: { bankSize = 0, productsSent = 0 } = {} } = await buildDictationHints({
         customerId,
         serviceId,
         ...(channel !== 'general' ? { channel } : {}),
         scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
       });
       const hintsMs = Date.now() - hintsStart;
-      const bankMeta = ` bankSize=${hintsMeta?.bankSize ?? 0} productsSent=${hintsMeta?.productsSent ?? 0}`;
+      const bankMeta = ` bankSize=${bankSize} productsSent=${productsSent}`;
 
       const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
       const voiceFill = require('../services/fast-complete-voice-fill');
@@ -188,7 +188,6 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         emptyOk: true,
       });
       const transcribeMs = Date.now() - transcribeStart;
-      const heard = String(result?.text || '').trim();
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
       const durationSeconds = Number(req.body?.duration_seconds) || 0;
       const captureMeta = formatCaptureTelemetry(req);
@@ -196,6 +195,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
         return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
       }
+      const heard = String(result.text || '').trim();
       // Same hallucination guard as call recordings and field dictation: far
       // more characters than the clip's seconds can hold is a fabricated
       // transcript. The client reports the recorded seconds; unknown fails open.
@@ -213,7 +213,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
       return res.json(withPilotClip(req, finalPayload, {
         mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'staff_mic', channel, context,
-        captureMeta, promptChars: prompt.length, hintsMeta, heard,
+        captureMeta, promptChars: prompt.length, bankSize, heard,
       }));
     } catch (err) { return next(err); }
   });

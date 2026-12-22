@@ -68,7 +68,7 @@ function clipLabels(input) {
     context: input.context || null,
     captureMeta: String(input.captureMeta || '').trim(),
     promptChars: countOrZero(input.promptChars),
-    bankSize: countOrZero(input.hintsMeta?.bankSize),
+    bankSize: countOrZero(input.bankSize),
     cleaned: input.cleaned === true,
     empty: input.empty === true,
   };
