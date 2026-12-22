@@ -1713,8 +1713,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). Peak months are when Florida adults are most often collected (IN997, April to June). UF/IFAS retired its turf insect sheet (IG001), so no claim here depends on it. The waiting photo shows an army cutworm, a relative, and is labeled that way."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Peak months are when Florida adults are most often collected (IN997, April to June). UF/IFAS retired its turf insect sheet (IG001), so no claim here depends on it. The waiting photo shows an army cutworm, a relative, and is labeled that way.",
+      "approval_hash": "ecec25f3cd387abf455023e97dfd4798676cb4319c6913554669c22f197414d9"
     }
   },
   {
@@ -1817,8 +1818,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). One live source, UF/IFAS Lee County. A Charlotte County page that called the damage mostly cosmetic is offline, so that claim is not made."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). One live source, UF/IFAS Lee County. A Charlotte County page that called the damage mostly cosmetic is offline, so that claim is not made.",
+      "approval_hash": "f331a2e523408dc7df4af412d8889e6fcf1ed1866e9db3fb13a20cf856be0222"
     }
   }
 ]

@@ -400,13 +400,14 @@ describe('owner approval content binding', () => {
   // every section is nameable — and any later edit to an entry's content
   // fails here until it is approved again.
   test('every entry, pest, plant and condition, is owner-approved against its current content', () => {
-    // The 2026-09-30 yard-rotation set (19 entries) and the 2026-12-22 set (15) are loaded as
+    // The 15 of 2026-12-22 were approved the same day. The 2026-09-30
+    // yard-rotation species set (19 entries) is loaded as
     // review.status "draft": it is not approved, so it never counts here and
     // no engine can name it until the owner approves it.
     const approved = allEntries.filter((entry) => catalog.isApproved(entry));
     const drafts = allEntries.filter((entry) => !catalog.isApproved(entry));
-    expect(approved).toHaveLength(358);
-    expect(drafts).toHaveLength(34);
+    expect(approved).toHaveLength(373);
+    expect(drafts).toHaveLength(19);
     expect(drafts.every((entry) => entry.review.status === 'draft')).toBe(true);
     expect(allEntries.filter((entry) => catalog.sectionOf(entry) === 'pest')).toHaveLength(253);
     expect(allEntries.filter((entry) => catalog.sectionOf(entry) !== 'pest')).toHaveLength(139);
@@ -1225,9 +1226,9 @@ describe('unnamed answers show only fixed text (real catalog)', () => {
 describe('catalog size (sanity)', () => {
   // 239 pest (60 owner-A + 179 owner-B/C) + 119 L1b lawn/plant entries
   // (72 plant + 47 condition) = 358 approved, plus the 19 draft entries of the
-  // 2026-09-30 yard-rotation set (7 pest + 4 plant + 8 condition) and the 15 of
-  // 2026-12-22 (7 pest + 2 plant + 6 condition) = 392.
-  test('exactly 392 entries are loaded (253 pest + 78 plant + 61 condition; 358 approved + 34 draft)', () => {
+  // 2026-09-30 yard-rotation set (7 pest + 4 plant + 8 condition) and the 15
+  // approved 2026-12-22 (7 pest + 2 plant + 6 condition) = 392.
+  test('exactly 392 entries are loaded (253 pest + 78 plant + 61 condition; 373 approved + 19 draft)', () => {
     expect(allEntries.length).toBe(392);
     expect(catalog.listEntries({ section: 'pest' })).toHaveLength(253);
     expect(catalog.listEntries({ section: 'plant' })).toHaveLength(78);

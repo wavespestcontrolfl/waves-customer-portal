@@ -257,8 +257,8 @@ copy rule 9).
 - `entries/<group>.json` — one JSON array per **group** (not per subgroup),
   e.g. `entries/ants.json` holds every ant entry regardless of which ant
   subgroup it's in. The catalog ships 392 entries (253 pest + 78 plant + 61
-  condition): 358 owner-approved, and 34 drafts no engine or staff list can
-  name (19 of 2026-09-30, 15 of 2026-12-22). The loader merges every file in the directory, so **adding a
+  condition): 373 owner-approved, and 19 drafts of 2026-09-30 no engine or
+  staff list can name. The loader merges every file in the directory, so **adding a
   species never requires touching the loader**.
 
 ## How to add a species

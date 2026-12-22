@@ -1,4 +1,5 @@
 [
+  {"issue": "Southern chinch bug", "slugs": ["chinch-bug"], "check": "St. Augustinegrass in hot, sunny areas. Part the turf at the advancing edge and look for live bugs. Check sprinkler coverage too. Then do the can count before treating."},
   {"issue": "Tropical sod webworm", "slugs": ["sod-webworm"], "check": "Look for ragged, shortened blades, frass and small caterpillars in the thatch. Check late in the day."},
   {"issue": "Fall armyworm", "slugs": ["fall-armyworm"], "check": "Rapid loss of leaf blades, sometimes across new sod. Look for clusters of feeding larvae."},
   {"issue": "Cutworms and other caterpillars", "slugs": ["cutworms"], "check": "Check clipped shoots and thatch before assigning a cause."},

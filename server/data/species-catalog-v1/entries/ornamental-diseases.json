@@ -1502,8 +1502,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). Months follow the pages’ warm, wet, summer wording."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Months follow the pages’ warm, wet, summer wording.",
+      "approval_hash": "ae09e4c806828900932a9db37d8832367db6bccd0dec47f3f17ca52bc23369a9"
     },
     "condition": {
       "hosts": [
@@ -1638,8 +1639,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). The described symptoms come from UF/IFAS pages on ficus; other ornamentals can carry other bacteria. Months follow their summer, warm and wet statement."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The described symptoms come from UF/IFAS pages on ficus; other ornamentals can carry other bacteria. Months follow their summer, warm and wet statement.",
+      "approval_hash": "b6dc2cd6478f6d15dd7d08bc046dfb59078b320c07a61596ba3e790828147d34"
     },
     "condition": {
       "hosts": [
@@ -1776,8 +1778,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). UF/IFAS retired its longer Armillaria sheet (EP478); this uses its current page. Whether these mushrooms are poisonous to pets was not on the page, so the entry does not say. Ask before adding it."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). UF/IFAS retired its longer Armillaria sheet (EP478); this uses its current page. Whether these mushrooms are poisonous to pets was not on the page, so the entry does not say. Ask before adding it.",
+      "approval_hash": "20dead1a1c4b694a2d6f168660ab26b23745575f3dfeb481becaa17d6a02d4aa"
     },
     "condition": {
       "hosts": [
@@ -1910,8 +1913,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). Two county pages that report it in local hedges (Manatee and Charlotte, 2017) are offline, so they are not cited and the entry makes no local claim."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Two county pages that report it in local hedges (Manatee and Charlotte, 2017) are offline, so they are not cited and the entry makes no local claim.",
+      "approval_hash": "58a64df3b4c736cb18323507a826826e22b2f63a72c9082222c542bced6ad740"
     },
     "condition": {
       "hosts": [

@@ -618,8 +618,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). The plant description comes from UF/IFAS ENH1231, now an archive copy. No UF/IFAS page gives its months, so the season is marked unverified with no peak."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The plant description comes from UF/IFAS ENH1231, now an archive copy. No UF/IFAS page gives its months, so the season is marked unverified with no peak.",
+      "approval_hash": "d18ca1c561bf84e6dc0240e90365c7a0f682d6c9f926ceeb86310d5cf4ae0904"
     },
     "plant": {
       "type": "sedge",

@@ -33,6 +33,8 @@ describe('staff field checks', () => {
   test('an entry gets its own line, and an entry with none gets an empty list', () => {
     expect(fieldChecksForSpecies('mole-cricket')).toEqual(['Check tunnels and loosened soil, especially in bahiagrass and bermudagrass.']);
     expect(fieldChecksForSpecies('ghost-ant')).toEqual([]);
+    // Owner 2026-10-22 and 2026-12-22: looking for live bugs never replaces the can count.
+    expect(fieldChecksForSpecies('chinch-bug')).toEqual([expect.stringMatching(/look for live bugs.*Then do the can count before treating\.$/)]);
   });
 
   test('only the staff list and the staff assistant read them, and the catalog entries never carry them', () => {

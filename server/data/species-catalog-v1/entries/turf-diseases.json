@@ -1430,8 +1430,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). LH044 names both R. zeae and R. oryzae as the cause. Months follow its above-80°F statement. The entry compares it with large patch in the text only: a formal cross-link would change the approved large patch entry."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). LH044 names both R. zeae and R. oryzae as the cause. Months follow its above-80°F statement. The entry compares it with large patch in the text only: a formal cross-link would change the approved large patch entry.",
+      "approval_hash": "baacd0c7c87790fc94a2fbc8866cf37bf334c7c6a44f3aa3baaada28cdcd341a"
     },
     "condition": {
       "hosts": [

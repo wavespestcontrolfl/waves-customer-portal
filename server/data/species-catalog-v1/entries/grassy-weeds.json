@@ -1218,8 +1218,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). AG373 is written for hayfields; only its plant description and season are used. Peak follows its late-fall flowering."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). AG373 is written for hayfields; only its plant description and season are used. Peak follows its late-fall flowering.",
+      "approval_hash": "69db8c2e60a335607eb4f227274b04dc741241b3128761149ceb3e339a2e7944"
     },
     "plant": {
       "type": "grassy",

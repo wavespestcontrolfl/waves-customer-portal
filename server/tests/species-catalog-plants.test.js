@@ -64,8 +64,8 @@ const isHostValid = (h) => HOST_BASE.includes(h) || (entriesBySlug.has(h) && isP
 
 // 358 approved entries (239 pest + 72 plant + 47 condition) plus the 19 draft entries of
 // the 2026-09-30 yard-rotation species set (7 pest + 4 plant + 8 condition)
-// and the 15 of 2026-12-22 (7 pest + 2 plant + 6 condition) = 392 loaded.
-describe('L1b catalog size (78 plant + 61 condition + 253 pest = 392 loaded, 358 approved)', () => {
+// and the 15 approved 2026-12-22 (7 pest + 2 plant + 6 condition) = 392 loaded.
+describe('L1b catalog size (78 plant + 61 condition + 253 pest = 392 loaded, 373 approved)', () => {
   test('section and total counts match the brief', () => {
     expect(pestSection).toHaveLength(253);
     expect(plantSection).toHaveLength(78);
@@ -96,13 +96,13 @@ describe('L1b catalog size (78 plant + 61 condition + 253 pest = 392 loaded, 358
   });
 
   // The 119 L1b entries stay owner-approved (owner decision 2026-09-28). The 12
-  // plant/condition entries of the 2026-09-30 yard-rotation set and the 8 of 2026-12-22 are drafts awaiting the
+  // plant/condition entries of the 2026-09-30 yard-rotation set are drafts awaiting the
   // owner's catalog review, so they must not be approved yet.
-  test('the 119 L1b entries are owner-approved against their current content; the 12 yard-rotation and 8 December entries are still drafts', () => {
+  test('the 119 L1b and 8 December entries are owner-approved against their current content; the 12 yard-rotation entries are still drafts', () => {
     const drafts = l1bEntries.filter((e) => e.review.status === 'draft');
     const approved = l1bEntries.filter((e) => e.review.status !== 'draft');
-    expect(drafts).toHaveLength(20);
-    expect(approved).toHaveLength(119);
+    expect(drafts).toHaveLength(12);
+    expect(approved).toHaveLength(127);
     for (const e of approved) {
       expect(e.review.status).toBe('owner_approved');
       expect(catalog.isApproved(e)).toBe(true);

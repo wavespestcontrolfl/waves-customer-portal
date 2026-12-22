@@ -2090,8 +2090,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). IN685 says symptoms are more common in spring, summer and fall."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). IN685 says symptoms are more common in spring, summer and fall.",
+      "approval_hash": "4d743e8600956dd9826773fb26ce0d9abd7ff19ae0b1a57be405f2ac819ff0ed"
     }
   },
   {
@@ -2199,8 +2200,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). No UF/IFAS page gives a monthly pattern outdoors here, so no peak is listed."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). No UF/IFAS page gives a monthly pattern outdoors here, so no peak is listed.",
+      "approval_hash": "6c06618f4a373cf741a484bf2634d5f993a40bd5416bf051bed0801f5ce40bd7"
     }
   },
   {
@@ -2321,8 +2323,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). The peak is spring in Homestead per the October 2026 UF/IFAS page; no page gives our three counties. Not marked as a regulated pest: the pages read describe other states’ rules for nurseries, not a rule for landscapes here."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The peak is spring in Homestead per the October 2026 UF/IFAS page; no page gives our three counties. Not marked as a regulated pest: the pages read describe other states’ rules for nurseries, not a rule for landscapes here.",
+      "approval_hash": "3ccece63bb25a26f92dbb1aadb2385c316f34c04cc54de3c6cc4a801c9a779a4"
     }
   },
   {
@@ -2436,8 +2439,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). Reported from Manatee County (IN924). The page says numbers are highest in warmer months without naming them."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). Reported from Manatee County (IN924). The page says numbers are highest in warmer months without naming them.",
+      "approval_hash": "8f3ab430dd1be56b2a403b43f73c72310e96ce6c6a801cc14c57d49b80fafc94"
     }
   },
   {
@@ -2546,8 +2550,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). The UF/IFAS sago palm sheet (EP608) that calls it the most common sago mealybug has been retired, so that claim is not made."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). The UF/IFAS sago palm sheet (EP608) that calls it the most common sago mealybug has been retired, so that claim is not made.",
+      "approval_hash": "40705a92225e848e438b8539b2cfe8aa6eca35439da913490f8a8ff33e0437eb"
     }
   }
 ]

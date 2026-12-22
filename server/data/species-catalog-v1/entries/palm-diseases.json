@@ -1183,8 +1183,9 @@
     ],
     "verification": [],
     "review": {
-      "status": "draft",
-      "notes": "Draft for owner catalog review (2026-12-22, 15 issues from the owner lawn and tree issue list). PP145 says little is known about what sets it off, so no season is claimed. The cross-check with Fusarium wilt is in the text: the approved Fusarium entry already names petiole blight as its twin."
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). PP145 says little is known about what sets it off, so no season is claimed. The cross-check with Fusarium wilt is in the text: the approved Fusarium entry already names petiole blight as its twin.",
+      "approval_hash": "7accbc09650f15b00a85d76afc7c8b0991cf1a6eab7092a3fbfa8abf58dbe4cc"
     },
     "condition": {
       "hosts": [
