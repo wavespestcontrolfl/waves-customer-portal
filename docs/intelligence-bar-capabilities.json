@@ -23882,7 +23882,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 248,
+        "line": 214,
         "handler": "build"
       },
       "operation": {
@@ -23891,23 +23891,23 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "7SDAdioLyuPwE7cQ1A9Uzf7lZ7mnmQoSEQfZXJt3wzE",
+      "reviewedFingerprint": "EUG7utB2Hf4JosqHB1q5H6sju_4mKj4Q5tKg--urhws",
       "evidence": [
         "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
         "server/tests/photo-assessment-from-visit.db.test.js"
       ],
       "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off).",
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off). 2026-12-22 (owner \"build\"): the same button now also shows before Complete while the visit is on site; the request is unchanged.",
         "reason": "Each build runs one paid photo analysis, so it starts only on an admin's Build assessment click with the photos they picked. Nothing is sent to the customer. No assistant tool is added."
       }
     },
     {
-      "id": "3d60323c66d15d3715ffd260",
+      "id": "368caf452d9cfbedf82abd57",
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 196,
-        "handler": "useVisitAssessmentPhotos"
+        "line": 206,
+        "handler": "useVisitAssessment"
       },
       "operation": {
         "method": "GET",
@@ -23921,7 +23921,7 @@
         "server/tests/photo-assessment-from-visit.db.test.js"
       ],
       "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off).",
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off). 2026-12-22 (owner \"build\"): read when the sheet opens (useVisitAssessment) as well as on the saved view; the answer adds on_site and the assessments already built from the visit.",
         "reason": "Read-only request. It lists one Waves Assessment visit's own photos with short-lived view links so an admin can pick which to build from. Nothing is analyzed, sent or stored, and no assistant tool is added."
       }
     },
