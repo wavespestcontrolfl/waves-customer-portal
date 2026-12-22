@@ -44,13 +44,14 @@ jobs:
           node-version-file: '.nvmrc'
           check-latest: true # newest patch of the .nvmrc major; the dev runtime floor is 26.14.0
       - uses: ./.github/actions/npm-install
+        id: install
       # --strict: a check that could not run is a failure here, never a pass.
       - name: Tests related to this push
         run: node scripts/run-related-tests.js --strict --base origin/main --head HEAD
       # Rules about the whole repo. No changed file leads to them, so the step above misses them, and `tests` finds them
       # only after the review: 14 of the 65 failed runs on 2026-12-22. Side by side, and each failure prints.
       - name: Rules about the whole repo
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           pids=()
           rule() {

@@ -15,7 +15,7 @@ test('the job runs the strict check on every branch push, one job, newest push o
 });
 
 test('it also runs the rules no changed file leads to, even after a related test failed', () => {
-  expect(workflow).toMatch(/^ {6}- name: Rules about the whole repo\n {8}if: \$\{\{ !cancelled\(\) \}\}$/m);
+  expect(workflow).toMatch(/^ {6}- name: Rules about the whole repo\n {8}if: \$\{\{ !cancelled\(\) && steps\.install\.outcome == 'success' \}\}$/m);
   for (const rule of ['check:domain-rules', 'check:ib-coverage', 'build-ib-admin-read-catalog.js --check', 'check-changed-complexity.js --base origin/main --head HEAD --strict', '-ratchet']) {
     expect(workflow).toContain(rule);
   }
