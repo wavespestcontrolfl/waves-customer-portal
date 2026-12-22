@@ -131,7 +131,8 @@ function useDraftPhotos(setError) {
   return { photos, preparing, add, remove: (index) => drop(photos.filter((_, i) => i !== index)), clear: () => drop([]) };
 }
 
-// Opens the mic once, after the server has said which transcriber this login uses.
+// Opens the mic once, after the server has said which transcriber this login uses. A mic the technician already used by then
+// is left as they left it.
 function useAutoListen(autoListen, dictation) {
   const [ready, setReady] = useState(false);
   const started = useRef(false);
@@ -141,6 +142,7 @@ function useAutoListen(autoListen, dictation) {
     return () => { alive = false; };
   }, [autoListen]);
   useEffect(() => {
+    if (dictation.listening || dictation.starting) started.current = true;
     if (!ready || started.current || !dictation.supported) return;
     started.current = true;
     dictation.toggle();

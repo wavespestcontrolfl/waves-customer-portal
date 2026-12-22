@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
 import { StaffChatPhotos, useStaffChatRead } from "./StaffChat";
 import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffInboxPane, useStaffChatInbox } from "./StaffChatInbox";
+import { checkServerDictation } from "../../hooks/serverDictation";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { shrinkServicePhotoFile } from "../../utils/imageCompression";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
@@ -13,6 +14,7 @@ import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessag
 import TechNavigationLock, { useTechNavigationLock } from "../tech/TechNavigationLock";
 
 vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
+vi.mock("../../hooks/serverDictation", async (original) => { const real = await original(); return { ...real, checkServerDictation: vi.fn(real.checkServerDictation) }; });
 vi.mock("../../hooks/useSpeechDictation", async (original) => { const real = await original(); return { ...real, default: vi.fn(real.default) }; });
 vi.mock("../../utils/imageCompression", async (original) => ({ ...(await original()), shrinkServicePhotoFile: vi.fn(async (file) => file) }));
 
@@ -122,11 +124,12 @@ test.each([
 
 test.each([
   ["texts waiting and handled", ["w", "h"], 1, "Needs reply (2)|Waiting Tech|w|Earlier and handled|Answered Tech|h"],
-  ["every text waiting", ["w"], 1, "Needs reply (2)|Waiting Tech|w|Answered Tech"],
-  ["no texts", [], 0, "Needs reply (1)|Waiting Tech|Answered Tech"],
-])("technicians sit in the text list: %s", (_name, texts, waiting, expected) => {
+  ["every text waiting", ["w"], 1, "Needs reply (2)|Waiting Tech|w|Earlier and handled|Answered Tech"],
+  ["no texts", [], 0, "Needs reply (1)|Waiting Tech|Earlier and handled|Answered Tech"],
+  ["nobody waiting", [], 0, "Answered Tech", []],
+])("technicians sit in the text list: %s", (_name, texts, waiting, expected, waitingTechs = ["Waiting Tech"]) => {
   const row = (technicianId, name) => ({ technicianId, name, snippet: "", unread: 0, lastMessageAt: question.createdAt });
-  const chat = { waiting: [row("1", "Waiting Tech")], handled: [row("2", "Answered Tech")], open: vi.fn() };
+  const chat = { waiting: waitingTechs.map((name) => row("1", name)), handled: [row("2", "Answered Tech")], open: vi.fn() };
   const { container } = render(<div>
     {texts.length ? texts.map((text, i) => <Fragment key={text}><InboxSectionStart chat={chat} waiting={waiting} index={i} /><p>{text}</p></Fragment>) : <EmptyTextList chat={chat} />}
     <InboxListEnd chat={chat} waiting={waiting} count={texts.length} />
@@ -393,4 +396,23 @@ test("a picture keeps the link it loaded, and one that failed tries the next", (
   fireEvent.load(screen.getByAltText("Photo 1"));
   read(4);
   expect(link()).toBe("3");
+});
+
+test.each([["untouched", false, 1], ["used and stopped", true, 0]])("the sheet opens the mic by itself only when it is %s", async (_name, used, times) => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  let known;
+  checkServerDictation.mockImplementationOnce(() => new Promise((resolve) => { known = resolve; }));
+  const real = useSpeechDictation.getMockImplementation();
+  const toggle = vi.fn();
+  let listening = false;
+  useSpeechDictation.mockImplementation((...args) => ({ ...real(...args), supported: true, listening, toggle }));
+  const view = render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  listening = used;
+  view.rerender(<Tech />);
+  listening = false;
+  view.rerender(<Tech />);
+  await act(async () => known());
+  expect(toggle).toHaveBeenCalledTimes(times);
+  useSpeechDictation.mockImplementation(real);
 });

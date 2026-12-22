@@ -82,9 +82,13 @@ export function InboxSectionStart({ chat, waiting, index }) {
   </>;
 }
 
-// Below the last text: the answered technicians, when every text above still waits.
+// Below the last text: the answered technicians, when every text above still waits, under their own heading.
 export function InboxListEnd({ chat, waiting, count }) {
-  return count === waiting ? <StaffChatRows threads={chat.handled} onOpen={chat.open} /> : null;
+  if (count !== waiting || !chat.handled.length) return null;
+  return <>
+    <SmsThreadSectionHeader waiting={waiting} index={waiting} staffWaiting={chat.waiting.length} />
+    <StaffChatRows threads={chat.handled} onOpen={chat.open} />
+  </>;
 }
 
 // No texts to list: the waiting technicians alone (the answered ones follow from InboxListEnd), or the empty note.
