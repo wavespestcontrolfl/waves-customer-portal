@@ -942,7 +942,7 @@ jobs:
         # this file grows that large.
         env:
           NODE_OPTIONS: --max-old-space-size=6144
-        run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --config='{"workerIdleMemoryLimit":"2GB","testTimeout":15000}'
+        run: npx jest --ci --silent --maxWorkers=3 --shard=${{ matrix.shard }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js --testTimeout=15000
 
   client:
     needs: scope
