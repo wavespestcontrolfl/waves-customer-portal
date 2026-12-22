@@ -238,7 +238,7 @@ function GateRow({ gate, busy, editing, editError, onVerify, onMarkExit, onMarkR
 
 function SummaryCards({ coverage, slowest, busy, onScan, onPickCommunity }) {
   return (
-    <div className="grid gap-3 md:grid-cols-2">
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
       <Card>
         <CardBody>
           <div className="flex flex-wrap items-center justify-between gap-2">

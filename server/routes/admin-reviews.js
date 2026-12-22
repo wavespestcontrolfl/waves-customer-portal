@@ -932,7 +932,7 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
         if (sequence) eligibilityReasons.push('in_sequence');
         return {
           id: c.id,
-          name: `${c.first_name} ${c.last_name}`,
+          name: [c.first_name, c.last_name].filter(Boolean).join(' '),
           firstName: c.first_name,
           lastName: c.last_name,
           phone,

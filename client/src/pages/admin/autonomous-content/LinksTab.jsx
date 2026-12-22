@@ -144,7 +144,7 @@ export default function LinksTab({
         <Kpi label="Verified" value={linkCounts.verified || 0} />
       </KpiRow>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] lg:items-start">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] lg:items-start">
         {/* List */}
         <div className={cn(mobileDetailOpen ? "hidden" : "block", "lg:block")}>
           <ListHeader icon={Link2} title="Internal-link tasks" count={linkItems.length} />
@@ -167,7 +167,7 @@ export default function LinksTab({
                       {item.status}
                     </Tag>
                   </div>
-                  <div className="mt-2 grid gap-0.5 text-14 text-zinc-500">
+                  <div className="mt-2 grid grid-cols-1 gap-0.5 text-14 text-zinc-500">
                     <div className="truncate">
                       <span className="text-zinc-400">→</span> {item.target_url || "—"}
                     </div>
