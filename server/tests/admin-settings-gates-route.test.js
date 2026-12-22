@@ -204,6 +204,7 @@ describe('row summary', () => {
     for (const g of described) {
       expect(g.summary.length).toBeGreaterThan(0);
       expect(g.summary.length).toBeLessThanOrEqual(220);
+      expect(g.summary === g.description || /[.!?…]$/.test(g.summary)).toBe(true);
       expect(g.summary).not.toMatch(/^owner 20|read at call time via/i);
       if (catalog.get(g.name)?.description) expect(g.description).toBe(catalog.get(g.name).description);
     }

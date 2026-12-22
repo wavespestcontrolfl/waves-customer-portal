@@ -274,9 +274,10 @@ function summarizeGateDescription(description) {
     .replace(/ ?\[[^\]]*\]/g, '');
   const sentences = plain.split(/(?<=[.!?])\s+(?=[A-Z"'(])/)
     .map((sentence) => sentence.split(/;\s+/).filter((clause) => !PLUMBING.test(clause)).join('; ').trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((sentence) => (/[.!?…]$/.test(sentence) ? sentence : `${sentence}.`));
   if (!sentences.length) return clipped(full);
-  const two = sentences.slice(0, 2).map((s) => (/[.!?…]$/.test(s) ? s : `${s}.`)).join(' ');
+  const two = sentences.slice(0, 2).join(' ');
   // A first sentence that is only a label ("The job offer flow.") needs the next one.
   const text = two.length <= SUMMARY_MAX || sentences[0].length < 60 ? clipped(two) : clipped(sentences[0]);
   // A one-line description is already its own summary: same text, so no Details.
