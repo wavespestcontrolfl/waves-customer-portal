@@ -477,7 +477,7 @@ export default function MixSafetySection({ opened, saving, setSaving, onNotice }
         {!formOpen && (
           <TabList scrollable aria-label="Mix safety tools">
             <Tab value="rules">Rules</Tab>
-            <Tab value="tank">Tank check</Tab>
+            <Tab value="tank">Check</Tab>
           </TabList>
         )}
         <TabPanel value="rules">

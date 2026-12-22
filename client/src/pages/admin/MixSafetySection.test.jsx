@@ -67,7 +67,7 @@ const GROUP_ROW = /^Celsius WG \+ Group: Fertilizer/;
 const openRow = async (name) => fireEvent.click(await screen.findByRole("button", { name }));
 const openTank = async () => {
   await screen.findByRole("button", { name: PAIR_ROW });
-  fireEvent.click(screen.getByRole("tab", { name: "Tank check" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Check" }));
 };
 const fillNewRule = () => {
   fireEvent.change(screen.getByLabelText("Product"), { target: { value: CELSIUS.id } });
@@ -406,7 +406,7 @@ describe("MixSafetySection", () => {
       await screen.findByRole("list", { name: "Tank check result" });
       fireEvent.click(screen.getByRole("tab", { name: "Rules" }));
       expect(screen.queryByRole("list", { name: "Tank check result" })).not.toBeInTheDocument();
-      fireEvent.click(screen.getByRole("tab", { name: "Tank check" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Check" }));
       expect(inTank()).toEqual(["Celsius WG", "Certainty Turf Herbicide"]);
       expect(screen.getByRole("list", { name: "Tank check result" })).toBeInTheDocument();
     });
