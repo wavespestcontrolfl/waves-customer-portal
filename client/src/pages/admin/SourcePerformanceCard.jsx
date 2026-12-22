@@ -112,7 +112,7 @@ export default function SourcePerformanceCard() {
       )}
 
       {!loading && !error && sources.length > 0 && (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <div className="text-ui-body text-zinc-500 mb-1">
               Funnel and close rate ({data.drafted} drafted, {data.resolved}{" "}

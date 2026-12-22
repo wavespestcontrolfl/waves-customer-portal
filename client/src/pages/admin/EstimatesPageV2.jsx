@@ -117,6 +117,7 @@ import {
   DollarSign,
   Pencil,
   AlertTriangle,
+  ChevronDown,
 } from "lucide-react";
 import { GmailMark, WavesMark } from "../../components/admin/brandMarks";
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
@@ -205,6 +206,18 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
     rows,
     // Any capped page means the pipeline list (and its KPIs) is incomplete.
     truncated: responses.some((d) => d?.truncated),
+  };
+}
+
+// The rows PipelineAnalytics counts, on desktop and phone: the open pipeline plus archived wins (won = won forever).
+async function fetchEstimateAnalyticsRows() {
+  const [pipeline, archivedAccepted = {}] = await Promise.all([
+    fetchEstimatePipelineRows("all"),
+    adminFetch("/admin/estimates?archived=only&status=accepted&limit=all"),
+  ]);
+  return {
+    rows: mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
+    truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
   };
 }
 
@@ -2148,23 +2161,19 @@ function EstimatePipelineViewV2({
         refreshEstimates({ silent: true });
       }
     };
-    const analyticsPromise = Promise.all([
-      fetchEstimatePipelineRows("all"),
-      adminFetch("/admin/estimates?archived=only&status=accepted&limit=all"),
-    ]);
+    const analyticsPromise = fetchEstimateAnalyticsRows();
     if (currentFilter === "archived") {
       Promise.allSettled([analyticsPromise, fetchEstimatePipelineRows("archived")])
         .then(([analyticsRes, archivedRes]) => {
           if (requestId !== estimatesRequestRef.current) return;
           if (analyticsRes.status === "fulfilled") {
-            const [pipeline, archivedAccepted = {}] = analyticsRes.value;
-            setEstimates(mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []));
+            setEstimates(analyticsRes.value.rows);
           }
           if (archivedRes.status === "fulfilled") {
             const archivedList = archivedRes.value;
             setArchivedEstimates(archivedList.rows || []);
             const analyticsTrunc = analyticsRes.status === "fulfilled"
-              && (!!analyticsRes.value[0].truncated || !!analyticsRes.value[1]?.truncated);
+              && analyticsRes.value.truncated;
             setEstimatesTruncated(analyticsTrunc || !!archivedList.truncated);
             setError(null);
           } else if (!silent) {
@@ -2176,14 +2185,10 @@ function EstimatePipelineViewV2({
       return;
     }
     analyticsPromise
-      .then(([pipeline, archivedAccepted = {}]) => {
+      .then(({ rows, truncated }) => {
         if (requestId !== estimatesRequestRef.current) return;
-        setEstimates(
-          mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
-        );
-        setEstimatesTruncated(
-          !!pipeline.truncated || !!archivedAccepted.truncated,
-        );
+        setEstimates(rows);
+        setEstimatesTruncated(truncated);
         setError(null);
         setLoading(false);
       })
@@ -3967,6 +3972,62 @@ function EmptyQuoteList({ selectedQuote, hasRows }) {
   </>;
 }
 
+// The desktop totals on a phone. Closed until tapped, and it loads its own rows then: on Archived the phone list
+// holds only archived quotes. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
+function PhoneQuoteTotals({ listRows, filter, filterOptions, setFilter, setDate, setPage }) {
+  const ref = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [range, setRange] = useState("all");
+  const [attempt, setAttempt] = useState(0);
+  const [totals, setTotals] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    setError(null);
+    fetchEstimateAnalyticsRows()
+      .then((loaded) => alive && setTotals(loaded))
+      .catch((err) => alive && setError(err));
+    return () => { alive = false; };
+  }, [open, listRows, attempt]);
+  // The tiles count every date, so a date picked on the list would hide quotes the tile counted.
+  const pickFilter = (next) => {
+    setOpen(false);
+    setFilter(next);
+    setDate("all");
+    setPage(1);
+    ref.current?.scrollIntoView?.({ block: "start" });
+  };
+  // Some tiles have no chip in the row above, so the list names them here.
+  const unlisted = !filterOptions.some((option) => option.key === filter);
+  return (
+    <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20">
+      <Button aria-expanded={open} onClick={() => setOpen(!open)} className="w-full justify-between">
+        Quote totals
+        <ChevronDown size={16} aria-hidden className={cn(open && "rotate-180")} />
+      </Button>
+      {open && error && (
+        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)} className="mt-3">Could not load the quote totals.</ActionFeedback>
+      )}
+      {open && !error && !totals && <div className="p-6 text-center text-ink-secondary">Loading totals…</div>}
+      {open && !error && totals && (
+        <div className="mt-3">
+          <EstimateLoadedScopeNote truncated={totals.truncated} metrics />
+          <PipelineAnalytics estimates={totals.rows} activeFilter={filter} onFilterChange={pickFilter} dateRange={range} onDateRangeChange={setRange} />
+          <WinLossSlicesCard />
+          <SourcePerformanceCard />
+        </div>
+      )}
+      {!open && unlisted && (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span>Showing: {estimateFilterLabel(filter) || filter}</span>
+          <Button variant="ghost" onClick={() => pickFilter("all")}>Show all</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function EstimatesMobileListView({
   selectedQuote,
   deepLinkEstimateId = null,
@@ -3999,13 +4060,14 @@ function EstimatesMobileListView({
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
   const estimatesRequestRef = useRef(0);
-  // The list holds the open rows or the archived ones, never both.
+  // The list holds the archived rows, or the open ones plus archived wins (which only Won shows, as on desktop).
   const rowsArchivedRef = useRef(false);
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
     const loadFilter = activeFilterRef.current;
     setError(null);
-    fetchEstimatePipelineRows(loadFilter, selectedQuote)
+    const ownRead = selectedQuote || loadFilter === "archived";
+    (ownRead ? fetchEstimatePipelineRows(loadFilter, selectedQuote) : fetchEstimateAnalyticsRows())
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
           rowsArchivedRef.current = loadFilter === "archived";
@@ -4152,12 +4214,8 @@ function EstimatesMobileListView({
       ...e,
       _class: classifyEstimateForPipeline(e),
     }));
-    let list = classified;
-    if (filter === "call_today") {
-      list = list.filter((e) => callOutcomes.onCallToday(e));
-    } else if (filter !== "all") {
-      list = list.filter((e) => estimateMatchesFilter(e, filter));
-    }
+    // A linked quote opens even when it is archived, which All leaves out.
+    let list = selectedQuote ? classified : classified.filter((e) => matchesListFilter(e, filter, callOutcomes));
     if (dateFilter !== "all") {
       const nowYmd = etYearMonthDay(new Date(now));
       list = list.filter((e) =>
@@ -4193,6 +4251,7 @@ function EstimatesMobileListView({
     );
     return sortedGroups;
   }, [
+    selectedQuote,
     estimates,
     search,
     filter,
@@ -4204,16 +4263,11 @@ function EstimatesMobileListView({
   // Only the chips of the rows on screen get a count: Archived until its rows load, the rest while they show.
   const filterCounts = useMemo(() => {
     if (rowsArchivedRef.current) return { archived: estimates.length };
-    const counts = {
-      all: estimates.length,
-    };
+    const counts = { all: estimates.filter((e) => estimateMatchesFilter(e, "all")).length };
     for (const f of pipelineChips()) {
       if (f.key === "all" || f.key === "archived") continue;
       counts[f.key] = estimates
-        .map((e) => ({
-          ...e,
-          _class: classifyEstimateForPipeline(e),
-        }))
+        .map((e) => ({ ...e, _class: classifyEstimateForPipeline(e) }))
         .filter((e) => estimateMatchesFilter(e, f.key)).length;
     }
     return counts;
@@ -4222,7 +4276,6 @@ function EstimatesMobileListView({
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
   const flat = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
-  const sortOptions = MOBILE_SORT_OPTIONS;
   const paging = useEstimateTablePaging(
     flat,
     tableControlsEnabled,
@@ -4260,7 +4313,7 @@ function EstimatesMobileListView({
           setSort(value);
           paging.setPage(1);
         }}
-        sortOptions={sortOptions}
+        sortOptions={MOBILE_SORT_OPTIONS}
         onReset={() => {
           setSearch("");
           setFilter("all");
@@ -4352,6 +4405,10 @@ function EstimatesMobileListView({
       <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
+      <PhoneQuoteTotals
+        listRows={estimates} filter={filter} filterOptions={filterOptions}
+        setFilter={setFilter} setDate={setDateFilter} setPage={paging.setPage}
+      />
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">
         {flat.length} result{flat.length !== 1 ? "s" : ""}
