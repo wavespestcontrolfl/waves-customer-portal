@@ -1426,7 +1426,7 @@ function estimateSmsPhoneProblem(estimate) {
 // comes along, for a new-home estimate the app made for a move
 // (services/moving-auto-estimate.js) while GATE_MOVING_AUTO_SEND is on; the
 // standard one for every other estimate. The preview and the send both read it.
-function estimateSmsTemplate(estimate) {
+function estimateSmsTemplate(estimate, { priceText = null } = {}) {
   const data = parseEstimateData(estimate.estimate_data) || {};
   const stamp = data.move && data.automation && data.automation.moveAutoEstimate;
   const planName = stamp ? String(stamp.planName || '').trim() : '';
@@ -1435,7 +1435,7 @@ function estimateSmsTemplate(estimate) {
   }
   const yfSms = fieldFindingPub.yardFindingSmsSpec(estimate);
   if (yfSms) return { key: yfSms.key, vars: yfSms.vars };
-  return { key: 'estimate_sent', vars: {} };
+  return { key: 'estimate_sent', vars: {}, priceText };
 }
 
 // True when this send re-delivers an estimate whose priced lines, address or prices changed since the
@@ -1487,7 +1487,12 @@ async function deliverySms(updated, own, vars, context = {}, opts = {}) {
   if (updatedBody) {
     return { key: updatedWording.UPDATED_SMS_TEMPLATE_KEY, body: updatedBody, marker: { smsTemplate: updatedWording.UPDATED_SMS_TEMPLATE_KEY } };
   }
-  return { key: own.key, body: await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: fieldFindingPub.YARD_FINDING_SMS_KEY_SET.has(own.key) ? { smsTemplate: own.key } : {} };
+  // An auto-sent form estimate says its price (services/form-first-text.js quotePriceText). It stays an
+  // 'estimate_sent' text for every reader of the log; with that wording off, the plain text goes.
+  const pricedBody = own.priceText
+    ? await smsTemplatesRouter.getTemplate('quote_wizard_price_link', { ...vars, ...own.priceText, quote_url: vars.estimate_url }, context, opts)
+    : null;
+  return { key: own.key, body: pricedBody || await smsTemplatesRouter.getTemplate(own.key, { ...vars, ...own.vars }, context, opts), marker: fieldFindingPub.YARD_FINDING_SMS_KEY_SET.has(own.key) ? { smsTemplate: own.key } : {} };
 }
 
 // A review that chose the updated wording needs each updated template it used still on (estimate_updated active;
@@ -4087,7 +4092,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           const smsContext = { workflow: 'admin_estimate_send', entity_type: 'estimate', entity_id: estimate.id };
           const smsVars = { first_name: firstName, estimate_url: smsViewUrl };
           // The estimate's own text: estimate_sent, or estimate_sent_move for an app-made move estimate (GATE_MOVING_AUTO_SEND).
-          const smsTemplate = estimateSmsTemplate(estimate);
+          const smsTemplate = estimateSmsTemplate(estimate, options);
           // The template this text uses must be on. A reviewed send delivers the reviewed body: a review of the
           // estimate's own text needs that template on; an updated one had estimate_updated checked before the claim.
           // An unreviewed update takes estimate_updated while it is on, else the estimate's own text.

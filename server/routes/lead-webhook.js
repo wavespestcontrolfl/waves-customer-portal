@@ -796,7 +796,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     if (!leadAgentConfigured) {
       try { await seedLeadIntakeState(customer.id); } catch (e) { logger.error(`Lead intake seed failed: ${e.message}`); }
       try {
-        await sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, location, leadSource });
+        await require('../services/form-first-text').sendOrQueueFormText({ customer, phoneFormatted, firstName, location, leadSource, leadReceivedAt, continuesToPrice: body.price_handoff === true });
       } catch (e) { logger.error(`Lead auto-reply failed: ${e.message}`); }
     }
 

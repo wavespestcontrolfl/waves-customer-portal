@@ -350,7 +350,7 @@ async function acquireLeadFirstTouchClaim({ phoneFormatted, phoneDigits, custome
   return dbc.isTransaction ? run(dbc) : dbc.transaction(run);
 }
 
-async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, location, leadSource, revalidateRecipient = false, leadReceivedAt = null }) {
+async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, location, leadSource, revalidateRecipient = false, leadReceivedAt = null, templateKey = 'lead_auto_reply_biz' }) {
   if (!isValidNanpNumber(phoneFormatted)) {
     logger.info(`[lead-auto-reply] Auto-reply skipped for customer ${customer.id}: non-US or invalid NANP phone`);
     return;
@@ -367,7 +367,7 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
 
   // Render BEFORE claiming: a template failure claims nothing and the
   // phone stays re-armed.
-  const replyMsg = await renderLeadAutoReply(firstName, customer.id);
+  const replyMsg = await renderLeadAutoReply(firstName, customer.id, { templateKey });
 
   // CLAIM-BEFORE-SEND, serialized on lockSmsPhone against voicemail_sms_claims
   // and committed before the Twilio call: two competing first-touch lanes
@@ -414,7 +414,7 @@ async function sendLeadAutoReplyOnce({ customer, phoneFormatted, firstName, loca
       original_message_type: 'auto_reply',
       customerLocationId: location.id,
       lead_source: leadSource.source,
-      templateKey: 'lead_auto_reply_biz',
+      templateKey,
     },
   }).catch(async (err) => {
     await resolveLeadAutoReplyClaim(phoneDigits, err?.providerOutcome || null);

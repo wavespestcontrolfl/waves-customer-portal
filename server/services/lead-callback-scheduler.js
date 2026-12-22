@@ -283,10 +283,13 @@ const quoteTexts = (now) => require('./wizard-price-text').processWizardTexts(no
  * stops the others. Returns the counts. After every step has run, it throws
  * when any step failed, so job_health records the tick as failed.
  */
+// The first text after a website quote form (GATE_FORM_FIRST_TEXT_SINCE; off = nothing read).
+const formFirstTexts = (now) => require('./form-first-text').processFormFirstTexts(now);
+
 async function runLeadCallbackTick({ now = new Date() } = {}) {
   const out = {};
   const failed = [];
-  for (const [name, step] of [['reminded', sendReminders], ['rang', ringDue], ['stranded', settleStrandedRings], ['noAnswer', noAnswerBells], ['quoteTexts', quoteTexts]]) {
+  for (const [name, step] of [['reminded', sendReminders], ['rang', ringDue], ['stranded', settleStrandedRings], ['noAnswer', noAnswerBells], ['quoteTexts', quoteTexts], ['formTexts', formFirstTexts]]) {
     try {
       out[name] = await step(now);
     } catch (err) {

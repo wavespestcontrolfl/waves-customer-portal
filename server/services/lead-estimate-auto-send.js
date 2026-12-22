@@ -851,7 +851,7 @@ async function processLeadEstimateAutoSendBatch({
 
     try {
       const sender = sendEstimateNow || require('../routes/admin-estimates').sendEstimateNow;
-      const sendResult = await sender(claimed, config.sendMethod, {
+      const sendResult = await sender(claimed, ...await require('./form-first-text').autoSendArgs(claimed, config.sendMethod, {
         idempotencyKey: `lead-estimate-auto-send:${claimed.id}`,
         now: () => now,
         // This path claims the row before calling (codex #3248 r6 contract).
@@ -860,7 +860,7 @@ async function processLeadEstimateAutoSendBatch({
         // sibling must carry engine-authoritative pricing regardless of
         // GATE_SEND_REQUIRES_SERVER_PRICING (pre-push codex P0).
         autoSend: true,
-      });
+      }));
       if (sendResult.sent) {
         const sentEstimate = await database('estimates').where({ id: claimed.id }).first();
         if (sentEstimate) {

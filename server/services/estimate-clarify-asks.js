@@ -719,6 +719,13 @@ async function mergePendingClarify(trx, existing, { askable, firstName, linkage 
  *                    to (the card's own payload) — names the building in
  *                    the question
  */
+// What this ask may put to the person. A new form's first text asks for the
+// missing detail itself (form-first-text.js), so the office gets no second ask.
+function askableItems(missing, source) {
+  if (source === 'lead_webhook_blocked' && require('./form-first-text').formFirstTextOn()) return [];
+  return missing.filter((item) => ASKABLE_MISSING.has(item));
+}
+
 async function parkClarifyAsk({
   missing = [],
   phone,
@@ -734,7 +741,7 @@ async function parkClarifyAsk({
 }) {
   try {
     if (!clarifyAsksEnabled()) return { parked: false, skipped: 'gate_off' };
-    const askable = missing.filter((item) => ASKABLE_MISSING.has(item));
+    const askable = askableItems(missing, source);
     if (!askable.length) return { parked: false, skipped: 'nothing_askable' };
     // A REAL US destination or nothing: exactly 10 digits, or 11 with a
     // leading country 1. Shorter fragments, extensions ("… ext 9"), and

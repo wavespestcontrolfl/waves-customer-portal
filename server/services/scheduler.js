@@ -5368,7 +5368,8 @@ function initScheduledJobs() {
 
   // EVERY MIN — booked lead calls: the
   // 15-minute reminder, the press-1 ring at the booked time, and the 8 AM
-  // bell for a time question never answered (lead-callback-scheduler.js).
+  // bell for a time question never answered (lead-callback-scheduler.js);
+  // and the first text after a quote form (form-first-text.js).
   cron.schedule('* * * * *', async () => {
     try {
       await runExclusive('lead-callback-scheduler', async () => {
