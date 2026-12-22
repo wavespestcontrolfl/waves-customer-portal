@@ -3,10 +3,10 @@ import { Button, SearchInput } from "../ui";
 import React, { useEffect, useState } from "react";
 import { ArrowDownToLine } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
+import { DICTATED_EVENT } from "../../lib/dictationInsert";
 import { productLabelLink } from "../../lib/product-label";
 import { etDateString } from "../../lib/timezone";
 import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
-import DictationButton from "../tech/DictationButton";
 import ServiceSopSheet from "./ServiceSopSheet";
 
 const API = "/admin/protocols/programs?";
@@ -299,6 +299,20 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
   </div>;
 }
 
+// Hands the box's text to `ask` when the shared in-field mic has put words in it.
+function useDictatedForm(ask) {
+  const [form, setForm] = useState(null);
+  const latest = React.useRef(ask);
+  latest.current = ask;
+  useEffect(() => {
+    if (!form) return undefined;
+    const onDictated = event => latest.current(event.target.value);
+    form.addEventListener(DICTATED_EVENT, onDictated);
+    return () => form.removeEventListener(DICTATED_EVENT, onDictated);
+  }, [form]);
+  return setForm;
+}
+
 // Inventory's ?category= link opens with that category already searched.
 export default function ProtocolIntelligenceBar({ searchParams, query: sharedQuery, onQueryChange, onCatalogKeys }) {
   const [text, setText] = useState(groups[searchParams.get("category")] || "");
@@ -346,16 +360,16 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
       setMessage(""); change("");
     } else setMessage("Choose a service or product.");
   }
+  const dictatedForm = useDictatedForm(ask);
   const type = value => { change(value); setMessage(""); setAnswer({}); };
   return <div ref={top} className="protocol-glance-root space-y-3 text-[14px]">
     <Answers {...{ catalog, selected, selection, detail, topic, question, reference }} retry={retry}
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
       chooseGrass={value => { setGrass(value); reset(); }}>
-      <form data-own-mic="true" onSubmit={e => { e.preventDefault(); ask(query); }} className="w-full" aria-label="Protocol search">
+      <form ref={dictatedForm} onSubmit={e => { e.preventDefault(); ask(query); }} className="w-full" aria-label="Protocol search">
         <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="min-h-12"
-          onChange={e => type(e.target.value)}
-          mic={<DictationButton size={44} title="Dictate search" onAppend={said => { const asked = query ? query + " " + said : said; type(asked); ask(asked); }} />} />
+          onChange={e => type(e.target.value)} />
       </form>
     </Filters>
     {message && <p role="status" className="pg-muted">{message}</p>}
