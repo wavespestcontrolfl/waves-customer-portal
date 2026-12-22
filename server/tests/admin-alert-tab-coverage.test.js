@@ -38,13 +38,15 @@ const ACCEPTED_PAGE_TABS = {
   reviews: new Set(['reviews', 'gbp', 'outreach', 'incentives', 'drafts']),
   'service-library': new Set(['catalog', 'protocols', 'discounts']),
   settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
-  tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'revenue', 'pnl', 'filings', 'advisor', 'exports', 'ar']),
+  tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'pnl', 'filings', 'advisor', 'exports']),
   timetracking: new Set(['dashboard', 'timesheet', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard', 'scoreboard-preview']),
 };
 
 // Tabs permanently deleted from the UI must never be emitted by server code.
 const RETIRED_PAGE_TABS = new Set([
   'pipeline:pricing',
+  'tax:revenue',
+  'tax:ar',
   'communications:csr',
   'communications:notifications',
   'agents:typed',
