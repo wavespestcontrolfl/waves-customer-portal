@@ -584,6 +584,9 @@ html.admin-app .admin-auth-page {
     --auth-alert-text: #f87171;
     --auth-ring: #7dd3fc;
   }
+  .admin-auth-page input::placeholder { color: var(--auth-muted); }
+  html.admin-app:has(.admin-auth-page),
+  html.admin-app:has(.admin-auth-page) body { background: #111315; }
 }
 @media (max-width: 767px) {
   .admin-shell-v2 .admin-main {

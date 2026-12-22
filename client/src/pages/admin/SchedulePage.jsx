@@ -20091,7 +20091,7 @@ export function CompletionPanel({
                   height: 64,
                   borderRadius: "50%",
                   background: M.success,
-                  color: "#fff",
+                  color: "var(--cp-selected-fg, #fff)",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
