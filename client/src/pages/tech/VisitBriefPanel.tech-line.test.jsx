@@ -9,6 +9,9 @@ import VisitBriefPanel from './VisitBriefPanel';
 // Reads its own facts (CustomerInfoCard.test.jsx); here it would only add to the request counts.
 vi.mock('../../components/visit/CustomerInfoCard', () => ({ default: () => null }));
 
+// The call-notes box makes its own read; these tests count and order the panel's other requests (BeforeYouGoBox.test.jsx covers it).
+vi.mock('../../components/schedule/BeforeYouGoBox', () => ({ default: () => null }));
+
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const SERVICE = {
