@@ -360,6 +360,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/notifications/:id/read` | tech-notifications |
 | POST | `/api/tech/notifications/dismiss-batch` | tech-notifications |
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
+| GET | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat/:id/got-it` | tech-office-chat |
 | GET | `/api/tech/payroll/checks` | tech-payroll |
 | GET | `/api/tech/payroll/checks/:id/stub` | tech-payroll |
 | POST | `/api/tech/pest-id` | tech-pest-id |

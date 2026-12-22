@@ -1218,7 +1218,8 @@ async function outsideNewShiftReply(conn, before, tech) {
   }
 }
 
-// A staff row with any operational or pay history, or a decision to let them work alone, is a person, not a slot.
+// A staff row with any operational or pay history, or a decision to let them work alone, is a person, not a slot. So is one
+// with Message office messages: a new person in the row would open the old one's thread.
 async function technicianHasHistory(conn, technicianId) {
   const tables = [
     'scheduled_services',
@@ -1230,6 +1231,7 @@ async function technicianHasHistory(conn, technicianId) {
     'payroll_time_off',
     'payroll_w4_elections',
     'technician_solo_clearances',
+    'staff_chat_messages',
   ];
   for (const table of tables) {
     if (await conn(table).where({ technician_id: technicianId }).first('id')) return true;

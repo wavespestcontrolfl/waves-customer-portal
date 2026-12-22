@@ -48,6 +48,9 @@ const PERSON_OR_OTHER_TABLE = {
   'services/sms-operational-actions.js': [
     { includes: 'Any other staff update', reason: 'a staff edit or snooze leaves the promise open, so its bell is only read (dismiss and fulfill close it done)' },
   ],
+  'services/staff-chat.js': [
+    { includes: "db('staff_chat_messages')", reason: 'marks a technician question read in the staff_chat_messages table (the owner opened the thread), not notifications' },
+  ],
 };
 
 function* jsFiles(dir) {
