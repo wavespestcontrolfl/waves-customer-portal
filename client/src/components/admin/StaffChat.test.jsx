@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { Fragment } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
+import { StaffChatPhotos, useStaffChatRead } from "./StaffChat";
 import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffChatRows, StaffInboxPane, useStaffChatInbox } from "./StaffChatInbox";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { shrinkServicePhotoFile } from "../../utils/imageCompression";
@@ -164,9 +165,15 @@ test("a half-written reply is still there after a visit to another Messages tab"
 test("a long thread opens at its newest message", async () => {
   const height = vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(900);
   adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : { technician: { id: "t1", name: "Matt Tester" }, messages: [question] }));
-  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  const page = (active) => <MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox active={active} /></MemoryRouter>;
+  const view = render(page(true));
   await screen.findByText("At Dana Sample");
-  expect(document.getElementById("sms-message-q1").parentElement.scrollTop).toBe(900);
+  const list = document.getElementById("sms-message-q1").parentElement;
+  expect(list.scrollTop).toBe(900);
+  view.rerender(page(false));
+  list.scrollTop = 0;
+  view.rerender(page(true));
+  expect(list.scrollTop).toBe(900);
   height.mockRestore();
 });
 
@@ -221,6 +228,8 @@ test("the sheet cannot be closed during a send, and a failed send still has the 
   adminFetch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
   fireEvent.click(screen.getByText("Send"));
   await waitFor(() => expect(screen.getByText("Cancel").disabled).toBe(true));
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(screen.getByRole("dialog")).toBeTruthy();
   fail(new TypeError("Load failed"));
   await screen.findByText(/Not sent/);
   expect(screen.getByText("Cancel").disabled).toBe(false);
@@ -253,4 +262,135 @@ test("photos cannot be added or removed during a send", async () => {
   expect(screen.queryByText("Photo library")).toBeNull();
   fail(new TypeError("Load failed"));
   await waitFor(() => expect(screen.getByLabelText("Remove gate.png").disabled).toBe(false));
+});
+
+test("the sheet holds keyboard focus, closes on Escape and gives focus back to its button", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  const button = await screen.findByText("Message office");
+  fireEvent.click(button);
+  const sheet = screen.getByRole("dialog", { name: "Message office" });
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  const first = screen.getByText("Cancel");
+  first.focus();
+  fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+  expect(document.activeElement).not.toBe(first);
+  expect(sheet.contains(document.activeElement)).toBe(true);
+  fireEvent.keyDown(document.activeElement, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(document.activeElement).toBe(button);
+});
+
+test("Escape closes the photo menu first, and the words stay", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
+  const add = screen.getByLabelText("Add attachment");
+  fireEvent.click(add);
+  fireEvent.keyDown(add, { key: "Escape" });
+  expect(screen.queryByText("Take photo")).toBeNull();
+  expect(screen.getByLabelText("Message").value).toBe("Side gate is locked");
+  fireEvent.keyDown(add, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test.each(["another Messages tab", "another app"])("a question that arrives behind %s is read once the owner is back", async (place) => {
+  const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+  const later = { ...question, id: "q2", body: "Dog in the yard" };
+  const thread = (...messages) => ({ technician: { id: "t1", name: "Matt Tester" }, messages });
+  let answerPoll = async () => thread(question);
+  adminFetch.mockImplementation(async (path) => (path.endsWith("/threads") ? { enabled: true, threads: [] } : path.endsWith("/read") ? { ok: true } : answerPoll()));
+  const read = () => posts().map(([, options]) => JSON.parse(options.body).messageId);
+  const page = (active) => <MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox active={active} /></MemoryRouter>;
+  const view = render(page(true));
+  const show = (front) => {
+    if (place === "another Messages tab") return view.rerender(page(front));
+    visibility.mockReturnValue(front ? "visible" : "hidden");
+    return fireEvent(document, new Event("visibilitychange"));
+  };
+  await waitFor(() => expect(read()).toEqual(["q1"]));
+  let finish;
+  answerPoll = () => new Promise((resolve) => { finish = resolve; });
+  fireEvent(document, new Event("visibilitychange"));
+  await waitFor(() => expect(finish).toBeTruthy());
+  show(false);
+  finish(thread(question, later));
+  await screen.findByText("Dog in the yard");
+  expect(read()).not.toContain("q2");
+  show(true);
+  await waitFor(() => expect(read()).toContain("q2"));
+  visibility.mockRestore();
+});
+
+test("reads slower than the poll still show, and an older one never replaces a newer one", async () => {
+  vi.useFakeTimers();
+  const reads = [];
+  adminFetch.mockImplementation((path) => (path.endsWith("/t1") ? new Promise((resolve, reject) => { reads.push({ resolve, reject }); }) : Promise.resolve({ enabled: true, threads: [] })));
+  render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
+  await act(() => vi.advanceTimersByTimeAsync(30000));
+  expect(reads).toHaveLength(4);
+  const settle = (index, body) => act(async () => reads[index].resolve({ technician: { id: "t1", name: "Matt Tester" }, messages: [{ ...question, body }] }));
+  await settle(0, "First answer");
+  expect(screen.getByText("First answer")).toBeTruthy();
+  await settle(2, "Third answer");
+  await settle(1, "Second answer");
+  expect(screen.getByText("Third answer")).toBeTruthy();
+  vi.useRealTimers();
+});
+
+test("an answer for the path before this one is dropped", async () => {
+  const answers = {};
+  adminFetch.mockImplementation((path) => new Promise((resolve) => { answers[path] = resolve; }));
+  const { result, rerender } = renderHook(({ path }) => useStaffChatRead(path), { initialProps: { path: "/one" } });
+  act(() => { result.current.load(); });
+  rerender({ path: "/two" });
+  act(() => { result.current.load(); });
+  await act(async () => answers["/one"]("one"));
+  expect(result.current.data).toBeNull();
+  await act(async () => answers["/two"]("two"));
+  expect(result.current.data).toBe("two");
+});
+
+test("an edit after a failed send goes as a new message, so the server cannot answer with the first copy", async () => {
+  URL.createObjectURL = vi.fn(() => "blob:photo");
+  URL.revokeObjectURL = vi.fn();
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByText("Message office"));
+  const type = (value) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
+  const failSend = async () => {
+    const before = posts().length;
+    adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
+    fireEvent.click(screen.getByText("Send"));
+    await waitFor(() => expect(posts()).toHaveLength(before + 1));
+    await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
+  };
+  type("Side gate is locked");
+  await failSend();
+  await failSend();
+  type("Side gate is locked, dog inside");
+  await failSend();
+  fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
+  await screen.findByText(/1 attached/);
+  await failSend();
+  const ids = posts().map(([, options]) => options.body.get("clientId"));
+  expect(ids[1]).toBe(ids[0]);
+  expect(new Set(ids).size).toBe(3);
+});
+
+test("a picture keeps the link it loaded, and one that failed tries the next", () => {
+  const { rerender } = render(<StaffChatPhotos photos={[{ url: "https://files.test/gate.jpg?signed=1" }]} />);
+  const read = (n) => rerender(<StaffChatPhotos photos={[{ url: `https://files.test/gate.jpg?signed=${n}` }]} />);
+  const link = () => screen.getByAltText("Photo 1").src.split("=")[1];
+  fireEvent.load(screen.getByAltText("Photo 1"));
+  read(2);
+  expect(link()).toBe("1");
+  expect(screen.getByAltText("Photo 1").parentElement.href).toContain("signed=2");
+  fireEvent.error(screen.getByAltText("Photo 1"));
+  read(3);
+  expect(link()).toBe("3");
+  fireEvent.load(screen.getByAltText("Photo 1"));
+  read(4);
+  expect(link()).toBe("3");
 });

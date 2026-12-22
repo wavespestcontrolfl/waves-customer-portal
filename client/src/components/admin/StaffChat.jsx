@@ -26,13 +26,13 @@ export function staffChatTime(value) {
   return formatETDateTime(at, { ...day, hour: "numeric", minute: "2-digit" });
 }
 
-// Runs `load` now, every `ms` while the page is on screen, and again when it comes back into view.
+// Runs `load` now, every `ms` (if any) while the page is on screen, and again when it comes back into view.
 export function useVisiblePoll(load, ms, active = true) {
   useEffect(() => {
     if (!active) return undefined;
     const run = () => { if (document.visibilityState === "visible") load(); };
     run();
-    const timer = setInterval(run, ms);
+    const timer = ms ? setInterval(run, ms) : null;
     document.addEventListener("visibilitychange", run);
     return () => {
       clearInterval(timer);
@@ -41,15 +41,24 @@ export function useVisiblePoll(load, ms, active = true) {
   }, [load, ms, active]);
 }
 
+// Every read signs a new link to the same picture. A picture keeps the link it loaded, or each poll would download it
+// again; one that did not load tries the next link.
+function StaffChatPhoto({ url, name }) {
+  const [kept, setKept] = useState(url);
+  const [failed, setFailed] = useState(false);
+  const src = failed ? url : kept;
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" className="u-focus-ring">
+      <img src={src} alt={name} onLoad={() => { setKept(src); setFailed(false); }} onError={() => setFailed(true)} className="max-h-40 max-w-full rounded-md object-cover" />
+    </a>
+  );
+}
+
 export function StaffChatPhotos({ photos }) {
   if (!photos?.length) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-2">
-      {photos.map((photo, i) => (
-        <a key={photo.url} href={photo.url} target="_blank" rel="noopener noreferrer" className="u-focus-ring">
-          <img src={photo.url} alt={`Photo ${i + 1}`} className="max-h-40 max-w-full rounded-md object-cover" />
-        </a>
-      ))}
+      {photos.map((photo, i) => <StaffChatPhoto key={i} url={photo.url} name={`Photo ${i + 1}`} />)}
     </div>
   );
 }
@@ -81,8 +90,9 @@ function AddPhotoMenu({ disabled, onFiles }) {
   const pick = (ref) => { setOpen(false); ref.current?.click(); };
   const picked = (event) => { onFiles([...event.target.files]); event.target.value = ""; };
   const item = "block w-full min-h-11 px-3 py-2.5 border-0 bg-transparent text-left text-16 text-ink-primary hover:bg-[var(--surface-hover)] u-focus-ring";
+  // Escape closes this menu first, never the sheet around it with the words in it (useModalFocus leaves an owned Escape alone).
   return (
-    <div className="relative">
+    <div className="relative" data-modal-escape-owned={open ? "true" : undefined} onKeyDown={(event) => { if (event.key === "Escape") setOpen(false); }}>
       <Button variant="primary" className="ui-icon-action" aria-label="Add attachment" aria-haspopup="menu" disabled={disabled} onClick={() => setOpen((v) => !v)}>
         <Plus size={18} strokeWidth={2.25} aria-hidden />
       </Button>
@@ -148,7 +158,8 @@ export function useMicOffWhenHidden(active, { listening, starting, toggle, cance
 
 /**
  * path: where the message posts. fields: extra form fields. onSent(message) runs after the server saved it.
- * A failed send keeps the words and photos and the same clientId, so tapping Send again never sends twice.
+ * A failed send keeps the words and photos. Sent again unchanged they keep their clientId, so nothing arrives twice. An edit
+ * goes as a new message: the server answers a clientId it already has with its first copy, and the edit would be lost.
  * onSending(true|false): whoever can close the composer keeps it open meanwhile, or a failed send would lose all that.
  * Leaving the page is held the same way.
  */
@@ -158,7 +169,7 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
   const [error, setError] = useState("");
   const inputRef = useRef(null);
   const lock = useTechNavigationLock();
-  const clientId = useRef(null);
+  const attempt = useRef({});
   const inFlight = useRef(false);
   const { photos, preparing, add, remove, clear } = useDraftPhotos(setError);
   const dict = useSmsComposerDictation({ selectedCustomerId: null, toNumber: "", msgBody: text, smsComposerRef: inputRef, setMsgBody: setText, disabled: sending });
@@ -167,8 +178,8 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
 
   const post = async () => {
     const form = new FormData();
-    clientId.current ||= uuid();
-    form.append("clientId", clientId.current);
+    if (attempt.current.text !== text || attempt.current.photos !== photos) attempt.current = { id: uuid(), text, photos };
+    form.append("clientId", attempt.current.id);
     form.append("body", text.trim());
     Object.entries(fields || {}).forEach(([key, value]) => { if (value) form.append(key, value); });
     photos.forEach((photo) => form.append("photos", photo.file));
@@ -182,7 +193,7 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
     setError("");
     try {
       const message = await holdReloadWhileSending("staff-chat", post);
-      clientId.current = null;
+      attempt.current = {};
       dict.markSubmitted(text);
       setText("");
       clear();
@@ -230,20 +241,24 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
   );
 }
 
-// A GET that keeps the last good answer when a refresh fails.
+// A GET that keeps the last good answer when a refresh fails. Reads overlap on a slow connection, so any answer newer than
+// the one on screen is shown: waiting for the last one asked shows nothing while every read outlasts the poll.
 export function useStaffChatRead(path) {
   const [data, setData] = useState(null);
   const [failed, setFailed] = useState(false);
-  const latest = useRef(0);
+  const asked = useRef(0);
+  const shown = useRef(0);
+  // An answer for the path before this one is dropped.
+  useEffect(() => () => { shown.current = asked.current; }, [path]);
   const load = useCallback(async () => {
     if (!path) return;
-    latest.current += 1;
-    const request = latest.current;
+    asked.current += 1;
+    const request = asked.current;
     try {
       const next = await adminFetch(path);
-      if (request === latest.current) { setData(next); setFailed(false); }
+      if (request > shown.current) { shown.current = request; setData(next); setFailed(false); }
     } catch {
-      if (request === latest.current) setFailed(true);
+      if (request > shown.current) setFailed(true);
     }
   }, [path]);
   return { data, failed, load };

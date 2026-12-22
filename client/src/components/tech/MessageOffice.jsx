@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useState } from "react";
 import { Mic } from "lucide-react";
+import useModalFocus from "../../hooks/useModalFocus";
 import { adminFetch } from "../../utils/admin-fetch";
 import { StaffChatComposer, StaffChatPhotos, staffChatTime, useStaffChatRead, useVisiblePoll } from "../admin/StaffChat";
 
@@ -16,7 +17,9 @@ export function useMessageOffice({ active }) {
   const [open, setOpen] = useState(false);
   const { data, load } = useStaffChatRead(active ? "/tech/office-chat" : null);
   useVisiblePoll(load, REFRESH_MS, active && data?.enabled !== false);
-  return { enabled: Boolean(active && data?.enabled), messages: data?.messages || [], open, setOpen, load };
+  // The button takes focus before the sheet opens, so closing returns there: Safari does not focus a tapped button.
+  const openFrom = (event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); };
+  return { enabled: Boolean(active && data?.enabled), messages: data?.messages || [], open, setOpen, openFrom, load };
 }
 
 // The newest question, while nothing has answered it yet.
@@ -42,7 +45,7 @@ function openAnswers(messages) {
 export function MessageOfficeStatus({ chat }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { messages, load, setOpen } = chat;
+  const { messages, load, openFrom } = chat;
   const answers = openAnswers(messages);
   if (!chat.enabled) return null;
   if (!answers.length) return <SentNote messages={messages} />;
@@ -72,7 +75,7 @@ export function MessageOfficeStatus({ chat }) {
       {error && <p role="alert" className="tf-alert tf-error">{error}</p>}
       <div className="tf-actions tf-actions-pair">
         <button type="button" className="tf-button tf-primary" disabled={busy} onClick={gotIt}>Got it</button>
-        <button type="button" className="tf-button tf-btn-outline" onClick={() => setOpen(true)}><Mic aria-hidden="true" />Talk back</button>
+        <button type="button" className="tf-button tf-btn-outline" onClick={openFrom}><Mic aria-hidden="true" />Talk back</button>
       </div>
     </section>
   </>;
@@ -82,7 +85,7 @@ export function MessageOfficeButton({ chat }) {
   if (!chat.enabled) return null;
   return (
     <div className="tf-ask-bar">
-      <button type="button" className="tf-button tf-primary" onClick={() => chat.setOpen(true)}><Mic aria-hidden="true" />Message office</button>
+      <button type="button" className="tf-button tf-primary" onClick={chat.openFrom}><Mic aria-hidden="true" />Message office</button>
     </div>
   );
 }
@@ -90,10 +93,11 @@ export function MessageOfficeButton({ chat }) {
 // stopKey: the open stop's key ("visit:<id>" or "row:<id>"). The server attaches it only when it is this technician's.
 export function MessageOfficeSheet({ chat, stopKey }) {
   const [sending, setSending] = useState(false);
-  if (!chat.open) return null;
   const close = () => chat.setOpen(false);
+  const dialogRef = useModalFocus(chat.open, () => { if (!sending) close(); });
+  if (!chat.open) return null;
   return (
-    <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Message office">
+    <div ref={dialogRef} className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Message office">
       <div className="tf-drawer">
         <div className="tf-drawer-head">
           <strong>Office</strong>

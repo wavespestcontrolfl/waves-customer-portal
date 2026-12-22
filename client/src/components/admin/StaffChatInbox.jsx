@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ActionFeedback, Badge, Button, Card, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -133,16 +133,16 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
   const [sending, setSending] = useState(false);
   const listRef = useRef(null);
   const endRef = useRef(null);
-  // The messages scroll in their own box on a computer, and with the page on a phone.
+  // The messages scroll in their own box on a computer, and with the page on a phone. Nothing scrolls behind another tab.
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
     endRef.current?.scrollIntoView?.({ block: "end" });
-  }, [newest?.id]);
-  useEffect(() => {
-    if (!newestAsk) return;
-    // A read that fails is made again when the thread is next opened.
+  }, [newest?.id, active]);
+  // Read means on screen: a poll can answer behind another tab or app. Coming back makes the read, or a failed one again.
+  const markRead = useCallback(() => {
     adminFetch(`${base}/read`, { method: "POST", body: JSON.stringify({ messageId: newestAsk }) }).catch(() => {});
   }, [base, newestAsk]);
+  useVisiblePoll(markRead, null, active && Boolean(newestAsk));
   return (
     <Card className="p-5">
       <div className="staff-conversation-header mb-4 flex items-center gap-2 border-b border-hairline border-zinc-200 pb-3">
