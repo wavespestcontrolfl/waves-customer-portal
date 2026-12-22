@@ -266,7 +266,8 @@ function spendTotals(classified, { from, to, skip = new Set() }) {
 // the one before it) against the month before, and the smaller of the two repeats. Every payment of the last 35 days is
 // tried and the most that repeats counts, so a payoff between two regular payments does not hide them. A payee with
 // nothing in the last 35 days has stopped. leftOut is the rest: the larger month less what repeats, or a stopped payee's
-// payments since `from`.
+// payments since `from`. The rate is a calendar month's; when both months hold several payments (a weekly plan) it is
+// spread over the days from one month's newest payment to the next one's, 28 for a weekly plan.
 function offFeedCardPayments(classified, { from, to }) {
   const [minGap, maxGap] = REPEAT_RULES.gapDays;
   const byPayee = new Map();
@@ -275,24 +276,30 @@ function offFeedCardPayments(classified, { from, to }) {
     const payee = merchantKey(l.description);
     byPayee.set(payee, [...(byPayee.get(payee) || []), l]);
   }
-  let monthly = 0;
+  let weekly = 0;
   let leftOut = 0;
   for (const payments of byPayee.values()) {
     const recent = payments.map((l) => l.day).filter((day) => dayDiff(day, to) <= maxGap).sort();
-    const paid = (after, through) => sum(payments.filter((l) => l.day > after && l.day <= through), (l) => l.amount);
+    const within = (after, through) => payments.filter((l) => l.day > after && l.day <= through);
+    const paid = (after, through) => sum(within(after, through), (l) => l.amount);
     if (!recent.length) {
       leftOut += paid(addDays(from, -1), to);
       continue;
     }
-    const months = recent.map((day) => [
-      paid(addDays(day, -minGap), day),
-      paid(addDays(day, -2 * minGap), addDays(day, -minGap)),
-    ]);
-    const repeats = Math.max(...months.map((pair) => Math.min(...pair)));
-    monthly += repeats;
-    leftOut += Math.max(0, Math.max(...months[months.length - 1]) - repeats);
+    const months = recent.map((day) => {
+      const newest = within(addDays(day, -minGap), day);
+      const before = within(addDays(day, -2 * minGap), addDays(day, -minGap)).sort(byDay);
+      const totals = [newest, before].map((group) => sum(group, (l) => l.amount));
+      const several = newest.length > 1 && before.length > 1;
+      const days = several ? Math.min(365 / 12, dayDiff(before[before.length - 1].day, day)) : 365 / 12;
+      return { most: Math.max(...totals), repeats: Math.min(...totals), days };
+    });
+    // On a tie the longer spread wins: a payoff's own date between two weekly payments would shorten it.
+    const [best] = [...months].sort((a, b) => b.repeats - a.repeats || b.days - a.days);
+    weekly += (best.repeats * 7) / best.days;
+    leftOut += Math.max(0, months[months.length - 1].most - best.repeats);
   }
-  return { weekly: (monthly * 12 * 7) / 365, leftOut };
+  return { weekly, leftOut };
 }
 
 // ── Repeating bills (step 2c) ───────────────────────────────────────────────────────────────────────

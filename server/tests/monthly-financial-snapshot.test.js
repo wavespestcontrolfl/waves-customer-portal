@@ -303,9 +303,11 @@ describe('runMonthlyFinancialSnapshots', () => {
             select: () => Promise.resolve(rows),
             insert: (row) => { pending = row; return q; },
             onConflict: () => q,
-            merge: async () => {
+            merge: () => q,
+            returning: async () => {
               if (failOn && pending.month === failOn) throw new Error(`write of ${failOn} failed`);
               writes.push(pending);
+              return [pending];
             },
           };
           return q;
@@ -461,7 +463,11 @@ describe('runDailyFinancialSnapshots', () => {
     db.transaction = async (cb) => {
       state.transactions += 1;
       if (failFirst && state.transactions === 1) throw new Error('pair failed');
-      return cb(makeDb({ expenses: { first: { total: '100' } }, service_records: { first: { n: '10', revenue: '1000' } }, company_financials: { first: null } }));
+      return cb(makeDb({
+        expenses: { first: { total: '100' } }, service_records: { first: { n: '10', revenue: '1000' } }, company_financials: { first: null },
+        // The write returns one row; the refresh finds none stored.
+        monthly_financial_snapshots: Object.assign([{}], { first: false }),
+      }));
     };
     return { db, state };
   };

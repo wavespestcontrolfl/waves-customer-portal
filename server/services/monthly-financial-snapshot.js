@@ -226,16 +226,18 @@ const AS_OF_RUN_COLUMNS = ['prepaid_owed', 'autopay_renewing_share'];
 /**
  * Compute and store one month on `trx` (already a snapshot transaction): one row per month. A re-run replaces the
  * row, except that a month before the one just closed keeps its stored AS_OF_RUN_COLUMNS: they were read near that
- * month's end, and today's values are not that month's.
+ * month's end, and today's values are not that month's. Returns the values the row now holds.
  */
 async function writeMonthSnapshot(month, trx, computedAt) {
   const row = { ...(await computeMonthSnapshot(month, trx, computedAt)), computed_at: computedAt };
   const keep = row.month < monthOffset(computedAt, -1) ? AS_OF_RUN_COLUMNS : [];
-  await trx('monthly_financial_snapshots')
+  const [stored] = await trx('monthly_financial_snapshots')
     .insert(row)
     .onConflict('month')
-    .merge(Object.keys(row).filter((column) => !keep.includes(column)));
+    .merge(Object.keys(row).filter((column) => !keep.includes(column)))
+    .returning(AS_OF_RUN_COLUMNS);
   const { computed_at: _stamp, ...snapshot } = row;
+  for (const column of keep) snapshot[column] = decimalOrNull(stored[column]);
   return snapshot;
 }
 

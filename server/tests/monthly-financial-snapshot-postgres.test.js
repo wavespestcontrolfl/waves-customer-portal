@@ -424,6 +424,14 @@ postgres('monthly financial snapshot (live Postgres)', () => {
         expect(await stored('2026-10-01')).toMatchObject({ prepaid_owed: '1234.00', autopay_renewing_share: '0.5000', office_cost: '300.00' });
         expect(await stored('2026-11-01')).toMatchObject({ prepaid_owed: '0.00', autopay_renewing_share: null });
       });
+
+      it('a hand re-write reports the kept prepaid owed and autopay share, not the ones read today', async () => {
+        await seedMonth();
+        await trx('monthly_financial_snapshots').insert({ month: '2026-10-01', prepaid_owed: '1234.00', autopay_renewing_share: '0.5000' });
+        const now = new Date('2026-12-05T10:35:00Z');
+        expect(await svc.upsertMonthSnapshot('2026-10-01', trx, now)).toMatchObject({ month: '2026-10-01', prepaid_owed: 1234, autopay_renewing_share: 0.5 });
+        expect(await svc.upsertMonthSnapshot('2026-11-01', trx, now)).toMatchObject({ prepaid_owed: 0, autopay_renewing_share: null });
+      });
     });
 
     describe('isolation', () => {
