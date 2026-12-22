@@ -24,6 +24,7 @@ function ReplyStatus({ email, editor }) {
     {!editor.sending && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
+    {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
     {editor.draftResult && <ActionFeedback className="mt-2">AI draft loaded. Review and edit it before sending.</ActionFeedback>}
   </>;
 }
@@ -77,6 +78,7 @@ function PhoneReply({ label, onClose, shared }) {
       <p className="m-0 break-words font-medium">{label}</p>
       <ReplyEditor {...shared} active rows={9} />
       <ReplyStatus email={email} editor={editor} />
+      {editor.storageError && <ActionFeedback error>{editor.recoveryNotice}</ActionFeedback>}
       <EmailSignature active />
       {original && <details>
         <summary className="u-focus-ring flex min-h-11 cursor-pointer items-center text-ink-secondary">Show their message</summary>

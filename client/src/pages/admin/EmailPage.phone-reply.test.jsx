@@ -104,3 +104,21 @@ it("shows the signature in a frame that cannot run scripts, and refresh reads Gm
   expect(await dialog.findByText(/Gmail has no saved signature, so emails cannot be sent/)).toBeInTheDocument();
   expect(signatureReads).toEqual(["", "?fresh=1"]);
 });
+
+it("says on the reply screen that an AI draft failed, and keeps the text", async () => {
+  const dialog = within(await openReply());
+  fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Keep me" } });
+  fetch.mockImplementationOnce(() => response({ error: "Fixture refused" }, 500));
+  fireEvent.click(dialog.getByRole("button", { name: "AI draft" }));
+  expect(await dialog.findByText("Could not create an AI draft. Your text is still here.")).toBeInTheDocument();
+  expect(dialog.getByRole("textbox", { name: "Reply" })).toHaveValue("Keep me");
+});
+
+it("warns on the reply screen when this device cannot save the draft", async () => {
+  const dialog = within(await openReply());
+  const full = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("full"); });
+  try {
+    fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Unsaved" } });
+    expect(await dialog.findByRole("alert")).toHaveTextContent(/draft/i);
+  } finally { full.mockRestore(); }
+});
