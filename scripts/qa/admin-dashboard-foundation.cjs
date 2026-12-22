@@ -21,6 +21,51 @@ const coreKpis = {
   quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
 };
 
+// The Key numbers feeds: a year of plans, a month of route days, and long channel and reason names.
+const MONTHS = ['2026-01', '2026-02', '2026-03', '2026-04', '2026-05', '2026-06', '2026-07', '2026-08', '2026-09', '2026-10', '2026-11', '2026-12'].map((m) => `${m}-01`);
+const keyFeeds = {
+  '/admin/dashboard/recurring-plans-bridge': {
+    today: '2026-12-22', reconstructed: true, basis: 'customers_lifecycle', summary: { customers: 212, monthly: 11979, byLane: {} },
+    months: MONTHS.map((month, i) => {
+      const [added, lost] = [180 + ((i * 97) % 340), 60 + ((i * 71) % 290)];
+      return { month, inProgress: i === 11, monthly: 10400 + i * 143, net: added - lost, added: { count: 3 + (i % 5), monthly: added }, lost: { count: 1 + (i % 4), monthly: lost } };
+    }),
+    kept: {
+      pct: 88.4, customers: 190, monthly: 11200, keptMonthly: 9901, since: '2025-12-22',
+      byJoinMonth: MONTHS.slice(0, 9).map((month, i) => ({ month, joined: 9, kept: 6 + (i % 4), pct: [66.7, 77.8, 88.9, 100][i % 4] })),
+      reasonsLeft: [{ label: 'Moved out of the service area', customers: 9 }, { label: 'Price', customers: 6 }, { label: 'No reason recorded', customers: 1 }],
+    },
+  },
+  '/admin/dashboard/ops-buyer-metrics': {
+    errors: {}, ownerReliance: null, revenuePerRouteDay: null, routeFill: null, returnVisitRate: null,
+    routeDays: {
+      perRouteDay: 428, stopsPerRouteDay: 3.6, revenue: 17120, routeDays: 40, stops: 144,
+      days: Array.from({ length: 20 }, (_, i) => ({ date: new Date(Date.UTC(2026, 10, 24 + Math.floor(i / 5) * 7 + (i % 5) - 1)).toISOString().slice(0, 10), revenue: 500 + ((i * 173) % 900), routeDays: 1 + (i % 2), stops: 3 + (i % 6), perRouteDay: 250 + ((i * 173) % 460) })),
+      today: { date: '2026-12-22', revenue: 936, routeDays: 1, stops: 8, perRouteDay: 936, stopsPerRouteDay: 8 },
+    },
+  },
+  '/admin/ads/capital-allocation': {
+    headline: { blendedCac: 63, blendedPlanCustomers: 48 },
+    channels: [
+      { source: 'Google Ads', planCustomers: 9, costPerPlanCustomer: 112, closeRate: 21, allInSpend: 1008 },
+      { source: 'Google Local Services Ads (Google Guaranteed)', planCustomers: 14, costPerPlanCustomer: 86, closeRate: 34, allInSpend: 1204 },
+      { source: 'Referral', planCustomers: 12, costPerPlanCustomer: 25, closeRate: 61, allInSpend: 300 },
+      { source: 'Facebook ads', planCustomers: 0, costPerPlanCustomer: null, closeRate: 0, allInSpend: 300 },
+    ],
+  },
+  '/admin/dashboard/buyer-view': {
+    months: { count: 11 }, revenue: {}, recurring: {}, planRevenueKept: {}, grossMargin: {}, ownerProfit: {}, officeCost: {},
+    series: MONTHS.slice(0, 11).map((month, i) => ({
+      month, revenue: 20000, grossMarginPct: 55, ownerPayCounted: i > 4, ownerProfitPct: [31, 28, 34, 30, 33, 12, -4, 9, 15, 11, 14][i],
+      spend: { fieldPay: 5000, officePay: 2000, jobs: 4000, office: 1600, other: 4600, profit: 2800 },
+    })),
+  },
+  '/admin/dashboard/alerts': { alerts: [{ id: 'leads_awaiting_contact', severity: 'critical', tier: 'urgent', count: 2, label: '2 leads waiting', href: '/admin/leads' }], failures: [] },
+  '/admin/command-center/stale-visits': { visits: [], total: 75 },
+  '/admin/dashboard/today-completion': { date: '2026-12-22', completed: 8, total: 10, remaining: 2, cancelled: 0, noShow: 0 },
+  '/admin/dashboard/aging': { aging: { current: 300, days_30: 150 }, invoice_count: 12, total_outstanding: 6100, total_overdue: 5255 },
+};
+
 function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard') return {
     kpis: { revenueMTD: 497, revenueChangePercent: 10, activeCustomers: 725, newCustomersThisMonth: 2 },
@@ -78,7 +123,7 @@ async function main() {
   let server;
   let browser;
 
-  async function openPage(width, theme = 'light', alerts) {
+  async function openPage(width, theme = 'light', alerts, feeds = {}) {
     const page = await browser.newPage({ viewport: { width, height: width === 390 ? 844 : 1000 }, hasTouch: width === 390, timezoneId: 'America/New_York', serviceWorkers: 'block' });
     page.setDefaultTimeout(15000);
     await page.addInitScript((darkMode) => {
@@ -100,7 +145,8 @@ async function main() {
       const api = url.pathname.slice(4);
       report.requests.push({ method: request.method(), path: api, search: url.search });
       let body = dashboardFixture(api, request.method());
-      if (api === '/admin/dashboard/alerts' && alerts) body = alerts;
+      if (feeds[api]) body = feeds[api];
+      else if (api === '/admin/dashboard/alerts' && alerts) body = alerts;
       else if (api === '/admin/auth/me') body = { id: 'fixture-user', role: 'admin', name: 'Fixture operator' };
       else if (api === '/admin/feature-flags') body = { flags: { 'dashboard-ai-charts': true } };
       else if (api === '/tech/dictation/availability') body = { available: false };
@@ -173,7 +219,7 @@ async function main() {
     browser = await launchBrowser();
 
     const desktop = await openPage(1440);
-    await desktop.goto(`${server.baseUrl}/admin/dashboard`);
+    await desktop.goto(`${server.baseUrl}/admin/dashboard?tab=today`);
     await desktop.getByRole('heading', { name: 'Dashboard', level: 1 }).waitFor();
     await desktop.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
     await verify(desktop, 'dashboard-desktop-1440');
@@ -195,7 +241,7 @@ async function main() {
     assert.equal(await dashboardNav.getByRole('button', { name: 'Growth', exact: true }).getAttribute('aria-current'), 'page');
 
     const mobile = await openPage(390);
-    await mobile.goto(`${server.baseUrl}/admin/dashboard`);
+    await mobile.goto(`${server.baseUrl}/admin/dashboard?tab=today`);
     await mobile.getByRole('navigation', { name: 'Dashboard sections' }).waitFor();
     await mobile.getByRole('button', { name: 'Profit', exact: true }).click();
     await mobile.getByRole('heading', { name: 'Profit', level: 2 }).waitFor();
@@ -211,7 +257,7 @@ async function main() {
         const feed = { alerts: [], failures: [] };
         const page = await openPage(width, theme, feed);
         const label = `dashboard-${width}-${theme}`;
-        await page.goto(`${server.baseUrl}/admin/dashboard`);
+        await page.goto(`${server.baseUrl}/admin/dashboard?tab=today`);
         await page.getByText('0 open alerts · 0 overdue visits', { exact: true }).waitFor();
         assert.equal(await page.evaluate(() => document.documentElement.dataset.adminTheme || 'light'), theme);
         await verify(page, `${label}-empty`);
@@ -239,6 +285,33 @@ async function main() {
         await page.close();
       }
     }
+
+    // Key numbers: every number and every view of it, by chart and by table.
+    await Promise.all([390, 820, 1440].flatMap((width) => ['light', 'dark'].map(async (theme) => {
+      const page = await openPage(width, theme, null, keyFeeds);
+      const label = `key-numbers-${width}-${theme}`;
+      await page.goto(`${server.baseUrl}/admin/dashboard`);
+      const list = page.getByRole('list', { name: 'Key numbers', exact: true });
+      await list.waitFor();
+      await page.getByRole('img', { name: 'Recurring revenue gained and lost by month' }).waitFor();
+      await verify(page, `${label}-growth`);
+      for (const [id, name] of [['route', /^Revenue per route day/], ['cost', /^Cost to win/], ['kept', /^Plan revenue kept/], ['profit', /^Profit after/]]) {
+        await list.getByRole('button', { name }).click();
+        await page.waitForTimeout(150);
+        await verify(page, `${label}-${id}`);
+        const second = page.getByRole('tab').last();
+        if (await second.count()) {
+          await second.click();
+          await verify(page, `${label}-${id}-second`);
+        }
+      }
+      await page.getByRole('button', { name: 'Show table' }).click();
+      await page.getByRole('table').waitFor();
+      await verify(page, `${label}-table`);
+      await page.getByRole('button', { name: 'All reports', exact: true }).click();
+      await page.getByRole('heading', { name: 'Today', level: 2 }).waitFor();
+      await page.close();
+    })));
 
     assert.deepEqual(report.unmatched, []);
     assert.deepEqual(report.consoleErrors, []);

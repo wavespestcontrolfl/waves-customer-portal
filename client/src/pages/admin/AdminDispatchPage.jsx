@@ -32,6 +32,7 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
+import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
@@ -104,6 +105,13 @@ function adminDestination(params) {
     );
   }
   return null;
+}
+
+// Above the calendar: an admin fills open hours, and a technician sees what waits on them.
+function AboveSchedule({ role, onVisitMoved }) {
+  if (role === "admin") return <FillOpenHoursPanel />;
+  if (role !== "technician") return null;
+  return <Suspense fallback={null}><FieldNotices onVisitMoved={onVisitMoved} /></Suspense>;
 }
 
 export default function AdminDispatchPage() {
@@ -182,7 +190,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
-      {verifiedRole === "technician" && tab === TABS.SCHEDULE && <Suspense fallback={null}><FieldNotices onVisitMoved={() => setVisitMoves((n) => n + 1)} /></Suspense>}
+      {tab === TABS.SCHEDULE && <AboveSchedule role={verifiedRole} onVisitMoved={() => setVisitMoves((n) => n + 1)} />}
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"

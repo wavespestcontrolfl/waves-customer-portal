@@ -7,7 +7,10 @@ import useIsMobile from "../../hooks/useIsMobile";
 import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import useDashboardData from "./dashboard/useDashboardData";
 import { isForbiddenError, isRateLimitError } from "../../utils/admin-fetch";
+import { LayoutDashboard } from "lucide-react";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import DashboardJumpNav from "./dashboard/DashboardJumpNav";
+import KeyNumbers from "./dashboard/KeyNumbers";
 import TodaySection from "./dashboard/sections/TodaySection";
 
 const AiChartsPanel = lazyPanel(() => import("../../components/dashboard/AiChartsPanel"));
@@ -16,7 +19,8 @@ const ProfitSection = lazyPanel(() => import("./dashboard/sections/ProfitSection
 const RetentionSection = lazyPanel(() => import("./dashboard/sections/RetentionSection"));
 const CashSection = lazyPanel(() => import("./dashboard/sections/CashSection"));
 
-// The sections, in page order. On desktop the tabs scroll to them; a phone shows one at a time (?tab=).
+const VIEWS = [{ key: "key", label: "Key numbers" }, { key: "reports", label: "All reports" }];
+// The report sections, in page order. On desktop the tabs scroll to them; a phone shows one at a time (?tab=).
 const SECTIONS = [
   { id: "today", label: "Today" },
   { id: "growth", label: "Growth" },
@@ -28,20 +32,46 @@ const SECTIONS = [
 function DashboardAccessState({ forbidden, children }) {
   if (!forbidden) return children;
   return (
-    <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body">
-      <Card>
-        <CardBody>
-          <ActionFeedback error>
-            Dashboard access requires an admin account.
-          </ActionFeedback>
-        </CardBody>
-      </Card>
+    <Card>
+      <CardBody>
+        <ActionFeedback error>
+          Dashboard access requires an admin account.
+        </ActionFeedback>
+      </CardBody>
+    </Card>
+  );
+}
+
+function KeyNumbersView({ isMobile }) {
+  const { values, errors, refreshing, refresh } = useDashboardData("key", "");
+  const rateLimited = Object.values(errors).some(isRateLimitError);
+  return (
+    <DashboardAccessState forbidden={Object.values(errors).some(isForbiddenError)}>
+      <KeyNumbers values={values} errors={errors} phone={isMobile} onRetry={rateLimited || refreshing ? undefined : refresh} />
+    </DashboardAccessState>
+  );
+}
+
+// Key numbers is the dashboard's first screen (owner 2026-12-22). A `?tab=` that names a report section opens All reports.
+export default function DashboardPageV2() {
+  const isMobile = useIsMobile();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const view = SECTIONS.some(({ id }) => id === searchParams.get("tab")) ? "reports" : "key";
+  const selectView = (next) => setSearchParams((params) => {
+    if (next === "key") params.delete("tab");
+    else if (view === "key") params.set("tab", SECTIONS[0].id);
+    return params;
+  }, { replace: true });
+  return (
+    <UiSurface density="comfortable" className="dashboard-blackout mx-auto min-h-full max-w-[1300px] text-ui-body text-zinc-900">
+      <AdminCommandHeader title="Dashboard" icon={LayoutDashboard} sections={VIEWS} activeKey={view} onSectionChange={selectView}
+        ariaLabel="Dashboard views" navGridClassName="grid-cols-2" sticky={false} className="md:!pb-0" />
+      {view === "key" ? <KeyNumbersView isMobile={isMobile} /> : <DashboardReports isMobile={isMobile} />}
     </UiSurface>
   );
 }
 
-export default function DashboardPageV2() {
-  const isMobile = useIsMobile();
+function DashboardReports({ isMobile }) {
   const aiChartsEnabled = useFeatureFlag("dashboard-ai-charts");
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedTab = searchParams.get("tab");
@@ -130,7 +160,6 @@ export default function DashboardPageV2() {
 
   return (
     <DashboardAccessState forbidden={forbidden}>
-      <UiSurface density="comfortable" className="dashboard-blackout mx-auto min-h-full max-w-[1300px] text-ui-body text-zinc-900">
       {/* Sticky jump-nav + period selector. The period drives the KPI tiles
           (distributed across sections) and the Marketing Attribution panels;
           everything else keeps its fixed window (labeled per card). */}
@@ -240,7 +269,6 @@ export default function DashboardPageV2() {
         />
       )}
       </Suspense>
-      </UiSurface>
     </DashboardAccessState>
   );
 }
