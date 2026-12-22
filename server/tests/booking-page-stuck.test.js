@@ -153,12 +153,16 @@ describe('the $75 rodent inspection rule (owner 2026-12-02)', () => {
   const conn = (row) => () => ({ where: () => ({ first: async () => row }) });
   const rodent = { result: { oneTime: { items: [{ service: 'rodent_trapping', name: 'Rodent Trapping', price: 395 }] } }, inputs: { svcRodentTrap: true } };
   const pest = { result: { recurring: { services: [{ service: 'pest_control', name: 'Pest Control', mo: 40 }] } } };
+  const bait = { result: { recurring: { services: [{ service: 'rodent_bait', name: 'Rodent Bait Stations', mo: 49 }] } } };
+  const WEB_SWEEP = { service: 'area_addon', addOnKey: 'web_sweep', name: 'Web Sweep', price: 99, priceAfterDiscount: 99 };
   const estimate = { id: 'e1', customer_id: 'cust-1' };
   test.each([
     ['rodent only, non-member', rodent, { active: true }, true],
     ['rodent only, member', rodent, { active: true, waveguard_tier: 'Gold' }, false],
     ['pest, non-member', pest, { active: true }, false],
     ['pest and rodent, non-member', { result: { ...pest.result, ...rodent.result } }, { active: true }, false],
+    ['recurring rodent bait, non-member', bait, { active: true }, true],
+    ['recurring rodent bait with a sold Web Sweep, non-member', { result: { ...bait.result, lineItems: [WEB_SWEEP] }, engineResult: { lineItems: [WEB_SWEEP] } }, { active: true }, false],
     ['unknown lines, non-member', {}, { active: true }, false],
   ])('%s', async (_l, data, row, applies) => {
     expect(await rodentInspectionFeeApplies(conn(row), estimate, data)).toBe(applies);

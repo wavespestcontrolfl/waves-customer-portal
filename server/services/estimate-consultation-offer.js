@@ -194,8 +194,10 @@ const FINAL_CHECK_SNAPSHOT = { isolationLevel: 'repeatable read', readOnly: true
 // Owner 2026-12-02: a non-member pays the $75 rodent inspection, so an estimate for rodent work only never offers them
 // the free visit. A mixed estimate keeps it, and an active WaveGuard member always does.
 async function rodentInspectionFeeApplies(conn, estimate, estimateData) {
-  const { inferEstimateServiceLines, oneTimeServicesFromData } = require('./estimate-service-lines');
-  const lines = [...inferEstimateServiceLines({ ...estimate, estimate_data: estimateData }), ...oneTimeServicesFromData(estimateData)];
+  const { inferEstimateServiceLines, structuredServiceLinesFromData } = require('./estimate-service-lines');
+  const current = { ...estimate, estimate_data: estimateData };
+  // The structured reader also sees sold add-ons (Web Sweep) next to a recurring line.
+  const lines = [...inferEstimateServiceLines(current), ...structuredServiceLinesFromData(current)];
   if (!lines.length || lines.some((line) => line.key !== 'rodent')) return false;
   return !(await require('./waveguard-existing-services').isActivePlanCustomer(conn, estimate.customer_id, { strict: true }));
 }

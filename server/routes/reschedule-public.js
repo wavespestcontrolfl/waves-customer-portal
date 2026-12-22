@@ -972,6 +972,16 @@ async function buildAvailabilityForService(svc, { rangeFrom, rangeTo, config, ti
   return availability;
 }
 
+// No list at all (the build threw, or the visit has no map location) rings the office. An empty list does not: the page
+// tells the customer how to reach us.
+function alertNoTimesBuilt(req, svc, availability) {
+  if (availability) return;
+  alertStuck({
+    req, page: 'reschedule', reason: 'times_failed', subject: { type: 'visit', id: svc.id }, customerId: svc.customer_id,
+    person: { first_name: svc.cust_first_name, last_name: svc.cust_last_name },
+  });
+}
+
 router.get('/:token', async (req, res, next) => {
   if (!TOKEN_RE.test(req.params.token || '')) {
     return res.status(404).json({ error: 'Not found' });
@@ -1045,11 +1055,8 @@ router.get('/:token', async (req, res, next) => {
       availability = await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
     } catch (err) {
       logger.error(`[reschedule-public] availability failed for ${svc.id}: ${err.message}`);
-      alertStuck({
-        req, page: 'reschedule', reason: 'times_failed', subject: { type: 'visit', id: svc.id }, customerId: svc.customer_id,
-        person: { first_name: svc.cust_first_name, last_name: svc.cust_last_name },
-      });
     }
+    alertNoTimesBuilt(req, svc, availability);
     weatherMove = await weatherMovePromise;
     const pickFields = await pickFieldsPromise;
     const limited = applyMoveLimit(limit, availability, availability, range);

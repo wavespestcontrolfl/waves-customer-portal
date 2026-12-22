@@ -171,3 +171,34 @@ test('the longest realistic name fits the notification rule', async () => {
   expect(digest.metadata.ruleViolations).toBeUndefined();
   expect(digest.text).toContain('Christopher and Maximiliana Featherstonehaugh-Montgomery');
 });
+
+describe('GET /:token rings the office when no list of times could be built', () => {
+  const booking = require('../routes/booking')._internals;
+  const open = async () => {
+    client += 1;
+    const res = await fetch(`${base}/api/public/reschedule/${TOKEN}`, {
+      headers: { 'x-forwarded-for': `10.0.2.${client}`, 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Safari/604.1' },
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  const stuck = () => mockDeliver.mock.calls.filter(([d]) => d.metadata.ownerAlert === 'booking-stuck');
+
+  test.each([
+    ['the visit has no map location', () => booking.resolveBookingCoords.mockResolvedValueOnce(null)],
+    ['the build fails', () => mockBuildAvailability.mockRejectedValueOnce(new Error('down'))],
+  ])('%s', async (_label, arrange) => {
+    arrange();
+    const { status, body } = await open();
+    expect(status).toBe(200);
+    expect(body.availability).toBeNull();
+    expect(stuck()).toHaveLength(1);
+    expect(stuck()[0][0].text).toContain('could not load any open times');
+  });
+
+  test('an empty list, or a full one, stays quiet', async () => {
+    mockBuildAvailability.mockResolvedValueOnce({ days: [], slots: [], nearby: [] });
+    await open();
+    await open();
+    expect(stuck()).toHaveLength(0);
+  });
+});
