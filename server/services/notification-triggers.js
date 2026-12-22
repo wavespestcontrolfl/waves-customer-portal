@@ -230,6 +230,8 @@ function technicianFollowupRow(row, meta) {
   return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null };
 }
 
+const TEXT_ROW_COPIES = { sms_reply: technicianTextRow, sms_operational_followup: technicianFollowupRow };
+
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
 // names techOmit keys is rebuilt from its stored payload; one with no stored payload keeps its title and loses its
 // body (fail closed). Every other row is returned as stored.
@@ -238,8 +240,8 @@ function technicianRowCopy(row) {
   if (typeof meta === 'string') {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
-  if (meta?.triggerKey === 'sms_reply') return technicianTextRow(row, meta);
-  if (meta?.triggerKey === 'sms_operational_followup') return technicianFollowupRow(row, meta);
+  const quoting = TEXT_ROW_COPIES[meta?.triggerKey];
+  if (quoting) return quoting(row, meta);
   const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
   if (omits && !meta.payload) return { ...row, body: null };
   const copy = technicianCopy(meta?.triggerKey, meta?.payload);

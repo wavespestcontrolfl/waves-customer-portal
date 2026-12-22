@@ -1505,9 +1505,11 @@ async function restoreSmsCommitmentAlerts(trx, ids, reopenClosed, { now = new Da
 function bellParts({ row, message, group, names, closing, state }) {
   const rawQuote = obligationWords(row, message);
   const quote = names.redactedWords(rawQuote);
+  // The technician's copy of a reminder about a billing text leaves out its words (notification-triggers.js).
+  const { isBillingBody } = require('./tech-visit-texts');
   if (!group) {
     const alert = KIND_ALERT[row.kind] || KIND_ALERT.other;
-    return { alert, promised: row.sms_context?.basis === 'promise', quoteLine: quote ? `“${quote.slice(0, 600)}”` : null,
+    return { alert, billing: isBillingBody(rawQuote), promised: row.sms_context?.basis === 'promise', quoteLine: quote ? `“${quote.slice(0, 600)}”` : null,
       closingLine: closing, openStatus: alert.open, headline: quote && headlineWords(quote, rawQuote, row.description, names.redactedWords) };
   }
   // The words each promise is quoted by. A promise from another source never falls back to this message's body.
@@ -1518,7 +1520,7 @@ function bellParts({ row, message, group, names, closing, state }) {
   };
   const kinds = new Set(group.map((item) => item.kind));
   const shared = { alert: KIND_ALERT[kinds.size === 1 ? row.kind : 'other'] || KIND_ALERT.other,
-    promised: group.every((item) => item.sms_context?.basis === 'promise'), openStatus: 'nothing on record shows them done' };
+    billing: group.some((item) => isBillingBody(obligationWords(item, message))), promised: group.every((item) => item.sms_context?.basis === 'promise'), openStatus: 'nothing on record shows them done' };
   if (state.texts > 1) {
     // Each line names the day of its own text; the why quotes the lead promise and counts the rest.
     const lines = [...new Set(group.map((item) => {
@@ -1566,6 +1568,7 @@ function overdueBellCopy({ row, message, verdict, customerName, channelWord, pro
   ].filter(Boolean).join('\n');
   return {
     detail,
+    billing: parts.billing,
     spec: {
       area: parts.alert.area,
       action: names.fitAction(parts.alert.area, customerName || 'the customer', [parts.alert.action]),
@@ -1600,9 +1603,7 @@ function overdueBellCopy({ row, message, verdict, customerName, channelWord, pro
 // rings again and rises to the top of the bell when it takes the promise in. Without it an open alert is refreshed quietly.
 async function ringOverdueBell(trx, { row, message, verdict, dedupeKey, sourceIdField = 'sms_log_id', triggerKey = 'sms_operational_followup', promises = null, spokeFor, refreshOnly = false, joins = false }) {
   const customerName = await require('./admin-alert-names').lookupCustomerName(trx, message.customer_id);
-  const { spec, detail } = overdueBellCopy({ row, message, verdict, customerName, channelWord: sourceIdField === 'email_id' ? 'email' : 'text', promises });
-  // The technician's copy of a reminder about a billing text leaves out its words (notification-triggers.js).
-  const billing = require('./tech-visit-texts').isBillingBody((promises || [row]).map((item) => obligationWords(item, message)).join('\n'));
+  const { spec, detail, billing } = overdueBellCopy({ row, message, verdict, customerName, channelWord: sourceIdField === 'email_id' ? 'email' : 'text', promises });
   const ringOpts = {
     trx, bell: true, dedupeKey, refreshOnDedupe: true, detail,
     metadata: { triggerKey, customerId: message.customer_id, billing,
