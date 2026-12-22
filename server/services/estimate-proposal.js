@@ -746,13 +746,29 @@ function perApplicationLinesForCandidate(candidate, estimate, { annualTotal, bun
     })));
 }
 
+function isAcceptedRecurringDualOption(estimate) {
+  return estimate?.status === 'accepted' && estimate.accepted_service_mode === 'recurring' && Boolean(estimate.show_one_time_option);
+}
+
+function dropUnselectedOneTimePestRows(rows, estimate) {
+  if (!isAcceptedRecurringDualOption(estimate)) return rows;
+  return rows.filter((row) => String(row?.service || '').trim().toLowerCase() !== 'one_time_pest');
+}
+
+function pushFallbackOneTimeLine(lineItems, raw, estimate) {
+  if (isAcceptedRecurringDualOption(estimate) && String(raw?.service || '').trim().toLowerCase() === 'one_time_pest') return;
+  lineItems.push(normalizeLineItem(raw));
+}
+
+function shouldEmitGenericOneTimeFallback(lineItems, estimate, keptOneTimeRows) {
+  if (lineItems.some((item) => item.frequency === 'one_time')) return false;
+  if (!isAcceptedRecurringDualOption(estimate)) return true;
+  return keptOneTimeRows.some((row) => row && row.kind === 'charge' && num(row.amount) > 0);
+}
+
 function filterAcceptedModeProposalLines(lineItems, estimate) {
-  if (estimate?.status !== 'accepted') return lineItems;
-  if (estimate.accepted_service_mode === 'one_time') {
+  if (estimate?.status === 'accepted' && estimate.accepted_service_mode === 'one_time') {
     return lineItems.filter((item) => item.frequency === 'one_time');
-  }
-  if (estimate.accepted_service_mode === 'recurring' && estimate.show_one_time_option) {
-    return lineItems.filter((item) => item.frequency !== 'one_time' || (item.service && item.service !== 'one_time_pest'));
   }
   return lineItems;
 }
@@ -792,13 +808,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
         taxable: false,
       }));
     } else if (oneTime > 0) {
-      lineItems.push(normalizeLineItem({
-        service: line.service,
-        description: line.displayName || line.name || line.service || 'One-time service',
-        unitPrice: oneTime,
-        frequency: 'one_time',
-        taxable: false,
-      }));
+      pushFallbackOneTimeLine(lineItems, { service: line.service, description: line.displayName || line.name || line.service || 'One-time service', unitPrice: oneTime, frequency: 'one_time', taxable: false }, estimate);
     }
   }
 
@@ -809,6 +819,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
   // one-time discount or an engine adjustment lives outside these rows,
   // and printing rows that don't sum to the total would quote a number
   // the page never showed. Otherwise the single total line below stands.
+  let keptOneTimeRows = [];
   if (!lineItems.some((item) => item.frequency === 'one_time')) {
     const oneTimeTotal = num(estimate.onetime_total);
     // The page's own normalizer: reads result OR engineResult (agent
@@ -839,6 +850,8 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     // Charged rows must reconcile; rows a service credit zeroed print too,
     // as "(Included)" at $0 — they are approved scope the page shows and
     // the PDF must not drop (codex #3521 r4 P1).
+    keptOneTimeRows = dropUnselectedOneTimePestRows(normalizedRows, estimate);
+    normalizedRows = keptOneTimeRows;
     const charged = normalizedRows.filter((row) => row && row.kind === 'charge' && num(row.amount) > 0);
     const included = normalizedRows.filter((row) => row && row.kind === 'included');
     const rowsTotal = Math.round(charged.reduce((sum, row) => sum + num(row.amount), 0) * 100) / 100;
@@ -870,7 +883,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
     const fallbackLine = legacyFallbackRecurringLine(estimate, estimateData, recurringMode);
     if (fallbackLine) lineItems.push(fallbackLine);
   }
-  if (!lineItems.some((item) => item.frequency === 'one_time')) {
+  if (shouldEmitGenericOneTimeFallback(lineItems, estimate, keptOneTimeRows)) {
     const oneTime = num(estimate.onetime_total);
     if (oneTime > 0) {
       lineItems.push(normalizeLineItem({ description: 'One-time service', unitPrice: oneTime, frequency: 'one_time' }));

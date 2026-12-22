@@ -17,7 +17,7 @@ const { buildAutomatedLeadDraftEstimate } = require('../services/lead-estimate-a
 const { leadEstimateAutoSendEligibility } = require('../services/lead-estimate-auto-send');
 const { shouldSuppressRecurringConversion } = require('../services/estimate-converter');
 const { normalizeProposal, computeProposalTotals } = require('../services/estimate-proposal');
-const { oneTimeChoiceAmountForEstimate, buildPricingBundle } = require('../routes/estimate-public');
+const { oneTimeChoiceAmountForEstimate, buildPricingBundle, resolveSsrInitialServiceMode } = require('../routes/estimate-public');
 
 const BASE_INTAKE = {
   fullAddress: '100 Test Palm Way, Sarasota, FL 34236',
@@ -215,21 +215,23 @@ describe('PR C: converter, setup fee, and document/PDF for both choices', () => 
       annual_total: draft.annual,
       onetime_total: oneTimePrice,
       service_interest: 'One-time pest control',
-    }, serialized, { recurringMode: 'per_application' });
+      estimate_data: serialized,
+    }, { recurringMode: 'per_application' });
     const oneTimeTotals = computeProposalTotals(acceptedOneTime);
     expect(oneTimeTotals.annualRecurring).toBe(0);
     expect(oneTimeTotals.oneTime).toBe(oneTimePrice);
     expect(oneTimeTotals.firstYearTotal).toBe(oneTimePrice);
 
     // 2. Accepted as recurring: only recurring plan lines, zero one-time total
-    const bundle = buildPricingBundle({
+    const bundle = await buildPricingBundle({
+      id: 'est-proposal-bundle-1',
       status: 'sent',
       show_one_time_option: true,
       monthly_total: draft.monthly,
       annual_total: draft.annual,
       onetime_total: null,
       estimate_data: serialized,
-    }, serialized);
+    }, { monthlyBilled: false });
     const acceptedRecurring = normalizeProposal({
       status: 'accepted',
       accepted_service_mode: 'recurring',
@@ -238,10 +240,38 @@ describe('PR C: converter, setup fee, and document/PDF for both choices', () => 
       annual_total: draft.annual,
       onetime_total: oneTimePrice, // even if stale column present, must not add!
       service_interest: 'Pest Control',
-    }, serialized, { recurringMode: 'per_application', livePricing: { bundle } });
+      estimate_data: serialized,
+    }, { recurringMode: 'per_application', livePricing: { bundle, snapshotHit: true } });
     const recurringTotals = computeProposalTotals(acceptedRecurring);
     expect(recurringTotals.oneTime).toBe(0);
     expect(recurringTotals.annualRecurring).toBeGreaterThan(0);
+
+    // 2b. Accepted as recurring WITH a real one-time add-on (pest_initial_roach $275):
+    // preserves the real add-on while dropping any unselected one_time_pest choice.
+    const roachBreakdown = {
+      items: [
+        { service: 'one_time_pest', label: 'One-Time Pest Control', amount: oneTimePrice, kind: 'charge' },
+        { service: 'pest_initial_roach', label: 'Cockroach Treatment Service', amount: 275, kind: 'charge' },
+      ],
+      total: oneTimePrice + 275,
+    };
+    const withRoachData = {
+      ...serialized,
+      sendSnapshot: { pricingBundle: { oneTimeBreakdown: roachBreakdown } },
+    };
+    const acceptedWithRoach = normalizeProposal({
+      status: 'accepted',
+      accepted_service_mode: 'recurring',
+      show_one_time_option: true,
+      monthly_total: draft.monthly,
+      annual_total: draft.annual,
+      onetime_total: 275,
+      service_interest: 'Pest Control',
+      estimate_data: withRoachData,
+    }, { recurringMode: 'per_application', livePricing: { bundle: { ...bundle, oneTimeBreakdown: roachBreakdown }, snapshotHit: true } });
+    const roachTotals = computeProposalTotals(acceptedWithRoach);
+    expect(roachTotals.oneTime).toBe(275);
+    expect(roachTotals.annualRecurring).toBeGreaterThan(0);
 
     // 3. Open (unaccepted): recurring plan clearly labeled, zero one-time sum
     const openProposal = normalizeProposal({
@@ -251,9 +281,17 @@ describe('PR C: converter, setup fee, and document/PDF for both choices', () => 
       annual_total: draft.annual,
       onetime_total: null,
       service_interest: 'One-time pest control',
-    }, serialized, { recurringMode: 'per_application', livePricing: { bundle } });
+      estimate_data: serialized,
+    }, { recurringMode: 'per_application', livePricing: { bundle, snapshotHit: true } });
     const openTotals = computeProposalTotals(openProposal);
     expect(openTotals.oneTime).toBe(0);
     expect(openTotals.annualRecurring).toBeGreaterThan(0);
+  });
+
+  test('resolveSsrInitialServiceMode honors accepted choice over persisted initialServiceMode', () => {
+    const estData = { initialServiceMode: 'one_time' };
+    expect(resolveSsrInitialServiceMode({ status: 'sent' }, false, true, estData)).toBe('one_time');
+    expect(resolveSsrInitialServiceMode({ status: 'accepted', accepted_service_mode: 'recurring' }, false, true, estData)).toBe('recurring');
+    expect(resolveSsrInitialServiceMode({ status: 'accepted', accepted_service_mode: 'one_time' }, false, true, estData)).toBe('one_time');
   });
 });

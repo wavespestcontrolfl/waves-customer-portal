@@ -8100,7 +8100,7 @@ ${shellQuestionsBar()}
   const API = '/api/estimates/' + encodeURIComponent(TOKEN);
   const ESTIMATE_ASK_TOKEN = ${safeJsonForScript(estimateAskToken)};
   const DEFAULT_RECURRING_FREQUENCY = ${safeJsonForScript(selectedRecurringFrequencyKey)};
-  const INITIAL_SERVICE_MODE = ${safeJsonForScript(resolveSsrInitialServiceMode(isOneTimeOnly, canChooseOneTime, estData))};
+  const INITIAL_SERVICE_MODE = ${safeJsonForScript(resolveSsrInitialServiceMode(estimate, isOneTimeOnly, canChooseOneTime, estData))};
   const REQUIRE_PAYMENT_SETUP_BEFORE_SLOTS = ${safeJsonForScript(requirePaymentSetupBeforeSlots)};
   const BILLING_INTERVAL_MONTHS = ${safeJsonForScript(billingIntervalMonthsForFrequencyKey(selectedRecurringFrequencyKey))};
   const PRICE_PERIOD_WORD = ${safeJsonForScript(recurringPricePeriodWord)};
@@ -31170,7 +31170,9 @@ function addMissingBilledPerApplicationFlags(bundle) {
 // P1): the flags in this bundle and the cta.monthlyBilled beside it are read
 // by the same page, and a lookup that succeeds for one call and fails for the
 // other would tell it two contradictory things about the same plan.
-function resolveSsrInitialServiceMode(isOneTimeOnly, canChooseOneTime, estData) {
+function resolveSsrInitialServiceMode(estimate, isOneTimeOnly, canChooseOneTime, estData) {
+  const accepted = estimate?.status === 'accepted' ? estimate.accepted_service_mode : null;
+  if (accepted === 'one_time' || accepted === 'recurring') return accepted;
   if (isOneTimeOnly) return 'one_time';
   return canChooseOneTime && estData?.initialServiceMode === 'one_time' ? 'one_time' : 'recurring';
 }
@@ -35062,6 +35064,7 @@ module.exports.acceptPrepayAvailable = acceptPrepayAvailable;
 module.exports.isPestServiceName = isPestServiceName;
 module.exports.resolveAcceptOneTimeTotal = resolveAcceptOneTimeTotal;
 module.exports.oneTimeChoiceAmountForEstimate = oneTimeChoiceAmountForEstimate;
+module.exports.resolveSsrInitialServiceMode = resolveSsrInitialServiceMode;
 module.exports.acceptedOneTimeChoiceListForEstimate = acceptedOneTimeChoiceListForEstimate;
 module.exports.isAnnualPrepayEligibleServiceMix = isAnnualPrepayEligibleServiceMix;
 module.exports.annualPrepayEligibleForEstimateData = annualPrepayEligibleForEstimateData;
