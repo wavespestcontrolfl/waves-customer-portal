@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useMemo, useState } from "react";
 import { Button, Card } from "../ui";
+import { SourceLabel } from "./brandMarks";
 import { formatETDateOnly } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad results" card (owner 2026-11-23, plan v2). One line per campaign with its days
@@ -132,7 +133,7 @@ function CampaignResultRow({ group }) {
         onClick={() => setOpen((v) => !v)}
         className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-ui-body font-medium text-ink-primary u-focus-ring"
       >
-        <span className="min-w-0 break-words">{name}</span>
+        <SourceLabel kind={group.platform}>{name}</SourceLabel>
         <span aria-hidden="true" className="text-ink-secondary shrink-0">{open ? "−" : "+"}</span>
       </button>
       <div className="mt-1">
