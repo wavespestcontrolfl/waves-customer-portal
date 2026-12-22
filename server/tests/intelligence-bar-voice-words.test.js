@@ -39,7 +39,8 @@ test.each([
 ])('time: %s', (words, readings) => { expect(times(words)).toEqual(readings); });
 
 test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4', 'from Thursday morning to Friday afternoon',
-  'from nine on Thursday to Friday afternoon', 'the morning visit to three'])('not read, so today\'s path: %s', (words) => {
+  'from nine on Thursday to Friday afternoon', 'the morning visit to three',
+  'tonight at nine', 'at nine at night'])('not read, so today\'s path: %s', (words) => {
   expect(notRead(words)).toBe(true);
 });
 
@@ -47,9 +48,22 @@ test.each([
   ['forty nine dollars', [49]],
   ['a hundred and fifteen bucks', [115]],
   ['one twenty five', [125]],
+  ['forty five bucks and fifty cents', [45.5]],
+  ['45 bucks and 5 cents', [45.05]],
+  ['two thousand dollars', [2000]],
   ['from 45 to 52', [45, 52]],
   ['15, no, 50 dollars', [15, 50]],
 ])('amount: %s', (words, amounts) => { expect(Words.amountsIn(words, NOW).amounts).toEqual(amounts); });
+
+test.each(['two thousand milliliters', 'three thousand five hundred', 'two dozen traps', 'three quarters of a gallon', 'a couple gallons', 'half gallon'])('a number not read, so today\'s path: %s', (words) => {
+  expect(Words.numberNotRead(Words.fold(words))).toBe(true);
+});
+test.each(['up by ten dollars', 'ten bucks off', 'raise it ten percent', 'fifty cents more'])('not a new price, so today\'s path: %s', (words) => {
+  expect(Words.amountsIn(words, NOW).unsupported).toBe(true);
+});
+test.each(['half a gallon', 'two and a half gallons', 'a hundred and five ounces', 'two point five gallons'])('a number read whole: %s', (words) => {
+  expect(Words.numberNotRead(Words.fold(words))).toBe(false);
+});
 
 test.each([
   ['two point five gallons', [2.5]],

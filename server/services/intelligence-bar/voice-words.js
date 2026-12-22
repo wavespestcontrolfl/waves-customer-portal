@@ -3,7 +3,9 @@
 // What a spoken command says, read by code and not by a model: its days, clock times, numbers, dollar amounts and
 // codes (voice-fast.js compares them with the model's reading; a difference is a question, never a card).
 // Pure: no I/O. Days are Eastern calendar days (YYYY-MM-DD).
-// A phrase this file does not understand ("in two weeks", "after 3") sets `unsupported`: today's path takes it.
+// It reads the common ways to say a value, not every way. Each kind of value has a closed list of words that change it
+// and are not read here ("in two weeks", "after 3", "two thousand", "ten percent"): one of those left over is
+// `unsupported` (numberNotRead() for a plain number), and today's path takes the command. Never a partial value.
 
 const { etParts, etDateString, addETDays, validCalendarDate } = require('../../utils/datetime-et');
 const { normalizeSpokenMoney } = require('../../utils/spoken-money');
@@ -123,10 +125,10 @@ const DAY_FORMS = [
   [/\bthe (\d{1,2})(?:st|nd|rd|th)\b(?! (?:street|avenue|ave|st|place|terrace|court|drive|floor))/g, (m, now) => checked(dayOfMonth(now, Number(m[1])))],
   [/\bday after tomorrow\b/g, (m, now) => [plusDays(now, 2)]],
   [/\btomorrow\b/g, (m, now) => [plusDays(now, 1)]],
-  [/\b(?:today|tonight)\b/g, (m, now) => [plusDays(now, 0)]],
+  [/\btoday\b/g, (m, now) => [plusDays(now, 0)]],
   [new RegExp(`\\b(?:(this|next)(?: coming)? |(coming) )?${WEEKDAY}\\b`, 'g'), (m, now) => weekdayReadings(now, m[3], m[1] || m[2])],
 ];
-const DAY_NOT_READ = new RegExp('\\b(?:yesterday|last (?:week|month|' + WEEKDAYS.join('|') + ')|weekend|(?:next|this|following|every) (?:week|month|year)|'
+const DAY_NOT_READ = new RegExp('\\b(?:yesterday|tonight|last (?:week|month|' + WEEKDAYS.join('|') + ')|weekend|(?:next|this|following|every) (?:week|month|year)|'
   + 'weeks? (?:from|after)|(?:in|within|for|by) (?:a|an|a couple(?: of)?|a few|\\d+) (?:days?|weeks?|months?|hours?|minutes?)|(?:end|beginning|start|middle) of (?:the|next|this) (?:week|month)|'
   + 'later|sooner|earlier|after ' + WEEKDAY + '|before ' + WEEKDAY + '|by ' + WEEKDAY + ')\\b|'
   + `\\b(?:january|february|april|june|july|august|september|october|november|december)\\b(?! (?:the )?\\d)(?<!of (?:january|february|april|june|july|august|september|october|november|december))`);
@@ -157,7 +159,7 @@ const CLOCK_FORMS = [
 ];
 // "It's ten thirty Friday": an hour and a quarter hour side by side, with nothing counted after them.
 const BARE_HALF_HOUR = new RegExp(`\\b(\\d{1,2}) (15|30|45)\\b${NOT_A_CLOCK}`, 'g');
-const CLOCK_NOT_READ = /\b(?:between \d|(?:after|before|by|until|till|past) (?:\d|noon|lunch)|\d ?(?:am|pm)? or \d|midnight|evening|tonight|lunch|first thing|end of the day|quarter|half past|asap|early|late)\b/;
+const CLOCK_NOT_READ = /\b(?:between \d|(?:after|before|by|until|till|past) (?:\d|noon|lunch)|\d ?(?:am|pm)? or \d|midnight|midday|evening|night|tonight|breakfast|lunch|dinner|sunrise|sunset|first thing|end of the day|quarter|half past|asap|early|late)\b/;
 
 const hhmm = (h, m) => `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 
@@ -221,15 +223,21 @@ function numbersIn(rest) {
     .map((m) => ({ value: Number(m[1]), index: m.index, end: m.index + m[0].length }));
 }
 
+/** True when folded words hold a word that changes a number and is not read here: "2 thousand", "3 quarters", "10 percent". */
+const numberNotRead = (folded) => /\b(?:thousands?|millions?|grand|dozens?|couple|few|several|half|halves|quarters?|thirds?|fourths?|eighths?|percent|cents?|minus|negative|point \d)\b|%/.test(folded);
+// A change by an amount ("up by ten", "ten bucks off") is not the new price.
+const PRICE_BY = /\b(?:by \$?\d+|more|less|off|extra|additional|discount|increase of|decrease of)\b/;
+
 /** Runs of digits as a code is said: "4 5 1 2" and "45 12" are "4512". */
 const digitRuns = (folded) => [...folded.matchAll(/(?<![\w.])\d+(?: \d+)*(?![\w.])/g)].map((m) => m[0].replace(/ /g, ''));
 
-/** { amounts: [number], unclear: [[label, label]] }: the dollar amounts said, "sixty-one thirty-three" read as $61.33. */
+/** { amounts: [number], unclear: [[label, label]], unsupported }: the dollar amounts said, "sixty-one thirty-three" read as $61.33. */
 function amountsIn(words, now = new Date()) {
   const money = normalizeSpokenMoney(words);
-  const folded = fold(money.text).replace(/\b(\d+) (?:dollars|bucks) (?:and )?(\d{2}) cents\b/g, '$1.$2')
+  const folded = fold(money.text).replace(/\b(\d+)(?: dollars| bucks)? (?:and )?(\d{1,2}) cents\b/g, (m, whole, cents) => `${whole}.${cents.padStart(2, '0')}`)
     .replace(/(?<![\d.$] ?)\b([1-9]) ([1-9]\d)\b(?! ?\d)/g, '$1$2'); // "one fifteen" is $115
-  return { amounts: numbersIn(daysIn(folded, now).rest).map((n) => n.value), unclear: money.ambiguous.map((a) => a.candidates) };
+  return { amounts: numbersIn(daysIn(folded, now).rest).map((n) => n.value), unclear: money.ambiguous.map((a) => a.candidates),
+    unsupported: numberNotRead(folded) || PRICE_BY.test(folded) };
 }
 
-module.exports = { fold, daysIn, timesIn, numbersIn, digitRuns, amountsIn, NUMBER_WORDS: [...VALUE.keys(), 'hundred'] };
+module.exports = { fold, daysIn, timesIn, numbersIn, numberNotRead, digitRuns, amountsIn, NUMBER_WORDS: [...VALUE.keys(), 'hundred'] };
