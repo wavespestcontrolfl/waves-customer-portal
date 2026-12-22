@@ -70,12 +70,14 @@ test('a message lists attachments and inline pictures, and keeps an attached ema
   const eml = { mimeType: 'message/rfc822', filename: 'old.eml', body: { attachmentId: 'a1', size: 9 }, parts: [{ mimeType: 'application/pdf', filename: 'inner.pdf', body: { attachmentId: 'a2', size: 5 } }] };
   const unnamed = { mimeType: 'application/pdf', filename: '', headers: [{ name: 'Content-Disposition', value: 'attachment' }], body: { attachmentId: 'a3', size: 7 } };
   const invite = { mimeType: 'text/plain', filename: '', headers: [{ name: 'Content-Disposition', value: 'attachment' }], body: { attachmentId: 'a4', size: 4 } };
-  acceptedData = { id: 'm', payload: { mimeType: 'multipart/mixed', parts: [{ mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', filename: '', body: { data: 'eA', size: 1 } }, inline] }, eml, unnamed, invite] } };
+  // Gmail keeps a very long body apart, and the synced row then has no text.
+  const longText = { mimeType: 'text/html', filename: '', headers: [], body: { attachmentId: 'a5', size: 6 } };
+  acceptedData = { id: 'm', payload: { mimeType: 'multipart/mixed', parts: [{ mimeType: 'multipart/related', parts: [{ mimeType: 'text/html', filename: '', body: { data: 'eA', size: 1 } }, inline] }, eml, unnamed, invite, longText] } };
   const files = await gmail.listMessageFiles('m');
   expect(files.map(({ load, ...file }) => file)).toEqual([
     { contentType: 'image/png', size: 3, cid: 'logo@fixture', contentDisposition: 'inline' },
     { filename: 'old.eml', contentType: 'message/rfc822', size: 9 },
-    { contentType: 'application/pdf', size: 7 }, { contentType: 'text/plain', size: 4 }]);
+    { contentType: 'application/pdf', size: 7 }, { contentType: 'text/plain', size: 4 }, { contentType: 'text/html', size: 6 }]);
   expect((await files[0].load()).toString()).toBe('png');
 });
 

@@ -263,8 +263,9 @@ function ownAddress() {
   return sanitizeHeaderValue(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
 }
 
-// Every file a message carries, with a loader for its bytes: each part that is not its text, or
-// is marked as an attachment. Inline pictures have a cid; a file sent without a name has no
+// Every file a message carries, with a loader for its bytes: each part that is not its text,
+// is marked as an attachment, or is text too long for Gmail to give with the message (the synced
+// row has none of it, so it goes along as a file). Inline pictures have a cid; a file sent without a name has no
 // filename. Read live: the synced rows skip unnamed files and do not record which are inline.
 async function listMessageFiles(messageId) {
   const gmail = await getGmail();
@@ -272,7 +273,8 @@ async function listMessageFiles(messageId) {
   // An attached email is one file: what is inside it stays inside it.
   const leaves = (part) => (/^multipart\//i.test(part.mimeType) ? (part.parts || []).flatMap(leaves) : [part]);
   const header = (part, name) => (part.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
-  const isFile = (part) => part.filename || !/^text\/(plain|html)$/i.test(part.mimeType) || /^\s*attachment/i.test(header(part, 'content-disposition'));
+  const isFile = (part) => part.filename || !/^text\/(plain|html)$/i.test(part.mimeType) || part.body?.attachmentId
+    || /^\s*attachment/i.test(header(part, 'content-disposition'));
   return leaves(data.payload).filter(isFile).map((part) => {
     const cid = header(part, 'content-id').replace(/^\s*<|>\s*$/g, '');
     return {
