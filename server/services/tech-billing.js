@@ -9,7 +9,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { isTechnicianRequest, technicianServicesCustomer } = require('./technician-visit-scope');
+const { isTechnicianRequest, technicianServicesCustomer, technicianCurrentVisitFilter } = require('./technician-visit-scope');
 
 function techHandlesBilling(req) {
   return isTechnicianRequest(req)
@@ -41,6 +41,29 @@ function billingAccess(customerOf) {
       return next(err);
     }
   };
+}
+
+// True = this technician holds a visit matching `visitWhere`, which stays locked until `trx` ends, so it cannot be
+// given to someone else before the money is written. noWait: answer visit_busy instead of waiting for an open edit.
+async function lockTechVisit(trx, req, visitWhere, { noWait = false } = {}) {
+  let query = technicianCurrentVisitFilter(req, trx('scheduled_services').where(visitWhere)).forUpdate();
+  if (noWait && typeof query.noWait === 'function') query = query.noWait();
+  try {
+    return !!(await query.first('scheduled_services.id'));
+  } catch (err) {
+    if (err?.code !== '55P03') throw err;
+    throw Object.assign(new Error("This invoice's visit is being edited right now — retry in a moment."), { statusCode: 409, isOperational: true, code: 'visit_busy' });
+  }
+}
+
+// Who the money writers prove the route for: undefined for an admin or an automated caller.
+const billingTech = (req) => (isTechnicianRequest(req) ? { techRole: req.techRole, technicianId: req.technicianId } : undefined);
+
+// billingAccess checked the route before the write began. The writers call this last inside their transaction, so a
+// customer moved to another technician in between rolls the whole write back. noWait: it never adds to a deadlock.
+async function fenceTechRoute(trx, tech, customerId) {
+  if (!tech || await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true })) return;
+  throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
 // Tap to Pay on an annual prepay invoice: the on-site switch mints it with no visit link, so the
@@ -130,5 +153,5 @@ async function alertUnsettledTechRefund(req, payment) {
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, techPrepayInvoice, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, fenceTechRoute, techPrepayInvoice, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

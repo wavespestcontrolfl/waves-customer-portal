@@ -3760,6 +3760,11 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, refresh timing, the run link in the address, the lock and exclusion controls, and the dry-run disclosure about audit records and geocoding.
 **Revisit if** Auto-Dispatch returns to the visible tab row.
 
+## 2026-12-22 — Section rows: the Taxes look on every desktop page
+
+**Decision** The owner picked the Taxes section row for every lane: a white card, blue text and a blue underline in place of the tinted tray and filled box. `admin-waves.css` applies it to `ui-workspace-nav`; a second row closes the same card.
+**Retained** Phone section rows, tab keys, counts, URLs and requests. Record-level `Tabs` and filter chips are unchanged.
+
 ## 2026-12-22 — Agents Drafts: phone-first look
 
 **Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.

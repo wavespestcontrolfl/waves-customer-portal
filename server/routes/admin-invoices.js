@@ -22,7 +22,7 @@ const { getInvoiceEmailRecipients, getPrimaryContact } = require('../services/cu
 const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
-const { techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
+const { billingTech, techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -2337,7 +2337,7 @@ const invoiceVoidHandler = async (req, res, next) => {
     // showed, enforced inside voidInvoice. The page's call is unchanged.
     const invoice = req.ibExpectedVoid
       ? await InvoiceService.voidInvoice(req.params.id, { expected: req.ibExpectedVoid })
-      : await InvoiceService.voidInvoice(req.params.id);
+      : await InvoiceService.voidInvoice(req.params.id, ...(isTechnicianRequest(req) ? [{ billingTech: billingTech(req) }] : []));
     await alertTechBilling(req, { invoice, what: `voided ${money(invoice.total)} invoice`, did: 'voided it' });
     res.json(invoiceForCaller(req, invoice));
   } catch (err) {
@@ -3083,7 +3083,7 @@ const cardPinsOf = (req) => (req.ibApprovedPayment
     ...(req.ibApprovedPayment.part ? { barApprovedPart: true } : {}),
   }
   // A technician never settles a payer-billed invoice, and records the whole balance only.
-  : isTechnicianRequest(req) && { requireSelfPay: true });
+  : isTechnicianRequest(req) && { requireSelfPay: true, billingTech: billingTech(req) });
 
 // The card is told what the post-payment closeout did (the Invoices page's answer is unchanged).
 const cardResultOf = (req, closeout) => (req.ibApprovedPayment ? { closeout: closeout || null } : {});

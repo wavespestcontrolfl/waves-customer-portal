@@ -359,23 +359,7 @@ async function technicianMayCollectInvoiceLocked(trx, req, invoice, { noWait = f
   if (req.techRole !== 'technician') return true;
   const visitWhere = await collectionVisitWhere(req, invoice, trx);
   if (!visitWhere) return false;
-  const { technicianCurrentVisitFilter } = require('../services/technician-visit-scope');
-  let query = technicianCurrentVisitFilter(
-    req,
-    trx('scheduled_services').where(visitWhere),
-  ).forUpdate();
-  if (noWait && typeof query.noWait === 'function') query = query.noWait();
-  try {
-    const assigned = await query.first('scheduled_services.id');
-    return !!assigned;
-  } catch (err) {
-    if (err?.code !== '55P03') throw err;
-    const busy = new Error("This invoice's visit is being edited right now — retry in a moment.");
-    busy.statusCode = 409;
-    busy.isOperational = true;
-    busy.code = 'visit_busy';
-    throw busy;
-  }
+  return require('../services/tech-billing').lockTechVisit(trx, req, visitWhere, { noWait });
 }
 
 async function reverseHandoffCreditForAbort(invoiceId, applied, createdBy, reasonLabel) {
