@@ -1578,7 +1578,6 @@ function LinkLibraryTab() {
   const sitemapCount = all.filter((l) => l.source === "sitemap").length;
   const q = search.trim().toLowerCase();
   const matches = (l) =>
-    !q ||
     q.split(/\s+/).every((t) =>
       `${l.name} ${l.url} ${l.keywords || ""} ${LINK_LIBRARY_CATEGORY_LABELS[l.category] || ""}`
         .toLowerCase()
