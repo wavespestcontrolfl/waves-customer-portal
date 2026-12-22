@@ -135,6 +135,16 @@ function payoutAmountInput(limit) {
   const normalized = Number(limit || 0);
   return normalized > 0 ? normalized.toFixed(2) : "";
 }
+// A payout try that never got a clear answer stays open, by method and cents, until it is confirmed.
+// Its own payout may be what emptied the balance, so the balance never stops it being sent again.
+const openPayoutTry = (attempts, method) =>
+  [...attempts.keys()].reverse().find((id) => id.startsWith(`${method}:`));
+const canStartPayout = (attempts, method, limit) => limit > 0 || !!openPayoutTry(attempts, method);
+// The amount box opens on the open try, to finish it exactly as it was sent, or on all there is to send.
+function payoutStartAmount(attempts, method, limit) {
+  const open = openPayoutTry(attempts, method);
+  return open ? (open.split(":")[1] / 100).toFixed(2) : payoutAmountInput(limit);
+}
 const BANKING_SECTIONS = [
   {
     key: "payouts",
@@ -1366,7 +1376,9 @@ function PayoutModal({
   const [actionError, setActionError] = useState("");
   const [method, setMethod] = useState(initialMethod);
   const [amount, setAmount] = useState(() =>
-    payoutAmountInput(
+    payoutStartAmount(
+      attempts,
+      initialMethod,
       payoutLimitForMethod(initialMethod, available, instantAvailable),
     ),
   );
@@ -1381,9 +1393,9 @@ function PayoutModal({
   const attemptId = `${method}:${amountCents}`;
   const unconfirmed = attempts.has(attemptId);
   const methodLimit = payoutLimitForMethod(method, available, instantAvailable);
-  const isOverLimit = parsedAmount > methodLimit;
-  const canSubmit =
-    !submitting && parsedAmount > 0 && methodLimit > 0 && !isOverLimit;
+  // The limit is for a new payout. The server answers an open try's key with that try's own payout.
+  const isOverLimit = !unconfirmed && parsedAmount > methodLimit;
+  const canSubmit = !submitting && parsedAmount > 0 && !isOverLimit;
   const submitLabel = `Confirm ${isInstant ? "Instant" : "Standard"}`;
   const selectMethod = (nextMethod) => {
     const nextLimit = payoutLimitForMethod(
@@ -1395,7 +1407,7 @@ function PayoutModal({
     setAmount((currentAmount) => {
       const current = parseFloat(currentAmount) || 0;
       if (current <= 0 || current > nextLimit)
-        return payoutAmountInput(nextLimit);
+        return payoutStartAmount(attempts, nextMethod, nextLimit);
       return currentAmount;
     });
   };
@@ -1406,7 +1418,7 @@ function PayoutModal({
     setActionError("");
     try {
       if (!amount || parsedAmount <= 0) return;
-      if (parsedAmount > methodLimit) {
+      if (isOverLimit) {
         setActionError(
           isInstant
             ? `Payout amount exceeds instant-available balance ($${methodLimit.toFixed(2)}). Instant payouts draw from a smaller Stripe balance than standard payouts.`
@@ -1490,7 +1502,7 @@ function PayoutModal({
             const selected = method === key;
             const disabled =
               key === "instant" &&
-              payoutLimitForMethod(key, available, instantAvailable) <= 0;
+              !canStartPayout(attempts, key, payoutLimitForMethod(key, available, instantAvailable));
             return (
               <Button
                 key={key}
@@ -1543,7 +1555,7 @@ function PayoutModal({
               type="number"
               step="0.01"
               min="0"
-              max={methodLimit}
+              max={unconfirmed ? undefined : methodLimit}
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
               style={{
@@ -1971,7 +1983,7 @@ export default function BankingPage() {
               event.currentTarget.focus({ preventScroll: true });
               setPayoutModalMethod("standard");
             }}
-            disabled={balanceError || !available || available <= 0}
+            disabled={!canStartPayout(payoutAttempts.current, "standard", balanceError ? 0 : available)}
             type="button"
             variant="primary"
             className="min-w-11"
@@ -1983,7 +1995,7 @@ export default function BankingPage() {
               event.currentTarget.focus({ preventScroll: true });
               setPayoutModalMethod("instant");
             }}
-            disabled={!instantPayoutAvailable}
+            disabled={!canStartPayout(payoutAttempts.current, "instant", instantAvailable)}
             title={
               instantPayoutAvailable
                 ? "Create an instant payout"

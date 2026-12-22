@@ -306,9 +306,12 @@ describe("Finance workflow preservation", () => {
     await waitFor(() => expect(reads("balance")).toBe(before.balance + 1));
     await waitFor(() => expect(reads("payouts")).toBe(before.payouts + 1));
     dialog = await reopenBankDialog();
+    // The reopened popup opens on the try that was never confirmed: its amount, and the note about it.
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(125);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "100" } });
     expect(screen.queryByText(/was not confirmed/)).toBeNull();
     fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "125" } });
-    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
     overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 125, status: "pending" }));
     await confirmPayout(dialog);
     await waitFor(() => expect(payoutsSent()).toHaveLength(2));
@@ -348,6 +351,73 @@ describe("Finance workflow preservation", () => {
     const keys = payoutsSent().filter((body) => body.amount === 200).map((body) => body.idempotency_key);
     expect(keys).toHaveLength(4);
     expect(new Set(keys).size).toBe(1);
+  });
+  const pageButton = (name) => screen.getByRole("button", { name, exact: true });
+  const balanceNow = (total_available, total_instant_available) =>
+    overrides.set("GET /api/admin/banking/balance", () =>
+      response({ total_available, total_pending: 0, total_instant_available }),
+    );
+  it("lets a try that was never confirmed be finished after its own payout emptied the balance", async () => {
+    let dialog = await bankDialog();
+    overrides.set(payoutKey, () => Promise.reject(new TypeError("Load failed")));
+    await confirmPayout(dialog);
+    await screen.findByText(/^Payout not confirmed: /);
+    // It went through after all: the balance read on close comes back empty.
+    balanceNow(0, 0);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(await screen.findByText("Instant: $0.00")).toBeInTheDocument();
+    // Standard stays on for its open try. Instant has nothing to send and no open try: it stays off.
+    expect(pageButton("Standard Payout")).toBeEnabled();
+    expect(pageButton("Instant Payout")).toBeDisabled();
+    dialog = await reopenBankDialog();
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(1500);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
+    // Another amount is a new payout: the empty balance still refuses it.
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "1400" } });
+    expect(dialog.getByRole("button", { name: "Confirm Standard" })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "1500" } });
+    overrides.set(payoutKey, () => response({ payout_id: "po_example", amount: 1500, status: "pending" }));
+    await confirmPayout(dialog);
+    await waitFor(() => expect(payoutsSent()).toHaveLength(2));
+    expect(payoutsSent()[1]).toEqual(payoutsSent()[0]);
+    // Confirmed, and nothing left to send: the button is off again.
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(pageButton("Standard Payout")).toBeDisabled());
+  });
+  it("keeps Instant on offer for an instant try that was never confirmed, and comes back to its amount", async () => {
+    const instantKey = "POST /api/admin/banking/payouts/instant";
+    const instantSent = () => requests.filter((r) => r.key === instantKey).map((r) => r.body);
+    const instantDialog = async () => {
+      await waitFor(() => expect(pageButton("Instant Payout")).toBeEnabled());
+      fireEvent.click(pageButton("Instant Payout"));
+      return within(await screen.findByRole("dialog", { name: "Transfer Stripe Balance" }));
+    };
+    open(BankingPage);
+    await screen.findByText("Instant: $500.00");
+    let dialog = await instantDialog();
+    overrides.set(instantKey, () => Promise.reject(new TypeError("Load failed")));
+    fireEvent.click(dialog.getByRole("button", { name: "Confirm Instant" }));
+    await screen.findByText(/^Payout not confirmed: /);
+    // It went through after all: nothing is left to send instantly.
+    balanceNow(1000, 0);
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await screen.findByText("Instant: $0.00");
+    dialog = await instantDialog();
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(500);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Your last try at this amount was not confirmed.");
+    // Another method and amount, then back: Instant is still offered, and lands on the open try.
+    fireEvent.click(dialog.getByRole("button", { name: /Standard.*No instant fee/ }));
+    fireEvent.change(dialog.getByLabelText("Payout Amount"), { target: { value: "200" } });
+    fireEvent.click(dialog.getByRole("button", { name: /Instant.*fee/ }));
+    expect(dialog.getByLabelText("Payout Amount")).toHaveValue(500);
+    overrides.set(instantKey, () => response({ payout_id: "po_example", amount: 500, status: "pending" }));
+    const confirm = dialog.getByRole("button", { name: "Confirm Instant" });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    fireEvent.click(confirm);
+    await waitFor(() => expect(instantSent()).toHaveLength(2));
+    expect(instantSent()[1]).toEqual(instantSent()[0]);
   });
   it("reads the payouts list again after a payout, and treats the same amount as a new request next time", async () => {
     let dialog = await bankDialog();
