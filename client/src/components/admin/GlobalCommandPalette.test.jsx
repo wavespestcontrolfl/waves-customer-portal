@@ -110,6 +110,25 @@ it('sends the viewed record and isolates a late A response after query-only navi
   expect(await screen.findByText('Current Customer B result')).toBeInTheDocument();
 });
 
+it('keeps New chat in reach when the page changes before a follow-up is answered', async () => {
+  await mount();
+  submit('Summarize this customer');
+  await waitFor(() => expect(queryResolvers).toHaveLength(1));
+  await act(async () => queryResolvers[0](ok({ response: 'First reply', threadId: 'thread-1', threadSeq: 2, threadsEnabled: true,
+    conversationHistory: [{ role: 'user', content: 'Summarize this customer' }, { role: 'assistant', content: 'First reply' }] })));
+  await screen.findByText('First reply');
+  submit('And the balance?');
+  await waitFor(() => expect(queryResolvers).toHaveLength(2));
+  act(() => navigate('/admin/customers?customerId=bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'));
+  // Nothing is on screen, yet the next question would continue the old conversation.
+  fireEvent.click(screen.getByRole('button', { name: 'New chat' }));
+  expect(screen.queryByRole('button', { name: 'New chat' })).not.toBeInTheDocument();
+  submit('Fresh question');
+  await waitFor(() => expect(queryResolvers).toHaveLength(3));
+  const sent = fetchMock.mock.calls.filter(([url]) => url.endsWith('/query')).map(([, request]) => JSON.parse(request.body));
+  expect(sent.map(body => body.thread_id)).toEqual([undefined, 'thread-1', undefined]);
+});
+
 it('keeps the visible reply and its knowledge-gap prompt when a persisted thread survives navigation', async () => {
   await mount();
   submit('Summarize this customer');
@@ -581,11 +600,48 @@ describe('auto-growing composer', () => {
     fireEvent.pointerDown(photo());
     expect(photo()).toBeInTheDocument();
     fireEvent.pointerDown(document.body);
-    expect(photo()).not.toBeInTheDocument();
+    fireEvent.pointerUp(document.body);
+    await waitFor(() => expect(photo()).not.toBeInTheDocument());
     fireEvent.change(box, { target: { value: 'Which stops have no tech?' } });
     expect(photo()).toBeInTheDocument();
     expect(document.querySelector('.ask-bar__mic')).not.toBeVisible();
     expect(screen.getByRole('button', { name: 'Ask', exact: true })).toBeEnabled();
+  });
+
+  it('the box folds only after a press outside is over, so the page does not move under it', () => {
+    vi.useFakeTimers();
+    try {
+      const ref = createRef();
+      render(<MemoryRouter><RouteHarness paletteRef={ref} /><button type="button">Page button</button></MemoryRouter>);
+      const inUse = () => Boolean(document.querySelector('.ask-bar--active'));
+      const wait = ms => act(() => { vi.advanceTimersByTime(ms); });
+      const box = screen.getByLabelText('Ask Waves AI');
+      const page = screen.getByText('Page button');
+      fireEvent.focus(box);
+      fireEvent.pointerDown(page);
+      fireEvent.blur(box, { relatedTarget: page });
+      wait(1000);
+      expect(inUse()).toBe(true);
+      fireEvent.pointerUp(page);
+      expect(inUse()).toBe(true);
+      wait(1000);
+      expect(inUse()).toBe(false);
+      // A scroll is not a press.
+      fireEvent.focus(box);
+      fireEvent.pointerDown(page);
+      fireEvent.pointerCancel(page);
+      wait(1000);
+      expect(inUse()).toBe(true);
+      // Coming back to the box before it folds keeps it open.
+      fireEvent.pointerDown(page);
+      fireEvent.pointerUp(page);
+      act(() => ref.current.open());
+      wait(1000);
+      expect(inUse()).toBe(true);
+      // Tab leaves at once.
+      fireEvent.blur(box, { relatedTarget: page });
+      expect(inUse()).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   it('the plus offers the camera and the photo library on a phone, and closes when the box is left', async () => {

@@ -105,6 +105,8 @@ function dismissedThreadKey() {
 // question runs, and remounts when the conversation is replaced: micEpoch), so the words can
 // always go in.
 const PROMPT_TAKES_WORDS = () => true;
+// An iPhone sends the click a moment after the finger lifts.
+const PRESS_SETTLE_MS = 250;
 const D = {
   bg: "#F1F5F9",
   card: "#FFFFFF",
@@ -364,6 +366,9 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   useEffect(() => { if (!canFindPages) setNavigationOpen(false); }, [canFindPages]);
   // The operator is using the box (focus inside it): its buttons show.
   const [open, setOpen] = useState(false);
+  const pressedOutsideRef = useRef(false);
+  const foldTimerRef = useRef(null);
+  const stayOpen = () => { clearTimeout(foldTimerRef.current); pressedOutsideRef.current = false; setOpen(true); };
   // The answer or History is unfolded under the box. Folding it keeps the conversation.
   const [panelOpen, setPanelOpen] = useState(false);
   const [question, setQuestion] = useState(null);
@@ -484,7 +489,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   // The finder unmounts first (it hands focus back), and the box takes focus in
   // the same tap: an iPhone opens its keyboard only then.
   const focusBar = () => {
-    flushSync(() => { setNavigationOpen(false); setOpen(true); });
+    flushSync(() => { setNavigationOpen(false); stayOpen(); });
     inputRef.current?.focus();
   };
   useImperativeHandle(ref, () => ({ open: focusBar, openNavigation: openPageSearch }), [canFindPages]);
@@ -501,16 +506,29 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
     return () => window.removeEventListener("keydown", handler);
   }, [canFindPages]);
 
-  // The box goes quiet when the operator presses outside it. Not on blur: an
-  // iPhone blurs the box on the way to its own buttons. The dictation strip can
-  // sit outside the bar (DictationButton portals it) and still belongs to it.
+  // The box goes quiet when the operator presses outside it, once that press is
+  // over: its lower rows fold then, and folding on the way down slid the page up
+  // under the pointer, so the press missed its button. A scroll leaves it open.
+  // Not on blur: an iPhone blurs the box on the way to its own buttons. The
+  // dictation strip can sit outside the bar (DictationButton portals it) and
+  // still belongs to it.
   useEffect(() => {
     if (!open) return undefined;
     const onPress = (e) => {
-      if (!barRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]')) setOpen(false);
+      clearTimeout(foldTimerRef.current);
+      pressedOutsideRef.current = !barRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]');
     };
-    document.addEventListener("pointerdown", onPress, true);
-    return () => document.removeEventListener("pointerdown", onPress, true);
+    const onRelease = () => {
+      if (pressedOutsideRef.current) foldTimerRef.current = setTimeout(() => setOpen(false), PRESS_SETTLE_MS);
+    };
+    const onScroll = () => { pressedOutsideRef.current = false; };
+    const listeners = [["pointerdown", onPress], ["pointerup", onRelease], ["pointercancel", onScroll]];
+    listeners.forEach(([name, run]) => document.addEventListener(name, run, true));
+    return () => {
+      clearTimeout(foldTimerRef.current);
+      pressedOutsideRef.current = false;
+      listeners.forEach(([name, run]) => document.removeEventListener(name, run, true));
+    };
   }, [open]);
 
   const setAttachmentBusy = useCallback((busy) => {
@@ -1089,14 +1107,16 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
     document.activeElement?.blur?.();
   };
   // Keyboard users leave with Tab; a press outside is handled above.
-  const onBarBlur = (e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); };
+  const onBarBlur = (e) => {
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && !pressedOutsideRef.current) setOpen(false);
+  };
 
   const inUse = open || Boolean(prompt.trim()) || attachments.length > 0 || attachmentsLoading;
   const panelShown = panelOpen && (loading || showThreads || hasAnswer);
   const bar = (
     <section ref={barRef} aria-label="Ask Waves" data-modal-escape-owned="true" {...hold}
       className={`ask-bar${inUse ? " ask-bar--active" : ""}`}
-      onFocus={() => setOpen(true)} onBlur={onBarBlur} onKeyDown={onBarKeyDown}>
+      onFocus={stayOpen} onBlur={onBarBlur} onKeyDown={onBarKeyDown}>
       {attachments.length > 0 && <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />}
       <div className="ask-bar__line">
         <textarea
@@ -1153,7 +1173,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
         </AskBarPanel>
       )}
       {(open || panelShown) && (
-        <AskBarLinks loading={loading} hasAnswer={hasAnswer} panelShown={panelShown} showThreads={showThreads}
+        <AskBarLinks loading={loading} hasAnswer={hasAnswer} attached={Boolean(threadId || conversationHistory.length)} panelShown={panelShown} showThreads={showThreads}
           canHistory={threadsAvailable || tasksAvailable} onShow={() => setPanelOpen(true)} onHistory={toggleThreads} onNew={clear} />
       )}
     </section>
@@ -1221,14 +1241,16 @@ function AskBarPanel({ title, loading, onFold, children }) {
   );
 }
 
-// While a question runs, New chat is how to leave it.
-function AskBarLinks({ loading, hasAnswer, panelShown, showThreads, canHistory, onShow, onHistory, onNew }) {
-  if (!loading && !hasAnswer && !canHistory) return null;
+// While a question runs, New chat is how to leave it. It also stays while an old
+// conversation is attached with no answer on screen: the next question continues it.
+function AskBarLinks({ loading, hasAnswer, attached, panelShown, showThreads, canHistory, onShow, onHistory, onNew }) {
+  const canLeave = loading || hasAnswer || attached;
+  if (!canLeave && !canHistory) return null;
   return (
     <div className="ask-bar__links">
       {hasAnswer && !panelShown && !loading && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onShow}>Show last answer</button>}
       {canHistory && !loading && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onHistory}>{showThreads ? "Back" : "History"}</button>}
-      {(loading || hasAnswer) && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onNew}>New chat</button>}
+      {canLeave && <button type="button" className="ask-bar__quiet u-focus-ring" onClick={onNew}>New chat</button>}
     </div>
   );
 }
