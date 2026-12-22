@@ -99,7 +99,7 @@ postgres('Ledger to bank gaps for the close packet (real PostgreSQL)', () => {
     expect(await account('1010')).toMatchObject({ ledger_lines: 0, ledger_cents: 0 });
   });
 
-  test('counts expenses that never posted, leaving out home office, depreciation and pay runs', async () => {
+  test('counts expenses with nothing left in the Ledger, leaving out home office, depreciation and pay runs', async () => {
     const category = async (name, irs_line) => (await insert('expense_categories', { name: `${name} ${randomUUID()}`, irs_line })).id;
     const spend = (category_id, over = {}) => insert('expenses', { description: 'Synthetic', amount: 10, expense_date: '2021-03-05', category_id, ...over });
     const posted = await spend(await category('Supplies', '22'));
@@ -112,6 +112,11 @@ postgres('Ledger to bank gaps for the close packet (real PostgreSQL)', () => {
     await spend(await category('Supplies', '22'), { expense_date: '2021-04-05' });
     await book('2021-03-05', 1000, { sourceId: posted.id });
     expect((await gaps()).unposted_expenses).toBe(2);
+    const undone = await spend(await category('Supplies', '22'));
+    const { entry } = await book('2021-03-05', 1000, { sourceId: undone.id });
+    expect((await gaps()).unposted_expenses).toBe(2);
+    await reverseJournalEntry(entry.id, { reversalDate: '2021-03-05', reason: 'Synthetic undo', conn: trx });
+    expect((await gaps()).unposted_expenses).toBe(3);
   });
 
   describe('Stripe Clearing against the balance Stripe itself holds', () => {
@@ -150,13 +155,22 @@ postgres('Ledger to bank gaps for the close packet (real PostgreSQL)', () => {
       expect(await stripeGap()).toBe(35);
     });
 
-    test('a late evening payment or payout is not a gap until Stripe had time to list it', async () => {
-      const lateSale = await payment(80, new Date('2021-03-11T03:30:00Z'));
-      await bookPayment(lateSale);
-      const latePayout = await payout(30, new Date('2021-03-11T04:00:00Z'), 'paid');
-      await book('2021-03-11', 3000, { sourceType: 'stripe_payout', sourceId: latePayout.id, debit: '1010', credit: '1050' });
+    test.each([
+      ['payment', async (at) => (await payment(80, at)).id, 8000],
+      ['estimate deposit', async (at) => (await insert('estimate_deposits', {
+        estimate_id: (await insert('estimates', {})).id, amount: 80, status: 'received', stripe_payment_intent_id: `pi_${randomUUID()}`, received_at: at,
+      })).id, 8000],
+      ['invoice paid without a payment row', async (at) => `gap:${(await insert('invoices', {
+        invoice_number: `SYN-${randomUUID().slice(0, 8)}`, token: randomUUID(), customer_id: (await payment(1, NOON('2021-03-01'), 'failed')).customer_id, total: 80, status: 'paid', paid_at: at,
+      })).id}`, 8000],
+      ['payout', async (at) => (await payout(80, at, 'paid')).id, -8000],
+    ])('a late evening %s is not a gap until Stripe had time to list it', async (_name, make, cents) => {
+      const sourceId = await make(new Date('2021-03-11T03:30:00Z'));
+      await book('2021-03-11', 8000, cents > 0
+        ? { sourceType: 'payment', sourceId, debit: '1050', credit: '1100' }
+        : { sourceType: 'stripe_payout', sourceId, debit: '1010', credit: '1050' });
       expect(await stripeGap()).toBe(0);
-      expect(await stripeGap(NOON('2021-03-14'))).toBe(5000);
+      expect(await stripeGap(NOON('2021-03-14'))).toBe(cents);
     });
 
     test('a sale after the last Ledger run waits for the next one, but not forever', async () => {

@@ -51,14 +51,15 @@ const UNPOSTED_EXPENSES_SQL = `
    WHERE x.expense_date BETWEEN ?::date AND ?::date AND x.amount > 0
      AND COALESCE(c.irs_line, '') NOT IN ('13', '30')
      AND COALESCE(c.name, '') <> ?
-     AND NOT EXISTS (SELECT 1 FROM gl_journal_entries g WHERE g.source_type = 'expense' AND g.source_id = x.id::text)`;
+     AND NOT EXISTS (SELECT 1 FROM gl_journal_entries g WHERE g.source_type = 'expense' AND g.source_id = x.id::text
+                        AND g.status = 'posted' AND g.reversed_by_entry_id IS NULL)`;
 
 // `level` is the last moment both sides are complete: the Ledger posts once a night, Stripe's list
-// refreshes at 8 AM and 8 PM. A payment or payout made after it, or one Stripe holds and the Ledger
-// books only once it clears, is money on the move and not a gap.
+// refreshes at 8 AM and 8 PM. Money that came or went after it (`late`), or that Stripe holds and
+// the Ledger books only once it clears (`waiting`), is on the move and not a gap.
 const STRIPE_GAP_SQL = `
   WITH ledger AS (
-    SELECT l.debit_cents - l.credit_cents AS cents, e.created_at, e.source_type, e.source_id
+    SELECT l.debit_cents - l.credit_cents AS cents, e.created_at, COALESCE(e.source_id, '') AS source_id
       FROM gl_journal_lines l
       JOIN gl_journal_entries e ON e.id = l.entry_id AND e.status = 'posted'
       JOIN gl_accounts a ON a.id = l.account_id
@@ -66,19 +67,21 @@ const STRIPE_GAP_SQL = `
   ), level AS (
     SELECT GREATEST(?::timestamptz, LEAST((SELECT MAX(created_at) FROM ledger),
                                           (SELECT MAX(created_at) FROM stripe_payout_transactions))) AS at
-  ), moves AS (
-    SELECT 'payment' AS source_type, id::text AS source_id, amount * 100 AS cents, created_at AS made_at, status, updated_at AS seen_at
+  ), late AS (
+    SELECT id::text AS source_id FROM payments, level WHERE created_at > level.at
+    UNION ALL SELECT id::text FROM estimate_deposits, level WHERE received_at > level.at
+    UNION ALL SELECT 'gap:' || id FROM invoices, level WHERE paid_at > level.at
+    UNION ALL SELECT id::text FROM stripe_payouts, level WHERE created_at_stripe > level.at
+  ), waiting AS (
+    SELECT id::text AS source_id, amount * 100 AS cents, status, created_at AS made_at, updated_at AS seen_at
       FROM payments WHERE processor = 'stripe' AND status IN ('processing', 'paid')
     UNION ALL
-    SELECT 'stripe_payout', id::text, amount * -100, created_at_stripe, status, synced_at
+    SELECT id::text, amount * -100, status, created_at_stripe, synced_at
       FROM stripe_payouts WHERE status IN ('pending', 'in_transit', 'paid')
-  ), moving AS (
-    SELECT CASE WHEN posted AND made_at > level.at THEN -cents
-                WHEN NOT posted AND made_at <= level.at AND (status <> 'paid' OR seen_at > level.at) THEN cents END AS cents
-      FROM level, (SELECT m.*, EXISTS (SELECT 1 FROM ledger g WHERE g.source_type = m.source_type AND g.source_id = m.source_id) AS posted
-                     FROM moves m) m
   )
-  SELECT ROUND(COALESCE((SELECT SUM(cents) FROM ledger), 0) + COALESCE((SELECT SUM(cents) FROM moving), 0)
+  SELECT ROUND(COALESCE((SELECT SUM(cents) FROM ledger WHERE source_id NOT IN (SELECT source_id FROM late)), 0)
+    + COALESCE((SELECT SUM(cents) FROM waiting, level WHERE made_at <= level.at AND (status <> 'paid' OR seen_at > level.at)
+                   AND source_id NOT IN (SELECT source_id FROM ledger)), 0)
     - COALESCE((SELECT SUM(net) * 100 FROM stripe_payout_transactions, level WHERE created_at_stripe <= level.at), 0))::bigint AS cents`;
 
 /**
