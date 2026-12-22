@@ -71,7 +71,7 @@ describe('dictation pilot storage', () => {
 
   test.each([
     ['a phone number', 'call 941-555-0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'], ['a local number run together', 'call 5550100'], ['a local number with a pause', 'call 555, 0100'],
-    ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'],
+    ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['an email with spaces', 'write jane @ example.com'],
     ['a private link', 'pay portal.wavespestcontrol.com/l/Ab12'],
   ])('%s is taken out of the words and keeps the recording out', async (_name, words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
@@ -79,6 +79,10 @@ describe('dictation pilot storage', () => {
     expect(meta.heard).toMatch(/\[(?:redacted-phone|redacted-email|private link removed)\]$/);
     expect(s3.store.size).toBe(1);
     expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe(meta.heard);
+  });
+
+  test('a local number is taken out when other numbers follow it', async () => {
+    expect((await savePilotEdit(edit({ finalText: 'call 555-0100, 2 pm' }), deps)).finalText).toBe('call [redacted-phone], 2 pm');
   });
 
   test('ordinary visit words with numbers keep their text and audio', async () => {
@@ -110,7 +114,7 @@ describe('dictation pilot storage', () => {
     await expect(loadPilotAudio(`${PILOT_PREFIX}2026-12-22/../../x.json`, deps)).rejects.toThrow(/Invalid/);
   });
 
-  test('deletes 12 hours before the 7-day limit so one missed 6-hour run stays inside it, and fails loudly when S3 refuses', async () => {
+  test('deletes 12 hours before the 7-day limit so failed hourly runs can recover inside it, and fails loudly when S3 refuses', async () => {
     const now = new Date('2026-12-30T14:15:00Z');
     const add = (key, LastModified) => s3.store.set(`${PILOT_PREFIX}${key}`, { LastModified: new Date(LastModified) });
     add('2026-12-22/old-path.json', '2026-12-30T00:00:00Z');

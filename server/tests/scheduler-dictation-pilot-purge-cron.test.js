@@ -1,8 +1,8 @@
 /**
- * Dictation pilot deletion: clips outlive the capture gate, so the purge must run with that gate off (like
- * every retention job it still needs GATE_CRON_JOBS). Mock baseline shared by the scheduler cron tests.
+ * Dictation pilot deletion: clips outlive the capture gate, so the purge must run with that gate and
+ * GATE_CRON_JOBS both off. Mock baseline shared by the scheduler cron tests.
  */
-process.env.GATE_CRON_JOBS = 'true';
+process.env.GATE_CRON_JOBS = 'false';
 delete process.env.GATE_DICTATION_PILOT_CAPTURE;
 
 jest.mock('../utils/scheduled-cron', () => ({
@@ -28,34 +28,34 @@ jest.mock('../services/intelligence-bar/tasks', () => ({ purgeExpiredTasks: jest
 jest.mock('../services/recurring-series-topup', () => ({ runRecurringSeriesTopUpSweep: jest.fn() }));
 
 jest.mock('../config', () => ({ ...jest.requireActual('../config'), s3: { bucket: 'private-test' } }));
-jest.mock('../services/booking-funnel-canary', () => ({ runBookingFunnelCanary: jest.fn() }));
+jest.mock('../services/consultation-outcomes', () => ({ reconcileOpenConsultationOutcomes: jest.fn() }));
 jest.mock('../services/dictation-pilot-storage', () => ({ deleteExpiredPilotClips: jest.fn(async () => ({ deleted: 2 })) }));
 
 const cron = require('../utils/scheduled-cron');
 const { runExclusive } = require('../utils/cron-lock');
-const { runBookingFunnelCanary } = require('../services/booking-funnel-canary');
+const { reconcileOpenConsultationOutcomes } = require('../services/consultation-outcomes');
 const { deleteExpiredPilotClips } = require('../services/dictation-pilot-storage');
 const logger = require('../services/logger');
 const { initScheduledJobs } = require('../services/scheduler');
 
-function sixHourTick() {
+function hourlyTick() {
   initScheduledJobs();
-  const jobs = cron.schedule.mock.calls.filter(([expression]) => expression === '37 */6 * * *');
+  const jobs = cron.schedule.mock.calls.filter(([expression]) => expression === '27 * * * *');
   expect(jobs).toHaveLength(1);
   return jobs[0][1]();
 }
 
 beforeEach(() => jest.clearAllMocks());
 
-test('every 6 hours, with the pilot gate off, the pilot purge runs even when the job before it fails', async () => {
-  runBookingFunnelCanary.mockRejectedValueOnce(new Error('canary down'));
-  await sixHourTick();
+test('every hour, with the pilot gate and cron jobs off, the pilot purge runs even when the job before it fails', async () => {
+  reconcileOpenConsultationOutcomes.mockRejectedValueOnce(new Error('reconcile down'));
+  await hourlyTick();
   expect(runExclusive).toHaveBeenCalledWith('dictation-pilot-purge', expect.any(Function));
   expect(deleteExpiredPilotClips).toHaveBeenCalledTimes(1);
 });
 
 test('a refused delete is logged and never thrown out of the tick', async () => {
   deleteExpiredPilotClips.mockRejectedValueOnce(new Error('Failed to delete'));
-  await expect(sixHourTick()).resolves.toBeUndefined();
+  await expect(hourlyTick()).resolves.toBeUndefined();
   expect(logger.error).toHaveBeenCalledWith('[dictation-pilot-purge] tick failed: Failed to delete');
 });

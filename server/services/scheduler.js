@@ -1016,8 +1016,8 @@ async function runNightlyRetentionSweeps() {
   }
 }
 
-// The dictation pilot's clips and words are kept 7 days at most, so this runs every 6 hours and whatever the
-// pilot gate says (clips outlive the gate). A failed run is a failed job, and the next run catches up.
+// The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
+// pilot gate or GATE_CRON_JOBS says (clips outlive both). A failed run is a failed job, and the next run catches up.
 async function runDictationPilotPurge() {
   if (!require('../config').s3?.bucket) return;
   try {
@@ -1406,6 +1406,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Consultation-outcome reconcile tick failed: ${err.message}`);
     }
+    await runDictationPilotPurge();
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
@@ -1652,7 +1653,7 @@ function initScheduledJobs() {
     }
   };
   cron.scheduleTimeout(bookingFunnelCanaryTick, 90 * 1000);
-  cron.schedule('37 */6 * * *', async () => { await bookingFunnelCanaryTick(); await runDictationPilotPurge(); }, { timezone: 'America/New_York' });
+  cron.schedule('37 */6 * * *', bookingFunnelCanaryTick, { timezone: 'America/New_York' });
 
   // BOOT (+120s, then EVERY 6H at :49) — payment-method guard "firsts" watch
   // (#3556 rollout, owner ask 2026-08-28): one ops email the first time the

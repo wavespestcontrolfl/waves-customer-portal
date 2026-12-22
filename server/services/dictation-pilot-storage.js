@@ -26,7 +26,7 @@ const {
 
 const PILOT_PREFIX = 'dictation-pilot/';
 const RETENTION_DAYS = 7;
-// The purge runs every 6 hours. Taking objects 12 hours early means one missed run still ends inside 7 days.
+// The purge runs hourly. Taking objects 12 hours early leaves half a day of failed runs inside 7 days.
 const PURGE_AGE_MS = (RETENTION_DAYS * 24 - 12) * 3600000;
 const MAX_TEXT_CHARS = 20000;
 const MAX_EDIT_PAIRS = 20;
@@ -42,12 +42,12 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
 // number, and "name at gmail dot com" or "name at gmail.com".
 const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
-const SAID_EMAIL_RE = /\b[\w.+-]+\s+at\s+[\w-]+(?:\s+dot\s+|\.)(?:com|net|org|edu|gov|us)\b/gi;
-const LOCAL_PHONE_RE = /^\d{3}[\s.,-]*\d{4}$/;
+const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+|\.)(?:com|net|org|edu|gov|us)\b/gi;
+const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b\d{3}[\s.,-]*\d{4}\b/g;
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
   const digits = parts.join('').length;
-  const isPhone = digits >= 10 || LOCAL_PHONE_RE.test(run) || (digits >= 7 && parts.every((p) => p.length === 1));
+  const isPhone = digits >= 10 || (digits >= 7 && parts.every((p) => p.length === 1));
   return isPhone ? '[redacted-phone]' : run;
 }
 
@@ -55,7 +55,8 @@ function maskSaidNumber(run) {
 function cleanPilotText(text) {
   const links = newState();
   const { text: noCards, count } = scrubPansDetailed(redactString(String(text || ''), links));
-  const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber).replace(SAID_EMAIL_RE, '[redacted-email]');
+  const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber)
+    .replace(LOCAL_PHONE_RE, '[redacted-phone]').replace(SAID_EMAIL_RE, '[redacted-email]');
   return { text: clean, cards: count, contacts: links.links + links.privateLinks > 0 || clean !== noCards };
 }
 
@@ -142,8 +143,7 @@ async function savePilotClip(input, deps = {}) {
 function withPilotClip(req, payload, clip, deps = {}) {
   try {
     if (req?.techRole !== 'admin' || featureGates.dictationPilotCaptureLive?.() !== true) return payload;
-    // The 7-day deletion is a cron job: nothing is captured while cron jobs are off.
-    if (!(deps.bucket || config.s3?.bucket) || !featureGates.isEnabled('cronJobs')) return payload;
+    if (!(deps.bucket || config.s3?.bucket)) return payload;
     const pilotClipId = crypto.randomUUID();
     const warn = (err) => logger.warn(`[dictation-pilot] clip save failed id=${pilotClipId} code=${err?.name || err?.code || 'error'}`);
     savePilotClip({
@@ -209,7 +209,7 @@ async function loadPilotAudio(key, deps = {}) {
 const loadPilotJson = async (key, deps = {}) => JSON.parse((await loadPilotAudio(key, deps)).toString('utf8'));
 
 /**
- * Deletes every pilot object about to reach 7 days. Runs every 6 hours whatever the gate says
+ * Deletes every pilot object about to reach 7 days. Runs hourly whatever the gate says
  * (scheduler.js runDictationPilotPurge). Throws when S3 refuses any delete.
  */
 async function deleteExpiredPilotClips({ now = new Date(), dryRun = false } = {}, deps = {}) {
