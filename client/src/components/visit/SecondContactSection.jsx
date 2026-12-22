@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { formatPhone } from '../../lib/formatPhone';
 import { useConfirmDialog } from '../ui';
 import ContactRequestReview from './ContactRequestReview';
-import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, headingStyle, inputStyle, mutedStyle, outlineBtn, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
+import { C, FactRows, Labeled, RELATIONSHIPS, btnRow, headingStyle, inputStyle, mutedStyle, primaryBtn, quietBtn, relationshipLabel } from './visitCardParts';
 
 const EMPTY = { name: '', phone: '', email: '', relationship: '' };
 const contactLine = (c) => [relationshipLabel(c.relationship), formatPhone(c.phone), c.email].filter(Boolean).join(' · ') || 'On file';
@@ -47,7 +47,7 @@ function PendingAsk({ ask, busy, onWithdraw }) {
   return (
     <>
       <p style={{ ...mutedStyle, color: C.amber }}>Waiting for the office: {[ask.name, relationshipLabel(ask.relationship), formatPhone(ask.phone), ask.email].filter(Boolean).join(' · ')}</p>
-      {ask.mine && <div style={btnRow}><button type="button" disabled={busy} onClick={onWithdraw} style={outlineBtn}>Take it back</button></div>}
+      {ask.mine && <div style={btnRow}><button type="button" disabled={busy} onClick={onWithdraw} style={{ ...quietBtn, padding: '8px 0' }}>Take it back</button></div>}
     </>
   );
 }
@@ -89,9 +89,9 @@ export default function SecondContactSection({ request, serviceId }) {
     <section aria-label="Second contact" style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, minHeight: 48 }}>
         <div style={headingStyle}>Second contact</div>
-        {data.canAsk && !asking && <button type="button" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }} style={outlineBtn}>Add</button>}
+        {data.canAsk && !asking && <button type="button" onClick={() => { setAsking(true); setState({ busy: false, error: '', notice: '' }); }} style={primaryBtn}>Add</button>}
       </div>
-      {data.failed && <p style={{ ...mutedStyle, color: C.amber }}>Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...outlineBtn, marginLeft: 8 }}>Load again</button></p>}
+      {data.failed && <p style={{ ...mutedStyle, color: C.amber }}>Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button></p>}
       {!data.failed && <ContactList contacts={contacts} />}
       {state.notice && <p role="status" style={mutedStyle}>{state.notice}</p>}
       {state.error && !asking && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{state.error}</p>}

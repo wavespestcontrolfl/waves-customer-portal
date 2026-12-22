@@ -10240,7 +10240,7 @@ export default function Customer360ProfileV2({
           onEdit={openEditModal}
           onMessage={openMessages}
           onSendLink={sendLink}
-          onContactDecided={reloadCustomer}
+          onContactDecided={() => refreshAfterSave()}
           // The popup covers the shell's own Ask button.
           onAsk={embedded ? undefined : openIntelligenceBar}
         />

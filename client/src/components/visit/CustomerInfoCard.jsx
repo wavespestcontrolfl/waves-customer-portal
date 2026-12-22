@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { CONTROLLER_BRANDS, CONTROLLER_MODELS, DAY_KEYS } from '@waves/irrigation-runtime';
 import SecondContactSection from './SecondContactSection';
-import { C, FactRows, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, outlineBtn, primaryBtn, quietBtn } from './visitCardParts';
+import { C, FactRows, Labeled, btnRow as rowStyle, frameStyle, headingStyle, inputStyle, isBlank, mutedStyle, primaryBtn, quietBtn } from './visitCardParts';
 
 const PET_KINDS = [
   ['Dog', 'Dog'], ['Cat', 'Cat'], ['Birds', 'Chickens or other birds'], ['Grass eater', 'Grass eater (rabbit, tortoise)'],
@@ -164,7 +164,7 @@ function PetEditor({ draft, setDraft, disabled }) {
           <button type="button" disabled={disabled} aria-label={`Remove pet ${i + 1}`} onClick={() => setDraft({ ...draft, pets: draft.pets.filter((_, n) => n !== i) })} style={{ ...quietBtn, gridColumn: '1 / -1', justifySelf: 'end', padding: '8px 4px', marginTop: -6, color: C.muted }}>Remove</button>
         </div>
       ))}
-      <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...outlineBtn, marginBottom: 10 }}>Add a pet</button>
+      <button type="button" disabled={disabled || draft.pets.length >= 20} onClick={() => setDraft({ ...draft, pets: [...draft.pets, { from: null, added: Date.now(), name: '', type: '' }] })} style={{ ...primaryBtn, marginBottom: 10 }}>Add a pet</button>
       <Labeled label="Where are the pets on visit day?">
         <textarea rows={2} maxLength={2000} value={draft.petsSecuredPlan} disabled={disabled} placeholder="e.g. Dogs stay inside until we leave" onChange={(e) => setDraft({ ...draft, petsSecuredPlan: e.target.value })} style={{ ...inputStyle, resize: 'vertical' }} />
       </Labeled>
@@ -238,7 +238,7 @@ function InfoSection({ name, info, locked, save }) {
     <section aria-label={title} style={{ marginTop: 10 }}>
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
         <div style={headingStyle}>{title}</div>
-        {canEdit && <button type="button" aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }} style={outlineBtn}>Edit</button>}
+        {canEdit && <button type="button" aria-label={`Edit ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }} style={primaryBtn}>Edit</button>}
       </div>
       {notice && <p role={notice.warn ? 'alert' : 'status'} style={{ ...mutedStyle, color: notice.warn ? C.amber : C.muted }}>{notice.text}</p>}
       {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>These are from the customer&apos;s old home. Check the timer here and update them.</p>}
@@ -294,7 +294,7 @@ export default function CustomerInfoCard({ request, serviceId, sections = ALL_SE
       {status === 'loading' && <p style={mutedStyle}>Loading…</p>}
       {status === 'error' && (
         <p style={{ ...mutedStyle, color: C.amber }}>
-          Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...outlineBtn, marginLeft: 8 }}>Load again</button>
+          Couldn&apos;t load this. <button type="button" onClick={load} style={{ ...primaryBtn, marginLeft: 8 }}>Load again</button>
         </p>
       )}
       {status === 'ready' && info.reason && <p style={mutedStyle}>{info.reason}</p>}
