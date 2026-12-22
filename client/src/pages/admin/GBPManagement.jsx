@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import {
   Badge,
   Button,
@@ -413,7 +415,7 @@ export default function GBPManagement() {
         </Card>
       )}
       {/* Sub-tabs: parent groups + leaf sub-row */}
-      <div className="mb-2 flex flex-wrap justify-center gap-1">
+      <div className="mb-2 flex gap-1 u-scroll-strip md:justify-center">
         {GBP_TAB_GROUPS.map((g) => {
           const badge = g.tabs.reduce(
             (s, k) => s + (subTabByKey[k]?.badge || 0),
@@ -423,6 +425,7 @@ export default function GBPManagement() {
           return (
             <Button
               key={g.key}
+              className="shrink-0 whitespace-nowrap"
               onClick={() => setSubTab(g.tabs[0])} aria-pressed={isActive}
             >
               {g.label}
@@ -432,13 +435,14 @@ export default function GBPManagement() {
         })}
       </div>
       {activeGroup.tabs.length > 1 && (
-        <div className="mb-4 flex flex-wrap justify-center gap-1">
+        <div className="mb-4 flex gap-1 u-scroll-strip md:justify-center">
           {activeGroup.tabs.map((k) => {
             const t = subTabByKey[k];
             const isActive = subTab === k;
             return (
               <Button
                 key={k}
+                className="shrink-0 whitespace-nowrap"
                 onClick={() => setSubTab(k)} aria-pressed={isActive}
               >
                 {t.label}
@@ -643,7 +647,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 className={buttonStyles({
-                  variant: "secondary",
+                  variant: "primary",
                   density: "comfortable",
                 })}
               >
@@ -675,7 +679,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 <a
                   href={`https://business.google.com/dashboard/l/${loc.googlePlaceId}`}
                   className={buttonStyles({
-                    variant: "secondary",
+                    variant: "primary",
                     density: "comfortable",
                     className: "text-center",
                   })}
@@ -687,7 +691,7 @@ function OverviewTab({ loc, gbp, onSync, syncing }) {
                 <a
                   href={`https://business.google.com/posts/l/${loc.googlePlaceId}`}
                   className={buttonStyles({
-                    variant: "secondary",
+                    variant: "primary",
                     density: "comfortable",
                     className: "text-center",
                   })}
@@ -964,7 +968,7 @@ function HoursTab({ loc, gbp, unread, onSave, showToast }) {
           return (
             <div
               key={day}
-              className={`flex items-center gap-3 rounded-md mb-1 border border-hairline px-3 py-2 ${today ? "border-zinc-400 bg-zinc-50" : "border-zinc-200"}`}
+              className={`flex items-center gap-3 rounded-md mb-1 border border-hairline px-3 py-2 ${today ? "border-zinc-300 bg-zinc-50" : "border-zinc-200"}`}
             >
               {" "}
               <span className="text-ui-body w-[100px]">{day}</span>{" "}
@@ -1220,7 +1224,7 @@ function PhotosTab({ loc, gbp }) {
           <a
             href={`https://business.google.com/photos/l/${loc.googlePlaceId}`}
             className={buttonStyles({
-              variant: "secondary",
+              variant: "primary",
               density: "comfortable",
             })}
             target="_blank"
@@ -1279,6 +1283,7 @@ function UpdateQueueTab({
   const busyIdsRef = useRef(new Set());
   const [bulkRejecting, setBulkRejecting] = useState(false);
   const bulkRejectingRef = useRef(false);
+  const { ask, dialog } = useAdminDialogs();
   const toggleSel = (id) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -1312,6 +1317,9 @@ function UpdateQueueTab({
   };
   const runBulkReject = async () => {
     if (bulkRejectingRef.current || selectedIds.size === 0) return;
+    const count = selectedIds.size;
+    if (!(await ask(`Reject ${count} pending update${count === 1 ? "" : "s"}?`, { confirmLabel: "Reject updates" }))) return;
+    if (bulkRejectingRef.current) return;
     bulkRejectingRef.current = true;
     setBulkRejecting(true);
     try {
@@ -1327,6 +1335,7 @@ function UpdateQueueTab({
     f.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
   return (
     <div>
+      {dialog}
       {" "}
       <div className="flex justify-between items-center mb-[16px]">
         {" "}
@@ -1366,7 +1375,6 @@ function UpdateQueueTab({
         !error && (
           <Card className="mb-3 text-center p-[40px] text-ink-secondary">
             {" "}
-            <div className="text-[24px] mb-[8px]"></div>{" "}
             <div className="text-ui-body">No pending updates</div>{" "}
             <div className="text-ui-body mt-[4px]">
               All changes have been reviewed
@@ -1404,7 +1412,7 @@ function UpdateQueueTab({
                   <div className="p-[10px] rounded-md border-hairline border-zinc-200">
                     {" "}
                     <div className="text-ui-body text-ink-secondary font-medium mb-[4px]">
-                      OLD VALUE
+                      Old value
                     </div>{" "}
                     <div className="text-ink-secondary max-h-[60px] overflow-hidden break-all">
                       {u.old_value || "(empty)"}
@@ -1413,7 +1421,7 @@ function UpdateQueueTab({
                   <div className="p-[10px] rounded-md border-hairline border-zinc-200">
                     {" "}
                     <div className="text-ui-body text-zinc-900 font-medium mb-[4px]">
-                      NEW VALUE
+                      New value
                     </div>{" "}
                     <div className="text-zinc-900 max-h-[60px] overflow-hidden break-all">
                       {u.new_value || "(empty)"}
@@ -1482,10 +1490,11 @@ function ChangeHistoryTab({
         <div className="text-ui-body font-medium text-zinc-900">
           Change History
         </div>{" "}
-        <div className="flex flex-wrap gap-[4px]">
+        <div className="flex min-w-0 gap-[4px] u-scroll-strip">
           {["all", "pending", "approved", "rejected"].map((f) => (
             <Button
               key={f}
+              className="shrink-0 whitespace-nowrap capitalize"
               onClick={() => {
                 setFilter(f === "all" ? "" : f);
               }} aria-pressed={(filter || "") === (f === "all" ? "" : f)}
