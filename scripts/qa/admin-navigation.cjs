@@ -283,9 +283,9 @@ async function main() {
       && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
-    await workspaces.getByRole('link', { name: 'Today', exact: true }).waitFor();
-    check('Phone Menu Field section lists Today and Forms',
-      await workspaces.getByRole('link', { name: 'Today', exact: true }).getAttribute('href') === '/admin/today'
+    await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).waitFor();
+    check('Phone Menu Field section lists Time clock and truck check, and Forms',
+      await workspaces.getByRole('link', { name: 'Time clock and truck check', exact: true }).getAttribute('href') === '/admin/today'
       && await workspaces.getByRole('link', { name: 'Forms', exact: true }).getAttribute('href') === '/admin/projects');
     await shot(mobile, 'mobile-directory-390');
     check('Phone has no menu button, no side menu, and no horizontal overflow',

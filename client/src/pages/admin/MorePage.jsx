@@ -23,6 +23,7 @@ import { clearScheduleSaveNotices } from "../../components/schedule/ScheduleSave
 import { Switch, UiSurface } from "../../components/ui";
 import { PinnedWorkspaceLinks, WorkspaceGroup, WorkspaceLink } from "../../components/admin/AdminWorkspaceNavigation";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
+import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 
 function FieldViewRow({ navigation }) {
   const fieldView = navigation.fieldView === true;
@@ -47,7 +48,7 @@ function FieldViewRow({ navigation }) {
             <div id="field-view-label" className="text-14 text-zinc-900">Field view</div>
             <div id="field-view-hint" className="text-14 text-zinc-500">See Waves as a technician does: their screens and menu, with your own stops.</div>
             {notSaved && <div role="alert" className="text-14 text-alert-fg">Not saved on this phone: its storage is full or blocked. Field view stays {fieldView ? "on" : "off"}.</div>}
-            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Open Today once with signal.</div>}
+            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Open Time clock and truck check once with signal.</div>}
           </div>
           <Switch checked={fieldView} onChange={change} aria-labelledby="field-view-label" aria-describedby="field-view-hint" />
         </li>
@@ -91,7 +92,10 @@ function MenuItemRow({ item }) {
   );
 }
 
-function MenuDirectory({ menu, office }) {
+function MenuDirectory({ role }) {
+  const office = role === "admin";
+  const scoreboard = useTechScoreboardAvailability(role === "technician").status === "ready";
+  const menu = getAdminMobileMenu(role, { scoreboard });
   return (
     <div className={office ? "office-menu" : undefined}>
       <UiSurface className={office ? "admin-waves-panel p-1.5" : "admin-waves-panel space-y-1 p-2.5"} density="comfortable">
@@ -143,15 +147,12 @@ export default function MorePage() {
 
   const fieldView = navigation?.fieldView === true;
   const office = currentRole === "admin";
-  const menu = navigation ? getAdminMobileMenu(currentRole) : null;
 
   return (
     <div className="md:hidden pb-4">
       <AdminCommandHeader title="Menu" icon={Menu} sticky={false} variant="workspace" className={office ? "!mb-0" : undefined} />
 
-      {navigation && menu && (
-        <MenuDirectory menu={menu} office={office} />
-      )}
+      {navigation && <MenuDirectory role={currentRole} />}
 
       {!navigation && (
         <section className="mt-2">

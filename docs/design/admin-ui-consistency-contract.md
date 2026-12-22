@@ -179,7 +179,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 
 Customer 360 continues to own its recipient, editor, and composer state in the existing controllers. New form workflows must specify their customer/job key, reset boundary, failed-save behavior, and any persistence/recovery promise. Customer or staff/role changes must not expose another record's draft. Restricted panels must not render for the disallowed role; hiding them is not authorization.
 
-Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view shows a technician's screens and answers; it is a preview, not a permission test.
+Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Build a feature both roles have as one shared component, and change both views in the same pull request (owner 2026-12-22). Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view shows a technician's screens and answers; it is a preview, not a permission test.
 
 ## Required states
 

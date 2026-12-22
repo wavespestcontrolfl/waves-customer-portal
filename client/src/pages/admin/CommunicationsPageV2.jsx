@@ -392,7 +392,6 @@ function EmergencyTabPanel() {
   const outletContext = useOutletContext();
   return (
     <EmergencyContactsView
-      variant="communications"
       active
       reporterId={outletContext?.user?.id || null}
     />
