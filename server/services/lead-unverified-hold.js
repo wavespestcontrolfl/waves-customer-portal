@@ -147,7 +147,7 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, walkupTech = nu
     ...(intake.additionalProperties && intake.additionalProperties.length
       ? { additional_properties: intake.additionalProperties } : {}),
     ...(intake.signHost ? { sign_host: intake.signHost } : {}),
-    ...(walkupTech ? { walkup_tech: { id: walkupTech.id, name: walkupTech.name, ...(walkupTech.via ? { via: walkupTech.via } : {}) } } : {}),
+    ...(walkupTech ? { walkup_tech: { id: walkupTech.id, name: walkupTech.name, via: walkupTech.via } } : {}),
     // The quiz pages' tap answers (services/lead-quiz.js), as on the verified path.
     ...(intake.quiz ? { quiz: intake.quiz } : {}),
     source_evidence: intake.sourceEvidence || null,
