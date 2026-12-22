@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
-  DICTATION_AUDIO_BPS,
-  DICTATION_AUDIO_CONSTRAINTS,
   captureTelemetryHeaders,
   classifyAudioRoute,
   createAudioRecorder,
@@ -13,45 +11,68 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('serverDictation compressed mono audio helpers', () => {
-  test('requestMicStream asks for mono noise-suppressed capture and falls back cleanly on OverconstrainedError', async () => {
+function stubGetUserMedia(getUserMedia) {
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+  return getUserMedia;
+}
+
+const micError = (name) => Object.assign(new Error(name), { name });
+
+describe('serverDictation audio capture helpers', () => {
+  test('requestMicStream with no constraints asks for plain browser-default audio', async () => {
     const fakeStream = { getTracks: () => [] };
-    const overconstrained = Object.assign(new Error('bad constraint'), { name: 'OverconstrainedError' });
-    const getUserMedia = vi.fn()
-      .mockRejectedValueOnce(overconstrained)
-      .mockResolvedValueOnce(fakeStream);
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+    const getUserMedia = stubGetUserMedia(vi.fn().mockResolvedValue(fakeStream));
 
-    const stream = await requestMicStream();
-    expect(stream).toBe(fakeStream);
-    expect(getUserMedia).toHaveBeenNthCalledWith(1, DICTATION_AUDIO_CONSTRAINTS);
-    expect(getUserMedia).toHaveBeenNthCalledWith(2, { audio: true });
+    expect(await requestMicStream()).toBe(fakeStream);
+    expect(getUserMedia.mock.calls).toEqual([[{ audio: true }]]);
   });
 
-  test('requestMicStream does NOT swallow NotAllowedError permission denials', async () => {
-    const denied = Object.assign(new Error('denied'), { name: 'NotAllowedError' });
-    const getUserMedia = vi.fn().mockRejectedValueOnce(denied);
-    Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia } });
+  test.each(['OverconstrainedError', 'TypeError'])(
+    'requestMicStream passes explicit constraints and falls back to browser defaults on %s',
+    async (name) => {
+      const fakeStream = { getTracks: () => [] };
+      const custom = { channelCount: 1, noiseSuppression: false };
+      const getUserMedia = stubGetUserMedia(
+        vi.fn().mockRejectedValueOnce(micError(name)).mockResolvedValueOnce(fakeStream),
+      );
 
-    await expect(requestMicStream()).rejects.toThrow('denied');
-    expect(getUserMedia).toHaveBeenCalledTimes(1);
-  });
+      expect(await requestMicStream(custom)).toBe(fakeStream);
+      expect(getUserMedia.mock.calls).toEqual([[{ audio: custom }], [{ audio: true }]]);
+    },
+  );
 
-  test('createAudioRecorder passes 24 kbps audioBitsPerSecond and falls back cleanly if rejected', () => {
+  test.each([undefined, { noiseSuppression: true }])(
+    'requestMicStream does NOT swallow a permission denial (constraints: %o)',
+    async (constraints) => {
+      const getUserMedia = stubGetUserMedia(vi.fn().mockRejectedValue(micError('NotAllowedError')));
+
+      await expect(requestMicStream(constraints)).rejects.toThrow('NotAllowedError');
+      expect(getUserMedia).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test('createAudioRecorder leaves the bitrate to the browser', () => {
     const calls = [];
-    class FakeRecorder {
-      constructor(_stream, opts) {
-        calls.push(opts);
-        if (opts && 'audioBitsPerSecond' in opts) throw new Error('unsupported bps');
-      }
-    }
-    window.MediaRecorder = FakeRecorder;
+    window.MediaRecorder = class {
+      constructor(_stream, opts) { calls.push(opts); }
+    };
 
     createAudioRecorder({}, 'audio/webm;codecs=opus');
-    expect(calls).toEqual([
-      { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: DICTATION_AUDIO_BPS },
-      { mimeType: 'audio/webm;codecs=opus' },
-    ]);
+    createAudioRecorder({}, undefined);
+    expect(calls).toEqual([{ mimeType: 'audio/webm;codecs=opus' }, undefined]);
+  });
+
+  test('createAudioRecorder drops its options when the browser rejects the container', () => {
+    const calls = [];
+    window.MediaRecorder = class {
+      constructor(_stream, opts) {
+        calls.push(opts);
+        if (opts) throw new Error('unsupported container');
+      }
+    };
+
+    createAudioRecorder({}, 'audio/mp4');
+    expect(calls).toEqual([{ mimeType: 'audio/mp4' }, undefined]);
   });
 
   test('classifyAudioRoute maps device labels to privacy-safe enums without leaking names', () => {

@@ -267,7 +267,7 @@ export default function AgentModelsTab() {
   const areas = areaKnown ? data.areas.filter((a) => a.key === area) : data.areas;
 
   return (
-    <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 pb-6 md:px-0">
+    <UiSurface density="comfortable" className="flex flex-col gap-4 pb-6">
       {errorNotice}
       <div className="flex md:justify-end">
         <Button onClick={() => { invalidateRead(); setMigrating(true); }} className="w-full md:w-auto">

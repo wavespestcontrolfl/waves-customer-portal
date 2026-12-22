@@ -47,6 +47,11 @@ describe('knownGateCatalog', () => {
       'GATE_SMS_HOUSEHOLD_AUTO_LINK',
       'GATE_CHECK_DEPOSIT_RECEIPTS',
       'GATE_CALL_CRM_ADDRESS_LINK',
+      // shadow | live and pilot | true: a plain switch would write a value that skips the mode or is ignored.
+      'GATE_CANCEL_AUTOFILL_SMS',
+      'GATE_CARD_ASK_RETURNING_ONETIME',
+      'GATE_FIELD_FINDING_ESTIMATE_PHOTOS',
+      'GATE_ONE_BREATH_CLOSEOUT',
     ]) {
       expect(catalog.get(name).kind).toBe('mode');
       expect(catalog.get(name).boolean).toBe(false);

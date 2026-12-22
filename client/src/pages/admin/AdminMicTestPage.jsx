@@ -12,6 +12,12 @@ import { getAdminAuthToken } from "../../lib/adminAuth";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const SESSION_STORAGE_KEY = "waves_mic_test_session_id";
+const FILTERS_ON_CONSTRAINTS = Object.freeze({
+  channelCount: 1,
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+});
 const FILTERS_OFF_CONSTRAINTS = Object.freeze({
   channelCount: 1,
   echoCancellation: false,
@@ -517,7 +523,7 @@ export default function AdminMicTestPage() {
     sessionId: session.sessionId, speaker, pass, currentLine, setSavedClips: session.setSavedClips,
     setFeedback, setActiveIndex, createNewSession: session.createNewSession, clearSessionState: session.clearSessionState, confirm,
   });
-  const mic = useSpeechDictation(null, { clipHandler: actions.handleClipRecorded, audioConstraints: pass === "filters_off" ? FILTERS_OFF_CONSTRAINTS : undefined, inlineRetry: true });
+  const mic = useSpeechDictation(null, { clipHandler: actions.handleClipRecorded, audioConstraints: pass === "filters_off" ? FILTERS_OFF_CONSTRAINTS : FILTERS_ON_CONSTRAINTS, inlineRetry: true });
 
   if (role && role !== "admin") return <Navigate to="/admin/today" replace />;
 

@@ -67,7 +67,6 @@ describe("SettingsPage on mobile without ?tab=", () => {
     mountMobile("/admin/settings");
 
     expect(await screen.findByText("Company info", { exact: true })).toBeInTheDocument();
-    expect(screen.getByText("WaveGuard tiers")).toBeInTheDocument();
     expect(screen.queryByText("Redirected to More Menu")).not.toBeInTheDocument();
     expect(trackAdminPageView).toHaveBeenCalledWith({
       pathname: "/admin/settings",
@@ -87,7 +86,6 @@ describe("SettingsPage on mobile without ?tab=", () => {
     mountMobile("/admin/settings");
 
     expect(await screen.findByText("Company info", { exact: true })).toBeInTheDocument();
-    expect(screen.queryByText("WaveGuard tiers")).not.toBeInTheDocument();
     expect(screen.queryByText("Redirected to More Menu")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Integrations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scheduling" })).not.toBeInTheDocument();

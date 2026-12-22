@@ -96,7 +96,7 @@ function AccountProfileCard({ user }) {
   const showPasswordLink = !(user?.googleOnly || user?.hasPassword === false);
   return (
     <Card>
-      <CardHeader><CardTitle>Logged In As</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Signed in as</CardTitle></CardHeader>
       <CardBody>
         <div className="flex items-center gap-3">
           <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md bg-[var(--waves-ice)] text-20 font-medium text-[color:var(--waves-ocean)]">
@@ -428,24 +428,6 @@ export default function SettingsPage() {
           <AccountProfileCard user={user} />
           {isAdminRole && (
             <Card>
-              <CardHeader><CardTitle>WaveGuard tiers</CardTitle></CardHeader>
-              <CardBody className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                {[
-                  { tier: "Bronze", discount: "0%" },
-                  { tier: "Silver", discount: "10%" },
-                  { tier: "Gold", discount: "15%" },
-                  { tier: "Platinum", discount: "20%" },
-                ].map((t) => (
-                  <div key={t.tier} className="rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-3 text-center">
-                    <div className="font-medium text-ink-primary">{t.tier}</div>
-                    <div className="mt-1 text-ui-caption text-ink-secondary">{t.discount} discount</div>
-                  </div>
-                ))}
-              </CardBody>
-            </Card>
-          )}
-          {isAdminRole && (
-            <Card>
               <CardBody>
                 <Link to="/admin/settings/pest-pressure" className="flex min-h-11 items-center justify-between gap-3 rounded-sm no-underline u-focus-ring">
                   <div className="flex min-w-0 items-center gap-3">
@@ -512,7 +494,8 @@ function GateListError({ error, onRetry }) {
 // other gates (see gate-list.js).
 function GateSettingBadge({ gate }) {
   if (!gate) return <Badge tone="neutral">Unknown</Badge>;
-  if (!gate.set) return <Badge tone="neutral" dot>Not set</Badge>;
+  // Some gates read as on until set to 'false'.
+  if (!gate.set) return <Badge tone={gate.readsOn ? "strong" : "neutral"} dot>{gate.readsOn ? "Not set, on by default" : "Not set"}</Badge>;
   if (gate.value === null) return <Badge tone="strong" dot>Set (value hidden)</Badge>;
   if (gate.value === "") return <Badge tone="neutral" dot>Set, empty</Badge>;
   // Stray spaces are shown in quotes: readers that do not trim see another value.
@@ -688,7 +671,7 @@ function filterFeatureGates(gates, query) {
 
 function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
   return (
-    <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 py-3">
+    <div className="flex min-h-14 flex-col gap-3 py-3 sm:flex-row sm:items-center sm:justify-between">
       <div className="min-w-0 flex-1">
         <div className="break-all font-medium text-ink-primary u-nums">{g.name}</div>
         {g.description && <div className="mt-1 text-ui-caption text-ink-secondary">{g.description}</div>}
@@ -703,7 +686,7 @@ function FeatureGateRow({ gate: g, flipAvailable, written, setFlipRequest }) {
           <div className="mt-1 text-ui-caption text-ink-secondary">{g.notFlippableReason}</div>
         )}
       </div>
-      <div className="flex items-center gap-3">
+      <div className="flex items-center justify-between gap-3">
         <GateSettingBadge gate={g} />
         {flipAvailable && g.flippable && (
           <Switch
@@ -981,7 +964,7 @@ function VisitTimelineSettingsCard() {
   return (
     <Card>
       <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <CardTitle>Visit Timeline</CardTitle>
+        <CardTitle>Visit timeline</CardTitle>
         <div className="grid grid-cols-2 gap-2 sm:flex">
           <Button variant="ghost" onClick={reset} disabled={saving}>
             <RotateCcw size={15} aria-hidden /> Restore defaults
@@ -1175,7 +1158,7 @@ function OperatingCostsSettingsTab() {
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <CardTitle>Operating costs</CardTitle>
             <p className="mt-1 text-ui-body text-ink-secondary">
@@ -1393,7 +1376,7 @@ function KpiTargetsSettingsTab() {
   return (
     <div className="space-y-5">
       <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">
             <CardTitle>KPI targets</CardTitle>
             <p className="mt-1 text-ui-body text-ink-secondary">
@@ -1580,6 +1563,7 @@ function LinkLibraryTab() {
   };
 
   const handleRemove = async (row) => {
+    if (!(await ask(`Remove ${row.name} from the link library?`, { confirmLabel: "Remove link" }))) return;
     setNotice(null);
     try {
       await adminFetch(`/admin/communications/link-library/${row.id}`, { method: "DELETE" });
@@ -1594,7 +1578,6 @@ function LinkLibraryTab() {
   const sitemapCount = all.filter((l) => l.source === "sitemap").length;
   const q = search.trim().toLowerCase();
   const matches = (l) =>
-    !q ||
     q.split(/\s+/).every((t) =>
       `${l.name} ${l.url} ${l.keywords || ""} ${LINK_LIBRARY_CATEGORY_LABELS[l.category] || ""}`
         .toLowerCase()

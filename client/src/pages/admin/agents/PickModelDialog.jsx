@@ -1,6 +1,6 @@
+// admin-ui-standard: v1
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Search } from "lucide-react";
-import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from "../../../components/ui";
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, SearchInput } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { UNPIN, modelLabel } from "./modelDraft";
 
@@ -135,13 +135,12 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
         <p className="m-0 mt-1 text-14 text-ink-tertiary">Now: {modelLabel(catalog, target.current)}</p>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-14 u-label text-ink-secondary">
-          {catalogOnly ? "Filter" : "Search"} {target.accepts.providers.map((p) => PROVIDER_LABEL[p] || p).join(" and ")}
-          <span className="relative block">
-            <Search size={14} strokeWidth={2} aria-hidden className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-            <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} className="pl-8" />
-          </span>
-        </label>
+        <SearchInput
+          autoFocus
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          aria-label={`${catalogOnly ? "Filter" : "Search"} ${target.accepts.providers.map((p) => PROVIDER_LABEL[p] || p).join(" and ")}`}
+        />
         {problem && (
           <div className="text-14 text-alert-fg" role="alert">
             {problem}
@@ -265,7 +264,7 @@ function LiveSearchPanel({ q, target, typed, searching, results, newest, suggest
 
 function ResultList({ items, probing, onChoose, deepBlocked }) {
   return (
-    <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 border-hairline border-zinc-200 p-0">
+    <ul className="m-0 flex list-none flex-col divide-y divide-zinc-200 overflow-hidden rounded-[14px] border-hairline border-zinc-200 p-0">
       {items.map((m) => {
         const blocked = deepBlocked(m) || m.status === "unavailable";
         return (

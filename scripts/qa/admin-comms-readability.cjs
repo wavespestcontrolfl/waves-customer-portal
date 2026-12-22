@@ -16,9 +16,10 @@ import RefreshRuntime from '/@react-refresh';
 RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;
 const React=(await import('/node_modules/.vite/deps/react.js')).default;
 const {createRoot}=(await import('/node_modules/.vite/deps/react-dom_client.js')).default;
+const {MemoryRouter}=await import('/node_modules/.vite/deps/react-router-dom.js');
 const {UiSurface}=await import('/src/components/ui/UiSurface.jsx');
 const Panel=(await import('/src/pages/admin/EmailTemplatesPanelV2.jsx')).default;
-createRoot(document.getElementById('root')).render(React.createElement(UiSurface,{density:'comfortable',className:'p-4'},React.createElement(Panel)));
+createRoot(document.getElementById('root')).render(React.createElement(UiSurface,{density:'comfortable',className:'p-4'},React.createElement(MemoryRouter,null,React.createElement(Panel))));
 </script></body></html>`;
 
 const template = { template_key: "fixture-template", name: "Fixture service notice", mode: "service", purpose: "qa", status: "active", active_version_id: "version-1", allowed_variables: [] };

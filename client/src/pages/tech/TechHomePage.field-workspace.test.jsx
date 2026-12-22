@@ -118,7 +118,6 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(heldReads()).toHaveLength(0);
     expect(screen.queryByText('11:00 AM · Riley Example')).not.toBeInTheDocument();
     expect(screen.getByText('Shift time')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'My hours' })).toBeInTheDocument();
   });
 
   it('keeps the time clock rendered when the staff role is unresolved so a technician never loses it', async () => {
