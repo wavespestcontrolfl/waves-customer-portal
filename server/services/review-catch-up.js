@@ -11,10 +11,11 @@ const { dateOnly } = require('./visit-groups');
 const { ASK_TOUCH_SQL } = require('./review-outreach-templates');
 
 const SERVED_WITHIN_DAYS = 180;
-const LIST_LIMIT = 300;
+const LIST_LIMIT = 300; // names shown, counted after everyone already asked is out
 const HISTORY_CHUNK = 10;
 
-// Newest visit first. A customer with any delivered ask, a review plan running or texts turned off is not on the list.
+// Newest visit that was really done, first. Off the list: any delivered ask, a review link they opened (a scanned code
+// counts), a review plan running, texts turned off.
 function candidates() {
   const customerRows = (table) => db(table).select(db.raw('1')).whereRaw(`${table}.customer_id = customers.id`);
   return db('customers')
@@ -22,11 +23,13 @@ function candidates() {
     .where({ 'customers.active': true, 'visit.status': 'completed' })
     .where('visit.scheduled_date', '>=', etDateString(addETDays(new Date(), -SERVED_WITHIN_DAYS)))
     .where('visit.scheduled_date', '<=', etDateString(new Date()))
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = visit.id
+      AND sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined'))`)
     .whereNull('customers.deleted_at')
     .whereRaw('customers.has_left_google_review IS NOT TRUE')
     .whereRaw("COALESCE(customers.phone, '') <> ''")
     .whereNotExists(customerRows('google_reviews'))
-    .whereNotExists(customerRows('review_requests').whereRaw('(review_requests.sms_sent_at IS NOT NULL OR review_requests.sent_at IS NOT NULL)')
+    .whereNotExists(customerRows('review_requests').whereRaw('(review_requests.sms_sent_at IS NOT NULL OR review_requests.sent_at IS NOT NULL OR review_requests.redirected_at IS NOT NULL)')
       .whereRaw(ASK_TOUCH_SQL))
     .whereNotExists(customerRows('review_sequences').whereIn('review_sequences.status', ['active', 'deferred', 'redeeming']))
     .whereNotExists(customerRows('notification_prefs')
@@ -36,11 +39,11 @@ function candidates() {
     .select('customers.id', 'customers.first_name', 'customers.last_name', 'customers.city', 'visit.service_type', 'visit.scheduled_date');
 }
 
-// An ask can also be a text someone typed by hand, which leaves no review_requests row.
+// An ask can also be a text someone typed by hand, which leaves no review_requests row. Stops one past the list's length.
 async function neverAsked(rows) {
   const { lastManualAskAt } = require('./review-ask-history');
   const kept = [];
-  for (let i = 0; i < rows.length; i += HISTORY_CHUNK) {
+  for (let i = 0; i < rows.length && kept.length <= LIST_LIMIT; i += HISTORY_CHUNK) {
     const chunk = rows.slice(i, i + HISTORY_CHUNK);
     const asked = await Promise.all(chunk.map((row) => lastManualAskAt(row.id, { since: new Date(0) })));
     kept.push(...chunk.filter((_row, index) => !asked[index]));
@@ -49,11 +52,11 @@ async function neverAsked(rows) {
 }
 
 async function reviewCatchUpList() {
-  const newest = await db.from(candidates().as('list')).orderBy('scheduled_date', 'desc').orderBy('id').limit(LIST_LIMIT);
+  const never = await neverAsked(await db.from(candidates().as('list')).orderBy('scheduled_date', 'desc').orderBy('id'));
   return {
     days: SERVED_WITHIN_DAYS,
-    more: newest.length === LIST_LIMIT, // older ones exist that were not looked at
-    customers: (await neverAsked(newest)).map((row) => ({
+    more: never.length > LIST_LIMIT,
+    customers: never.slice(0, LIST_LIMIT).map((row) => ({
       customerId: row.id,
       name: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
       city: row.city || null,

@@ -83,6 +83,20 @@ postgres('the review code of a finished visit', () => {
     expect(await trx('review_requests').where({ customer_id: customerId })).toEqual([]);
   });
 
+  it('a recurring lawn plan shows no code before its third visit, when that rule is on', async () => {
+    const lawn = { service_type: 'Lawn Care', is_recurring: true };
+    await trx('scheduled_services').where({ id: visitId }).update(lawn);
+    const earlier = (n) => add('scheduled_services', { customer_id: customerId, technician_id: tech, scheduled_date: day(-n), status: 'completed', ...lawn });
+    expect((await visitReviewCode(asTech(), visitId)).url).toBeTruthy(); // the rule is off
+    process.env.GATE_REVIEW_ASK_RESULTS_VISIT = 'true';
+    try {
+      await earlier(30);
+      expect(await visitReviewCode(asTech(), visitId)).toEqual(NONE);
+      await earlier(60);
+      expect((await visitReviewCode(asTech(), visitId)).url).toBeTruthy();
+    } finally { delete process.env.GATE_REVIEW_ASK_RESULTS_VISIT; }
+  });
+
   it('no code for a customer who already reviewed or turned review texts off', async () => {
     await trx('customers').where({ id: customerId }).update({ has_left_google_review: true });
     expect(await visitReviewCode(asTech(), visitId)).toEqual(NONE);

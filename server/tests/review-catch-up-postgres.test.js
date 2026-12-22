@@ -28,6 +28,10 @@ postgres('never asked for a review', () => {
     ids.push(id);
     return id;
   };
+  const notDone = async (customerId, visitOutcome) => {
+    const visit = await trx('scheduled_services').where({ customer_id: customerId }).orderBy('scheduled_date', 'desc').first('id');
+    return trx('service_records').insert({ customer_id: customerId, scheduled_service_id: visit.id, service_date: day(-3), service_type: 'Pest Control', structured_notes: JSON.stringify({ visitOutcome }) });
+  };
   const listed = async () => (await reviewCatchUpList()).customers.filter((row) => ids.includes(row.customerId));
 
   beforeAll(() => { database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
@@ -44,6 +48,25 @@ postgres('never asked for a review', () => {
     expect(rows[0]).toEqual({ customerId: newer, name: 'Sample Person 2', city: 'Parrish', service: 'Lawn Care', visitedOn: day(-3) });
   });
 
+  it('a code that was only shown keeps the customer on the list, and a declined visit is not their last service', async () => {
+    const id = await customer({}, 20);
+    await trx('review_requests').insert({ customer_id: id, token: randomUUID().replace(/-/g, ''), status: 'pending' });
+    await add('scheduled_services', { customer_id: id, scheduled_date: day(-3), status: 'completed', service_type: 'Lawn Care' });
+    await notDone(id, 'customer_declined');
+    expect(await listed()).toEqual([expect.objectContaining({ customerId: id, service: 'Pest Control', visitedOn: day(-20) })]);
+  });
+
+  it('people already asked by hand do not use up the list', async () => {
+    // Newer than everyone else, so they come first; more of them than the list shows.
+    const many = await trx('customers').insert(Array.from({ length: 301 }, (_, i) => ({
+      first_name: 'Asked', last_name: `Before ${i}`, phone: `+1941556${String(i).padStart(4, '0')}`, address_line1: '1 Heron Way', city: 'Parrish', zip: '34219', active: true,
+    }))).returning(['id', 'phone']);
+    await trx('scheduled_services').insert(many.map((row) => ({ customer_id: row.id, scheduled_date: day(0), status: 'completed', service_type: 'Pest Control' })));
+    await trx('sms_log').insert(many.map((row) => ({ customer_id: row.id, direction: 'outbound', from_phone: '+19415550100', to_phone: row.phone, status: 'delivered', twilio_sid: `SM${randomUUID().replace(/-/g, '')}`, message_type: 'manual', message_body: 'Could you leave us a Google review? https://g.page/r/sample/review' })));
+    const id = await customer({}, 40);
+    expect((await listed()).map((row) => row.customerId)).toEqual([id]);
+  });
+
   it.each([
     ['served longer ago', () => customer({}, 181)],
     ['already marked as reviewed', () => customer({ has_left_google_review: true })],
@@ -52,6 +75,9 @@ postgres('never asked for a review', () => {
     ['no phone', () => customer({ phone: '' })],
     ['a matched Google review', async () => trx('google_reviews').insert({ customer_id: await customer(), google_review_id: `t-${randomUUID()}`, star_rating: 5, reviewer_name: 'S', location_id: 'parrish' })],
     ['asked before, even years ago', async () => trx('review_requests').insert({ customer_id: await customer(), token: randomUUID().replace(/-/g, ''), status: 'sent', sms_sent_at: new Date('2024-01-05T15:00:00Z') })],
+    ['scanned a review code', async () => trx('review_requests').insert({ customer_id: await customer(), token: randomUUID().replace(/-/g, ''), status: 'pending', redirected_at: new Date() })],
+    ['only a visit the customer declined', async () => notDone(await customer(), 'customer_declined')],
+    ['only a visit left unfinished', async () => notDone(await customer(), 'incomplete')],
     ['asked in a text typed by hand', async () => trx('sms_log').insert({ customer_id: await customer(), direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550201', status: 'delivered', twilio_sid: `SM${randomUUID().replace(/-/g, '')}`, message_type: 'manual', message_body: 'Could you leave us a Google review? https://g.page/r/sample/review' })],
     ['a review plan running', async () => trx('review_sequences').insert({ customer_id: await customer(), status: 'active', current_step: 0, touches_sent: 0, plan: '[]', started_by: 'post_service', started_at: new Date(), next_run_at: new Date() })],
     ['review texts off', async () => trx('notification_prefs').insert({ customer_id: await customer(), review_request: false }).onConflict('customer_id').merge()],
