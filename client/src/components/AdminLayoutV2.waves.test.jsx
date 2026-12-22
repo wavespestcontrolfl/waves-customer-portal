@@ -75,7 +75,8 @@ describe("Waves Admin shell chrome & scoping", () => {
     expect(logo.style.height).toBe("38px");
     expect(within(topbar).getByText("Schedule")).toHaveClass("admin-mobile-title");
     expect(within(topbar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    expect(within(topbar).getByRole("button", { name: "Ask Waves" })).toBeInTheDocument();
+    expect(within(topbar).getByRole("button", { name: "Quote" })).toBeInTheDocument();
+    expect(within(topbar).queryByRole("button", { name: "Ask Waves" })).toBeNull();
     expect(within(topbar).getByTestId("notif-bell")).toBeInTheDocument();
 
     const tabbar = screen.getByRole("navigation", { name: "Primary" });

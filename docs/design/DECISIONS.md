@@ -3741,6 +3741,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** One source: the sheet makes the PDF's request without `pdf=1`, and the section titles and notice come from the server's PDF labels. Lawn services still need a grass type, and General Appointment stays unavailable.
 **Revisit if** staff want the tank mix-safety check in this sheet, as the program card's Full SOP has.
 
+## 2026-12-22 — Next-visit notes: labeled rows
+
+**Decision** On the blue next-visit card and the route summary, each note is one row: a short label on the left, what to do on the right (`VisitNotes`). Sensitivity, do-not-spray and service opt-outs lead in amber. The call-date tag and exact repeats are not shown. The call extraction prompt (v39) now writes access and pet notes as "Label: short action".
+**Why** The owner found the notes too wordy: the tech should look for two seconds and know what to do. The owner picked labels over numbered steps and one large heads-up.
+**Retained** Every stored word: an older full-sentence note shows whole under a label for its kind. Stored notes, code redaction and the access-code line are unchanged.
+**Revisit if** the owner wants older notes shortened too; that needs a paid AI pass.
+
 ## 2026-12-22 — Agents Overview, Runs and Models: last phone-first gaps
 
 **Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
@@ -3772,15 +3779,20 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, payloads, every existing confirmation, the exam poll, gate warnings and the intent filter's request. Reject and Dismiss still act without a confirmation; adding one is a behavior change and ships separately.
 **Revisit if** the page is still too long on a phone: it holds six sections, and splitting them into tabs must not hide a pending voice review.
 
-## 2026-12-22 — Next-visit notes: labeled rows
+## 2026-12-22 — Quotes leads: one list, stages found by search
 
-**Decision** On the blue next-visit card and the route summary, each note is one row: a short label on the left, what to do on the right (`VisitNotes`). Sensitivity, do-not-spray and service opt-outs lead in amber. The call-date tag and exact repeats are not shown. The call extraction prompt (v39) now writes access and pet notes as "Label: short action".
-**Why** The owner found the notes too wordy: the tech should look for two seconds and know what to do. The owner picked labels over numbered steps and one large heads-up.
-**Retained** Every stored word: an older full-sentence note shows whole under a label for its kind. Stored notes, code redaction and the access-code line are unchanged.
-**Revisit if** the owner wants older notes shortened too; that needs a paid AI pass.
+**Decision** The owner asked for the List and Board buttons and the stage row (Open, All, New, Estimate sent and the rest) to go, because the top of Quotes was too messy. Leads is always the list and opens on open leads. Typing a stage, such as "estimate sent" or "lost", finds it through the existing search, which looks at every stage. The drag board is removed; a lead's stage changes from its row.
+**Retained** Endpoints, the row's stage picker, sort, paging, and links that name a stage or source. A stage from a link shows as text with a way to clear it.
 
 ## 2026-12-22 — Agents Shadow: every write asks first
 
 **Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
+
+## 2026-12-22 — Vendor logos in Inventory
+
+**Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
+**Why** The owner asked for logos wherever admin lists a brand, as Integrations does. Files ship in `client/public/brands`, so no logo service sees the vendor list.
+**Retained** Data, endpoints and accessible names. Browser menus show words only, so the picked vendor's logo sits beside the menu.
+**Next** Brands we already hold logos for (social, ads, AI engines, saved cards, lead sources), then money screens, then equipment and products.

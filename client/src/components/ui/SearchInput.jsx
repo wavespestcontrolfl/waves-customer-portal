@@ -6,8 +6,9 @@ import { Input } from './Input';
 // The one admin search bar: an icon, no placeholder and no visible label
 // (phone-first standard, rule 6). A placeholder passed by a caller is dropped.
 // Pass a more specific aria-label when a screen has more than one search.
+// `mic` is a DictationButton drawn inside the bar (owner 2026-12-21: the mic belongs in the search bar).
 export const SearchInput = forwardRef(function SearchInput(
-  { className, 'aria-label': ariaLabel = 'Search', ...rest },
+  { className, mic = null, 'aria-label': ariaLabel = 'Search', ...rest },
   ref
 ) {
   return (
@@ -26,8 +27,9 @@ export const SearchInput = forwardRef(function SearchInput(
         type="search"
         aria-label={ariaLabel}
         placeholder={undefined}
-        className="!pl-10"
+        className={cn('!pl-10', mic && '!pr-12')}
       />
+      {mic && <span className="absolute inset-y-0 right-0.5 flex items-center">{mic}</span>}
     </span>
   );
 });

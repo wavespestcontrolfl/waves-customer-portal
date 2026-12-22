@@ -1368,9 +1368,10 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
           const qIdx = schedQueryIdx++;
           const q = {
             where: jest.fn((arg) => {
-              if (typeof arg === 'function') arg.call(q);
+              if (typeof arg === 'function') arg.call(q, q);
               return q;
             }),
+            orWhereExists: jest.fn(() => q),
             whereNotIn: jest.fn(() => q),
             whereNull: jest.fn(() => q),
             whereRaw: jest.fn((sql, bindings) => { whereRawCalls.push({ sql, bindings }); return q; }),
@@ -1390,8 +1391,10 @@ describe('manual Held-Visits "Book it" Call ID note direct proof on schedule_vis
           first: jest.fn(async () => null),
           select: jest.fn(async () => []),
         };
+        if (table === 'reschedule_log as r') empty.select = jest.fn(() => empty); // the moved-visit subquery
         return empty;
       });
+      conn.raw = jest.fn((sql) => sql);
       return { conn, whereRawCalls };
     }
 
