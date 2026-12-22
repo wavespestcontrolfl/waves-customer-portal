@@ -137,7 +137,7 @@ function MoreVisits({ page, total, more, onMore }) {
 // plus and the mic once it is tapped.
 const SEARCH_WORDS = { channel: 'search' };
 
-function VisitSearchBox({ inputRef, autoFocus, query, setQuery, inUse, onClear }) {
+function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, onClear }) {
   const { askPhotoRef } = useIntelligenceBarActions();
   const [note, setNote] = useState(null);
   useEffect(() => { if (!inUse) setNote(null); }, [inUse]);
@@ -159,7 +159,7 @@ function VisitSearchBox({ inputRef, autoFocus, query, setQuery, inUse, onClear }
           ref={inputRef}
           autoFocus={autoFocus}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => onType(e.target.value)}
           aria-label="Search"
         />
         {query && (
@@ -205,6 +205,9 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
     inputRef.current?.focus();
   }, []);
 
+  // Typing brings the results back after a press outside put them away.
+  const type = (text) => { setQuery(text); setOpen(true); };
+
   function handleSelect(svc) {
     setQuery('');
     setOpen(false);
@@ -228,7 +231,7 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
 
   return (
     <div ref={containerRef} className={cn('relative scroll-mt-4', className)} onFocus={() => setOpen(true)} onBlur={onBlur}>
-      <VisitSearchBox inputRef={inputRef} autoFocus={autoFocus} query={query} setQuery={setQuery}
+      <VisitSearchBox inputRef={inputRef} autoFocus={autoFocus} query={query} setQuery={setQuery} onType={type}
         inUse={open || Boolean(query)} onClear={clear} />
 
       {showPanel && (
