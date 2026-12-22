@@ -813,6 +813,16 @@ describe('rescheduleSeries — date-only sweep', () => {
     id, status: 'confirmed', scheduled_date: date, window_start: '09:00:00', window_end: '11:00:00', technician_id: null, ...extra,
   });
 
+  test('a reassignment that lands before the locked read: the moved-visit notice goes to the technician who holds the visit now', async () => {
+    const notices = require('../services/tech-visit-notifications');
+    const moved = jest.spyOn(notices, 'notifyVisitRescheduled').mockResolvedValue(undefined);
+    wireSeriesMocks([sib('svc-1', BASE, { status: 'pending', technician_id: 'tech-new' })], { anchor: anchorRow({ technician_id: 'tech-old' }) });
+    const result = await SmartRebooker.rescheduleSeries('svc-1', TARGET, { start: '13:00', end: '15:00' }, 'admin', 'admin', ADMIN_OPTS);
+    expect(moved.mock.calls.map(([notice]) => [notice.visitId, notice.technicianId, notice.snapshot.date])).toEqual([['svc-1', 'tech-new', TARGET]]);
+    expect(result).not.toHaveProperty('anchorBefore');
+    moved.mockRestore();
+  });
+
   test.each([true, false])('pending anchor history records only the persisted transition with keepStatus=%s', async (keepStatus) => {
     const anchor = anchorRow({ status: 'pending' });
     const { updates, historyInsert } = wireSeriesMocks([sib('svc-1', BASE, { status: 'pending' })], { anchor });
