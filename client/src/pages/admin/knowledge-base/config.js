@@ -39,6 +39,16 @@ export function parseObject(value) {
   }
 }
 
+// Article text in this section's colours (the shared Markdown reader also serves other pages).
+export const ADMIN_ARTICLE_THEME = {
+  "--safe-md-navy": "var(--waves-navy)",
+  "--safe-md-ink": "var(--text-primary)",
+  "--safe-md-soft": "var(--surface-hover)",
+  "--safe-md-rule": "var(--border-default)",
+  "--safe-md-accent": "var(--waves-navy)",
+  "--safe-md-link-rule": "var(--waves-ocean)",
+};
+
 export function formatDate(value, includeTime = false) {
   if (!value) return "Never";
   const date = new Date(value);

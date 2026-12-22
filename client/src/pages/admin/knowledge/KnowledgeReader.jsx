@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
 import { adminFetch, isForbiddenError } from "../../../utils/admin-fetch";
 import { formatDate } from "../knowledge-base/config";
 
@@ -22,7 +22,36 @@ function LoadingState({ children }) {
   );
 }
 
-export function HealthCheck() {
+// One issue the check found. An issue the server tied to an article opens that article.
+function IssueRow({ issue, onOpen }) {
+  const body = (
+    <>
+      <Badge dot tone={SEVERITY_TONE[issue.severity] || "neutral"} className="uppercase tracking-label">
+        {issue.severity || "issue"}
+      </Badge>
+      <span className="min-w-0 flex-1">
+        <span className="font-medium text-zinc-900">
+          {issue.title || issue.article}
+        </span>{" "}
+        <span className="text-ink-secondary">— {issue.detail}</span>
+      </span>
+    </>
+  );
+  if (!issue.id || !onOpen) {
+    return <div className="flex flex-wrap items-start gap-2 rounded-md bg-zinc-50 px-3 py-2 text-ui-body">{body}</div>;
+  }
+  return (
+    <Button
+      variant="ghost"
+      className="h-auto min-h-11 w-full justify-start whitespace-normal rounded-md bg-zinc-50 px-3 py-2 text-left"
+      onClick={() => onOpen(issue)}
+    >
+      <span className="flex w-full min-w-0 flex-wrap items-start gap-2 text-ui-body">{body}</span>
+    </Button>
+  );
+}
+
+export function HealthCheck({ onOpenArticle }) {
   const [health, setHealth] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -99,27 +128,9 @@ export function HealthCheck() {
             <ActionFeedback error>Health issues are unavailable.</ActionFeedback>
           ) : issues.length > 0 ? (
             <div className="space-y-2">
-              {issues.slice(0, 15).map((issue, index) => (
-                <div
-                  key={`${issue.article || issue.title || "issue"}-${index}`}
-                  className="flex flex-wrap items-start gap-2 rounded-md bg-zinc-50 px-3 py-2 text-ui-body"
-                >
-                  <Badge dot tone={SEVERITY_TONE[issue.severity] || "neutral"} className="uppercase tracking-label">
-                    {issue.severity || "issue"}
-                  </Badge>
-                  <span className="min-w-0 flex-1">
-                    <span className="font-medium text-zinc-900">
-                      {issue.title || issue.article}
-                    </span>{" "}
-                    <span className="text-ink-secondary">— {issue.detail}</span>
-                  </span>
-                </div>
+              {issues.map((issue, index) => (
+                <IssueRow key={`${issue.article || issue.title || "issue"}-${index}`} issue={issue} onOpen={onOpenArticle} />
               ))}
-              {issues.length > 15 && (
-                <p className="px-3 text-ui-caption text-ink-secondary u-nums">
-                  … and {issues.length - 15} more
-                </p>
-              )}
             </div>
           ) : (
             <ActionFeedback>No issues found</ActionFeedback>

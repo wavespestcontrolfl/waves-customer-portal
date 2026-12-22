@@ -209,14 +209,6 @@ router.post('/queries/:id/rate', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/knowledge/file-back — file a Q&A answer back into the wiki
-router.post('/file-back', requireAdmin, async (req, res, next) => {
-  try {
-    const result = await WikiQA.fileBack(req.body.queryId);
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
 // =========================================================================
 // SEARCH
 // =========================================================================

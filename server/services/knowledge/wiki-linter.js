@@ -25,14 +25,15 @@ function collectArticleIssues(written, nowMs) {
   const staleCutoffMs = nowMs - STALE_DAYS * 86400000;
 
   for (const article of written) {
+    // Which article an issue is about, and the collection the screen lists it under.
+    const about = {
+      id: article.id,
+      collection: article.source === 'lawn-archive' ? 'lawn-archive' : 'written',
+      article: article.path || article.slug || article.id,
+      title: article.title,
+    };
     if (article.status === 'flagged') {
-      issues.push({
-        type: 'flagged',
-        article: article.path || article.slug || article.id,
-        title: article.title,
-        detail: 'Flagged for owner review',
-        severity: 'high',
-      });
+      issues.push({ type: 'flagged', ...about, detail: 'Flagged for owner review', severity: 'high' });
     }
 
     const freshTs = freshestTimestamp(article);
@@ -41,8 +42,7 @@ function collectArticleIssues(written, nowMs) {
       const days = Number.isFinite(freshMs) ? Math.round((nowMs - freshMs) / 86400000) : null;
       issues.push({
         type: 'stale',
-        article: article.path || article.slug || article.id,
-        title: article.title,
+        ...about,
         detail: days != null ? `Last verified ${days} days ago (>${STALE_DAYS}d)` : 'Never verified',
         severity: 'medium',
       });
@@ -52,8 +52,7 @@ function collectArticleIssues(written, nowMs) {
     if (words < THIN_WORD_LIMIT) {
       issues.push({
         type: 'thin',
-        article: article.path || article.slug || article.id,
-        title: article.title,
+        ...about,
         detail: words === 0 ? 'Article body is empty' : `Only ${words} words`,
         severity: 'low',
       });

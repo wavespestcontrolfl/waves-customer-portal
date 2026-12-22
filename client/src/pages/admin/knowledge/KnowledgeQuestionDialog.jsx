@@ -10,18 +10,16 @@ import {
   Input,
   UiSurface,
 } from "../../../components/ui";
+import SafeMarkdown from "../../../components/SafeMarkdown";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { ADMIN_ARTICLE_THEME } from "../knowledge-base/config";
 
-// `canFileBack`: filing an answer into the wiki is an owner-only write
-// (staff allow-list, 2026-10-02); a technician may still ask and read answers.
-export default function KnowledgeQuestionDialog({ open, onClose, canFileBack = true }) {
+export default function KnowledgeQuestionDialog({ open, onClose }) {
   const [question, setQuestion] = useState("");
   const [result, setResult] = useState(null);
   const [asking, setAsking] = useState(false);
-  const [filingBack, setFilingBack] = useState(false);
   const [error, setError] = useState("");
   const askingRef = useRef(false);
-  const filingBackRef = useRef(false);
 
   const handleAsk = async (event) => {
     event?.preventDefault();
@@ -41,29 +39,6 @@ export default function KnowledgeQuestionDialog({ open, onClose, canFileBack = t
     } finally {
       askingRef.current = false;
       setAsking(false);
-    }
-  };
-
-  const handleFileBack = async () => {
-    const queryId = result?.queryId;
-    if (filingBackRef.current || !queryId || result.filedBack) return;
-
-    filingBackRef.current = true;
-    setFilingBack(true);
-    setError("");
-    try {
-      await adminFetch("/admin/knowledge/file-back", {
-        method: "POST",
-        body: JSON.stringify({ queryId }),
-      });
-      setResult((previous) => previous?.queryId === queryId
-        ? { ...previous, filedBack: true }
-        : previous);
-    } catch (requestError) {
-      setError(requestError?.message || "Could not file this answer into the wiki.");
-    } finally {
-      filingBackRef.current = false;
-      setFilingBack(false);
     }
   };
 
@@ -109,56 +84,13 @@ export default function KnowledgeQuestionDialog({ open, onClose, canFileBack = t
 
           {result && (
             <section className="space-y-3" aria-label="Answer">
-              <div className="whitespace-pre-wrap rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4 text-ui-body leading-relaxed text-zinc-800">
-                {result.answer}
+              {/* The answer is written in Markdown, so it reads like an article. */}
+              <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
+                <SafeMarkdown markdown={result.answer} style={ADMIN_ARTICLE_THEME} />
               </div>
               {sourceNames && (
                 <p className="text-ui-caption text-ink-secondary">
                   Sources: {sourceNames}
-                </p>
-              )}
-              <div className="ui-record-actions">
-                <Button
-                  disabled
-                  title="Answer feedback is not available."
-                >
-                  Good
-                </Button>
-                <Button
-                  disabled
-                  title="Answer feedback is not available."
-                >
-                  Incomplete
-                </Button>
-                {canFileBack && !result.filedBack && (
-                  result.queryId ? (
-                    <Button
-                      loading={filingBack}
-                      onClick={handleFileBack}
-                    >
-                      File into wiki
-                    </Button>
-                  ) : (
-                    <Button
-                      disabled
-                      aria-describedby="wiki-file-back-unavailable"
-                    >
-                      File into wiki
-                    </Button>
-                  )
-                )}
-                {canFileBack && result.filedBack && (
-                  <span className="self-center text-ui-caption text-ink-secondary">
-                    Filed
-                  </span>
-                )}
-              </div>
-              {canFileBack && !result.filedBack && !result.queryId && (
-                <p
-                  id="wiki-file-back-unavailable"
-                  className="text-ui-caption text-ink-secondary"
-                >
-                  Filing into the wiki is unavailable for this answer.
                 </p>
               )}
             </section>
