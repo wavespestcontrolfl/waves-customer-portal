@@ -90,3 +90,31 @@ test('refuses to send unsigned when saved Gmail signature is empty or lookup fai
   expect(errRes.body).toMatchObject({ status: 'failed', error: expect.stringContaining('signature') });
   expect(gmail.sendMessage).not.toHaveBeenCalled();
 });
+
+describe('GET /signature', () => {
+  const read = async (role = 'admin', query = '') => {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/email/signature${query}`, { headers: role ? { Authorization: role } : {} });
+    return { status: res.status, body: await res.json() };
+  };
+
+  test('returns the signature a send appends, and reads Gmail again on refresh', async () => {
+    expect(await read()).toEqual({ status: 200, body: { signature: '<div>Waves</div>' } });
+    expect(gmail.getSendAsSignature).toHaveBeenLastCalledWith({ fresh: false });
+    await read('admin', '?fresh=1');
+    expect(gmail.getSendAsSignature).toHaveBeenLastCalledWith({ fresh: true });
+  });
+
+  test('answers empty for a signature with nothing to see, as a send would refuse it', async () => {
+    gmail.getSendAsSignature.mockResolvedValueOnce('<div><br></div>');
+    expect(await read()).toEqual({ status: 200, body: { signature: '' } });
+  });
+
+  test('hides provider errors, and is for admins only', async () => {
+    gmail.getSendAsSignature.mockRejectedValueOnce(new Error('private provider detail'));
+    const failed = await read();
+    expect(failed.status).toBe(502);
+    expect(JSON.stringify(failed.body)).not.toContain('private');
+    expect((await read('csr')).status).toBe(403);
+    expect((await read(null)).status).toBe(401);
+  });
+});

@@ -545,10 +545,10 @@ describe("Finance workflow preservation", () => {
       ).getByRole("button", { name: "Cashflow" }),
     );
     await screen.findByText(/Couldn't load cash flow \(the cash-flow read failed\)/);
-    expect(screen.queryByText("Revenue In")).toBeNull();
+    expect(screen.queryByText("Revenue in")).toBeNull();
     overrides.delete(key);
-    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
-    const label = await screen.findByText("Revenue In");
+    fireEvent.click(screen.getByRole("button", { name: "Try again", exact: true }));
+    const label = await screen.findByText("Revenue in");
     expect(label.parentElement).toHaveTextContent("$0.00");
   });
   it("keeps taxability confirmation and restores the enabled control after failure", async () => {
@@ -1038,7 +1038,7 @@ describe("Banking: Cash today card", () => {
     const summary = await screen.findByText("Cash today");
     expect(summary).toBeVisible();
     fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
-    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(await screen.findByText("Revenue in")).toBeVisible();
     expect(summary).not.toBeVisible();
     expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) payout$/ })).toHaveLength(0);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
@@ -1186,7 +1186,7 @@ describe("Banking: sections, amounts and the export preview", () => {
 
   it("opens the section its link names, and keeps the rest of the address when the section changes", async () => {
     openAt("/admin/banking?tab=cashflow&from=bell");
-    expect(await screen.findByText("Revenue In")).toBeVisible();
+    expect(await screen.findByText("Revenue in")).toBeVisible();
     fireEvent.click(nav().getByRole("button", { name: "Exports" }));
     expect(screen.getByTestId("where").textContent).toBe("?tab=exports&from=bell");
     fireEvent.click(nav().getByRole("button", { name: "Payouts" }));
@@ -1267,10 +1267,10 @@ describe("Banking: sections, amounts and the export preview", () => {
     const previews = () => requests.filter((r) => r.key === listKey);
     expect(previews()[0].query).toContain("status=paid");
     const before = previews().length;
-    edit("Start Date", "");
+    edit("Start date", "");
     expect(screen.getByText("Pick a start date and an end date, start first.")).toBeInTheDocument();
     expect(screen.queryByText(/paid payouts? in the file/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Generate & Download" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate & download" })).toBeDisabled();
     expect(previews()).toHaveLength(before);
   });
 
@@ -1280,20 +1280,23 @@ describe("Banking: sections, amounts and the export preview", () => {
     vi.setSystemTime(new Date("2027-01-01T02:00:00Z"));
     try {
       openAt("/admin/banking?tab=exports");
-      expect(await screen.findByLabelText("Start Date")).toHaveValue("2026-12-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
-      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-11-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-11-30");
-      fireEvent.click(screen.getByRole("button", { name: "This Quarter" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-10-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
-      fireEvent.click(screen.getByRole("button", { name: "YTD" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-01-01");
+      expect(await screen.findByLabelText("Start date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
+      expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+      expect(screen.getByRole("button", { name: "Last month" })).toHaveAttribute("aria-pressed", "true");
+      expect(screen.getByRole("button", { name: "This month" })).toHaveAttribute("aria-pressed", "false");
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-11-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-11-30");
+      fireEvent.click(screen.getByRole("button", { name: "This quarter" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-10-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Year to date" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-01-01");
       vi.setSystemTime(new Date("2027-01-15T15:00:00Z"));
-      fireEvent.click(screen.getByRole("button", { name: "Last Month" }));
-      expect(screen.getByLabelText("Start Date")).toHaveValue("2026-12-01");
-      expect(screen.getByLabelText("End Date")).toHaveValue("2026-12-31");
+      fireEvent.click(screen.getByRole("button", { name: "Last month" }));
+      expect(screen.getByLabelText("Start date")).toHaveValue("2026-12-01");
+      expect(screen.getByLabelText("End date")).toHaveValue("2026-12-31");
     } finally {
       vi.useRealTimers();
     }

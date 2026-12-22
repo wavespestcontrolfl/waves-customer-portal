@@ -482,6 +482,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/email/scheduled/:id/cancel` | admin-email |
 | POST | `/api/admin/email/scheduled/:id/sent-check` | admin-email |
 | POST | `/api/admin/email/send` | admin-email |
+| GET | `/api/admin/email/signature` | admin-email |
 | GET | `/api/admin/email/stats` | admin-email |
 | GET | `/api/admin/email/thread/:threadId` | admin-email |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/downtime` | admin-equipment-maintenance |
