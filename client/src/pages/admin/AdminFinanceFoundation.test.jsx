@@ -188,10 +188,10 @@ describe("Finance workflow preservation", () => {
     );
     open(BankingPage);
     const table = within(await screen.findByRole("table", { name: "Stripe payouts" }));
-    for (const status of ["failed", "canceled", "reversed"]) {
+    for (const status of ["Failed", "Canceled", "Reversed"]) {
       expect(await table.findByText(status)).toHaveClass("text-alert-fg");
     }
-    for (const status of ["paid", "pending", "in transit"]) {
+    for (const status of ["Paid", "Pending", "In transit"]) {
       expect(table.getByText(status)).not.toHaveClass("text-alert-fg");
     }
   });
@@ -1212,13 +1212,18 @@ describe("Banking: sections, amounts and the export preview", () => {
 
   it("puts the minus sign before the dollar sign", async () => {
     overrides.set(listKey, () =>
-      response({ payouts: [{ id: "payout-a", amount: 120, status: "paid" }], total: 1, page: 1, pages: 1 }),
+      response({
+        payouts: [{ id: "payout-a", amount: 120, status: "paid", created_at_stripe: "2026-07-19T14:05:00.000Z" }],
+        total: 1,
+        page: 1,
+        pages: 1,
+      }),
     );
     overrides.set(`${listKey}/payout-a`, () =>
       response({ payout: {}, transactions: [{ type: "refund", description: "Synthetic refund", amount: -45, fee: 0, net: -45 }] }),
     );
     open(BankingPage);
-    fireEvent.click(await screen.findByRole("button", { name: "Payout payout-a" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/19/2026, $120.00" }));
     expect(await screen.findAllByText("-$45.00")).toHaveLength(2);
     expect(screen.queryByText("$-45.00")).toBeNull();
   });
@@ -1226,16 +1231,23 @@ describe("Banking: sections, amounts and the export preview", () => {
   it("does not leave a payout open when its page of the list is left and opened again", async () => {
     overrides.set(listKey, () => {
       const page = new URLSearchParams(requests.at(-1).query).get("page");
-      return response({ payouts: [{ id: `payout-page-${page}`, amount: 120, status: "paid" }], total: 21, page: Number(page), pages: 2 });
+      return response({
+        payouts: [{ id: `payout-page-${page}`, amount: 120, status: "paid", created_at_stripe: `2026-07-0${page}T14:05:00.000Z` }],
+        total: 21,
+        page: Number(page),
+        pages: 2,
+      });
     });
     overrides.set(`${listKey}/payout-page-1`, () => response({ payout: {}, transactions: [] }));
     open(BankingPage);
-    fireEvent.click(await screen.findByRole("button", { name: "Payout payout-page-1" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Payout 7/1/2026, $120.00" }));
     expect(await screen.findByText("No transaction details available")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Next", exact: true }));
-    await screen.findByRole("button", { name: "Payout payout-page-2" });
-    fireEvent.click(screen.getByRole("button", { name: "Previous", exact: true }));
-    expect(await screen.findByRole("button", { name: "Payout payout-page-1" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.getByText("1–20 of 21 payouts")).toBeInTheDocument();
+    expect(screen.getByText("Page 1 of 2")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Next page", exact: true }));
+    await screen.findByRole("button", { name: "Payout 7/2/2026, $120.00" });
+    fireEvent.click(screen.getByRole("button", { name: "Previous page", exact: true }));
+    expect(await screen.findByRole("button", { name: "Payout 7/1/2026, $120.00" })).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByText("No transaction details available")).toBeNull();
   });
 
