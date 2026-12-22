@@ -369,3 +369,25 @@ describe('answer', () => {
     await expect(answer(fakeConn([]), 'nope', { technicianId: 'tech-1', now: NOW })).rejects.toThrow('Unknown instant answer kind');
   });
 });
+
+describe('spokenFact: what may be said aloud about a house', () => {
+  const { spokenFact, WAY_IN_WORDS, PET_WORDS } = _test;
+  test.each([
+    ['Side gate on the left. The gate code is 4821', 'Side gate on the left.'],
+    ['Gate 4821', ''],
+    ['Side gate, 4 8 2 1', ''],
+    ['Gate opens with #42', ''],
+    ['Keypad on the garage: Falcon', ''],
+    ['The code for the gate is Falcon', ''],
+    ['Call 202-555-0101 at the gate\nBack gate is open', 'Back gate is open'],
+    ['caller was on her way', ''],
+    [null, ''],
+  ])('way in "%s" -> "%s"', (note, said) => { expect(spokenFact(note, WAY_IN_WORDS)).toBe(said); });
+  test('a pet, and a long note cut at a word', () => {
+    expect(spokenFact('species not stated', PET_WORDS)).toBe('');
+    expect(spokenFact('Two dogs; ask first', PET_WORDS)).toBe('Two dogs');
+    const cut = spokenFact('shed '.repeat(60));
+    expect(cut.length).toBeLessThanOrEqual(120);
+    expect(cut.endsWith('shed')).toBe(true);
+  });
+});

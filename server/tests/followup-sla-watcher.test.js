@@ -15,6 +15,8 @@ jest.mock('../services/notification-service', () => ({
 jest.mock('../services/internal-test-customers', () => ({ isInternalTestCustomerId: jest.fn((id) => id === 'test-account') }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true), gateEnvValue: jest.fn(() => false), adminBodyGuardAllLive: jest.fn(() => true) }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn((_name, fn) => fn()) }));
+// The customer's yes to an offered time is covered in schedule-visit-proof.test.js and, on Postgres, call-commitments-evidence-db.test.js.
+jest.mock('../services/schedule-visit-proof', () => ({ ...jest.requireActual('../services/schedule-visit-proof'), agreedTimes: jest.fn(async () => new Map()) }));
 jest.mock('../services/callback-cards', () => ({ ...jest.requireActual('../services/callback-cards'), enabled: jest.fn(() => true), prepareCallbackCards: jest.fn() }));
 jest.mock('../services/scheduling/blackout-dates', () => ({ getBlackoutLayers: jest.fn(async () => ({ dates: new Set() })) }));
 jest.mock('../services/voice-agent/relay-protocol', () => ({ ...jest.requireActual('../services/voice-agent/relay-protocol'), whereNotSandboxCall: jest.fn((qb) => qb.whereRaw('not_sandbox')) }));
@@ -37,6 +39,7 @@ jest.mock('../services/call-commitments', () => {
 const db = require('../models/db');
 const NotificationService = require('../services/notification-service');
 const { isEnabled } = require('../config/feature-gates');
+const { agreedTimes } = require('../services/schedule-visit-proof');
 const { listOpenCommitments, refreshFulfillment, stillOpenIds, obligationRenewedAt, directEstimatesSentAfter } = require('../services/call-commitments');
 const {
   runFollowUpSlaWatcher, followUpDueAt, selectMissed, slaOwnedIds, pagerHealthy, lastScheduledTick, followedUpIds, scopePromise, quoteHintIds, quoteEstimateIds, callbackOwnQuoteIds, ROLLING_KEY,
@@ -443,6 +446,39 @@ describe('the list names people and says what to do', () => {
     // A promise with no recorded words is one line.
     expect(lines[5]).toBe('• Cal Example: text back (promised 7:10 AM, due 9:00 AM)');
     expect(lines).toHaveLength(6);
+  });
+});
+
+describe('a customer who said yes to a time staff offered, with no visit booked', () => {
+  // Promised two days ago and texted by staff since: off the list on both counts until the yes.
+  const promise = () => row('v', { kind: 'schedule_visit', call_started_at: et('09:00', '2026-09-24').toISOString() });
+  const says = (at) => agreedTimes.mockImplementation(async (_conn, rows) => new Map(at ? rows.filter((r) => r.id === 'v').map((r) => [String(r.id), at]) : []));
+  afterEach(() => agreedTimes.mockImplementation(async () => new Map()));
+
+  test('is listed one office hour after the yes, saying to book it', async () => {
+    mockDb();
+    listOpenCommitments.mockResolvedValue([promise()]);
+    says(et('14:30'));
+    expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(1);
+    expect(rollingCall()[1]).toBe('Comms — book the visit Test Caller agreed to');
+    expect(rollingCall()[2]).toBe('They said yes by text at 2:30 PM; no visit is booked.');
+    expect(rollingCall()[3].detail).toContain('Test Caller: book the visit; they said yes to a time by text');
+  });
+
+  test('is not listed before that hour, without the yes, or once staff confirmed the promise', async () => {
+    for (const [list, at] of [[[promise()], et('15:30')], [[promise()], null], [[{ ...promise(), human_state: 'confirmed' }], et('14:30')]]) {
+      mockDb();
+      listOpenCommitments.mockResolvedValue(list);
+      says(at);
+      expect((await runFollowUpSlaWatcher({ now: NOW })).alerted).toBe(0);
+    }
+  });
+
+  test('is owned by the pager, so the daily overdue bell stays quiet about it', async () => {
+    mockDb();
+    expect([...await slaOwnedIds(db, [promise()], NOW)]).toEqual([]);
+    says(et('14:30'));
+    expect([...await slaOwnedIds(db, [promise()], NOW)]).toEqual(['v']);
   });
 });
 

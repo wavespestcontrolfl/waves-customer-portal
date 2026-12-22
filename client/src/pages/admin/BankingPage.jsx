@@ -8,6 +8,7 @@ import {
   UiSurface,
   ActionFeedback,
   Table,
+  TablePagination,
   THead,
   TBody,
   TR,
@@ -18,18 +19,11 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
+  cn,
 } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import {
-  ArrowUpRight,
-  ChevronDown,
-  ChevronRight,
-  Clock3,
-  Download,
-  Landmark,
-  Zap,
-} from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Landmark } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -53,10 +47,11 @@ import {
   MoneySectionNav,
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
 import { reportError } from "../../lib/reportError";
 const API = import.meta.env.VITE_API_URL || "/api";
-// V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
 
 function adminFetch(path, options = {}) {
   return fetch(`${API}${path}`, {
@@ -102,10 +97,16 @@ const fmtM = (n) => {
 // Real instants (created_at_stripe, reconciled_at) render as their ET
 // calendar day; bare new Date(d).toLocaleDateString() showed them (and the
 // midnight-UTC Stripe arrival dates) one day early for an ET viewer.
-const fmtD = (d) => (d ? formatETDate(d) : "--");
+const fmtD = (d) => (d ? formatETDate(d) : "—");
 // Calendar-day values (Stripe arrival_date is midnight UTC "the day it
 // arrives") keep their day via the noon-UTC anchor.
-const fmtDay = (d) => (d ? formatETDateOnly(d) : "--");
+const fmtDay = (d) => (d ? formatETDateOnly(d) : "—");
+// "in_transit" reads "In transit", "stripe_fee" reads "Stripe fee".
+const plainWord = (word) => {
+  const text = String(word || "").replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const payoutCount = (n) => `${n} payout${n === 1 ? "" : "s"}`;
 // Money clawed back or a payout that never happened needs an alert badge.
 const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
 const INSTANT_PAYOUT_FEE_RATE = 0.015;
@@ -188,30 +189,24 @@ function exportRange(preset, today = etDateString()) {
 // The section row, with the owner-only Cash forecast tab when it is available
 // (useCashForecastAvailable).
 const BANKING_NAV = {
-  plain: { sections: BANKING_SECTIONS, grid: "grid-cols-2 md:grid-cols-4" },
-  forecast: {
-    sections: [
-      ...BANKING_SECTIONS,
-      {
-        key: "forecast",
-        label: "Cash forecast",
-      },
-    ],
-    grid: "grid-cols-2 md:grid-cols-5",
-  },
+  plain: { sections: BANKING_SECTIONS },
+  forecast: { sections: [...BANKING_SECTIONS, { key: "forecast", label: "Cash forecast" }] },
 };
-
+const PAYOUT_METHODS = [
+  { key: "standard", label: "Standard", note: "No instant fee" },
+  { key: "instant", label: "Instant", note: "~1.5% fee" },
+];
 // ═══════════════════════════════════════════════════════════════
 // PAYOUTS TAB
 // ═══════════════════════════════════════════════════════════════
 function PayoutsTab() {
   const [payouts, setPayouts] = useState([]);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
+  const [list, setList] = useState({ pages: 1, total: 0 });
   const [expanded, setExpanded] = useState(null);
   const [txns, setTxns] = useState({});
   const [txnErrors, setTxnErrors] = useState({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   // reqId guard (same pattern as CashFlowTab): rapid Next/Previous clicks
   // must not let a slower OLDER request — success or failure — clobber the
@@ -225,8 +220,8 @@ function PayoutsTab() {
       if (reqId !== reqIdRef.current) return;
       setPayouts(d.payouts || []);
       setLoadError(null);
-      // The server counts the pages: a short first page must not switch Next off.
-      setHasMore(p < d.pages);
+      // The server counts the payouts and their pages; the paging row shows both.
+      setList({ pages: d.pages, total: d.total });
     } catch (e) {
       if (reqId !== reqIdRef.current) return;
       // Distinguish "load failed" from "no payouts" — the old no-op catch
@@ -267,255 +262,197 @@ function PayoutsTab() {
     if (!txns[payoutId]) loadTransactions(payoutId);
   };
   return (
-    <div className="min-h-60">
-      {loading && <ActionFeedback>Loading payouts…</ActionFeedback>}
-      {!loading && !loadError && payouts.length === 0 && (
-        <ActionFeedback>
-          No payouts found. New Stripe payouts will appear here after syncing.
-        </ActionFeedback>
-      )}
-      {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>Couldn't load payouts ({loadError}).</span>
-          <Button
-            onClick={() => load(page)}
-            type="button"
-            className="min-w-11"
-          >
-            Retry
-          </Button>
+    <MoneySectionCard
+      title="Recent payouts"
+      right={
+        <a
+          href="https://dashboard.stripe.com/payouts"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="money-link-btn u-focus-ring"
+        >
+          Stripe payouts
+          <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
+        </a>
+      }
+    >
+      {loading && (
+        <div className="money-card-section-pad">
+          <ActionFeedback>Loading payouts…</ActionFeedback>
         </div>
       )}
-      <MoneySectionCard title="Recent payouts">
-      <Table
-        layout="records"
-        aria-label="Stripe payouts"
-        containerClassName="banking-payouts-records border-t border-hairline"
-        className="min-[1101px]:min-w-[860px]"
-      >
-        <THead>
-          <TR>
-            <TH>Date</TH>
-            <TH align="right">Amount</TH>
-            <TH>Status</TH>
-            <TH align="right">Transactions</TH>
-            <TH align="right">Fees</TH>
-            <TH>Arrival</TH>
-            <TH>Reconciled</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {payouts.map((p) => (
-            <Fragment key={p.id}>
-              <TR
-                className="banking-payout-row"
-                data-expanded={expanded === p.id}
-                onClick={() => toggleExpand(p.id)}
-              >
-                <TD
-                  data-label="Date"
-                  nums
-                  className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
-                >
-                  <Button
-                    variant="ghost"
-                    className="justify-start gap-1 whitespace-nowrap px-0"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      toggleExpand(p.id);
-                    }}
-                    aria-expanded={expanded === p.id}
-                    aria-controls={
-                      expanded === p.id ? `payout-detail-${p.id}` : undefined
-                    }
-                    aria-label={`Payout ${p.id}`}
-                  >
-                    {expanded === p.id ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                    {fmtD(
-                      p.created_at_stripe ||
-                        p.created_at ||
-                        p.date ||
-                        p.created,
-                    )}
-                  </Button>
-                </TD>
-                <TD
-                  data-label="Amount"
-                  align="right"
-                  nums
-                  className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
-                >
-                  {fmtM(p.amount)}
-                </TD>
-                <TD data-label="Status" className="banking-payout-status">
-                  <Badge
-                    tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
-                  >
-                    {p.status?.replaceAll("_", " ")}
-                  </Badge>
-                </TD>
-                <TD
-                  data-label="Transactions"
-                  align="right"
-                  nums
-                  className="banking-payout-transactions whitespace-nowrap"
-                >
-                  {p.transaction_count ?? "--"}
-                </TD>
-                <TD
-                  data-label="Fees"
-                  align="right"
-                  nums
-                  className="banking-payout-fees whitespace-nowrap text-ink-secondary"
-                >
-                  {(p.fee_total ?? p.fees) == null ? "--" : fmtM(p.fee_total ?? p.fees)}
-                </TD>
-                <TD
-                  data-label="Arrival"
-                  nums
-                  className="banking-payout-arrival whitespace-nowrap"
-                >
-                  {fmtDay(p.arrival_date)}
-                </TD>
-                <TD
-                  data-label="Reconciled"
-                  align="center"
-                  className="banking-payout-reconciled"
-                >
-                  {p.reconciled ? (
-                    <span
-                      style={{
-                        color: "var(--text-primary, #18181B)",
-                        fontSize: 16,
-                      }}
+      {!loading && loadError && (
+        <div className="money-card-section-pad">
+          <ActionFeedback error onRetry={() => load(page)}>
+            Couldn't load payouts ({loadError}).
+          </ActionFeedback>
+        </div>
+      )}
+      {!loading && !loadError && payouts.length === 0 && (
+        <div className="money-card-section-pad">
+          <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
+        </div>
+      )}
+      {payouts.length > 0 && (
+        <Table
+          layout="records"
+          aria-label="Stripe payouts"
+          containerClassName="banking-payouts-records border-t border-hairline border-zinc-200"
+          className="min-[1101px]:min-w-[860px]"
+        >
+          <THead>
+            <TR>
+              <TH>Date</TH>
+              <TH align="right">Amount</TH>
+              <TH>Status</TH>
+              <TH align="right">Transactions</TH>
+              <TH align="right">Fees</TH>
+              <TH>Arrival</TH>
+              <TH align="center">Reconciled</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {payouts.map((p) => {
+              const open = expanded === p.id;
+              const created = fmtD(p.created_at_stripe || p.created_at);
+              return (
+                <Fragment key={p.id}>
+                  <TR className="banking-payout-row [&>td]:align-middle" data-expanded={open} onClick={() => toggleExpand(p.id)}>
+                    <TD
+                      data-label="Date"
+                      nums
+                      className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
                     >
-                      &#10003;
-                    </span>
-                  ) : (
-                    <span className="text-ink-secondary">--</span>
-                  )}
-                </TD>
-              </TR>
-              {expanded === p.id && (
-                <TR key={`${p.id}-detail`} id={`payout-detail-${p.id}`}>
-                  <TD
-                    colSpan={7}
-                    style={{
-                      background: "var(--surface-hover, #F4F4F5)",
-                    }}
-                  >
-                    <div className="px-0 py-3 min-[1101px]:px-5">
-                      {txnErrors[p.id] ? (
-                        <ActionFeedback
-                          error
-                          onRetry={() => loadTransactions(p.id)}
-                        >
-                          Could not load payout transactions: {txnErrors[p.id]}
-                        </ActionFeedback>
-                      ) : !txns[p.id] ? (
-                        <div className="text-ink-secondary">
-                          Loading transactions...
-                        </div>
-                      ) : txns[p.id].length === 0 ? (
-                        <div className="text-ink-secondary">
-                          No transaction details available
-                        </div>
+                      <Button
+                        variant="ghost"
+                        className="justify-start gap-1 whitespace-nowrap px-0"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleExpand(p.id);
+                        }}
+                        aria-expanded={open}
+                        aria-controls={open ? `payout-detail-${p.id}` : undefined}
+                        aria-label={`Payout ${created}, ${fmtM(p.amount)}`}
+                      >
+                        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                        {created}
+                      </Button>
+                    </TD>
+                    <TD
+                      data-label="Amount"
+                      align="right"
+                      nums
+                      className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
+                    >
+                      {fmtM(p.amount)}
+                    </TD>
+                    <TD data-label="Status" className="banking-payout-status">
+                      <Badge tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}>{plainWord(p.status)}</Badge>
+                    </TD>
+                    <TD
+                      data-label="Transactions"
+                      align="right"
+                      nums
+                      className="banking-payout-transactions whitespace-nowrap"
+                    >
+                      {p.transaction_count ?? "—"}
+                    </TD>
+                    <TD
+                      data-label="Fees"
+                      align="right"
+                      nums
+                      className="banking-payout-fees whitespace-nowrap text-ink-secondary"
+                    >
+                      {p.fee_total == null ? "—" : fmtM(p.fee_total)}
+                    </TD>
+                    <TD data-label="Arrival" nums className="banking-payout-arrival whitespace-nowrap">
+                      {fmtDay(p.arrival_date)}
+                    </TD>
+                    <TD data-label="Reconciled" align="center" className="banking-payout-reconciled">
+                      {p.reconciled ? (
+                        <Check size={16} aria-label="Yes" className="inline" />
                       ) : (
-                        <Table
-                          layout="records"
-                          aria-label={`Transactions for payout ${p.id}`}
-                          className="min-[1101px]:min-w-[680px]"
-                        >
-                          <THead>
-                            <TR>
-                              <TH>Customer / Type</TH>
-                              <TH>Description</TH>
-                              <TH align="right">Amount</TH>
-                              <TH align="right">Fee</TH>
-                              <TH align="right">Net</TH>
-                            </TR>
-                          </THead>
-                          <TBody>
-                            {txns[p.id].map((t, i) => {
-                              const isFee =
-                                t.type === "stripe_fee" || t.type === "fee";
-                              return (
-                                <TR key={i} className={isFee ? "text-ink-secondary" : undefined}>
-                                  <TD
-                                    data-label="Customer / Type"
-                                    className="break-words"
-                                  >
-                                    {t.customer_name || t.type || "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Description"
-                                    className="break-words text-ink-secondary"
-                                  >
-                                    {t.description || "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Amount"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap"
-                                  >
-                                    {fmtM(t.amount)}
-                                  </TD>
-                                  <TD
-                                    data-label="Fee"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap text-ink-secondary"
-                                  >
-                                    {t.fee != null ? fmtM(t.fee) : "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Net"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap"
-                                  >
-                                    {t.net != null ? fmtM(t.net) : "--"}
-                                  </TD>
-                                </TR>
-                              );
-                            })}
-                          </TBody>
-                        </Table>
+                        <span className="text-ink-secondary">—</span>
                       )}
-                    </div>{" "}
-                  </TD>
-                </TR>
-              )}
-            </Fragment>
-          ))}
-        </TBody>
-      </Table>
-      </MoneySectionCard>
-      <div className="flex justify-center gap-2">
-        <Button
-          disabled={page <= 1}
-          onClick={() => setPage((p) => p - 1)}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-        >
-          Previous
-        </Button>{" "}
-        <span className="u-nums self-center text-ink-secondary">
-          Page {page}
-        </span>{" "}
-        <Button
-          disabled={!hasMore}
-          onClick={() => setPage((p) => p + 1)}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-        >
-          Next
-        </Button>{" "}
-      </div>{" "}
-    </div>
+                    </TD>
+                  </TR>
+                  {open && (
+                    <TR id={`payout-detail-${p.id}`}>
+                      <TD colSpan={7} className="banking-payout-detail">
+                        <div className="px-0 py-3 min-[1101px]:px-5">
+                          {txnErrors[p.id] ? (
+                            <ActionFeedback error onRetry={() => loadTransactions(p.id)}>
+                              Could not load payout transactions: {txnErrors[p.id]}
+                            </ActionFeedback>
+                          ) : !txns[p.id] ? (
+                            <ActionFeedback>Loading transactions…</ActionFeedback>
+                          ) : txns[p.id].length === 0 ? (
+                            <ActionFeedback>No transaction details available</ActionFeedback>
+                          ) : (
+                            <Table
+                              layout="records"
+                              aria-label={`Transactions in the payout of ${created}`}
+                              className="min-[1101px]:min-w-[680px]"
+                            >
+                              <THead>
+                                <TR>
+                                  <TH>Customer / type</TH>
+                                  <TH>Description</TH>
+                                  <TH align="right">Amount</TH>
+                                  <TH align="right">Fee</TH>
+                                  <TH align="right">Net</TH>
+                                </TR>
+                              </THead>
+                              <TBody>
+                                {txns[p.id].map((t, i) => (
+                                  <TR
+                                    key={i}
+                                    className={t.type === "stripe_fee" || t.type === "fee" ? "text-ink-secondary" : undefined}
+                                  >
+                                    <TD data-label="Customer / type" className="break-words">
+                                      {t.customer_name || plainWord(t.type) || "—"}
+                                    </TD>
+                                    <TD data-label="Description" className="break-words text-ink-secondary">
+                                      {t.description || "—"}
+                                    </TD>
+                                    <TD data-label="Amount" align="right" nums className="whitespace-nowrap">
+                                      {fmtM(t.amount)}
+                                    </TD>
+                                    <TD data-label="Fee" align="right" nums className="whitespace-nowrap text-ink-secondary">
+                                      {t.fee != null ? fmtM(t.fee) : "—"}
+                                    </TD>
+                                    <TD data-label="Net" align="right" nums className="whitespace-nowrap">
+                                      {t.net != null ? fmtM(t.net) : "—"}
+                                    </TD>
+                                  </TR>
+                                ))}
+                              </TBody>
+                            </Table>
+                          )}
+                        </div>
+                      </TD>
+                    </TR>
+                  )}
+                </Fragment>
+              );
+            })}
+          </TBody>
+        </Table>
+      )}
+      {(list.total > 0 || page > 1) && (
+        <div className="money-card-section-pad">
+          <TablePagination
+            label="Payouts"
+            itemLabel="payouts"
+            page={page}
+            totalPages={list.pages}
+            total={list.total}
+            pageSize={20}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+    </MoneySectionCard>
   );
 }
 
@@ -1396,7 +1333,6 @@ function PayoutModal({
   // The limit is for a new payout. The server answers an open try's key with that try's own payout.
   const isOverLimit = !unconfirmed && parsedAmount > methodLimit;
   const canSubmit = !submitting && parsedAmount > 0 && !isOverLimit;
-  const submitLabel = `Confirm ${isInstant ? "Instant" : "Standard"}`;
   const selectMethod = (nextMethod) => {
     const nextLimit = payoutLimitForMethod(
       nextMethod,
@@ -1464,219 +1400,80 @@ function PayoutModal({
   return (
     <Dialog open onClose={submitting ? undefined : onClose} size="md">
       <DialogHeader>
-        <DialogTitle>Transfer Stripe Balance</DialogTitle>
+        <DialogTitle>Transfer Stripe balance</DialogTitle>
       </DialogHeader>
       <DialogBody>
-        <div
-          style={{
-            fontSize: 14,
-            color: "var(--text-secondary)",
-            marginBottom: 20,
-          }}
-        >
-          Standard payout avoids the Instant Payout fee. Instant is available
-          when speed matters.
-        </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 8,
-            marginBottom: 18,
-          }}
-        >
-          {[
-            {
-              key: "standard",
-              label: "Standard",
-              note: "No instant fee",
-              Icon: Clock3,
-            },
-            {
-              key: "instant",
-              label: "Instant",
-              note: "~1.5% fee",
-              Icon: Zap,
-            },
-          ].map(({ key, label, note, Icon }) => {
-            const selected = method === key;
-            const disabled =
+        <div role="group" aria-label="Payout method" className="mb-4 grid grid-cols-2 gap-2">
+          {PAYOUT_METHODS.map(({ key, label, note }) => {
+            const unavailable =
               key === "instant" &&
               !canStartPayout(attempts, key, payoutLimitForMethod(key, available, instantAvailable));
             return (
               <Button
                 key={key}
-                type="button"
-                disabled={!!pendingAction || disabled}
-                onClick={() => {
-                  if (!disabled) selectMethod(key);
-                }}
-                style={{
-                  textAlign: "left",
-                }}
-                aria-pressed={selected}
-                className="min-w-11 flex-col !h-auto p-3"
+                disabled={!!pendingAction || unavailable}
+                onClick={() => selectMethod(key)}
+                aria-pressed={method === key}
+                className="!h-auto flex-col gap-1 p-3"
               >
-                <span
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 14,
-                    fontWeight: 500,
-                  }}
-                >
-                  <Icon size={16} strokeWidth={2} />
-                  {label}
-                </span>
-                <span
-                  style={{
-                    display: "block",
-                    marginTop: 4,
-                    fontSize: 14,
-                    color: selected ? "currentColor" : "var(--text-tertiary, #71717A)",
-                    opacity: selected ? 0.85 : 1,
-                  }}
-                >
-                  {disabled ? "Unavailable" : note}
-                </span>
+                <span>{label}</span>
+                <span className="font-normal">{unavailable ? "Unavailable" : note}</span>
               </Button>
             );
           })}
         </div>
-        <div
-          style={{
-            marginBottom: 16,
-          }}
-        >
-          {" "}
-          <Field label="Payout Amount" className="min-w-0">
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              max={unconfirmed ? undefined : methodLimit}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              style={{
-                width: "100%",
-              }}
-              disabled={!!pendingAction}
-            />
-          </Field>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginTop: 4,
-            }}
-          >
-            {isInstant ? "Instant available" : "Available"}:{" "}
-            <span className="u-nums"
-              style={{
-                color: methodLimit > 0 ? "var(--text-primary, #18181B)" : "var(--status-red, #C8312F)",
-              }}
-            >
-              {fmtM(methodLimit)}
-            </span>
-          </div>{" "}
+        <Field label="Payout amount" className="min-w-0">
+          <Input
+            type="number"
+            step="0.01"
+            min="0"
+            max={unconfirmed ? undefined : methodLimit}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="w-full"
+            disabled={!!pendingAction}
+          />
+        </Field>
+        <div className="mb-4 mt-1 text-ink-secondary">
+          {isInstant ? "Instant available" : "Available"}:{" "}
+          <span className={cn("u-nums", methodLimit > 0 ? "text-ink-primary" : "text-alert-fg")}>
+            {fmtM(methodLimit)}
+          </span>
         </div>
-        <div
-          style={{
-            background: "var(--surface-hover, #F4F4F5)",
-            borderRadius: 10,
-            padding: 14,
-            marginBottom: 20,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              marginBottom: 6,
-            }}
-          >
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-tertiary, #71717A)",
-              }}
-            >
+        <div className="mb-4 rounded-[10px] bg-surface-hover p-3.5 text-ink-primary">
+          <div className="flex justify-between gap-3">
+            <span className="text-ink-secondary">
               {isInstant ? "Instant fee estimate, from your Stripe balance" : "Instant fee"}
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 14,
-                color: isInstant ? "var(--text-secondary, #52525B)" : "var(--text-primary, #18181B)",
-              }}
-            >
-              {fmtM(fee)}
-            </span>{" "}
-          </div>{" "}
-          <div
-            style={{
-              borderTop: "1px solid var(--border-default, #E4E4E7)",
-              paddingTop: 6,
-              display: "flex",
-              justifyContent: "space-between",
-            }}
-          >
-            <span
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: "var(--text-primary, #09090B)",
-              }}
-            >
-              Arrives at your bank
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 15,
-                fontWeight: 500,
-                color: "var(--text-primary, #18181B)",
-              }}
-            >
-              {fmtM(parsedAmount)}
-            </span>{" "}
-          </div>{" "}
+            </span>
+            <span className="u-nums whitespace-nowrap">{fmtM(fee)}</span>
+          </div>
+          <div className="mt-1.5 flex justify-between gap-3 border-t border-hairline border-zinc-200 pt-1.5 font-medium">
+            <span>Arrives at your bank</span>
+            <span className="u-nums whitespace-nowrap">{fmtM(parsedAmount)}</span>
+          </div>
         </div>
         {actionError ? (
-          <ActionFeedback error className="mb-4 whitespace-pre-wrap">
+          <ActionFeedback error className="whitespace-pre-wrap">
             {actionError}
           </ActionFeedback>
         ) : unconfirmed && (
-          <ActionFeedback error className="mb-4">
+          <ActionFeedback error>
             Your last try at this amount was not confirmed. Confirming again finishes that same payout: it does not start a second one.
           </ActionFeedback>
         )}
       </DialogBody>
       <DialogFooter>
-        <Button
-          onClick={onClose}
-          style={{
-            flex: 1,
-          }}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-          disabled={!!pendingAction}
-        >
+        <Button onClick={onClose} variant="ghost" disabled={!!pendingAction}>
           Cancel
-        </Button>{" "}
+        </Button>
         <Button
           onClick={handleSubmit}
           disabled={!!pendingAction || !canSubmit}
-          style={{
-            flex: 1,
-          }}
-          type="button"
           variant="primary"
-          className="min-w-11"
           loading={pendingAction === "handleSubmit"}
         >
-          {submitLabel}
-        </Button>{" "}
+          {isInstant ? "Confirm instant" : "Confirm standard"}
+        </Button>
       </DialogFooter>
     </Dialog>
   );
@@ -1892,6 +1689,11 @@ export default function BankingPage() {
     loadStats();
     setCashRefresh((n) => n + 1);
   };
+  // Focus the opener first: the popup hands focus back to it on close, and a tap does not focus a button on iOS.
+  const openPayout = (method) => (event) => {
+    event.currentTarget.focus({ preventScroll: true });
+    setPayoutModalMethod(method);
+  };
   const handleSectionChange = (nextTab) => {
     if (nextTab === tab) return;
     const next = new URLSearchParams(searchParams);
@@ -1903,20 +1705,31 @@ export default function BankingPage() {
     <UiSurface
       density="comfortable"
       className="money-page ui-workspace mx-auto max-w-[1300px] text-ui-body"
-    >
+    ><MobileActionScope>
       <MoneyHeader
         title="Banking"
         icon={Landmark}
         right={
-          tab === "payouts" && <a
-            href="https://dashboard.stripe.com/payouts"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="money-link-action u-focus-ring"
-          >
-            Stripe payouts
-            <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
-          </a>
+          tab === "payouts" && (
+            <ActionSlider
+              label="Payout actions"
+              actions={[
+                {
+                  key: "standard",
+                  label: "Standard payout",
+                  onClick: openPayout("standard"),
+                  disabled: !canStartPayout(payoutAttempts.current, "standard", balanceError ? 0 : available),
+                },
+                {
+                  key: "instant",
+                  label: "Instant payout",
+                  onClick: openPayout("instant"),
+                  disabled: !canStartPayout(payoutAttempts.current, "instant", instantAvailable),
+                  title: instantPayoutAvailable ? undefined : "No instant-available Stripe balance",
+                },
+              ]}
+            />
+          )
         }
       />
       <MoneySectionNav
@@ -1940,7 +1753,6 @@ export default function BankingPage() {
               key: "pending",
               label: "Pending",
               value: balanceUnavailable ? "—" : fmtM(pending),
-              sub: "Processing",
             },
             {
               key: "next",
@@ -1954,59 +1766,20 @@ export default function BankingPage() {
               key: "mtd",
               label: "Deposited",
               value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
-              sub: statsError
-                ? "Unavailable"
-                : stats && `${stats.payout_count ?? 0} payout${(stats.payout_count ?? 0) !== 1 ? "s" : ""} this month`,
+              sub: statsError ? "Unavailable" : stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
             },
           ]}
         />
         {balanceError && (
-          <div className="money-inline-error text-alert-fg" role="alert">
-            <span>Couldn&apos;t load balance.</span>
-            <Button
-              type="button"
-              onClick={loadBalance}
-              className="min-w-11"
-            >
-              Retry
-            </Button>
-          </div>
+          <ActionFeedback error onRetry={loadBalance} className="mb-4">
+            Couldn&apos;t load balance.
+          </ActionFeedback>
         )}
         {statsError && (
           <ActionFeedback error onRetry={loadStats} className="mb-4">
             Could not load deposit totals.
           </ActionFeedback>
         )}
-        <div className="money-payout-actions">
-          <Button
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setPayoutModalMethod("standard");
-            }}
-            disabled={!canStartPayout(payoutAttempts.current, "standard", balanceError ? 0 : available)}
-            type="button"
-            variant="primary"
-            className="min-w-11"
-          >
-            Standard Payout
-          </Button>
-          <Button
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setPayoutModalMethod("instant");
-            }}
-            disabled={!canStartPayout(payoutAttempts.current, "instant", instantAvailable)}
-            title={
-              instantPayoutAvailable
-                ? "Create an instant payout"
-                : "No instant-available Stripe balance"
-            }
-            type="button"
-            className="min-w-11"
-          >
-            Instant Payout
-          </Button>
-        </div>
         <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
       </div>
       {tab === "payouts" && <PayoutsTab key={cashRefresh} />}
@@ -2025,6 +1798,6 @@ export default function BankingPage() {
           onSuccess={handlePayoutSuccess}
         />
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }

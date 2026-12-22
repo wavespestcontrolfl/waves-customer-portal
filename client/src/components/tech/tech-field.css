@@ -76,7 +76,8 @@
 .tf-tabs { display: flex; align-items: center; gap: 4px; max-width: 1200px; margin: 0 auto; border-bottom: 1px solid var(--tf-line); }
 .tf-tabs a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-height: 48px; min-width: 48px; padding: 0 10px; border: 1.5px solid transparent; border-radius: 10px; color: var(--tf-muted); font-size: 14px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .tf-tabs a:hover { color: var(--tf-ink); }
-.tf-tabs a[aria-current="page"] { background: var(--tf-ice); border-color: var(--tf-ocean); color: var(--tf-ocean); font-weight: 700; }
+/* Same underline tabs as the admin page header (owner 2026-12-21). */
+.tf-tabs a[aria-current="page"] { border-color: transparent; border-bottom-color: var(--tf-ocean); border-radius: 0; color: var(--tf-ocean); font-weight: 700; }
 .tf-tabs a[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 .tf-nav { position: fixed; bottom: 0; left: 0; right: 0; z-index: 50; display: flex; justify-content: center; padding: 6px 8px calc(6px + env(safe-area-inset-bottom, 0px)); background: var(--tf-surface); border-top: 0.5px solid var(--tf-line); }
 .tf-nav a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; min-height: 52px; flex: 1; max-width: 240px; color: var(--tf-faint); font-size: 11px; font-weight: 500; letter-spacing: 0.06em; text-transform: uppercase; text-decoration: none; border-radius: 6px; }
@@ -229,6 +230,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-pill-qr { border-color: var(--tf-line-strong); background: var(--tf-surface); color: var(--tf-ink); }
 .tf-pill-sos { border: 1.5px solid var(--tf-ink); background: var(--tf-surface); color: var(--tf-ink); font-weight: 700; }
 .tf-qr-card { display: flex; justify-content: center; padding: 16px; background: #ffffff; border: 1px solid var(--tf-line); border-radius: 10px; }
+.tf-qr-error { margin: 0; font-size: 14px; color: #1b2c5b; }
 .tf-qr-img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
 .tf-qr-badge { margin: 0; font-size: 14px; font-weight: 500; color: var(--tf-muted); text-align: center; }
 @media (max-width: 450px) {
@@ -289,17 +291,6 @@ html.admin-app[data-admin-theme="dark"] .tech-field .tf-sos-drawer section[aria-
 @media (max-width: 365px) {
   .tech-field [aria-label="Reminders and Drive-Bys"] > div:only-child button { max-width: 104px; }
 }
-.tf-more-ask { margin-top: 14px; }
-.tf-more-ask-label { display: block; font-size: 16px; font-weight: 700; color: var(--tf-ink); margin-bottom: 10px; }
-.tf-more-ask .tf-existing { margin-top: 0; }
-.tf-more-ask .tf-existing > div { border: 0 !important; margin-bottom: 0 !important; background: transparent !important; border-radius: 0 !important; }
-.tf-more-ask [data-own-mic] { flex-wrap: wrap; padding: 0 !important; align-items: center !important; }
-.tf-more-ask [data-own-mic] > div:first-child { display: none !important; }
-.tf-more-ask textarea { flex-basis: 100px !important; min-height: 48px !important; border-radius: 10px !important; background: var(--tf-subtle) !important; border-color: var(--tf-line-strong) !important; color: var(--tf-body) !important; font-size: 16px !important; }
-.tf-more-ask [data-own-mic] > button { min-width: 48px; min-height: 48px; }
-.tf-more-ask [data-own-mic] > button[aria-label] { border-radius: 10px !important; }
-.tf-more-ask button[aria-label="Attach a photo"] { border: 1px solid var(--tf-line-strong) !important; color: var(--tf-ocean) !important; }
-.tf-more-ask textarea:focus-visible { outline: 2px solid var(--tf-ocean) !important; }
 .tf-resource-panel { padding: 0 14px 14px; margin-top: 0; }
 .tf-step-list, .tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
 .tf-step-list li, .tf-bullet-list li { margin-bottom: 4px; }
@@ -509,6 +500,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 @media (max-width: 767px) { .tf-docs-head .tf-docs-title { font-size: 20px; } }
 .tf-docs-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 0; }
 .tf-docs-filter-grid { --ui-control-height: 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.tf-docs-filter-grid svg { color: var(--tf-muted); }
 .tf-docs-label { font-weight: 600; color: var(--tf-ink); }
 /* A native select ignores min-height in WebKit: draw it like the search box beside it. */
 .tf-docs-filter-grid select.tf-input { appearance: none; -webkit-appearance: none; padding-right: 36px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b8296' stroke-width='2'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 12px center; }
@@ -620,9 +612,9 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
 .tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
 .tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }
-/* What waits for the technician, above the schedule. Takes no space when nothing waits. */
+/* What waits for the technician, above the scoreboard and the schedule. Takes no space when nothing waits. */
 .tf-landing-notices { display: grid; gap: 12px; background: transparent; }
-.tf-landing-notices:not(:empty) { padding: 12px 12px 0; }
+.tf-landing-notices:not(:empty) { padding: 12px 12px 16px; }
 .tf-landing-notices > * { margin: 0 !important; }
 
 /* Message office: one full-width button above the sections that stays in view, and the answer at the top of Today. */

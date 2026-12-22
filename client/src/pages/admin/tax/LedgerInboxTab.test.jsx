@@ -565,3 +565,27 @@ it('an action that finishes after a view switch does not write the old view into
   expect(screen.getByTestId('ledger-row-row-L')).toBeInTheDocument();
   expect(screen.getByText('1 rows to review · 3 rules')).toBeInTheDocument();
 });
+
+it('the Rules button sits above the rows, the rules open right under it, and each rule shows its saved note', async () => {
+  const base = fetch;
+  vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
+    const u = String(url);
+    if (u.includes('/ledger/rules') && (opts.method || 'GET') === 'GET') {
+      return json({ rules: [
+        { id: 'r1', pattern: 'example nursery', kind: 'expense', category_name: 'Supplies', note: 'Plants and sod', priority: 10, hits: 1, enabled: true },
+        { id: 'r2', pattern: 'example streaming', kind: 'personal', category_name: null, note: null, priority: 10, hits: 0, enabled: true },
+      ] });
+    }
+    return base(url, opts);
+  }));
+  render(<LedgerInboxTab />);
+  const bankRow = await screen.findByText('ACME HARDWARE 123');
+  const order = () => Array.from(document.body.querySelectorAll('*'));
+  const rulesButton = screen.getByRole('button', { name: 'Rules' });
+  expect(order().indexOf(rulesButton)).toBeLessThan(order().indexOf(bankRow));
+  fireEvent.click(rulesButton);
+  const pattern = await screen.findByText('example nursery');
+  expect(order().indexOf(pattern)).toBeLessThan(order().indexOf(bankRow));
+  expect(pattern.closest('tr')).toHaveTextContent('Plants and sod');
+  expect(screen.getByText('example streaming').closest('tr')).toHaveTextContent('Personal');
+});

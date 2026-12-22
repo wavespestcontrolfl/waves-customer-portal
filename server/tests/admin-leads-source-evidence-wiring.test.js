@@ -4,9 +4,9 @@ const path = require('path');
 const source = fs.readFileSync(path.join(__dirname, '../routes/admin-leads.js'), 'utf8');
 
 describe('admin leads source evidence contract', () => {
-  test('list and detail both add the same source_evidence presentation', () => {
-    expect(source).toMatch(/leads:\s*withSourceEvidence\(await withServiceDisplay\(leads\)\)/);
-    expect(source).toMatch(/lead:\s*withSourceEvidence\(await withServiceDisplay\(\[lead\]\)\)\[0\]/);
+  test('list and detail both add the same source_evidence and quote path presentation', () => {
+    expect(source).toMatch(/leads:\s*withSourceEvidence\(await withQuotePath\(await withServiceDisplay\(leads\)\)\)/);
+    expect(source).toMatch(/lead:\s*withSourceEvidence\(await withQuotePath\(await withServiceDisplay\(\[lead\]\)\)\)\[0\]/);
   });
 
   test('source sort uses the displayed evidence label before limit/offset', () => {
@@ -18,10 +18,9 @@ describe('admin leads source evidence contract', () => {
     expect(source.slice(orderAt, limitAt)).toContain(".orderBy('leads.id', 'asc')");
   });
 
-  test('list and detail join the initiating call that the website-only-line rule reads', () => {
-    const join = ".leftJoin('call_log as lead_call', 'lead_call.twilio_call_sid', 'leads.twilio_call_sid')";
-    expect(source.split(join)).toHaveLength(3);
-    expect(source.split("'lead_call.to_phone as call_dialed_phone'")).toHaveLength(3);
+  test('list and detail read the line the first call or text reached', () => {
+    expect(source.split('.modify(joinFirstContactLine)')).toHaveLength(3);
+    expect(source.split('`${DIALED_PHONE_SQL} as dialed_phone`')).toHaveLength(3);
   });
 
   test('received aliases preserve the established first_contact_at sort', () => {

@@ -1,0 +1,63 @@
+import { describe, expect, test } from 'vitest';
+import { GALLON_CHOICES, gallonsDose, gallonsOf, mixKeyOf, mixesOf, resultLine } from './lawn-weed-gallons';
+
+// The program's staged rows: ounces per 1,000 sq ft and the month's water, 2 gallons per 1,000 in the cool months, 1 in the warm ones.
+const celsius = (carrier) => ({ productId: 'c', name: 'Celsius WG', dimension: 'weight', plannedRatePer1000: 0.085, plannedRateUnit: 'oz', plannedCarrierGalPer1000: carrier });
+const certainty = { productId: 't', name: 'Certainty Turf Herbicide', dimension: 'weight', plannedRatePer1000: 0.028, plannedRateUnit: 'oz', plannedCarrierGalPer1000: 2 };
+const blindside = { productId: 'b', name: 'Blindside', dimension: 'weight', plannedRatePer1000: 0.149, plannedRateUnit: 'oz', plannedCarrierGalPer1000: 1 };
+const surfactant = (carrier) => ({ productId: 's', name: 'Nonionic Surfactant', dimension: 'liquid', plannedConcentrationPct: 0.25, plannedCarrierGalPer1000: carrier });
+const grams = (row, sprayedGallons) => gallonsDose({ ...row, sprayedGallons })?.amount;
+
+describe('gallonsDose: gallons / carrier x rate per 1,000', () => {
+  // [gallons, Celsius g at 2 gal, Celsius g at 1 gal, Certainty g at 2 gal, Blindside g at 1 gal, surfactant fl oz]
+  const TABLE = [
+    [0.25, 0.301, 0.602, 0.099, 1.056, 0.08],
+    [0.5, 0.602, 1.205, 0.198, 2.112, 0.16],
+    [0.75, 0.904, 1.807, 0.298, 3.168, 0.24],
+    [1, 1.205, 2.41, 0.397, 4.224, 0.32],
+    [1.5, 1.807, 3.615, 0.595, 6.336, 0.48],
+    [2, 2.41, 4.819, 0.794, 8.448, 0.64],
+    [3, 3.615, 7.229, 1.191, 12.672, 0.96],
+    // "Other", as typed.
+    ['5', 6.024, 12.049, 1.984, 21.12, 1.6],
+  ];
+  test('the table covers every button', () => {
+    expect(TABLE.slice(0, -1).map(([gallons]) => gallons)).toEqual(GALLON_CHOICES.map(([value]) => value));
+  });
+  test.each(TABLE)('%s gal', (gallons, cool, warm, cert, blind, surf) => {
+    expect(grams(celsius(2), gallons)).toBe(cool);
+    expect(grams(celsius(1), gallons)).toBe(warm);
+    expect(grams(certainty, gallons)).toBe(cert);
+    expect(grams(blindside, gallons)).toBe(blind);
+    // A share of the tank: the month's water does not change it.
+    for (const carrier of [1, 2]) expect(gallonsDose({ ...surfactant(carrier), sprayedGallons: gallons })).toEqual({ amount: surf, unit: 'fl_oz', rate: { rate: 0.32, unit: 'fl_oz/gal' } });
+  });
+  test('the unit the technician picked is kept; no rate per 1,000 sq ft is claimed', () => {
+    expect(gallonsDose({ ...celsius(2), sprayedGallons: 3, unitPicked: true, amountUnit: 'oz' })).toEqual({ amount: 0.128, unit: 'oz', rate: null });
+  });
+  test('nothing is guessed: no gallons, no rate or no water on file', () => {
+    expect(gallonsDose({ ...celsius(2), sprayedGallons: '' })).toBeNull();
+    expect(gallonsDose({ ...celsius(2), plannedRatePer1000: null, sprayedGallons: 1 })).toBeNull();
+    expect(gallonsDose({ ...celsius(null), sprayedGallons: 1 })).toBeNull();
+  });
+});
+
+test('gallonsOf takes more than 0 and up to 40', () => {
+  expect(['', 0, -1, 'x', 41, undefined].map((sprayedGallons) => gallonsOf({ sprayedGallons }))).toEqual([null, null, null, null, null, null]);
+  expect(gallonsOf({ sprayedGallons: '40' })).toBe(40);
+});
+
+test('the result line, as the owner approved it', () => {
+  const rows = [celsius(2), certainty, surfactant(2)].map((row) => ({ ...row, sprayedGallons: 3 }))
+    .map((row) => ({ ...row, totalAmount: gallonsDose(row).amount, amountUnit: gallonsDose(row).unit }));
+  expect(resultLine(rows)).toBe('3 gal = 3.6 g Celsius, 1.2 g Certainty, 0.96 fl oz surfactant.');
+  expect(resultLine(rows.map((row) => ({ ...row, sprayedGallons: '' })))).toBe('');
+});
+
+test('rows added together are one mix; two mixes stay apart', () => {
+  const key = mixKeyOf([celsius(2), certainty]);
+  expect(key).toBe(mixKeyOf([certainty, celsius(2)]));
+  const [one, two] = mixesOf([{ productId: 'c', weedGroup: key }, { productId: 'b', weedGroup: 'b' }, { productId: 't', weedGroup: key }]);
+  expect(one.map((row) => row.productId)).toEqual(['c', 't']);
+  expect(two.map((row) => row.productId)).toEqual(['b']);
+});

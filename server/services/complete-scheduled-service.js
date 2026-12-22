@@ -8277,7 +8277,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             ...(await require('./lawn-fast-complete').tetrinoScoutFreezeFor(lawnFast, products)),
             // GATE_LAWN_REPORT_FACTS: which spot rows' area the technician recorded as the spot's extent (a typed amount
             // is not an area), so the card never states a whole-lawn fallback as the spot.
-            ...require('./service-report/lawn-report-facts').spotAreaFreeze(lawnFast),
+            ...require('./service-report/lawn-report-facts').spotAreaFreeze(lawnFast), ...require('./lawn-weed-mix').sprayedGallonsFreeze(products), // and the gallons sprayed on each weed spot, as recorded
             // Tech-speed telemetry from the typed CompletionPanel (contract
             // §10) — opaque client timings, persisted for budget analysis.
             ...(completionTelemetry && typeof completionTelemetry === 'object' && !Array.isArray(completionTelemetry) ? { completionTelemetry } : {}),

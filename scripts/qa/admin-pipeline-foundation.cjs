@@ -31,6 +31,9 @@ const lead = {
   created_at: now,
   updated_at: now,
   response_time_minutes: 4,
+  lead_type: "form_submission",
+  quote_path: "both",
+  quote_path_label: "Quote request + wizard",
 };
 const linkedLead = { ...lead, id: "linked-fixture", first_name: "Robin", status: "duplicate" };
 const estimate = {
@@ -117,6 +120,15 @@ function bodyFor(url, method) {
       openUnansweredCount: 1,
       speedToLeadSince: now,
       roi: 800,
+    };
+  if (p === "/api/admin/leads/analytics/quote-paths")
+    return {
+      windowDays: 90, bookedDays: 14, paidDays: 30, minGroup: 30, existingCustomers: 2,
+      rows: [
+        { path: "form", label: "Quote request", people: 80, stillOpen: 7, priceSeen: 20, linkSent: 24, booked: 16, assessment: 12, paid: 15, paidOf: 60, small: false },
+        { path: "wizard", label: "Quote wizard", people: 18, stillOpen: 3, priceSeen: 15, linkSent: 12, booked: 6, assessment: 1, paid: 3, paidOf: 13, small: true },
+        { path: "both", label: "Quote request + wizard", people: 4, stillOpen: 0, priceSeen: 4, linkSent: 2, booked: 2, assessment: 1, paid: 1, paidOf: 3, small: true },
+      ],
     };
   if (p === "/api/admin/leads/analytics/funnel")
     return {
@@ -388,6 +400,10 @@ async function main() {
       await page.goBack();
       await history.getByText(/Linked record: Robin Example/).waitFor();
       await page.goto(`${server.baseUrl}/admin/pipeline?tab=leads&leadReview=1`);
+      await page.getByText("Quote request + wizard", { exact: true }).first().waitFor();
+      const labelShot = path.join(output, `lead-row-${width}.png`);
+      await page.screenshot({ path: labelShot });
+      report.screenshots.push(labelShot);
       await page.getByRole("button", { name: "Avery Example", exact: true }).click();
       await history.getByRole("button", { name: "Review record" }).click();
       await page.getByRole("button", { name: "Robin Example", exact: true }).waitFor();
@@ -490,6 +506,11 @@ async function main() {
       const analyticsShot = path.join(output, `leads-analytics-${width}.png`);
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);
+      const pathPanel = page.getByRole("heading", { name: /^Quote request vs quote wizard/ }).locator("xpath=../..");
+      await pathPanel.getByText("Fewer than 30 people: too few to compare").first().waitFor();
+      const pathShot = path.join(output, `leads-quote-paths-${width}.png`);
+      await pathPanel.screenshot({ path: pathShot });
+      report.screenshots.push(pathShot);
       assert.deepEqual(
         await page.locator("main .ui-surface").first().evaluate(visibleTypography),
         [],
