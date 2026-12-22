@@ -90,7 +90,13 @@ describe("AdminMicTestPage", () => {
     renderAtMicTest("admin");
     await waitFor(() => expect(screen.getByTestId("mic-test-prompt").textContent).toContain("Test script line 1"));
     expect(screen.getByText("Line 1 of 25")).toBeTruthy();
-    expect(mockHookState.lastOptions.audioConstraints).toBeUndefined();
+    // Filters on is explicit: omitting constraints would record browser defaults, not the filtered pass
+    expect(mockHookState.lastOptions.audioConstraints).toEqual({
+      channelCount: 1,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    });
 
     // Switch speaker to Matt (15 core lines)
     fireEvent.click(screen.getByText("Matt (15)"));
