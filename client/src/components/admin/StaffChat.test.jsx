@@ -9,6 +9,7 @@ import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { shrinkServicePhotoFile } from "../../utils/imageCompression";
 import { SmsThreadSectionHeader } from "./SmsInboxTriageControls";
 import { MessageOfficeButton, MessageOfficeSheet, MessageOfficeStatus, useMessageOffice } from "../tech/MessageOffice";
+import TechNavigationLock, { useTechNavigationLock } from "../tech/TechNavigationLock";
 
 vi.mock("../../utils/admin-fetch", async (original) => ({ ...(await original()), adminFetch: vi.fn() }));
 vi.mock("../../hooks/useSpeechDictation", async (original) => { const real = await original(); return { ...real, default: vi.fn(real.default) }; });
@@ -53,6 +54,23 @@ test("a failed send keeps the words, and Send again reuses the same id", async (
   const [first, second] = posts().map(([, options]) => options.body);
   expect(second.get("clientId")).toBe(first.get("clientId"));
   expect(second.get("stopKey")).toBe("row:v1");
+});
+
+test("a send holds the page until it settles, whatever else the page releases", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [] });
+  const Page = () => { const lock = useTechNavigationLock(); return <button onClick={() => lock.setNavigationBusy(false)}>{lock.navigationBusy ? "Held" : "Free"}</button>; };
+  render(<TechNavigationLock><Page /><Tech /></TechNavigationLock>);
+  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
+  let fail;
+  adminFetch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(await screen.findByText("Held"));
+  expect(screen.getByText("Held")).toBeTruthy();
+  await waitFor(() => expect(fail).toBeTruthy());
+  fail(new TypeError("Load failed"));
+  await screen.findByText(/Not sent/);
+  expect(await screen.findByText("Free")).toBeTruthy();
 });
 
 test("an answer stays on Today until Got it", async () => {

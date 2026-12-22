@@ -2,6 +2,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Pilcrow, Plus } from "lucide-react";
 import { ActionFeedback, Button, Textarea } from "../ui";
+import { useTechNavigationLock } from "../tech/TechNavigationLock";
 import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "./SmsDictationAssist";
 import { checkServerDictation } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
@@ -149,12 +150,14 @@ export function useMicOffWhenHidden(active, { listening, starting, toggle, cance
  * path: where the message posts. fields: extra form fields. onSent(message) runs after the server saved it.
  * A failed send keeps the words and photos and the same clientId, so tapping Send again never sends twice.
  * onSending(true|false): whoever can close the composer keeps it open meanwhile, or a failed send would lose all that.
+ * Leaving the page is held the same way.
  */
 export function StaffChatComposer({ path, fields, onSent, onSending, active = true, autoListen, paragraphBreak }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const inputRef = useRef(null);
+  const lock = useTechNavigationLock();
   const clientId = useRef(null);
   const inFlight = useRef(false);
   const { photos, preparing, add, remove, clear } = useDraftPhotos(setError);
@@ -171,11 +174,11 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
     photos.forEach((photo) => form.append("photos", photo.file));
     return (await adminFetch(path, { method: "POST", body: form })).message;
   };
+  const showSending = (busy) => { setSending(busy); onSending(busy); lock?.setMessageSending(busy); };
   const send = async () => {
     if (inFlight.current) return;
     inFlight.current = true;
-    setSending(true);
-    onSending(true);
+    showSending(true);
     setError("");
     try {
       const message = await holdReloadWhileSending("staff-chat", post);
@@ -189,8 +192,7 @@ export function StaffChatComposer({ path, fields, onSent, onSending, active = tr
       setError(!isRateLimitError(err) && err?.status < 500 ? err.message : NOT_SENT);
     } finally {
       inFlight.current = false;
-      setSending(false);
-      onSending(false);
+      showSending(false);
     }
   };
 
