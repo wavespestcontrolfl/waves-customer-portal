@@ -121,6 +121,14 @@ const MANY_VISITS = /\b(?:visits|appointments|stops|all|every|each|everything|re
 const ONE_PRICE = new RegExp(`\\b(?:(?:next|first|upcoming) (?:[a-z]+ ){0,2}${VISIT}|just|only|once|one time|this time)\\b`);
 // "Just this visit" is the open one, and said so.
 const THIS_ONE = new RegExp(`\\b(?:just|only)(?: for)? (?=this (?:one )?${VISIT}\\b)|(?<=\\bthis (?:one )?${VISIT}) only\\b`, 'g');
+// "This visit" is the one open on the screen, also when its customer is named. With no visit of that customer open, it is
+// not a visit this file can pick.
+const THIS_VISIT = /\bthis (?:one )?(?:visit|one|appointment|stop|(service))\b/;
+function pointsAtVisit(words, customer, screen) {
+  const m = THIS_VISIT.exec(norm(words));
+  if (!m) return false;
+  return screen.visitId && String(customer.id) === String(screen.customerId) ? true : !m[1] && bar('visit_not_followed');
+}
 function visitNotFollowed(action, words) {
   const said = norm(words);
   return OTHER_VISIT.test(said) || (action === 'visit_price' ? ONE_PRICE.test(said.replace(THIS_ONE, '')) : MANY_VISITS.test(said));
@@ -139,7 +147,7 @@ const visitText = (v) => `${v.service_type}, ${longDay(v.date)}${v.time ? ` at $
 function pickVisit(visits, fields, said, screen) {
   if (!visits.length) return bar('no_open_visit');
   let fits = visits;
-  if (fields.open_record && !fields.person && screen.visitId) fits = fits.filter((v) => String(v.id) === String(screen.visitId));
+  if (said.pointed || (fields.open_record && !fields.person && screen.visitId)) fits = fits.filter((v) => String(v.id) === String(screen.visitId));
   if (fields.service) {
     fits = fits.filter((v) => sameService(v, fields.service));
   }
@@ -147,6 +155,9 @@ function pickVisit(visits, fields, said, screen) {
   if (said.currentDay) fits = fits.filter((v) => said.currentDay.includes(v.date));
   if (said.currentTime) fits = fits.filter((v) => !v.time || said.currentTime.includes(v.time));
   if (!fits.length) return ask('no_visit_fits', 'I found no visit like that. Which one?', visits.map(visitText));
+  // "Next Thursday" or "seven o'clock" can be two days or two hours: a visit on each is a question, not the first one.
+  const twoWays = (readings, key) => readings?.length > 1 && new Set(fits.map((v) => v[key])).size > 1;
+  if (twoWays(said.currentDay, 'date') || twoWays(said.currentTime, 'time')) return ask('two_visits', 'Which visit?', fits.map(visitText));
   const kinds = new Map(fits.map((v) => [`${v.service_type}|${v.property_id || ''}`, v]).reverse());
   if (kinds.size > 1) return ask('two_visits', 'Which visit?', [...kinds.values()].reverse().map(visitText));
   return { visit: fits[0] };
@@ -278,7 +289,7 @@ const BUILD = {
     const read = readAccess(fields, words);
     return read.input ? call('update_property_access', { customer_id: customer.id, ...read.input }) : read;
   },
-  async visit_price(fields, { customer, visits, screen, words, now }) {
+  async visit_price(fields, { customer, visits, screen, words, now, pointed }) {
     const day = Words.daysIn(Words.fold(words), now);
     if (monthOfVisit(words)) return bar('price_of_one_visit');
     if (day.days.length || day.unsupported) return bar('price_from_a_day');
@@ -286,7 +297,6 @@ const BUILD = {
     if (read.kind) return read;
     // "This visit" is one visit; a customer's name alone is every coming visit of that service.
     // "Starting with this visit" is that visit and every later one: today's path, unless it is the next one anyway.
-    const pointed = !fields.person && screen.visitId && /\bthis (?:one )?(?:visit|one|appointment|stop|service)\b/.test(norm(words));
     const onward = pointed && /\b(?:start|starting|starts|from|since|beginning|forward|on out|future|after|onward|onwards)\b/.test(norm(words));
     if (onward && String(visits[0]?.id) !== String(screen.visitId)) return bar('price_from_a_later_visit');
     const { among, only } = pointed && !onward
@@ -311,9 +321,12 @@ const WITH_A_DAY = new Set(['move_visit', 'assign_technician', 'book_visit']);
 // The customer's visits on ctx, and for a move or a technician the one visit meant. Returns a question, today's path, or null.
 async function addVisits(fields, ctx, find) {
   if (visitNotFollowed(fields.action, ctx.words)) return bar('visit_not_followed');
+  const pointed = pointsAtVisit(ctx.words, ctx.customer, ctx.screen);
+  if (pointed.kind) return pointed;
+  ctx.pointed = pointed;
   ctx.visits = await find.openVisits(ctx.customer.id, ctx.now);
   if (!ON_A_VISIT.has(fields.action)) return null;
-  const picked = pickVisit(ctx.visits, fields, ctx.said, ctx.screen);
+  const picked = pickVisit(ctx.visits, fields, { ...ctx.said, pointed }, ctx.screen);
   ctx.visit = picked.visit;
   return picked.visit ? null : picked;
 }
@@ -406,15 +419,28 @@ async function decide(words, { screen, taskId, now }) {
   return answer.ok ? { fields: answer.json, id: claim.id } : { reason: answer.reason || 'model_error', id: claim.id };
 }
 
+// The short path does not read the conversation. An answer to a question, or a command about someone or something already
+// talked about (it may correct a value the bar just said), needs it: today's path. `history` = the turns the bar would send.
+const turnText = (turn) => norm(typeof turn?.content === 'string' ? turn.content : JSON.stringify(turn?.content || ''));
+const asked = (history) => /\?/.test(JSON.stringify(history.filter((t) => t.role === 'assistant').slice(-1)));
+function talkedAbout(fields, history) {
+  if (!history.length) return false;
+  const subject = norm(fields.product || fields.person).split(' ').filter((w) => w.length > 1);
+  const before = new Set(history.map(turnText).join(' ').split(' '));
+  return !subject.length || subject.some((w) => before.has(w));
+}
+
 /** One spoken command. Never throws: any failure is today's path. */
-async function run({ words, pageData, taskId = null, now = new Date() }) {
+async function run({ words, pageData, history = [], taskId = null, now = new Date() }) {
   let id = null;
   try {
     if (String(words).length > MAX_WORDS) return bar('too_long');
+    if (asked(history)) return bar('answers_a_question');
     const screen = await screenRecord(pageData);
     const decided = await decide(words, { screen, taskId, now });
     id = decided.id || null;
     if (!decided.fields) return { ...bar(decided.reason), id };
+    if (talkedAbout(decided.fields, history)) return { ...bar('follows_the_conversation'), id, action: decided.fields.action };
     return { ...(await ground(decided.fields, { words, screen, now })), id, action: decided.fields.action };
   } catch (err) {
     logger.warn(`[ib-voice-fast] short path failed (${err?.code || err?.name || 'error'})`);

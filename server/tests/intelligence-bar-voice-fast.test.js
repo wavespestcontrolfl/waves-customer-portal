@@ -129,6 +129,33 @@ test.each([
   expect(await check(words, move({ day: '', current_day: '2026-12-22', current_time: '09:00', time: '10:15' }))).toMatchObject({ kind });
 });
 
+describe('"this visit" is the open one, also when its customer is named', () => {
+  const price = { action: 'visit_price', person: 'Jane Doe', amount: 80 };
+  test('a price for this visit never becomes a price for every visit', async () => {
+    const result = await check("Make Jane Doe's price for this visit 80 dollars", price, 'jane-pest');
+    expect(result.toolUse.input).toMatchObject({ customer_id: 'jane', new_price: 80, appointment_id: 'jane-pest' });
+  });
+  test('a move takes the open visit, not the next one', async () => {
+    const result = await check("Move Jane Doe's visit, this one, to March 25th", move({ day: '2027-03-25', time: '' }), 'jane-pest-2');
+    expect(result.toolUse.input).toMatchObject({ appointment_id: 'jane-pest-2', new_date: '2027-03-25' });
+  });
+  test.each([
+    ['a price from a later visit on', "Make Jane Doe's price 80 dollars starting with this visit", price, 'jane-pest-2'],
+    ["another customer's visit is open", "Make Jane Doe's price for this visit 80 dollars", price, 'tom-pest'],
+    ['no visit is open', "Make Jane Doe's price for this visit 80 dollars", price, 'jane'],
+  ])("today's path: %s", async (_why, words, fields, screen) => {
+    expect((await check(words, fields, screen)).kind).toBe('full_bar');
+  });
+});
+
+test('a day that can mean two days, with a visit on each, is a question', async () => {
+  const visits = ['2026-12-24', '2026-12-31'].map((date) => ({ id: date, customer_id: 'jane', date, time: '09:00', service_type: 'Quarterly Pest Control Service', property_id: null }));
+  const fields = { ...empty, ...move({ current_day: '2026-12-31', day: '2026-12-25', time: '' }) };
+  const heard = (openVisits) => VoiceFast.ground(fields, { words: "Move Jane Doe's next Thursday visit to Friday", screen: {}, now: World.NOW, find: { ...World.find, openVisits: async () => openVisits } });
+  expect(await heard(visits)).toMatchObject({ kind: 'ask', reason: 'two_visits', choices: [expect.stringContaining('December 24'), expect.stringContaining('December 31')] });
+  expect((await heard(visits.slice(1))).toolUse.input.appointment_id).toBe('2026-12-31');
+});
+
 describe('where a customer lives', () => {
   const pets = { action: 'save_access', person: 'Mary Smith', pets: 'outdoor cat' };
   test('the city picks one of two people with the same name', async () => {

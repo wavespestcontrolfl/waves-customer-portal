@@ -3792,7 +3792,7 @@ async function answerSpokenCommand({ req, context, activeTask, taskContext, requ
   const startedAt = Date.now();
   const actorId = getAdminActorId(req);
   const { prompt } = req.body;
-  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, taskId: activeTask.id });
+  const result = await VoiceFast.run({ words: prompt, pageData: req.body.pageData, history: historyBase.slice(-8), taskId: activeTask.id });
   let reply = result.kind === 'ask' ? { response: result.question, choices: result.choices, pendingActions: [], toolActivity: [] } : null;
   let turn = [];
   if (result.kind === 'action') {

@@ -217,6 +217,31 @@ suite('spoken commands, short path (scripted model)', () => {
     expect(await log()).toHaveLength(0);
   }, 30000);
 
+  // The short path does not read the conversation, so a command that may answer or correct it is not its to take.
+  describe('in a conversation', () => {
+    const talk = (said) => ({ conversationHistory: [{ role: 'user', content: 'Earlier words' }, { role: 'assistant', content: said }] });
+    const hear = async (first, said) => {
+      await visit(await customer(first, name), addDays(3));
+      mockModel.mockResolvedValueOnce(heard({ action: 'move_visit', person: `${first} ${name}`, day: addDays(1), time: '15:00' })).mockResolvedValueOnce(longPath());
+      return (await say(`Move ${first} ${name} to tomorrow at three`, talk(said))).body;
+    };
+    test('right after a question: no short call', async () => {
+      mockModel.mockResolvedValueOnce(longPath());
+      const { body } = await say('Move someone to tomorrow', talk('Is that $61.33?'));
+      expect(body.response).toBe('The usual path answered.');
+      expect(modelsAsked()).not.toContain(MODELS.VOICE_COMMAND);
+    }, 30000);
+    test("about someone just talked about: today's path, no card", async () => {
+      const body = await hear('Gil', `Gil ${name} is on the calendar at 2 PM.`);
+      expect(body.response).toBe('The usual path answered.');
+      expect(await cards(body.taskId)).toHaveLength(0);
+      expect((await log())[0]).toMatchObject({ outcome: 'full_bar', reason: 'follows_the_conversation' });
+    }, 30000);
+    test('about someone new: a card', async () => {
+      expect((await hear('Walter', 'Ada Example is on the calendar at 2 PM.')).pendingActions).toHaveLength(1);
+    }, 30000);
+  });
+
   test('at the monthly limit nothing is paid and the usual path answers', async () => {
     const month = addDays(0).slice(0, 7);
     await db('voice_command_log').insert({ lane: 'another_glasses_lane', model: 'x', month, reserved_usd: 24.9999, spent_usd: 24.9999 });
