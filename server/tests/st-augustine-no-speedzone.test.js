@@ -46,7 +46,7 @@ describe('no SpeedZone on St. Augustine', () => {
     expect(lawn[track].visits.filter((visit) => SPEEDZONE.test(`${visit.primary}\n${visit.secondary}`)).map((visit) => visit.month)).toEqual(months);
   });
 
-  test.each(['SpeedZone Southern', 'SpeedZone Southern EW'])('%s: the technician warning bans it on St. Augustine and does not offer a variety check', (name) => {
+  test.each(['SpeedZone Southern', 'SpeedZone Southern EW', 'SpeedZone® Southern', 'Speed Zone', 'SPEED-ZONE'])('%s: the technician warning bans it on St. Augustine and does not offer a variety check', (name) => {
     expect(messageFor('st_augustine', name)).toMatch(/do NOT spray on any St\. Augustine/);
     expect(messageFor('st_augustine', name)).not.toMatch(/cultivar|Floratam|50–85/i);
     expect(messageFor(null, name)).toMatch(/NOT for any St\. Augustine/);

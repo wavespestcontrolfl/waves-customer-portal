@@ -82,7 +82,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'speedzone_southern',
     shortName: 'SpeedZone Southern',
-    pattern: 'speed\\s*zone\\s+southern',
+    pattern: 'speed[\\s-]*zone',
     // Owner 2026-12-22: no SpeedZone on any St. Augustine. The label bans only some varieties; the Waves rule is stricter.
     restrictOn: Object.freeze(['st_augustine', 'carpetgrass']),
     cautionOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
