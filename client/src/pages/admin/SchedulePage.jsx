@@ -7156,6 +7156,11 @@ const jobCardProductTitle = (p) => (p.source ? `${p.name} · ${p.source}` : p.na
 // card without one). Keys the list, the DOM ids and every lookup of a card by product.
 const jobCardRowId = (p) => p.rowId || p.id;
 
+// Something to tell the tech about the weather for one product (owner 2026-12-22: "it's just populate if there's an issue").
+// A forecast that has not come yet is no issue before the visit day; on the day, a check that could not be made is.
+const sprayIssue = (p, sprayCheck) => p.verdict !== "ok" && !(p.forecastGap && sprayCheck?.window === "not_today");
+
+// Shown only with an issue: `products` are the ones that have one.
 function JobCardSprayCheck({ sprayCheck, products, D }) {
   const f = sprayCheck?.forecast;
   const range = f?.tempF && f.tempF[0] != null ? `${f.tempF[0]}–${f.tempF[1]}°F` : null;
@@ -7173,27 +7178,23 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
             {f.shortForecast ? `, ${f.shortForecast.toLowerCase()}` : ""}
           </div>
         ) : (
-          <div style={{ color: D.muted }}>{sprayCheck.window === "not_today" ? "Judged on the visit day — open the card that morning." : sprayCheck.coordsSource === "none" ? "No property pin on file — no forecast, every product unknown." : "No forecast right now."}</div>
+          <div style={{ color: D.muted }}>{sprayCheck.window === "not_today" ? "Judged again on the visit day." : sprayCheck.coordsSource === "none" ? "No property pin on file — no forecast, every product unknown." : "No forecast right now."}</div>
         )}
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
           <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: D.amber, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
-        {products.length > 0 && (
-          <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
-            {products.map((p) => (
-              <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
-                <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
-                <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
-                  {p.verdict !== "ok" && p.verdictReason && (
-                    <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>
-                  )}
-                  <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
-                </span>
-              </div>
-            ))}
-          </div>
-        )}
+        <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
+          {products.map((p) => (
+            <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+              <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
+              <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
+                {p.verdictReason && <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>}
+                <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
+              </span>
+            </div>
+          ))}
+        </div>
       </div>
     </JobCardCollapsible>
   );
@@ -7398,7 +7399,8 @@ function JobCardRateDetails({ rates, pending }) {
 }
 
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
-function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates }) {
+function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, sprayCheck }) {
+  const weatherIssue = sprayIssue(p, sprayCheck);
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
   // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
   const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
@@ -7407,7 +7409,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates })
     <>
       {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
       {stock && <JobCardChip tone={stock.tone} label={stock.label} D={D} />}
-      <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
+      {weatherIssue && <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />}
       {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
       {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
@@ -7421,7 +7423,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates })
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardRateDetails rates={rates} pending={pending} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
-        {p.verdict !== "ok" && p.verdictReason && (
+        {weatherIssue && (
           <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
@@ -7746,7 +7748,8 @@ export function JobCardAwayWatch({ lines, D }) {
 }
 
 function JobCardWeatherSection({ card, products, D }) {
-  if (!card.hideSprayCheck) return <JobCardSprayCheck sprayCheck={card.sprayCheck} products={products} D={D} />;
+  const issues = card.hideSprayCheck ? [] : products.filter((p) => sprayIssue(p, card.sprayCheck));
+  if (issues.length) return <JobCardSprayCheck sprayCheck={card.sprayCheck} products={issues} D={D} />;
   const heat = card.sprayCheck?.heatSafety;
   if (!heat?.text) return null;
   return (
@@ -7864,7 +7867,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
           disabled: lawn.pending,
           onSet: (wanted) => lawn.onSet(ids, wanted),
         } : null;
-        return <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={use} pending={Boolean(lawn?.pending)} rates={visitProductRates(card.protocol, p)} />;
+        return <JobCardProduct key={jobCardRowId(p)} p={p} serviceId={card.serviceId} D={D} use={use} pending={Boolean(lawn?.pending)} sprayCheck={card.sprayCheck} rates={visitProductRates(card.protocol, p)} />;
       })}
       {products.length === 0 && (
         <div style={{ fontSize: 13, color: D.muted }}>{card.lineNote || "No protocol products matched this visit."}</div>

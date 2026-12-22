@@ -2173,6 +2173,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       verdictReason: verdict.reason,
       // Step 2: the Warning level and the one action, only when the check sets them.
       ...(verdict.level ? { verdictLevel: verdict.level } : {}),
+      forecastGap: verdict.forecastGap,
       ...(verdict.action ? { verdictAction: verdict.action } : {}),
       planned,
       // A chemical area add-on's label text (rate, area, limit, safety).

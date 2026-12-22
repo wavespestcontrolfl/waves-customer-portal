@@ -65,7 +65,7 @@ describe("ProtocolPanel mix previews", () => {
     expect(screen.getByRole('dialog', { name: 'Service Protocol' })).toBeVisible();
     expect(opener).toHaveFocus();
     fireEvent.click(screen.getByRole('button', { name: 'View product checks and mixing amounts' }));
-    expect(screen.getByText('Spray check')).toBeVisible();
+    expect(screen.getByText('Tank')).toBeVisible();
   });
 
   it("shows labeled optional quantities and prefers actual quantities for selected products", async () => {
