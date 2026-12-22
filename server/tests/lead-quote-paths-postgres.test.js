@@ -60,6 +60,15 @@ describeOrSkip('lead quote paths', () => {
     expect(labelled.map((lead) => lead.quote_path_label)).toEqual(['Quote request + wizard', 'Quote request + wizard', undefined]);
   });
 
+  test.each(['property_lookup_started', 'property_lookup_complete', 'quote_calculated'])('a quiz lead that went on into the wizard (%s) is both, on its one row', async (stage) => {
+    let lead;
+    expect(await changeIn('both', async () => {
+      lead = await addLead('form_submission', daysAgo(40), contact(), { extracted_data: JSON.stringify({ stage }) });
+    })).toEqual({ people: 1, paidOf: 1 });
+    const form = await addLead('form_submission', daysAgo(40), contact(), { extracted_data: JSON.stringify({ stage: 'lead_webhook_received' }) });
+    expect((await paths.withQuotePath([lead, form], trx)).map((row) => row.quote_path)).toEqual(['both', 'form']);
+  });
+
   test('the label never rewrites lead_type', async () => {
     const lead = await addLead('form_submission', daysAgo(2), contact());
     const [labelled] = await paths.withQuotePath([lead], trx);

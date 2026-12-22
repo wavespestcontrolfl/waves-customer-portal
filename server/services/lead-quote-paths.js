@@ -2,7 +2,9 @@
  * How a website lead asked for a price, by PERSON (owner 2026-12-21):
  *   form   = the web form (lead_type form_submission); no price is shown;
  *   wizard = the website price tool (lead_type quote_wizard);
- *   both   = the same person used both, so they count once.
+ *   both   = the same person used both, so they count once. A quiz visitor who
+ *            goes on into the price tool stays one form_submission lead; the
+ *            tool's own stage on that lead says it was used.
  *
  * Read only and derived on every read. leads.lead_type is never rewritten: it
  * is a dedup key for the wizard and the web form.
@@ -33,6 +35,10 @@ const MIN_GROUP = 30;
 const PRICE_SHOWN_SQL = `COALESCE(leads.extracted_data->>'stage' = 'quote_calculated'
   AND leads.extracted_data->>'quoteRequired' = 'false', false)`;
 
+// The stages only the wizard writes (routes/public-property-lookup.js, public-quote.js).
+const WIZARD_USED_SQL = `COALESCE(leads.extracted_data->>'stage'
+  IN ('property_lookup_started', 'property_lookup_complete', 'quote_calculated'), false)`;
+
 const emailKey = (email) => String(email || '').trim().toLowerCase();
 
 function personKeys({ phone, email, customer_id: customerId }) {
@@ -45,7 +51,7 @@ function personKeys({ phone, email, customer_id: customerId }) {
 }
 
 function classifyQuotePath(leads) {
-  const paths = new Set(leads.map((lead) => WEB_LEAD_TYPES[lead.lead_type]).filter(Boolean));
+  const paths = new Set(leads.flatMap((lead) => [WEB_LEAD_TYPES[lead.lead_type], lead.wizard_used && 'wizard']).filter(Boolean));
   if (paths.size === 2) return 'both';
   return [...paths][0] || null;
 }
@@ -74,7 +80,7 @@ function webLeads(conn, extraColumns = []) {
   return conn('leads')
     .whereIn('lead_type', Object.keys(WEB_LEAD_TYPES))
     .whereNull('deleted_at')
-    .select('id', 'lead_type', 'phone', 'email', 'customer_id', ...extraColumns);
+    .select('id', 'lead_type', 'phone', 'email', 'customer_id', conn.raw(`${WIZARD_USED_SQL} as wizard_used`), ...extraColumns);
 }
 
 /** Adds quote_path and quote_path_label to website leads; other leads pass through. */
