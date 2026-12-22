@@ -28,6 +28,20 @@ function RegisterRow({ row }) {
   );
 }
 
+// With a start date the total is what happened in those dates, so it matches the statement it opened from.
+function RegisterTotal({ register, dated }) {
+  const closing = formatCents(register.closing_balance_cents);
+  return (
+    <div>
+      <div className="text-14 text-[var(--text-secondary)]">{dated ? "Total for these dates" : "Closing balance"}</div>
+      <div className="u-nums text-28 font-semibold text-[var(--waves-navy)]">
+        {dated ? formatCents(register.closing_balance_cents - register.opening_balance_cents) : closing}
+      </div>
+      {dated ? <div className="text-14 text-[var(--text-secondary)]">Closing balance {closing}</div> : null}
+    </div>
+  );
+}
+
 // Mount with key={account.id}, so another account starts clean.
 export default function AccountRegisterSheet({ account, initialFrom = "", initialTo = "", onClose }) {
   const [draft, setDraft] = useState({ from: initialFrom, to: initialTo });
@@ -73,12 +87,7 @@ export default function AccountRegisterSheet({ account, initialFrom = "", initia
         <Button variant="ghost" onClick={onClose}>Close</Button>
       </SheetHeader>
       <SheetBody className="space-y-4">
-        {register ? (
-          <div>
-            <div className="text-14 text-[var(--text-secondary)]">Closing balance</div>
-            <div className="u-nums text-28 font-semibold text-[var(--waves-navy)]">{formatCents(register.closing_balance_cents)}</div>
-          </div>
-        ) : null}
+        {register ? <RegisterTotal register={register} dated={Boolean(query.from)} /> : null}
         <form
           className="grid grid-cols-2 items-end gap-2 sm:grid-cols-[1fr_1fr_auto]"
           onSubmit={(event) => {
