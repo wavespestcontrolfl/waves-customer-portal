@@ -33,6 +33,7 @@ import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailabi
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
+import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
@@ -124,6 +125,13 @@ function adminDestination(params) {
   return null;
 }
 
+// Above the open tab: an admin fills open hours on Schedule, and a technician sees what waits on them.
+function AboveTab({ role, tab, onVisitMoved }) {
+  if (role === "admin" && tab === TABS.SCHEDULE) return <FillOpenHoursPanel />;
+  if (role !== "technician" || ![TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab)) return null;
+  return <Suspense fallback={null}><FieldNotices onVisitMoved={onVisitMoved} /></Suspense>;
+}
+
 // The tabs this login sees and the one that is open.
 function useScheduleTabs(isAdmin, searchParams) {
   const scoreboard = useTechScoreboardAvailability();
@@ -207,7 +215,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
-      {verifiedRole === "technician" && [TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab) && <Suspense fallback={null}><FieldNotices onVisitMoved={() => setVisitMoves((n) => n + 1)} /></Suspense>}
+      <AboveTab role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
