@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import LeadSourceCell from './LeadSourceCell';
-import { SourceLabel } from './brandMarks';
+import { CardLabel, SourceLabel } from './brandMarks';
 
 afterEach(cleanup);
 const said = { who: 'customer', answer: 'Yelp' };
@@ -62,5 +62,19 @@ describe("SourceLabel", () => {
     const { container } = render(<SourceLabel kind={kind}>Name</SourceLabel>);
     expect(container.querySelector("img")).toBeNull();
     expect(container.textContent).toBe("Name");
+  });
+});
+
+describe("CardLabel", () => {
+  it.each([
+    ["VISA", "/card-brands/visa.svg"],
+    ["american_express", "/card-brands/amex.svg"],
+    ["mastercard", "/card-brands/mastercard.svg"],
+    ["jcb", null],
+    [null, null],
+  ])("puts the network logo before the saved card's text: %s", (brand, src) => {
+    const { container } = render(<CardLabel brand={brand}>Card ending 4242</CardLabel>);
+    expect(container.querySelector("img")?.getAttribute("src") || null).toBe(src);
+    expect(container).toHaveTextContent("Card ending 4242");
   });
 });
