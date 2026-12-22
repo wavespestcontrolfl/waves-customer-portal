@@ -1,3 +1,4 @@
+import FieldViewStrip, { FIELD_VIEW_STRIP_HEIGHT } from "./admin/FieldViewStrip";
 import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
 import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
@@ -101,6 +102,14 @@ const MAIN_PADDING = [
   { top: "calc(52px + env(safe-area-inset-top) + 16px)", bottom: "calc(56px + env(safe-area-inset-bottom) + 16px)", x: 16 },
 ];
 
+// Field view's strip sits above the page, so the page starts below it.
+const mainPaddingFor = (isMobile, user) => {
+  const padding = MAIN_PADDING[Number(isMobile)];
+  if (!user?.fieldView) return padding;
+  const top = typeof padding.top === "number" ? `${padding.top}px` : padding.top;
+  return { ...padding, top: `calc(${top} + ${FIELD_VIEW_STRIP_HEIGHT}px)` };
+};
+
 // RoutesErrorBoundary replaces the shell on a pathname change. During that
 // render the outgoing phone bar is still mounted. Carry only its arrangement
 // across the handoff, never a profile, a badge, or permission to open a page.
@@ -115,24 +124,24 @@ function usePhoneTransition(isMobile, status) {
   return switching ? previous : null;
 }
 
-function useVisiblePhoneBar(role, fieldView, transition) {
+function useVisiblePhoneBar(role, transition) {
   useLayoutEffect(() => {
     const token = getAdminAuthToken();
     const epoch = getStaffDeviceDataEpoch();
     const layout = role && token ? {
-      role, fieldView,
+      role,
       sameLogin: () => epoch === getStaffDeviceDataEpoch() && token === getAdminAuthToken(),
     } : transition;
     visiblePhoneBar = layout;
     return () => { if (visiblePhoneBar === layout) visiblePhoneBar = null; };
-  }, [role, fieldView, transition]);
+  }, [role, transition]);
 }
 
 function MobileTabLinks({ location, navigate, unreadConversations, transition }) {
-  const { role, fieldView = false } = useAdminNavigation() || {};
-  useVisiblePhoneBar(role, fieldView, transition);
-  const display = transition || { role, fieldView };
-  return getAdminMobileTabs(display.role, display).map((item) => {
+  const { role } = useAdminNavigation() || {};
+  useVisiblePhoneBar(role, transition);
+  const display = transition || { role };
+  return getAdminMobileTabs(display.role).map((item) => {
     const active = isAdminNavItemActive(item, location.pathname, location.search, display);
     const tabProps = {
       className: "admin-mobile-tab flex-1 flex flex-col items-center justify-center gap-[3px] select-none no-underline",
@@ -141,7 +150,7 @@ function MobileTabLinks({ location, navigate, unreadConversations, transition })
     const face = <MobileTabFace item={item} active={active} unreadConversations={unreadConversations} />;
     // Keep the four ordinary links usable on a slow connection. Only the
     // extra slot is a placeholder until this check confirms the role.
-    if (transition && (item.adminOnly || item.technicianTab || item.fieldViewTab)) {
+    if (transition && (item.adminOnly || item.technicianTab)) {
       return <span key={item.id} {...tabProps} aria-disabled="true">{face}</span>;
     }
     const { path } = item;
@@ -491,7 +500,7 @@ export default function AdminLayoutV2() {
 
   // /admin/today keeps the admin top bar and tab bar on a phone, like every
   // other page (owner 2026-10-05); the navigation hold below covers them.
-  const mainPadding = MAIN_PADDING[Number(isMobile)];
+  const mainPadding = mainPaddingFor(isMobile, user);
   // Enter is held too: in the Ask Waves box it sends the question, like the button.
   const fieldHold = { onClickCapture: holdWhileFieldBusy, onKeyDownCapture: (event) => { if (event.key === "Enter") holdWhileFieldBusy(event); }, "aria-busy": fieldBusy || undefined };
   // The redirect effect runs after render. Apply its existing role policy to
@@ -589,7 +598,7 @@ export default function AdminLayoutV2() {
         </aside>
       )}
 
-      {/* Main content */}
+      <FieldViewStrip isMobile={isMobile} hold={fieldHold} />
       <main id="admin-main" tabIndex={-1}
         style={{
           flex: 1,

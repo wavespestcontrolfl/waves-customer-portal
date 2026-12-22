@@ -15,11 +15,11 @@ Use the [navigation registry](../client/src/config/adminNavigation.js) for desti
 | Login or mode | Bottom tabs in order |
 | --- | --- |
 | Admin | Schedule, Messages, Quotes, Customers, Menu |
-| Admin in Field view or technician | Today, Schedule, Messages, Customers, Menu |
+| Technician, or admin in Field view | Schedule, Messages, Customers, Inventory, Menu |
 
 [Menu](../client/src/pages/admin/MorePage.jsx) opens at `/admin/more`. Build the directory from the permitted destinations left after removing the current tabs. Use Money, Field, Sales, Growth and Team, followed by direct System links for Agents and Settings. Hide empty groups. Keep pins separate.
 
-For example, Today appears under Field for an office admin. In Field view, Today moves to the tab bar and Quotes moves to Sales. Field view changes navigation for an admin. The account keeps its actual permissions. Verify restricted content with a technician login.
+For example, Today appears under Field for an office admin. In Field view an admin sees what a technician sees: the same tabs, menu and landing page, and the server answers the phone's requests as it answers a technician, so prices and office records are not sent. Stops and numbers are the admin's own. A strip on every page goes back to admin. The account's stored role never changes. Verify restricted content with a technician login.
 
 Settings opens directly at `/admin/settings`. Menu also holds the device preferences for dark mode and, for admins, Field view.
 

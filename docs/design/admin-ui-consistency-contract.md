@@ -153,7 +153,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 - Desktop, mobile tabs, and mobile Menu navigation must derive from one registry.
 - Every destination has one canonical ID, label, route, group, icon, role policy, and search keywords. Surface-specific overrides must be explicit.
 - The [desktop sidebar](../admin-sidebar-navigation.md#desktop) keeps Daily open. Under Manage, use Money, Field, Growth and Team & System. Follow the [phone directory](../admin-sidebar-navigation.md#phone) for grouping outside the five tabs.
-- Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Field View and technician logins keep Today as their primary field tab. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
+- Owner phones open on the last active `/admin/*` screen (4-hour TTL) or `/admin/schedule`, with five primary bottom tabs: Schedule, Messages, Quotes, Customers, and Menu (`/admin/more`, compact grouped list). Technician logins, and an admin in Field view, open on Schedule with Schedule, Messages, Customers, Inventory and Menu. Mobile `/admin/settings` opens directly rather than redirecting back to `/admin/more`.
 - A destination cannot be removed from either surface until usage and replacement-route checks are documented. Retired URLs must redirect during their deprecation window.
 - Active navigation uses both a visible state and `aria-current="page"`.
 - Navigation landmarks require an accessible label; section labels use real headings.
@@ -179,7 +179,7 @@ Keep labels short, specific and in sentence case. Omit decorative icons, emojis,
 
 Customer 360 continues to own its recipient, editor, and composer state in the existing controllers. New form workflows must specify their customer/job key, reset boundary, failed-save behavior, and any persistence/recovery promise. Customer or staff/role changes must not expose another record's draft. Restricted panels must not render for the disallowed role; hiding them is not authorization.
 
-Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view only changes navigation.
+Technicians use the same layout, hierarchy and shared controls as admins, with outdoor contrast and 48px field targets. Limit records to the technician’s assignments. Keep office pricing, monthly rates, costs, margins, revenue, payroll and private coworker data out of technician responses and screens. Preserve the existing visit balance due for collection and the technician’s own permitted quote amounts in the estimate tool. Check with an actual technician role. Admin Field view shows a technician's screens and answers; it is a preview, not a permission test.
 
 ## Required states
 
