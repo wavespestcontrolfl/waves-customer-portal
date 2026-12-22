@@ -957,9 +957,50 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   });
 }
 
+const countSchema = Joi.object({
+  count: Joi.number().integer().required(), sizeKey: Joi.string().trim().max(80).required(),
+  expectedQuantity: numeric.positive().required(),
+});
+
+// Only a line nobody has acted on: once it is marked ordered, or an automatic order owns it, its amount is what was bought.
+async function assertCountChangeable(trx, request) {
+  if (request.status !== 'open') throw inventoryError(`This request is already ${request.status}. Refresh the list.`, 409, 'request_not_open');
+  const automatic = request.source === AUTO_REORDER_SOURCE
+    || await trx('vendor_orders').where({ restock_request_id: request.id }).first('id');
+  if (automatic) throw inventoryError('An automatic order handles this one. Change it on the Order tab.', 409, 'auto_order_amount');
+}
+
+/**
+ * Sets how many containers an open request asks for (the schedule's minus and plus). `expectedQuantity` is the amount the
+ * screen showed, so two people changing one line never overwrite each other. Taking a product off the list is `cancel`.
+ */
+async function changeRestockCount(requestId, raw, options = {}) {
+  const input = validated(countSchema, raw);
+  const { loadVerifiedPackSizes, resolveOrderSelection } = require('./inventory-order-sizes');
+  return db.transaction(async (trx) => {
+    await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
+    const request = await loadRequest(requestId, trx, true);
+    await assertCountChangeable(trx, request);
+    const product = await loadProduct(request.product_id, trx, true);
+    if (numberOrNull(request.requested_quantity) !== input.expectedQuantity) {
+      throw inventoryError('Someone else just changed this amount. Check it and try again.', 409, 'request_changed');
+    }
+    const packSizes = await loadVerifiedPackSizes(trx, [product.id]);
+    const { requestedQuantity, unit } = resolveOrderSelection(product, packSizes[product.id] || null, { ...input, isAdmin: true });
+    const [updated] = await trx('product_restock_requests').where({ id: requestId }).update({
+      requested_quantity: requestedQuantity, unit, updated_at: new Date(),
+      metadata: { ...restockMeta(request.metadata), lastManualAction: {
+        action: 'change_count', from: `${request.requested_quantity} ${request.unit}`, to: `${requestedQuantity} ${unit}`,
+        actorId: options.actorId || null, recordedAt: new Date().toISOString(),
+      } },
+    }).returning('*');
+    return { success: true, request: updated };
+  });
+}
+
 module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnician, recordGarageTechTransfer,
   previewRestockRequest, createRestockRequest,
-  previewRestockAction, updateRestockRequest, productIdentity, createCatalogProduct,
+  previewRestockAction, updateRestockRequest, changeRestockCount, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
   techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };
