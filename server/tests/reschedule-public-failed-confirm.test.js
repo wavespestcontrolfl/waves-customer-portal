@@ -52,6 +52,7 @@ beforeAll((done) => {
   const app = express();
   app.set('trust proxy', true); // each request below is its own client, so the page's rate limit never answers
   app.use(express.json());
+  app.use('/api/public/reschedule', require('../routes/reschedule-public').requestBoxPreGuard); // as index.js mounts it
   app.use('/api/public/reschedule', require('../routes/reschedule-public'));
   app.use(errorHandler);
   server = app.listen(0, '127.0.0.1', () => { base = `http://127.0.0.1:${server.address().port}`; done(); });

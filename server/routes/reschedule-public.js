@@ -434,10 +434,14 @@ function roundsOneOffMismatch(svc, body) {
   return ['maxDays', 'fromDate', 'roundStart', 'roundEnd'].some((key) => sent[key] !== want[key]);
 }
 
-// Gate off: the request route does not exist, so it answers 404 before any limiter counts the call.
-router.post('/:token/request', (req, res, next) => (
-  rescheduleRequestBoxLive() ? next() : res.status(404).json({ error: 'Not found' })
-));
+// Gate off: the request route does not exist, so it answers 404 before any limiter counts the call. index.js mounts this
+// ahead of the global /api/ limiter.
+// Raw-path match, case-insensitive like Express routing.
+function requestBoxPreGuard(req, res, next) {
+  const boxRequest = req.method === 'POST' && /^\/[^/]+\/request\/?$/i.test(req.path || '');
+  if (!boxRequest || rescheduleRequestBoxLive()) return next();
+  return res.status(404).json({ error: 'Not found' });
+}
 
 router.use(rateLimit({
   windowMs: 60 * 1000,
@@ -1789,6 +1793,7 @@ router._test = {
 };
 
 module.exports = router;
+module.exports.requestBoxPreGuard = requestBoxPreGuard;
 // The reschedule link's own picker, for callers that offer times for ONE
 // existing visit outside this router (the texting AI, GATE_SMS_OFFERS_SCHEDULER):
 // load the visit, take the page's eligibility verdict, and build availability
