@@ -10,7 +10,7 @@ const knexFactory = require('knex');
 const { _test: webhookTest } = require('../routes/lead-webhook');
 const { _test: propertyTest } = require('../routes/public-property-lookup');
 const { _internals: quoteTest } = require('../routes/public-quote');
-const { sourceEvidenceForLead, sourceEvidenceLabelSql } = require('../services/lead-source-evidence');
+const { shownSourceForLead, sourceEvidenceLabelSql } = require('../services/lead-source-evidence');
 
 const connection = process.env.INTAKE_SOURCE_EVIDENCE_TEST_DATABASE_URL;
 const describePg = connection ? describe : describe.skip;
@@ -81,7 +81,8 @@ describePg('intake source evidence SQL (PostgreSQL 16–18)', () => {
        LEFT JOIN (SELECT
          ?::text AS source_type, ?::text AS channel, ?::text AS name
        ) AS lead_sources ON TRUE
-       LEFT JOIN (SELECT ?::text AS to_phone) AS lead_call ON TRUE`,
+       LEFT JOIN (SELECT ?::text AS to_phone) AS lead_call ON TRUE
+       LEFT JOIN (SELECT ?::text AS to_phone) AS lead_text ON TRUE`,
       [
         ...expression.bindings,
         JSON.stringify(row.extracted_data || {}),
@@ -90,7 +91,8 @@ describePg('intake source evidence SQL (PostgreSQL 16–18)', () => {
         row.lead_type || null, row.first_contact_channel || null,
         row.twilio_call_sid || null, row.heard_about || null,
         row.source_type || null, row.source_channel || null, row.source_name || null,
-        row.call_dialed_phone || null,
+        row.first_contact_channel === 'sms' ? null : row.dialed_phone || null,
+        row.first_contact_channel === 'sms' ? row.dialed_phone || null : null,
       ],
     );
     return rows[0].label;
@@ -217,50 +219,50 @@ describePg('intake source evidence SQL (PostgreSQL 16–18)', () => {
     }],
     ['call to the website-only line (E.164)', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site web-only line', call_dialed_phone: '+19412542617',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site web-only line', dialed_phone: '+19412542617',
     }],
     ['call to a spoke-site line stored with 10 digits', {
       lead_type: 'voicemail', first_contact_channel: 'phone',
-      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'Spoke line', call_dialed_phone: '9412402066',
+      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'Spoke line', dialed_phone: '9412402066',
     }],
     ['call to the main line stored in display format', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', call_dialed_phone: '(941) 297-5749',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '(941) 297-5749',
     }],
     ['call to a city line, website-channel source', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'City line', call_dialed_phone: '+19413187612',
+      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'City line', dialed_phone: '+19413187612',
     }],
     ['call to the toll-free line on an office-made website-channel source', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'Office-made website row', call_dialed_phone: '+18559260203',
+      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'Office-made website row', dialed_phone: '+18559260203',
     }],
     ['call lead with no source row that dialed a website-only line', {
-      lead_type: 'inbound_call', first_contact_channel: 'call', call_dialed_phone: '+19412535279',
+      lead_type: 'inbound_call', first_contact_channel: 'call', dialed_phone: '+19412535279',
     }],
     ['call lead with an office-set referral source that dialed a website-only line', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'referral', source_name: 'Neighbor referral', call_dialed_phone: '+19412542617',
+      source_type: 'referral', source_name: 'Neighbor referral', dialed_phone: '+19412542617',
     }],
     ['website-line source row whose call dialed the main line', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'Spoke line', call_dialed_phone: '+19412975749',
+      source_type: 'phone_tracking', source_channel: 'website_organic', source_name: 'Spoke line', dialed_phone: '+19412975749',
     }],
     ['call to a number that only ends in a website line\'s digits', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', call_dialed_phone: '+449412542617',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '+449412542617',
     }],
     ['call to a foreign number written with + and a website line\'s 10 digits', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', call_dialed_phone: '+9412542617',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '+9412542617',
     }],
     ['call to a website source whose number is too short to read', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', call_dialed_phone: '555',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '555',
     }],
     ['call to the web-only line on an office-typed source type', {
       lead_type: 'inbound_call', first_contact_channel: 'call',
-      source_type: 'Main Site', source_channel: 'organic', source_name: 'Main Site', call_dialed_phone: '+19412542617',
+      source_type: 'Main Site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '+19412542617',
     }],
     ['web form on an office-typed source with spaces and a hyphen', {
       lead_type: 'quote_wizard', first_contact_channel: 'form',
@@ -277,9 +279,28 @@ describePg('intake source evidence SQL (PostgreSQL 16–18)', () => {
     }],
     ['web form on a website source with the main line number', {
       lead_type: 'quote_wizard', first_contact_channel: 'form',
-      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', call_dialed_phone: '+19412975749',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '+19412975749',
     }],
+    ['call to the main line with the caller\'s own answer', {
+      lead_type: 'inbound_call', first_contact_channel: 'call', heard_about: 'google_search',
+      source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: '+19412975749',
+    }],
+    ['proven lead with the caller\'s own answer', { first_contact_channel: 'call', source_type: 'gbp', heard_about: 'yelp' }],
+    ['saved unknown evidence with the caller\'s own answer', {
+      heard_about: 'chatgpt', extracted_data: { source_evidence: { kind: 'unknown', label: 'Unverified', basis: 'None.' } },
+    }],
+    ['saved unknown evidence without an answer', {
+      extracted_data: { source_evidence: { kind: 'unknown', label: 'Unverified', basis: 'None.' } },
+    }],
+    ['answer outside the allowed list', { first_contact_channel: 'manual', heard_about: 'radio' }],
+    ...[['main', '+19412975749'], ['website-only', '+19412542617'], ['Google profile', '+19413521572'], ['unrecorded', null]].map(([line, number]) => [
+      `text to the ${line} line on a website source`, {
+        lead_type: 'inbound_sms', first_contact_channel: 'sms', gclid: 'later-quote',
+        source_type: 'main_site', source_channel: 'organic', source_name: 'Main Site', dialed_phone: number,
+      }]),
+    ['text to a Google profile line with no source row', { first_contact_channel: 'sms', dialed_phone: '+19413521572' }],
+    ['text to the main line on an office-set referral', { first_contact_channel: 'sms', source_type: 'referral', dialed_phone: '+19412975749' }],
   ])('display and pre-pagination sort agree for %s', async (_name, row) => {
-    expect(await sortedSourceLabel(row)).toBe(sourceEvidenceForLead(row).label.toLowerCase());
+    expect(await sortedSourceLabel(row)).toBe(shownSourceForLead(row).label.toLowerCase());
   });
 });

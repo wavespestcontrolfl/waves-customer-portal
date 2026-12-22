@@ -85,9 +85,9 @@ function sectionItems(sections) {
 }
 
 describe("getAdminMobileTabs", () => {
-  it("gives the owner Schedule/Messages/Quotes/Customers/Menu and technicians Today/Schedule/Messages/Customers/Menu", () => {
+  it("gives the owner Schedule/Messages/Quotes/Customers/Menu and technicians Schedule/Messages/Customers/Inventory/Menu", () => {
     expect(getAdminMobileTabs("admin").map(({ id }) => id)).toEqual(["schedule", "communications", "pipeline", "customers", "more"]);
-    expect(getAdminMobileTabs("technician").map(({ id }) => id)).toEqual(["today", "schedule", "communications", "customers", "more"]);
+    expect(getAdminMobileTabs("technician").map(({ id }) => id)).toEqual(["schedule", "communications", "customers", "inventory", "more"]);
   });
 
   it("Field view puts Today in place of Quotes for an admin, matching the field bar", () => {
@@ -139,7 +139,7 @@ describe("getAdminMobileMenu", () => {
     const menu = getAdminMobileMenu("technician");
     expect(menu.quickAccess).toBeUndefined();
     expect(menu.businessGroups.map(({ id }) => id)).toEqual(["fieldOps", "team"]);
-    expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual(["jobs", "assessments", "equipment", "inventory", "knowledge"]);
+    expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)).toEqual(["today", "jobs", "assessments", "equipment", "knowledge"]);
     expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["settings"]);
   });
@@ -204,10 +204,10 @@ describe("admin navigation registry", () => {
 
   it("keeps the five task-focused mobile tabs per role", () => {
     expect(getAdminMobileTabs("technician").map(({ id, label }) => ({ id, label }))).toEqual([
-      { id: "today", label: "Today" },
       { id: "schedule", label: "Schedule" },
       { id: "communications", label: "Messages" },
       { id: "customers", label: "Customers" },
+      { id: "inventory", label: "Inventory" },
       { id: "more", label: "Menu" },
     ]);
     expect(getAdminMobileTabs("admin").map(({ id, path, label }) => ({ id, path, label }))).toEqual([
@@ -357,6 +357,6 @@ describe("shared Field item list", () => {
     expect(moreFieldOps).toEqual(expected);
     expect(phoneDefaultFieldOps).toEqual(["today", ...expected]);
     expect(phoneFieldViewFieldOps).toEqual(expected);
-    expect(techPhoneFieldOps).toEqual(["jobs", "assessments", "equipment", "inventory", "knowledge"]);
+    expect(techPhoneFieldOps).toEqual(["today", "jobs", "assessments", "equipment", "knowledge"]);
   });
 });

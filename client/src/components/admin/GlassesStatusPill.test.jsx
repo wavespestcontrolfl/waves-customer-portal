@@ -81,4 +81,13 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i, pressed: false }));
     expect(posted.some((m) => m.type === 'glassesSetInCase' && m.inCase === true)).toBe(true);
   });
+
+  test('stays open on the stray off-screen press iOS sends before a mouse click, and closes on a real outside press', () => {
+    render(<GlassesStatusPill forceVisible initialStatus={{ connected: false }} />);
+    fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
+    fireEvent.mouseDown(document.documentElement, { clientX: -1, clientY: -1 });
+    expect(screen.getByRole('dialog', { name: 'Waves Vision controls' })).toBeTruthy();
+    fireEvent.mouseDown(document.body, { clientX: 5, clientY: 400 });
+    expect(screen.queryByRole('dialog', { name: 'Waves Vision controls' })).toBeNull();
+  });
 });

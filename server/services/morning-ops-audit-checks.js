@@ -28,11 +28,7 @@ const {
 const {
   loadNeverTriedBills, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive,
 } = require('./morning-ops-audit-gap-checks');
-const {
-  AD_FILLER_RECAP_START,
-  AD_FILLER_RECAP_END,
-  loadAdFillerRecapLines,
-} = require('./ads/route-fill-recap');
+const { loadLsaSimulationLines } = require('./ads/lsa-simulation');
 
 const MATT_WATCH_START = '2027-01-04';
 const MATT_WATCH_SOLO_UNTIL = '2027-01-18';
@@ -655,8 +651,8 @@ async function checkAdsAndLeads(conn, nowDate) {
       link: '/admin/communications',
     });
   }
-  const adFillerRecap = await loadAdFillerRecapLines(conn, nowDate);
-  return adFillerRecap.length ? { items, meta: { adFillerRecap } } : { items };
+  const lsaSimulation = await loadLsaSimulationLines(conn, nowDate);
+  return lsaSimulation.length ? { items, meta: { lsaSimulation } } : { items };
 }
 
 async function checkSpendAndCrons(conn, nowDate) {
@@ -946,8 +942,6 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
 module.exports = {
   MATT_WATCH_START,
   MATT_WATCH_END,
-  AD_FILLER_RECAP_START,
-  AD_FILLER_RECAP_END,
   shortName,
   runMorningOpsChecks,
   _private: {
