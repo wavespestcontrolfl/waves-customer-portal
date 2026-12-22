@@ -847,11 +847,9 @@ export default function ReferralsPageV2() {
   const searchCustomers = async (q) => {
     const req = ++custReq.current;
     setCustSearch(q);
+    setCustResults([]);
     setConvertModal((m) => (m?.customerId ? { ...m, customerId: "" } : m));
-    if (q.length < 2) {
-      setCustResults([]);
-      return;
-    }
+    if (q.trim().length < 2) return;
     try {
       const r = await af(
         `/admin/customers?search=${encodeURIComponent(q)}&limit=8`,
@@ -860,7 +858,7 @@ export default function ReferralsPageV2() {
       setCustResults(r.customers || []);
     } catch {
       if (req !== custReq.current) return;
-      setCustResults([]);
+      setCustResults(null); // null = the search failed
     }
   };
 

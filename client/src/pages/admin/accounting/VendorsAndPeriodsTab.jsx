@@ -510,7 +510,7 @@ export default function VendorsAndPeriodsTab({ onChanged }) {
               {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
             </Select>
             <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export CSV</Button>
-            <MobileCreateAction onClick={() => setVendorOpen({})}>Add Vendor</MobileCreateAction>
+            <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
           </div>
         </div>
         <Summary1099 summary={summary1099} />

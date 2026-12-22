@@ -52,6 +52,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/integrations/IntegrationsHubTab.jsx',
   'components/admin/integrations/integrationsHubCatalog.js',
   'pages/admin/accounting/ReconcileTab.jsx',
+  'pages/admin/AccountingPage.jsx',
   'pages/admin/accounting/ReportsTab.jsx',
   'pages/admin/accounting/VendorsAndPeriodsTab.jsx',
   'pages/admin/accounting/AccountRegisterSheet.jsx',
@@ -123,6 +124,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/service-library/SaveActions.jsx',
   'pages/admin/compliance/CertificateRecords.jsx',
   'pages/admin/compliance/complianceShared.jsx',
+  'pages/admin/compliance/SoloClearanceTab.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

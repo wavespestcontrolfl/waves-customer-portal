@@ -45,8 +45,8 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
       grassType: 'st_augustine',
       protocols,
     });
-    expect(sz.status).toBe('caution');
-    expect(sz.warnings.join(' ')).toMatch(/50-85 F/i);
+    expect(sz.status).toBe('mismatch');
+    expect(sz.warnings.join(' ')).toMatch(/any St\. Augustine lawn/i);
 
     const szEw = evaluateEpaJugMatch({
       productName: 'SpeedZone Southern EW',
@@ -55,8 +55,8 @@ describe('epa-jug-guard deterministic protocol & turf checks', () => {
       grassType: 'st_augustine',
       protocols,
     });
-    expect(szEw.status).toBe('caution');
-    expect(szEw.warnings.join(' ')).toMatch(/50-85 F/i);
+    expect(szEw.status).toBe('mismatch');
+    expect(szEw.warnings.join(' ')).toMatch(/any St\. Augustine lawn/i);
     expect(szEw.warnings.join(' ')).not.toMatch(/turf injury alert/i);
 
     const szBahia = evaluateEpaJugMatch({

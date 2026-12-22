@@ -782,7 +782,7 @@ async function views(page, server, state, report, device) {
     console.log(`${device}: ${key}`);
   }
   for (const [group, label, key] of [
-    ["Assets", "+ Add Equipment", "equipment"],
+    ["Assets", "+ Add equipment", "equipment"],
     ["Expenses", "+ Add Expense", "expense"],
   ]) {
     await taxSection(page, group);
@@ -908,7 +908,7 @@ async function workflows(page, server, state, report, device) {
     ],
     [
       "Assets",
-      "+ Add Equipment",
+      "+ Add equipment",
       "equipment",
       { "Name *": "Synthetic asset", "Cost *": "2500" },
     ],

@@ -1620,8 +1620,8 @@ router.get('/capital-allocation', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// The one cost to win a customer (dashboard plan step 2, owner 2026-12-20): all paid
-// marketing in the window over the customers it won. The scorecard reads it for
+// The one cost to win a plan customer (owner 2026-12-22): all paid
+// marketing in the window over the plan customers it won. The scorecard reads it for
 // period=quarter (90 days); the Leads page and the Intelligence Bar call this too.
 // Its channels are the Growth tab's ranked lead sources (plan step 3).
 async function capitalAllocationFor(period) {

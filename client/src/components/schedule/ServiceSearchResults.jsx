@@ -40,6 +40,20 @@ export function TermiteInspectionHint({ query, loading = false, error = null, cl
   );
 }
 
+const DEFAULT_COLORS = {
+  border: 'var(--border-default, #d7e4ef)',
+  card: 'var(--surface-primary, #fff)',
+  bg: 'var(--surface-hover, #edf5fb)',
+  text: 'var(--text-primary, #1b2c5b)',
+  muted: 'var(--text-secondary, #475569)',
+};
+
+function emptyNote({ loading, failed, query }) {
+  if (loading) return 'Searching…';
+  return failed ? 'Services could not be loaded. Change the search to try again.' : `No services match “${query}”`;
+}
+
+// `results` null = the search failed.
 export default function ServiceSearchResults({
   query,
   results,
@@ -48,11 +62,9 @@ export default function ServiceSearchResults({
   colors,
   priceFontStack = DEFAULT_FONT_STACK,
 }) {
-  const border = colors?.border || 'var(--border-default, #d7e4ef)';
-  const card = colors?.card || 'var(--surface-primary, #fff)';
-  const bg = colors?.bg || 'var(--surface-hover, #edf5fb)';
-  const text = colors?.text || 'var(--text-primary, #1b2c5b)';
-  const muted = colors?.muted || 'var(--text-secondary, #475569)';
+  const failed = !loading && !results;
+  const rows = results || [];
+  const { border, card, bg, text, muted } = { ...DEFAULT_COLORS, ...colors };
 
   return (
     <>
@@ -68,7 +80,7 @@ export default function ServiceSearchResults({
           WebkitOverflowScrolling: 'touch',
         }}
       >
-        {results.map((svc, i) => {
+        {rows.map((svc, i) => {
           const price = svc.base_price ?? svc.priceMin;
           return (
             <button
@@ -106,20 +118,15 @@ export default function ServiceSearchResults({
             </button>
           );
         })}
-        {!loading && results.length === 0 && (
-          <div style={{ padding: '14px', textAlign: 'center', color: muted, fontSize: 14 }}>
-            No services match &ldquo;{query}&rdquo;
-          </div>
-        )}
-        {loading && results.length === 0 && (
-          <div style={{ padding: '14px', textAlign: 'center', color: muted, fontSize: 14 }}>
-            Searching…
+        {!rows.length && (
+          <div role={failed ? 'alert' : undefined} style={{ padding: '14px', textAlign: 'center', color: failed ? text : muted, fontSize: 14 }}>
+            {emptyNote({ loading, failed, query })}
           </div>
         )}
       </div>
-      {results.length > 4 && (
+      {rows.length > 4 && (
         <div style={{ marginTop: 6, fontSize: 14, color: muted }}>
-          {results.length} matches — scroll list for more
+          {rows.length} matches — scroll list for more
         </div>
       )}
       <TermiteInspectionHint query={query} style={{ borderColor: border, background: bg, color: muted }} />

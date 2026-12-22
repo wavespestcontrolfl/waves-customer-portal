@@ -181,8 +181,8 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
 
     // New Account dialog switches Account Subtype options to match selected Account Type using canonical statement subtypes
     fireEvent.click(screen.getByRole("button", { name: "New account" }));
-    const typeSelect = screen.getByLabelText("Account Type");
-    const subSelect = screen.getByLabelText("Account Subtype");
+    const typeSelect = screen.getByLabelText("Account type");
+    const subSelect = screen.getByLabelText("Account subtype");
     fireEvent.change(typeSelect, { target: { value: "asset" } });
     expect(subSelect.value).toBe("checking");
     const assetValues = Array.from(subSelect.options).map((o) => o.value);
