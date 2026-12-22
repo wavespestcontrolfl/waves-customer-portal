@@ -131,9 +131,9 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
   }
 
   // One service record (a visit) carrying the given product rows.
-  async function record(date, rows, { line = 'pest', status = 'completed' } = {}) {
+  async function record(date, rows, { line = 'pest', status = 'completed', ...extra } = {}) {
     const [{ id }] = await db('service_records')
-      .insert({ customer_id: customerId, service_date: date, service_type: 'Synthetic visit', service_line: line, status })
+      .insert({ customer_id: customerId, service_date: date, service_type: 'Synthetic visit', service_line: line, status, ...extra })
       .returning('id');
     await db('service_products').insert(rows.map((row) => ({
       service_record_id: id,
@@ -246,6 +246,26 @@ describeOrSkip('recap context common products on PostgreSQL', () => {
     jest.useFakeTimers(FAKE_DATE_ONLY);
     const result = await buildRecapContext(pestVisit, db, { includeCommonProducts: true });
     expect(result.commonProducts).toEqual([expect.objectContaining({ productId: celsius, visits: 1, usualUnit: 'lb', usualAmount: 2 })]);
+  });
+
+  test('the usual amount follows a changed habit: the newest 10 entries, not the whole window (owner 2026-12-21, Antapex 10 g to 1 g)', async () => {
+    const antapex = await product('Atticus Antapex WSG');
+    for (let day = 1; day <= 12; day += 1) await record(`2026-08-${String(day).padStart(2, '0')}`, [{ id: antapex, unit: 'g', amount: 10 }]);
+    for (let day = 1; day <= 6; day += 1) await record(`2026-09-0${day}`, [{ id: antapex, unit: 'g', amount: 1 }]);
+    const pestVisit = await visit('Quarterly Pest Control');
+    jest.useFakeTimers(FAKE_DATE_ONLY);
+    const result = await buildRecapContext(pestVisit, db, { includeCommonProducts: true });
+    expect(result.commonProducts).toEqual([{ productId: antapex, visits: 18, usualUnit: 'g', usualAmount: 1 }]);
+  });
+
+  test('entries of one day count newest first by the time they were recorded, not by their random id', async () => {
+    const antapex = await product('Atticus Antapex WSG');
+    const at = (n) => ({ id: `00000000-0000-4000-8000-0000000000${99 - n}`, created_at: `2026-09-05T${String(n).padStart(2, '0')}:00:00Z` });
+    for (let n = 1; n <= 20; n += 1) await record('2026-09-05', [{ id: antapex, unit: 'g', amount: n <= 10 ? 10 : 1 }], at(n));
+    const pestVisit = await visit('Quarterly Pest Control');
+    jest.useFakeTimers(FAKE_DATE_ONLY);
+    const result = await buildRecapContext(pestVisit, db, { includeCommonProducts: true });
+    expect(result.commonProducts).toEqual([{ productId: antapex, visits: 20, usualUnit: 'g', usualAmount: 1 }]);
   });
 
   test('returns at most 8, most visits first and then by name', async () => {
