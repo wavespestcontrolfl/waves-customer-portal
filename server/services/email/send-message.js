@@ -39,16 +39,17 @@ function pruneIdempotencyCache(now = Date.now()) {
   }
 }
 
-async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyTo, forwardEmailId }) {
+async function performGmailSend({ to, cc, bcc, subject, body, threadId, inReplyTo, forwardEmailId, files }) {
   try {
     const gmailClient = require('./gmail-client');
     const signed = await appendSavedGmailSignatureHtml(body, gmailClient, logger, 'send');
     if (!signed.ok) {
       return { status: 502, json: { status: 'failed', error: signed.error } };
     }
-    const forward = await require('./forward-original').loadForward(forwardEmailId, gmailClient);
+    const forward = await require('./forward-original').loadForward(forwardEmailId, gmailClient, { added: files });
+    const attachments = await require('./email-files').loadFiles(files);
     const result = await gmailClient.sendMessage(to, subject || '(no subject)', signed.html, threadId, inReplyTo,
-      ...([cc, bcc, forward].some(Boolean) ? [{ cc, bcc, forward }] : []));
+      ...([cc, bcc, forward, attachments].some(Boolean) ? [{ cc, bcc, forward, attachments }] : []));
     // Log only the provider message id — no recipient address, even masked.
     if (!result?.id) return { status: 202, json: { status: 'outcome_unknown', error: 'Check the Sent folder before retrying.' } };
     logger.info(`[email] Sent email: ${result.id}`);

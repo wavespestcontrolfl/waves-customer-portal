@@ -339,19 +339,22 @@ function markUncertainSendFailure(err) {
 }
 
 // A message with files is uploaded as it is: the JSON request below is only for small ones.
-async function uploadRequest(to, subject, body, { cc, bcc, forward }) {
-  const mail = new MailComposer({ from: fromHeader(), to: sanitizeHeaderValue(to), cc, bcc, subject, html: body + forward.html, attachments: forward.attachments }).compile();
+async function uploadRequest(to, subject, body, answers, { cc, bcc, forward, attachments = [] }) {
+  const mail = new MailComposer({ from: fromHeader(), to: sanitizeHeaderValue(to), cc, bcc, subject, html: body + (forward?.html || ''),
+    attachments: [...attachments, ...(forward?.attachments || [])],
+    ...(answers.inReplyTo && { inReplyTo: answers.inReplyTo, references: answers.inReplyTo }) }).compile();
   // Gmail reads the Bcc header to deliver, then removes it.
   mail.keepBcc = true;
-  return { requestBody: {}, media: { mimeType: 'message/rfc822', body: Readable.from([await mail.build()]) } };
+  return { requestBody: answers.threadId ? { threadId: answers.threadId } : {}, media: { mimeType: 'message/rfc822', body: Readable.from([await mail.build()]) } };
 }
 
 // options.cc / options.bcc (optional): comma-separated addresses.
 // options.forward (optional): forward-original.js's { html, attachments }.
+// options.attachments (optional): email-files.js's attachments, listed before a forwarded email's own.
 async function sendMessage(to, subject, body, threadId = null, inReplyTo = null, options) {
   const gmail = await getGmail();
-  const params = { userId: 'me', ...(options?.forward
-    ? await uploadRequest(to, subject, body, options)
+  const params = { userId: 'me', ...(options?.forward || options?.attachments
+    ? await uploadRequest(to, subject, body, { threadId, inReplyTo: sanitizeHeaderValue(inReplyTo) }, options)
     : { requestBody: { raw: buildRawMessage(to, subject, body, inReplyTo, options || {}), ...(threadId ? { threadId } : {}) } }) };
 
   await runBeforeSend(gmail, options);

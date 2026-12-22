@@ -10,6 +10,7 @@ const { mergePreservedDigestMeta } = require('../services/email/regulatory-email
 const { unblockSender, manualBlockSender } = require('../services/email/spam-blocker');
 const { sendEmailMessage, hasVisibleSignatureContent } = require('../services/email/send-message');
 const { copyRecipients } = require('../services/email/copy-recipients');
+const { receiveFile, storeFile, chosenFiles } = require('../services/email/email-files');
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
@@ -423,14 +424,24 @@ async function sourceMessageId(replyEmailId, threadId) {
   }
 }
 
+// POST /files: stores one file picked for an email. The send or schedule names it by id.
+router.post('/files', receiveFile, async (req, res) => {
+  try {
+    res.status(201).json({ file: await storeFile(req.file, req.technicianId) });
+  } catch (err) {
+    logger.error(`[email] attachment not stored (${err.code || err.name || 'error'})`);
+    res.status(502).json({ error: 'The file was not attached. Try again.' });
+  }
+});
+
 // POST /send — send or reply. The send itself is services/email/send-message.js, shared with the Intelligence Bar's
 // compose_email card.
 router.post('/send', async (req, res) => {
   try {
     const { to, subject, body, threadId, replyEmailId, forwardEmailId } = req.body;
     if (!to || !(body || forwardEmailId)) return res.status(400).json({ status: 'failed', error: 'to and body required' });
-    const { error: copyError, cc, bcc } = copyRecipients(req.body);
-    if (copyError) return res.status(400).json({ status: 'failed', error: copyError });
+    const { error: refused, cc, bcc, files } = { ...await chosenFiles(req.body), ...copyRecipients(req.body) };
+    if (refused) return res.status(400).json({ status: 'failed', error: refused });
 
     const rawKey = req.get?.('X-Idempotency-Key') || req.headers?.['x-idempotency-key'] || req.body?.idempotencyKey;
     const idempotencyKey = typeof rawKey === 'string' && /^[\w:-]{8,128}$/.test(rawKey.trim()) ? rawKey.trim() : null;
@@ -440,7 +451,7 @@ router.post('/send', async (req, res) => {
     // rules). The page sends the replied-to row's id; the header comes from
     // the stored row, as the scheduled send resolves it.
     const inReplyTo = req.body.inReplyTo || (replyEmailId ? await sourceMessageId(replyEmailId, threadId) : undefined);
-    const { status, json } = await sendEmailMessage({ to, cc, bcc, subject, body, threadId, inReplyTo, idempotencyKey, forwardEmailId });
+    const { status, json } = await sendEmailMessage({ to, cc, bcc, subject, body, threadId, inReplyTo, idempotencyKey, forwardEmailId, files });
     res.status(status).json(json);
   } catch (err) {
     // A malformed body (no req.body) is the only way here: sendEmailMessage answers its own failures.
@@ -467,7 +478,7 @@ const CANCELLED_LIST_CAP = 100;
 const { OUTCOME_UNKNOWN_ERRORS } = require('../services/email/scheduled-email-sender');
 const scheduledView = (row) => ({
   id: row.id, to: row.to_address, cc: row.cc_address || '', bcc: row.bcc_address || '', subject: row.subject, draftText: row.draft_text, threadId: row.thread_id,
-  replyEmailId: row.reply_email_id, forwardEmailId: row.forward_email_id, sendAt: row.send_at, status: row.status, sentAt: row.sent_at,
+  replyEmailId: row.reply_email_id, forwardEmailId: row.forward_email_id, files: row.files || [], sendAt: row.send_at, status: row.status, sentAt: row.sent_at,
   // Gmail may have accepted it (outcome_unknown, or cancelled from there):
   // its restored draft must wait for the office's Sent-folder check.
   mayHaveSent: OUTCOME_UNKNOWN_ERRORS.includes(row.last_error),
@@ -519,7 +530,7 @@ router.post('/schedule', async (req, res) => {
     // retry the chosen time may be under a minute away, or already sent.
     const known = await db('scheduled_emails').where({ client_key: clientKey }).first();
     if (known) return res.json({ success: true, scheduled: scheduledView(await consumeFailedRetry(known)) });
-    const { when, cc, bcc, error } = { ...scheduleTimeError(sendAt), ...copyRecipients(req.body) };
+    const { when, cc, bcc, files, error } = { ...scheduleTimeError(sendAt), ...await chosenFiles(req.body), ...copyRecipients(req.body) };
     if (error) {
       // The refusal voids the key in the same step, so a first request
       // still on its way cannot queue under it later; then the browser may
@@ -530,7 +541,7 @@ router.post('/schedule', async (req, res) => {
     }
     const [row] = await db('scheduled_emails').insert({
       to_address: trimmedTo, cc_address: cc, bcc_address: bcc, subject: String(subject || '').trim() || '(no subject)', body_html: textOf(body), draft_text: textOf(draftText),
-      thread_id: threadId || null, reply_email_id: replyEmailId || null, forward_email_id: forwardEmailId, send_at: when, created_by: req.technicianId || null, client_key: clientKey,
+      thread_id: threadId || null, reply_email_id: replyEmailId || null, forward_email_id: forwardEmailId, send_at: when, created_by: req.technicianId || null, client_key: clientKey, files: JSON.stringify(files),
     }).onConflict('client_key').ignore().returning('*');
     const saved = row || await db('scheduled_emails').where({ client_key: clientKey }).first();
     res.json({ success: true, scheduled: scheduledView(saved) });
