@@ -1,24 +1,19 @@
 import React, { forwardRef } from 'react';
-import { Search } from 'lucide-react';
 import { cn } from './cn';
 import { Input } from './Input';
+import { WavesFace } from '../WavesIcons';
 
-// The one admin search bar: an icon, no placeholder and no visible label
+// The one admin search bar: the Waves face, no placeholder and no visible label
 // (phone-first standard, rule 6). A placeholder passed by a caller is dropped.
+// The right padding keeps typed text clear of the mic FocusedBoxMic draws inside the bar.
 // Pass a more specific aria-label when a screen has more than one search.
-// `mic` is a DictationButton drawn inside the bar (owner 2026-12-21: the mic belongs in the search bar).
 export const SearchInput = forwardRef(function SearchInput(
-  { className, mic = null, 'aria-label': ariaLabel = 'Search', ...rest },
+  { className, 'aria-label': ariaLabel = 'Search', ...rest },
   ref
 ) {
   return (
-    <span className={cn('relative block min-w-0', className)}>
-      <Search
-        aria-hidden
-        size={18}
-        strokeWidth={1.8}
-        className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary"
-      />
+    <span className={cn('ui-search relative block min-w-0', className)}>
+      <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
       <Input
         ref={ref}
         enterKeyHint="search"
@@ -27,9 +22,8 @@ export const SearchInput = forwardRef(function SearchInput(
         type="search"
         aria-label={ariaLabel}
         placeholder={undefined}
-        className={cn('!pl-10', mic && '!pr-12')}
+        className="!pl-10 !pr-11"
       />
-      {mic && <span className="absolute inset-y-0 right-0.5 flex items-center">{mic}</span>}
     </span>
   );
 });

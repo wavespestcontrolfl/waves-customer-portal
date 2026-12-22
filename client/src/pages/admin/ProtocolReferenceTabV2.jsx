@@ -642,7 +642,7 @@ export function ProtocolMixCard({
               aria-label={`Select ${item.product.name}`}
             />
           )}
-          <div className="min-w-0">
+          <div className="min-w-0 [overflow-wrap:anywhere]">
             <div className="text-13 font-medium text-zinc-900">
               {item.product?.name || item.raw}
             </div>

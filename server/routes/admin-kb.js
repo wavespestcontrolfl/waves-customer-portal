@@ -39,21 +39,28 @@ router.get('/stats', async (req, res, next) => {
 // ═══════════════════════════════════════════
 router.get('/search', async (req, res, next) => {
   try {
-    const { q, category, source, excludeSources, limit } = req.query;
+    const { category, source, excludeSources, limit, page, status } = req.query;
+    const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     if (!q) return res.status(400).json({ error: 'q param required' });
     // A technician reads explicitly tech-visible active rows only, vendor prices removed.
     const technician = Boolean(knowledgeAudience(req));
-    const results = await KBService.search(q, {
+    const pageSize = parseInt(limit) || 20;
+    const pageNumber = Math.max(parseInt(page) || 1, 1);
+    const { results, total } = await KBService.searchPage(q, {
       category,
-      limit: parseInt(limit) || 20,
+      limit: pageSize,
+      offset: (pageNumber - 1) * pageSize,
+      partialWords: true,
       ...(technician
-        ? { visibleToTechs: true, excludeSources: RETIRED_MIRRORS }
+        ? { visibleToTechs: true, hideInternalWiki: true, excludeSources: RETIRED_MIRRORS }
         : {
+          allStatuses: true,
+          status,
           source: source || undefined,
           excludeSources: mergeExcludedSources(source, excludeSources),
         }),
     });
-    res.json({ results: technician ? technicianKnowledgeRows(results) : results, query: q });
+    res.json({ results: technician ? technicianKnowledgeRows(results) : results, query: q, total, page: pageNumber });
   } catch (err) { next(err); }
 });
 
@@ -70,7 +77,7 @@ router.get('/', async (req, res, next) => {
       status: technician ? 'active' : status,
       confidence,
       ...(technician
-        ? { visibleToTechs: true, activeOnly: true, excludeSources: RETIRED_MIRRORS }
+        ? { visibleToTechs: true, activeOnly: true, hideInternalWiki: true, excludeSources: RETIRED_MIRRORS }
         : {
           visibleToTechs: parseOptionalBool(visible_to_techs),
           source: source || undefined,

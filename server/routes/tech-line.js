@@ -21,6 +21,9 @@
  *   GET  /replies?scheduledServiceIds=a,b → the customer's answer to the
  *                   newest set text for that stop (all its visits), when it
  *                   clearly belongs to it.
+ *   GET  /missed-calls → { calls } — unanswered calls and voicemails on the
+ *                   caller's own number only (services/tech-line-calls.js).
+ *   GET  /missed-calls/:id/voicemail → that voicemail's audio.
  *   POST /call    → { scheduledServiceId } — click-to-call through the shared
  *                   bridge (services/call-bridge.js): Twilio rings the tech's
  *                   cell first, they press 1, the customer is dialed with the
@@ -36,6 +39,8 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
 const { techLineContext } = require('../services/tech-line');
+const { listOwnMissedCalls, ownVoicemailUrl } = require('../services/tech-line-calls');
+const { fetchTwilioRecording } = require('../utils/twilio-recording-url');
 const { placeBridgeCall, activeBridgeCall } = require('../services/call-bridge');
 const crypto = require('crypto');
 const { normalizeGsmPunctuation } = require('../services/messaging/gsm-normalize');
@@ -88,6 +93,33 @@ router.get('/', async (req, res) => {
   } catch (err) {
     logger.error(`[tech-line] line lookup failed (${String(err?.code || err?.name || 'error')})`);
     res.status(503).json({ error: 'Your line could not be checked', code: 'LINE_LOOKUP_FAILED' });
+  }
+});
+
+router.get('/missed-calls', async (req, res) => {
+  try {
+    const ctx = await techLineContext(req.technicianId, { strict: true });
+    res.json({ calls: ctx ? await listOwnMissedCalls(req, ctx.line.number) : [] });
+  } catch (err) {
+    logger.error(`[tech-line] missed calls failed (${String(err?.code || err?.name || 'error')})`);
+    res.status(503).json({ error: 'Your missed calls could not be loaded', code: 'MISSED_CALLS_FAILED' });
+  }
+});
+
+router.get('/missed-calls/:id/voicemail', async (req, res) => {
+  try {
+    if (!UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Voicemail not found' });
+    const ctx = await techLineContext(req.technicianId, { strict: true });
+    const stored = ctx && await ownVoicemailUrl(req, ctx.line.number, req.params.id);
+    if (!stored) return res.status(404).json({ error: 'Voicemail not found' });
+    const audio = await fetchTwilioRecording(stored);
+    if (!audio) return res.status(502).json({ error: 'The voicemail could not be loaded' });
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.setHeader('Cache-Control', 'private, no-store');
+    return res.send(audio);
+  } catch (err) {
+    logger.error(`[tech-line] voicemail failed (${String(err?.code || err?.name || 'error')})`);
+    return res.status(500).json({ error: 'The voicemail could not be loaded' });
   }
 });
 

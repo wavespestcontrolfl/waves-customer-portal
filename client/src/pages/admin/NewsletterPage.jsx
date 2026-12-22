@@ -52,10 +52,10 @@ import {
   Check,
   X,
   Star,
-  Search,
   GitMerge,
 } from "lucide-react";
 import { HistoryView, SubscribersView } from "./NewsletterTabs";
+import { WavesFace } from "../../components/WavesIcons";
 import EmailAutomationsPanelV2 from "./EmailAutomationsPanelV2";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -609,9 +609,9 @@ function FreshnessBadge({ status }) {
   const isFresh = status?.startsWith("fresh_");
   const isStale = status === "stale_recurring" || status === "expired";
   const cls = isFresh
-    ? "bg-zinc-700 text-white"
+    ? "bg-[var(--waves-tint-success-bg)] text-zinc-900"
     : isStale
-      ? "bg-zinc-200 text-zinc-500"
+      ? "bg-zinc-200 text-zinc-600"
       : "bg-zinc-100 text-zinc-500 border border-dashed border-zinc-300";
   return (
     <span
@@ -961,7 +961,7 @@ function EventInboxView() {
                 aria-label="Search"
                 className=""
               >
-                <Search size={13} strokeWidth={1.75} aria-hidden />
+                <WavesFace size={20} />
               </Button>
             </div>
           </div>
@@ -1024,7 +1024,7 @@ function EventInboxView() {
       )}
 
       {/* Event Table */}
-      <div className="bg-white border-hairline border-zinc-200 rounded-sm overflow-x-auto">
+      <div className="bg-white border-hairline border-zinc-200 rounded-sm">
         {loading ? (
           <div className="p-8 text-center text-ui-body text-ink-tertiary">
             Loading events...
@@ -1034,7 +1034,7 @@ function EventInboxView() {
             No events match the current filters.
           </div>
         ) : (
-          <Table className="w-full text-left">
+          <Table layout="records" className="w-full text-left">
             <THead>
               <TR className="border-b border-zinc-100">
                 <TH className="px-3 py-2 text-ui-body font-medium text-ink-tertiary w-8">
@@ -1082,7 +1082,7 @@ function EventInboxView() {
                       className="shrink-0"
                     />
                   </TD>
-                  <TD className="px-3 py-2">
+                  <TD data-label="Event" className="px-3 py-2">
                     <div className="text-ui-body font-medium text-ink-primary leading-snug line-clamp-1">
                       {(() => {
                         const safe = safeHttpUrl(ev.eventUrl);
@@ -1109,22 +1109,22 @@ function EventInboxView() {
                       {ev.sourceName?.split("—")[0]?.trim()}
                     </div>
                   </TD>
-                  <TD className="px-3 py-2 text-ui-body text-ink-secondary">
+                  <TD data-label="Date" className="px-3 py-2 text-ui-body text-ink-secondary">
                     {fmtDate(ev.startAt)}
                   </TD>
-                  <TD className="px-3 py-2 text-ui-body text-ink-secondary">
+                  <TD data-label="City" className="px-3 py-2 text-ui-body text-ink-secondary">
                     {ev.city || "—"}
                   </TD>
-                  <TD className="px-3 py-2">
-                    <FreshnessBadge status={ev.freshnessStatus} />
+                  <TD data-label="Freshness" className="px-3 py-2">
+                    <div><FreshnessBadge status={ev.freshnessStatus} /></div>
                   </TD>
-                  <TD className="px-3 py-2">
+                  <TD data-label="Status" className="px-3 py-2">
                     <div className="flex items-center gap-1.5">
                       <AdminStatusBadge status={ev.adminStatus} />
                       {ev.approvedVia === "auto_curation" && (
                         <span
                           title={ev.curationNote || "Approved by auto-curation"}
-                          className="text-ui-body uppercase tracking-label text-ink-tertiary border-hairline border-zinc-200 rounded px-1 py-0.5"
+                          className="text-ui-body text-ink-tertiary border-hairline border-zinc-200 rounded px-1 py-0.5"
                         >
                           Auto
                         </span>
@@ -1137,14 +1137,14 @@ function EventInboxView() {
                               ev.curationNote ||
                               "Examined by auto-curation, left for human review"
                             }
-                            className="text-ui-body uppercase tracking-label text-ink-tertiary border-hairline border-zinc-200 rounded px-1 py-0.5"
+                            className="text-ui-body text-ink-tertiary border-hairline border-zinc-200 rounded px-1 py-0.5"
                           >
                             Held
                           </span>
                         )}
                     </div>
                   </TD>
-                  <TD className="px-3 py-2 text-ui-body text-ink-secondary u-nums">
+                  <TD data-label="Score" className="px-3 py-2 text-ui-body text-ink-secondary u-nums">
                     {ev.compositeScore ?? "—"}
                   </TD>
                   <TD className="px-3 py-2">

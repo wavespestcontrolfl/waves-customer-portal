@@ -397,6 +397,16 @@ jest.setTimeout(30000);
     expect(await refused(save('sprinklers', { wateringDays: ['Tue'] }, { info: opened }))).toMatchObject({ status: 409 });
   });
 
+  test("a second home's first pet list does not keep the main home's note or plan", async () => {
+    await trx('property_preferences').insert({ customer_id: customerId, pet_details: 'Two dogs', pets_secured_plan: 'Dogs in the garage' });
+    const secondHome = await addHome({ address_line1: '99 Other Ave', is_primary: false });
+    const secondVisit = await addVisit({ property_id: secondHome, service_address_line1: '99 Other Ave', service_address_city: 'Bradenton', service_address_zip: '34205' });
+    await save('pets', { pets: [{ from: null, name: 'Mochi', type: 'Cat' }] }, { id: secondVisit });
+    const { prefs: there } = await require('../services/property-preferences-store').readEffectivePreferences(trx, customerId, secondHome);
+    expect(there).toMatchObject({ pet_count: 1, pet_details: null, pets_secured_plan: null });
+    expect(await prefs()).toMatchObject({ pet_details: 'Two dogs', pets_secured_plan: 'Dogs in the garage' });
+  });
+
   test('a first save with nothing in it leaves no record behind', async () => {
     await save('sprinklers', { irrigationZones: ' ' });
     await save('pets', {});

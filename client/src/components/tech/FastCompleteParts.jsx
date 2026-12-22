@@ -24,11 +24,12 @@ import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { Search } from 'lucide-react';
+import { WavesFace } from '../WavesIcons';
 import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
+import VisitReviewCode from './VisitReviewCode';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -411,17 +412,20 @@ function SpotFlagReviewLink({ response }) {
   );
 }
 
-export function SavedView({ service, summary, notice, response, onCompleted, children }) {
+export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
+  const [texting, setTexting] = useState(false);
+  const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
   return (
     <div className="tech-visit-body">
-      <div className="tech-visit-card">
+      <div className="tech-visit-card [&>p:last-child]:!mb-0">
         <p className="tech-visit-muted">{[service?.address, service?.timeLabel].filter(Boolean).join(' · ') || 'This visit'}</p>
         <p>{summary}</p>
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
+      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
@@ -429,7 +433,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
             {`Next: ${service.driveway.nextLabel} →`}
           </Button>
         )}
-        <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={() => onCompleted?.()}>Next stop</Button>
+        <Button {...nextStop} className={cn('tech-visit-action tech-visit-wide', nextStop.className)} onClick={() => onCompleted?.()}>Next stop</Button>
       </div>
     </div>
   );
@@ -1193,7 +1197,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
   const input = (
     <Input
-      className={quiet ? 'tech-visit-control !pl-10' : 'tech-visit-control'}
+      className={quiet ? 'tech-visit-control !pl-10 !pr-10' : 'tech-visit-control !pr-10'}
       type="search"
       aria-label={quiet ? 'Search tips' : undefined}
       value={query}
@@ -1203,7 +1207,7 @@ function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, on
   );
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />

@@ -9,6 +9,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = require('../services/scheduling/occupancy');
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { billingTech, fenceTechRoute, techHandlesBilling, billingAccess, alertTechBilling, invoiceForCaller, money, customerOfVisit, customerOfVisitQuery } = require('../services/tech-billing');
 const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -12144,7 +12145,7 @@ router.get('/list', async (req, res, next) => {
       );
     const byDate = (qb) => qb
       .orderBy('scheduled_services.scheduled_date')
-      .orderByRaw('COALESCE(scheduled_services.route_order, 999)');
+      .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.id'); // id: ties never move between pages
     const exactServices = await byDate(listColumns(q)).limit(limit).offset(offset);
 
     // Sound-alike appointments: when the exact search found
@@ -26833,10 +26834,12 @@ async function resolveAcceptedSwitchTarget(scheduledServiceId, conn = db) {
 // the appointment sheet's "switch this accepted customer to annual prepay"
 // action. Same rule as `enabled` — the sheet renders the action only on true,
 // never an offered choice that no-ops while the lane is dark.
-router.get('/annual-prepay-availability', requireAdmin, async (_req, res, next) => {
+// A technician who handles billing (tech-billing.js) gets switchEnabled only: the
+// prepay-on-book control belongs to the office's New Appointment form.
+router.get('/annual-prepay-availability', (req, res, next) => (techHandlesBilling(req) ? next() : requireAdmin(req, res, next)), async (req, res, next) => {
   try {
     res.json({
-      enabled: isEnabled('prepayOnBook'),
+      enabled: req.techRole === 'technician' ? false : isEnabled('prepayOnBook'),
       switchEnabled: isEnabled('onsitePrepaySwitch'),
     });
   } catch (err) { next(err); }
@@ -27450,7 +27453,7 @@ async function computeAnnualPrepayPreview(query, conn = db, { switchLane: switch
 // prepay-switch endpoint can run the SAME eligibility+pricing computation
 // server-side instead of trusting a payload the client carried over from an
 // earlier preview call.
-router.get('/annual-prepay-preview', requireAdmin, async (req, res, next) => {
+router.get('/annual-prepay-preview', billingAccess(customerOfVisitQuery), async (req, res, next) => {
   try {
     const out = await computeAnnualPrepayPreview(req.query);
     if (out.httpStatus) return res.status(out.httpStatus).json(out.httpBody);
@@ -27516,7 +27519,7 @@ function prepaySwitchMatchesExpected(live, expected) {
 // payable") and nothing is voided here. Paying the prepay closes it
 // (annual-prepay-renewals closeAcceptInvoiceReplacedByPaidTerm).
 async function runPrepaySwitch({
-  visitId, acknowledgeNoticedAmount, actor, switchLane, expected, auditSource, payPageInvoiceId = null,
+  visitId, acknowledgeNoticedAmount, actor, switchLane, expected, auditSource, payPageInvoiceId = null, tech,
 }) {
   // Server-derived eligibility + pricing — the same computation the sheet
   // previewed, re-run fresh so nothing stale or client-shaped is minted.
@@ -27888,9 +27891,7 @@ async function runPrepaySwitch({
             || ['void', 'cancelled', 'canceled', 'refunded'].includes(String(bound.status || '').toLowerCase());
         }
         if (!rebindable) {
-          const err = new Error('An existing annual prepay term is still bound to another invoice — resolve it from Customer 360');
-          err.switchConflict = true;
-          throw err;
+          throw Object.assign(new Error('An existing annual prepay term is still bound to another invoice — resolve it from Customer 360'), { switchConflict: true });
         }
         await trx('annual_prepay_terms')
           .where({ id: term.id })
@@ -27898,7 +27899,7 @@ async function runPrepaySwitch({
         term.prepay_invoice_id = invoice.id;
       }
       mintedTerm = term;
-
+      await fenceTechRoute(trx, tech, lockCustomerId);
     });
   } catch (err) {
     if (err && err.annualPrepayOverlap) return { httpStatus: 409, httpBody: err.annualPrepayOverlap };
@@ -27939,7 +27940,12 @@ async function runPrepaySwitch({
   return { invoice, voided, term: mintedTerm, mintPayload, customerId: target.anchor.customer_id || target.visit.customer_id };
 }
 
-router.post('/:id/prepay-switch', requireAdmin, async (req, res, next) => {
+// One bell per invoice the undo just re-created; a retry that finds it already there mints nothing and rings nothing.
+async function bellForRestored(req, invoice) {
+  if (invoice) await alertTechBilling(req, { invoice, what: `${money(invoice.total)} restored invoice`, did: 'cancelled a prepay, which put back the bill' });
+}
+
+router.post('/:id/prepay-switch', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     if (!isEnabled('onsitePrepaySwitch')) return res.status(404).json({ error: 'Not found' });
     const out = await runPrepaySwitch({
@@ -27947,9 +27953,11 @@ router.post('/:id/prepay-switch', requireAdmin, async (req, res, next) => {
       acknowledgeNoticedAmount: req.body?.acknowledgeNoticedAmount === true,
       actor: { id: req.technicianId || null, name: req.technician?.name || null },
       auditSource: 'on-site switch',
+      tech: billingTech(req),
     });
     if (out.httpStatus) return res.status(out.httpStatus).json(out.httpBody);
-    res.status(201).json({ invoice: out.invoice, voided: out.voided });
+    await alertTechBilling(req, { invoice: out.invoice, what: `${money(out.invoice.total)} annual prepay`, did: 'switched them to a prepaid year' });
+    res.status(201).json({ invoice: invoiceForCaller(req, out.invoice), voided: out.voided });
   } catch (err) { next(err); }
 });
 
@@ -27970,7 +27978,7 @@ router.post('/:id/prepay-switch', requireAdmin, async (req, res, next) => {
 // claims success ONLY on this answer; a paid-but-pending state is repaired
 // synchronously here (the sync is idempotent) before answering. Ungated like
 // the undo: it is read-and-repair for switches already in flight.
-router.get('/:id/prepay-switch/status', requireAdmin, async (req, res, next) => {
+router.get('/:id/prepay-switch/status', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     const invoiceId = String(req.query.invoiceId || '').trim();
     if (!invoiceId) return res.status(400).json({ error: 'invoiceId is required' });
@@ -28034,7 +28042,7 @@ router.get('/:id/prepay-switch/status', requireAdmin, async (req, res, next) => 
 // endpoint is admin-only, provenance-bound, marker-idempotent, and refuses
 // under any live prepay term, so keeping it reachable while the lane is dark
 // exposes nothing new; only NEW switches (preview + mint) are gated.
-router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
+router.post('/:id/prepay-switch/undo', billingAccess(customerOfVisit), async (req, res, next) => {
   try {
     const target = await resolveAcceptedSwitchTarget(req.params.id);
     if (!target.ok) return res.status(target.status || 409).json({ error: target.blockReason });
@@ -28053,8 +28061,7 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
     // nothing. No estimate origin ⇒ nothing was superseded ⇒ nothing to
     // restore.
     const provenance = target.estimateId ? acceptProvenanceRe(target.estimateId) : null;
-    const restored = [];
-    const failed = [];
+    const restored = [], failed = [];
     for (const id of ids) {
       // IDEMPOTENT + TRANSACTIONAL (Codex P0 r3): the voided row is locked,
       // the restore-marker check and the re-mint commit together, and the
@@ -28111,9 +28118,7 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
           if (!provenance || !provenance.test(String(row.notes || ''))) return { skipped: true };
           const supersededBy = /\[prepay-switch-superseded-by:([^\]]+)\]/.exec(String(row.notes || ''));
           if (!supersededBy) return { skipped: true };
-          const prepayRow = await trx('invoices')
-            .where({ id: supersededBy[1] })
-            .first('id', 'status');
+          const prepayRow = await trx('invoices').where({ id: supersededBy[1] }).first('id', 'status');
           const prepayDead = !!prepayRow
             && ['void', 'cancelled', 'canceled', 'refunded'].includes(String(prepayRow.status || '').toLowerCase());
           // Surfaced, not silently skipped (Codex P0 r17): the operator must
@@ -28186,6 +28191,7 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
           if (lines.length === 0) return { failed: { id, invoiceNumber: row.invoice_number || null, error: 'no readable line items' } };
           let recreated;
           try {
+            await fenceTechRoute(trx, billingTech(req), undoCustomerId);
             recreated = await InvoiceService.create({
               database: trx,
               customerId: row.customer_id,
@@ -28199,12 +28205,12 @@ router.post('/:id/prepay-switch/undo', requireAdmin, async (req, res, next) => {
               dueDate: etDateString(),
             });
           } catch (createErr) {
-            // Caught INSIDE the transaction so the failure report keeps the
-            // row's identity; nothing was written, so committing is a no-op.
+            // Caught INSIDE the transaction: the report keeps the row's identity, and nothing was written.
             return { failed: { id, invoiceNumber: row.invoice_number || null, error: createErr.message } };
           }
-          return { restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
+          return { minted: recreated, restored: { replacedInvoiceId: id, invoiceId: recreated?.id || null, invoiceNumber: recreated?.invoice_number || null } };
         });
+        await bellForRestored(req, outcome.minted);
         if (outcome.restored) restored.push(outcome.restored);
         else if (outcome.failed) failed.push(outcome.failed);
       } catch (err) {

@@ -366,6 +366,16 @@ function costLineFromUsage(row, areaSqFt = 0) {
   };
 }
 
+// costLineFromUsage that also prices bait blocks from a pail sold by weight (unit_weight_oz a block). The Product usage page shows
+// the cost of one station; the estimate audit multiplies it by the quoted stations. The pricing-config check samples no rodent job.
+function costLineWithBlockWeight(row, areaSqFt = 0) {
+  const line = costLineFromUsage(row, areaSqFt);
+  const blockOz = countNoun(row.usage_unit) === 'block' ? numberOrNull(row.unit_weight_oz) : null;
+  if (line.source || !(blockOz > 0)) return line;
+  const weighed = costLineFromUsage({ ...row, usage_amount: usageAmountForArea(row, areaSqFt) * blockOz, usage_per_1000sf: null, usage_unit: 'oz' });
+  return weighed.source ? { ...weighed, usageAmount: line.usageAmount } : line;
+}
+
 // Count-based packs: how many units a quantity holds when it carries no
 // measurable size — "10 stations", "20 count", "12 ct", "1 trap", a bare
 // "25" — and WHAT is counted. Returns { count, unit } or null; measured packs
@@ -439,6 +449,7 @@ module.exports = {
   convertToOz,
   countUnitsCompatible,
   costLineFromUsage,
+  costLineWithBlockWeight,
   normalizeQuantityToOz,
   normalizeUnit,
   numberOrNull,

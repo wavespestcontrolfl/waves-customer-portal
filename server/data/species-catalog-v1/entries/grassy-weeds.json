@@ -1108,5 +1108,133 @@
       "common_problems": [],
       "frond_pattern_note": null
     }
+  },
+  {
+    "slug": "sandbur",
+    "kind": "weed",
+    "common_name": "Sandbur (Sandspur)",
+    "aka": [
+      "Sandspur",
+      "Southern Sandbur"
+    ],
+    "aliases": [
+      "sandbur",
+      "sandburs",
+      "sandspur",
+      "sandspurs",
+      "southern sandbur",
+      "cenchrus"
+    ],
+    "scientific_name": "Cenchrus spp.",
+    "rank": "genus",
+    "group": "grassy-weeds",
+    "subgroup": null,
+    "site_category": "Lawn weeds",
+    "stages": [],
+    "sign_of": [],
+    "traits": [
+      "Seed head is a spike of round, spiny burs that stick to skin, socks and fur",
+      "Stems are round with a reddish tint and bend up from the base",
+      "Flat blades that can feel like sandpaper on top",
+      "Most common in dry, sandy, thin turf"
+    ],
+    "look_alikes": [
+      {
+        "slug": "crabgrass",
+        "difference": "Sandbur carries spiny burs along one spike; crabgrass has several thin, smooth seed branches spreading like fingers.",
+        "next_photo": "A photo of the seed head without touching the burs.",
+        "photo_can_confirm": true
+      },
+      {
+        "slug": "goosegrass",
+        "difference": "Sandbur has spiny burs and reddish, round stems; goosegrass has a flat, whitish center and a zipper-like seed head with no spines.",
+        "next_photo": "A photo of the seed head and one of the center of the plant.",
+        "photo_can_confirm": true
+      }
+    ],
+    "where": [
+      "lawn-garden"
+    ],
+    "looks": [
+      "weed"
+    ],
+    "verdict": "watch",
+    "role": "weed",
+    "risk": "low",
+    "action": "fix_conditions",
+    "season_basis": "observed",
+    "safety": {
+      "stings": false,
+      "bites": false,
+      "venomous": false,
+      "irritant": false,
+      "disease_vector": false,
+      "structural": false,
+      "allergen": false,
+      "protected": false,
+      "toxic_to_pets": false,
+      "regulated": false
+    },
+    "safety_line": null,
+    "range": "common",
+    "active_months": [
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+    ],
+    "peak_months": [
+      10,
+      11,
+      12
+    ],
+    "service": {
+      "line": "lawn",
+      "key": null,
+      "label": "Lawn Care",
+      "inspection_first": false,
+      "referral": null
+    },
+    "urgency": "moderate",
+    "copy": {
+      "what_it_means": "A grassy weed of dry, sandy, thin lawns. Its sharp burs stick to shoes, clothing and fur, so wear shoes and gloves near it and check pets’ paws. A thick, healthy lawn is the best defense. A technician looks at turf thickness, watering and the season, since prevention works best before seeds sprout.",
+      "fact": "Each bur holds one to three seeds, so a bur stuck to a shoe or a dog can start a new patch somewhere else."
+    },
+    "tech_notes": "Sprouting starts in late spring and continues through fall; burs come late in the year. Plants can live through a mild winter. Mowing alone does not stop it. Clean the mower and shoes before leaving the property. Per label if herbicide is used.",
+    "links": {
+      "site_page": null,
+      "guides": []
+    },
+    "legacy_slugs": [],
+    "sources": [
+      "https://ask.ifas.ufl.edu/publication/AG373",
+      "https://gardeningsolutions.ifas.ufl.edu/care/weeds-and-invasive-plants/weedy-grasses/",
+      "https://ask.ifas.ufl.edu/publication/EP634"
+    ],
+    "verification": [],
+    "review": {
+      "status": "owner_approved",
+      "notes": "Owner approved 2026-12-22 (15 issues from the owner lawn and tree issue list). AG373 is written for hayfields; only its plant description and season are used. Peak follows its late-fall flowering.",
+      "approval_hash": "69db8c2e60a335607eb4f227274b04dc741241b3128761149ceb3e339a2e7944"
+    },
+    "plant": {
+      "type": "grassy",
+      "life_cycle": "annual_warm",
+      "spreads_by": [
+        "seed"
+      ],
+      "id_cues": [
+        "Spike of round, spiny burs",
+        "Round stems with a reddish tint, bent at the base",
+        "Flat blades, rough on top"
+      ],
+      "common_problems": [],
+      "frond_pattern_note": null
+    }
   }
 ]

@@ -33,4 +33,16 @@ function canonicalTwilioRecordingUrl(rawUrl) {
   return url.toString();
 }
 
-module.exports = { canonicalTwilioRecordingUrl };
+// The recording's audio, or null when its address is not Twilio's or Twilio refuses it.
+async function fetchTwilioRecording(rawUrl) {
+  const url = canonicalTwilioRecordingUrl(rawUrl);
+  if (!url) return null;
+  const { accountSid, authToken } = require('../config').twilio;
+  const response = await fetch(url, {
+    headers: { Authorization: `Basic ${Buffer.from(`${accountSid}:${authToken}`).toString('base64')}` },
+    redirect: 'manual',
+  });
+  return response.ok ? Buffer.from(await response.arrayBuffer()) : null;
+}
+
+module.exports = { canonicalTwilioRecordingUrl, fetchTwilioRecording };

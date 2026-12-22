@@ -1,5 +1,5 @@
 const db = require('../models/db');
-const { costLineFromUsage, usageOncePerPackage } = require('./product-costing');
+const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { matchServiceProtocol } = require('./protocol-matcher');
 const { lineFlagsBlockPercentDiscount } = require('./pricing-engine/discount-engine');
 const { resolveEstimateLines, containerPricesAnything } = require('./estimate-result-container');
@@ -705,12 +705,16 @@ async function loadInventoryCostRows() {
       'products_catalog.cost_unit',
       'products_catalog.best_price',
       'products_catalog.unit_size_oz',
+      'products_catalog.unit_weight_oz',
       'products_catalog.container_size',
       'products_catalog.inventory_unit',
       'products_catalog.best_vendor',
     );
   return { available: true, rows };
 }
+
+// The Rodent Bait lists hold the bait for ONE station, so a visit costs the list times the stations.
+const PER_STATION_TYPES = new Set(['Rodent Bait', 'Commercial Rodent Bait']);
 
 function inventoryCostFromRows(serviceKey, dimensions, inventory, serviceTypesOverride = null, serviceTypeFixedMultipliers = {}) {
   const map = SERVICE_MAP[serviceKey];
@@ -732,11 +736,14 @@ function inventoryCostFromRows(serviceKey, dimensions, inventory, serviceTypesOv
   let totalPerVisit = 0;
   let fixedCost = 0;
   const lines = rows.map((row) => {
-    const cost = costLineFromUsage(row, areaSqFt);
+    const cost = costLineWithBlockWeight(row, areaSqFt);
     if (cost.warning) warnings.push(cost.warning);
-    const multiplier = Number(serviceTypeFixedMultipliers[row.service_type] || 1);
-    const lineCost = (cost.cost || 0) * multiplier;
-    const isFixed = serviceTypeFixedMultipliers[row.service_type] != null || usageOncePerPackage(row);
+    const perStation = PER_STATION_TYPES.has(row.service_type);
+    const stated = serviceTypeFixedMultipliers[row.service_type];
+    if (perStation && !stated) warnings.push(`${row.product_name}: station count not saved, so the cost covers one station`);
+    const lineCost = (cost.cost || 0) * Number(stated || 1);
+    // A stated multiplier is a whole-program count, except the bait stations: those are refilled every visit.
+    const isFixed = (stated != null && !perStation) || usageOncePerPackage(row);
     if (isFixed) fixedCost += lineCost;
     else totalPerVisit += lineCost;
     return {
@@ -1155,11 +1162,24 @@ function normalizeProposalLines(estimate) {
   return lines;
 }
 
+// A container's lines with THE rodent bait line's bait list (home or business) and station count,
+// from its row, its raw engine line, or the count the mapper keeps beside them (results.rodBait).
+// With several rodent lines none of them owns the count: the cost then says it covers one station.
+function withBaitStations(lines, container) {
+  const baitLines = lines.filter((line) => line.serviceKey === 'rodent_bait');
+  if (baitLines.length !== 1) return lines;
+  const rows = [...(container?.recurring?.services || []), ...(container?.lineItems || [])].filter((row) => /^(commercial_)?rodent_bait$/.test(row?.service));
+  const stations = [...rows, container?.results?.rodBait].map((row) => Number(row?.stations)).find((count) => count > 0);
+  const list = rows.some((row) => row.service === 'commercial_rodent_bait') ? 'Commercial Rodent Bait' : 'Rodent Bait';
+  if (stations) Object.assign(baitLines[0], { cogsServiceTypes: [list], cogsServiceTypeFixedMultipliers: { [list]: stations } });
+  return lines;
+}
+
 // How the audit reads a persisted result container's lines (the collectors the container module
 // merges): the structured recurring and one-time lines, and the raw engine line items.
 const LINE_COLLECTORS = {
-  mapped: (container, setupOpts) => [...normalizeRecurringLines(container), ...normalizeOneTimeLines(container, setupOpts)],
-  raw: (container, setupOpts) => normalizeEngineLineItems(container, setupOpts),
+  mapped: (container, setupOpts) => withBaitStations([...normalizeRecurringLines(container), ...normalizeOneTimeLines(container, setupOpts)], container),
+  raw: (container, setupOpts) => withBaitStations(normalizeEngineLineItems(container, setupOpts), container),
   engineIdAliases: ENGINE_ID_ALIASES,
 };
 

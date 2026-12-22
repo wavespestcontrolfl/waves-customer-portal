@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { ActionFeedback, Button } from "../../../../components/ui";
 import { adminFetch } from "../../../../utils/admin-fetch";
@@ -31,7 +32,7 @@ export default function FactHistory({ fact }) {
   }, [open, events, fact.id, fact.updated_at]);
 
   return (
-    <div className="mt-3 border-t-hairline border-zinc-200 pt-2">
+    <div className="mt-3 border-t border-hairline border-zinc-200 pt-2">
       <Button variant="ghost" size="sm" aria-expanded={open} onClick={() => setOpen(!open)}>
         {open ? "Hide history" : "History"}
       </Button>

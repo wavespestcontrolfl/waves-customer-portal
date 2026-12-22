@@ -51,8 +51,6 @@ async function main() {
           const state = url.searchParams.get('status');
           const facts = { draft: [{ id: '11111111-1111-4111-8111-111111111111', topic: 'Fixture company fact', fact_text: 'We service the fixture area.', status: 'draft', check_result: { blocks: [], warnings: [] }, created_at: '2026-11-25T15:00:00Z' }], approved: [], retired: [] }[state] || [];
           body = url.pathname.endsWith('/history') ? { events: [] } : url.pathname.endsWith('/preview') ? { lines: '', count: 0, version: '', ids: [] } : { facts, nextCursor: null, viewer: { ownerActions: fixtureRole === 'admin' } };
-        } else if (url.pathname === '/api/admin/kb/stats') {
-          body = { active: entries.length, techVisible: entries.filter((e) => e.visible_to_techs).length, flagged: 0, stale: 0, lowConfidence: 0 };
         } else if (url.pathname === '/api/admin/kb' && method === 'GET') {
           body = { entries, total: entries.length, page: 1 };
         } else if (url.pathname === '/api/admin/kb/search') {

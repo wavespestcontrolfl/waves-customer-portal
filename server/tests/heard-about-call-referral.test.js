@@ -66,7 +66,13 @@ describe('call processor writes the call answer like the other fill-only lead fi
   const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
 
   test('fills heard_about only while the lead has none', () => {
-    expect(src).toContain('if (callHeardAbout && isEmpty(current?.heard_about)) leadUpdates.heard_about = callHeardAbout;');
+    // The locked write drops it when the lead has an answer or a cleared box; the direct write judges the row itself.
+    const { dropFilledLeadColumns } = require('../services/call-recording-processor')._test;
+    const kept = (heard_about) => dropFilledLeadColumns({ heard_about: 'yelp' }, { heard_about });
+    expect(kept(null)).toEqual({ heard_about: 'yelp' });
+    expect(kept('nextdoor')).toEqual({});
+    expect(kept('')).toEqual({});
+    expect(src).toContain('enrichmentWrite.update({ ...leadUpdates, ...heardAboutFillIfEmpty(db, { heardAbout: callHeardAbout }) })');
   });
 
   test('re-decided under the row lock and re-supplied on a restamp', () => {

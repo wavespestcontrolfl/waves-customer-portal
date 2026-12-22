@@ -8,7 +8,7 @@ import { InlineSearchInput } from "./InlineSearchInput";
 afterEach(cleanup);
 
 describe("InlineSearchInput", () => {
-  it("renders a decorative magnifier with accessible name, no placeholder, and forwards ref/onChange", () => {
+  it("renders a decorative Waves face with accessible name, no placeholder, and forwards ref/onChange", () => {
     const ref = createRef();
     const onChange = vi.fn();
     const { container } = render(
@@ -19,7 +19,7 @@ describe("InlineSearchInput", () => {
     expect(ref.current).toBe(input);
     expect(input).not.toHaveAttribute("placeholder");
     expect(input.style.paddingLeft).toBe("40px");
-    const icon = container.querySelector("svg");
+    const icon = container.querySelector('[data-icon="waves-face"]');
     expect(icon).toBeInTheDocument();
     expect(icon).toHaveAttribute("aria-hidden", "true");
 
@@ -27,12 +27,12 @@ describe("InlineSearchInput", () => {
     expect(onChange).toHaveBeenCalledOnce();
   });
 
-  it("drops the magnifier and left padding when icon is false", () => {
+  it("drops the face and left padding when icon is false", () => {
     const { container } = render(
       <InlineSearchInput icon={false} aria-label="Discount code" value="" onChange={() => {}} />,
     );
     const input = screen.getByRole("textbox", { name: "Discount code" });
-    expect(container.querySelector("svg")).toBeNull();
+    expect(container.querySelector('[data-icon="waves-face"]')).toBeNull();
     expect(input.style.paddingLeft).toBe("");
   });
 });

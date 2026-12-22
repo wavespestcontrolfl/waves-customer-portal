@@ -2151,7 +2151,18 @@ router.post('/call-complete', async (req, res) => {
 // =========================================================================
 // POST /api/webhooks/twilio/voicemail-complete — Terminal <Record> action
 // =========================================================================
-router.post('/voicemail-complete', (req, res) => {
+// The voicemail recorder's own callback, and no other's: it is the proof that this recording is a voicemail and not
+// a call someone answered. A technician may play only such a recording (services/tech-line-calls.js).
+async function stampVoicemailRecording(body) {
+  const recordingSid = /\bRE[0-9a-f]{32}\b/i.exec(`${body?.RecordingSid || ''} ${body?.RecordingUrl || ''}`)?.[0];
+  if (!body?.CallSid || !recordingSid) return;
+  await db('call_log').where('twilio_call_sid', body.CallSid).update({
+    metadata: db.raw("jsonb_set(COALESCE(metadata, '{}'::jsonb), '{voicemail_recording_sid}', to_jsonb(?::text), true)", [recordingSid]),
+  }).catch((err) => logger.warn(`[voicemail-complete] recording stamp failed for ${maskSid(body.CallSid)} (${err?.code || err?.name || 'error'})`));
+}
+
+router.post('/voicemail-complete', async (req, res) => {
+  await stampVoicemailRecording(req.body);
   res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response></Response>');
 });
 

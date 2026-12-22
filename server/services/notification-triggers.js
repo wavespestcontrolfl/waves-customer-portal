@@ -164,8 +164,15 @@ function sanitizeNotificationValue(value, key = '') {
 
 function sanitizeNotificationPayload(triggerKey, payload = {}) {
   if (TRIGGER_REGISTRY[triggerKey]?.allowContactDetails) return payload;
-  return sanitizeNotificationValue(payload);
+  const clean = sanitizeNotificationValue(payload);
+  // Decided on the words as they came: the cleaned copy can lose the card or account number that made it a billing text.
+  if (CUSTOMER_TEXT_TRIGGERS.has(triggerKey) && isBillingText(payload?.message)) return { ...clean, billing: true };
+  return clean;
 }
+
+// The technician-visible alerts that quote a customer's text.
+const CUSTOMER_TEXT_TRIGGERS = new Set(['sms_reply', 'appointment_reschedule_intent']);
+const isBillingText = (words) => require('./tech-visit-texts').isBillingBody(words);
 
 // Emoji strip (owner ruling 2026-07-30, see utils/strip-emoji.js) applies
 // here too: this `built` object also feeds the Web Push payload, which never
@@ -191,6 +198,12 @@ function sanitizeBuiltNotification(built = {}, trigger = {}) {
 // list a technician reads both use it; an admin's copy is unchanged. Null = the trigger names no techOmit keys.
 function technicianCopy(triggerKey, payload) {
   const trigger = TRIGGER_REGISTRY[triggerKey];
+  // A reschedule request that also talks about money: the request and the visit stay, the customer's words go.
+  if (triggerKey === 'appointment_reschedule_intent' && (payload?.billing || isBillingText(payload?.message))) {
+    const noWords = { ...payload, message: require('./tech-visit-texts').BILLING_NOTE };
+    const { title, body, link } = sanitizeBuiltNotification(trigger.build(noWords), trigger);
+    return { title, body, link, payload: noWords };
+  }
   if (!trigger?.techOmit?.length) return null;
   const techPayload = { ...(payload || {}) };
   for (const key of trigger.techOmit) delete techPayload[key];
@@ -200,6 +213,25 @@ function technicianCopy(triggerKey, payload) {
   return { title: built.title, body: built.body, link, payload: techPayload };
 }
 
+// A customer's text about money or a card, as a technician reads it in the bell list: that it came, not its words
+// (owner 2026-11-29; the Messages page hides the same texts).
+function technicianTextRow(row, meta) {
+  const words = [row.body, row.detail, meta.payload?.message].filter(Boolean).join('\n');
+  if (!meta.payload?.billing && !isBillingText(words)) return row;
+  const { message: _message, ...payload } = meta.payload || {};
+  return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null, metadata: { ...meta, payload } };
+}
+
+// A follow-up reminder about such a text quotes it (sms-operational-actions.js overdueBellCopy). Only the quotes are the
+// customer's words; `billing` was set on the row from the words before they were cleaned.
+function technicianFollowupRow(row, meta) {
+  const quoted = [...`${row.body || ''}\n${row.detail || ''}`.matchAll(/“([^”]*)/g)].map((m) => m[1]).join('\n');
+  if (!meta.billing && !isBillingText(quoted)) return row;
+  return { ...row, body: require('./tech-visit-texts').BILLING_NOTE, detail: null };
+}
+
+const TEXT_ROW_COPIES = { sms_reply: technicianTextRow, sms_operational_followup: technicianFollowupRow };
+
 // The stored bell row as a technician reads it (NotificationService.getAdminNotifications). A row whose trigger
 // names techOmit keys is rebuilt from its stored payload; one with no stored payload keeps its title and loses its
 // body (fail closed). Every other row is returned as stored.
@@ -208,9 +240,12 @@ function technicianRowCopy(row) {
   if (typeof meta === 'string') {
     try { meta = JSON.parse(meta); } catch { meta = null; }
   }
-  if (!TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length) return row;
-  if (!meta.payload) return { ...row, body: null };
-  const copy = technicianCopy(meta.triggerKey, meta.payload);
+  const quoting = TEXT_ROW_COPIES[meta?.triggerKey];
+  if (quoting) return quoting(row, meta);
+  const omits = TRIGGER_REGISTRY[meta?.triggerKey]?.techOmit?.length;
+  if (omits && !meta.payload) return { ...row, body: null };
+  const copy = technicianCopy(meta?.triggerKey, meta?.payload);
+  if (!copy) return row;
   return { ...row, title: copy.title, body: copy.body, link: copy.link, metadata: { ...meta, payload: copy.payload } };
 }
 
@@ -620,22 +655,6 @@ const TRIGGER_REGISTRY = {
       },
       };
     },
-  },
-  // Written directly by messenger-inbox.js ringBell (raiseAdminAlert with a per-thread dedupeKey and bell: true):
-  // one standing bell per Facebook thread. Registered so the row carries a known trigger key and the phone banner
-  // (bell-banners.js) has a type to send under. `build` takes the written row's own words as
-  // alertTitle/alertBody/alertLink. Admin-only (not techVisible), as the bell row already is.
-  messenger_reply: {
-    label: 'Facebook message',
-    category: 'alert',
-    priority: 'high',
-    group: 'Communication',
-    rule: { area: 'Comms', severity: 'needs-you', who: 'person', doneWhen: 'customer_answered', closedBy: 'server/services/messenger-inbox.js', contact: true },
-    build: (p) => ({
-      title: p.alertTitle || 'New Facebook message',
-      body: p.alertBody || 'Open the thread to read it and reply.',
-      link: p.alertLink || '/admin/communications#tab=messenger',
-    }),
   },
   // The phone banner for a new-lead email (bell-banners.js kind new_lead_email, owner 2026-11-04
   // "ring new"). The bell row is the plain 'new_lead' category row email-actions.js already writes, which carries no
@@ -1805,8 +1824,10 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
 // Whose phone rings, out of everyone the shared list row is for. A customer TEXT rings a technician only for a visit today or
 // tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. techLine: the technician
 // line the text came to; its holder gets a card and a banner from tech-line.js, so this alert leaves that one phone to it.
-async function phonesThatRing(triggerKey, users, customerId, techLine) {
+// A text about money or a card rings no technician: its words are the office's (owner 2026-11-29).
+async function phonesThatRing(triggerKey, users, customerId, techLine, payload) {
   if (triggerKey !== 'sms_reply') return users;
+  if (isBillingText(payload?.message)) return users.filter((u) => u.role !== 'technician');
   const onlyVisitSoon = require('../config/feature-gates').techLoginPrivacyLive?.();
   const holder = techLine ? await require('./tech-line').technicianForLine(techLine) : null;
   const { technicianHasVisitSoon } = require('./technician-visit-scope');
@@ -1928,7 +1949,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
     // No row = the trigger's default (on, or off for quietByDefault triggers).
     const anyBellEnabled = bellWanted(trigger, activeAdmins, prefs);
-    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine))
+    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, techLine, payload))
       .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
       .map((u) => u.id);
     let bellWritten = false;

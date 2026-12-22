@@ -1,7 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
-import { LayoutDashboard } from "lucide-react";
-import AdminCommandHeader from "../../../components/admin/AdminCommandHeader";
+import AdminSectionNav from "../../../components/admin/AdminSectionNav";
 import { Button, Card, CardBody, Field, Input } from "../../../components/ui";
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
 
@@ -190,21 +189,17 @@ export default function DashboardJumpNav({
     }
   };
 
-  // The negative offset lets the title row scroll away: only the tabs and the periods stay in view.
   return (
-    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-4 md:sticky md:-top-20 md:bg-surface-page md:pb-2">
-      <AdminCommandHeader
-        title="Dashboard"
-        icon={LayoutDashboard}
-        sections={sections.map((section) => ({ key: section.id, label: section.label }))}
-        activeKey={current}
-        onSectionChange={jumpTo}
-        ariaLabel="Dashboard sections"
-        navGridClassName="grid-cols-5"
-        variant="workspace"
-        sticky={false}
-        className="!mb-2 md:!pb-0"
-      />
+    <div ref={navRef} data-qa="dashboard-jump-nav" className="z-20 mb-4 md:sticky md:-top-6 md:bg-surface-page md:pb-2 md:pt-2 md:-mt-2">
+      <AdminSectionNav workspace label="Dashboard sections" active={current} className="ui-workspace-nav ui-workspace-subnav mb-2"
+        items={sections.map(({ id }) => ({ key: id }))}>
+        {sections.map(({ id, label }) => (
+          <button key={id} type="button" onClick={() => jumpTo(id)} aria-current={id === current ? "page" : undefined}
+            className="ui-workspace-nav-action u-focus-ring">
+            {label}
+          </button>
+        ))}
+      </AdminSectionNav>
       <PeriodRow {...periodProps} />
     </div>
   );

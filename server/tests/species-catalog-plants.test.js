@@ -63,14 +63,15 @@ const FRAC_TOKEN = /\b(FRAC|HRAC|IRAC)\b/i;
 const isHostValid = (h) => HOST_BASE.includes(h) || (entriesBySlug.has(h) && isPlantKind(entriesBySlug.get(h).kind));
 
 // 358 approved entries (239 pest + 72 plant + 47 condition) plus the 19 draft entries of
-// the 2026-09-30 yard-rotation species set (7 pest + 4 plant + 8 condition) = 377 loaded.
-describe('L1b catalog size (76 plant + 55 condition + 246 pest = 377 loaded, 358 approved)', () => {
+// the 2026-09-30 yard-rotation species set (7 pest + 4 plant + 8 condition)
+// and the 15 approved 2026-12-22 (7 pest + 2 plant + 6 condition) = 392 loaded.
+describe('L1b catalog size (78 plant + 61 condition + 253 pest = 392 loaded, 373 approved)', () => {
   test('section and total counts match the brief', () => {
-    expect(pestSection).toHaveLength(246);
-    expect(plantSection).toHaveLength(76);
-    expect(conditionSection).toHaveLength(55);
-    expect(allEntries).toHaveLength(377);
-    expect(catalog.CATALOG_VERSION).toBe('2026-09-30.1');
+    expect(pestSection).toHaveLength(253);
+    expect(plantSection).toHaveLength(78);
+    expect(conditionSection).toHaveLength(61);
+    expect(allEntries).toHaveLength(392);
+    expect(catalog.CATALOG_VERSION).toBe('2026-12-22.1');
   });
 
   test('kind <-> section consistency: plant kinds are section plant, condition kinds (+ the nematodes group) are section condition', () => {
@@ -97,11 +98,11 @@ describe('L1b catalog size (76 plant + 55 condition + 246 pest = 377 loaded, 358
   // The 119 L1b entries stay owner-approved (owner decision 2026-09-28). The 12
   // plant/condition entries of the 2026-09-30 yard-rotation set are drafts awaiting the
   // owner's catalog review, so they must not be approved yet.
-  test('the 119 L1b entries are owner-approved against their current content; the 12 yard-rotation entries are still drafts', () => {
+  test('the 119 L1b and 8 December entries are owner-approved against their current content; the 12 yard-rotation entries are still drafts', () => {
     const drafts = l1bEntries.filter((e) => e.review.status === 'draft');
     const approved = l1bEntries.filter((e) => e.review.status !== 'draft');
     expect(drafts).toHaveLength(12);
-    expect(approved).toHaveLength(119);
+    expect(approved).toHaveLength(127);
     for (const e of approved) {
       expect(e.review.status).toBe('owner_approved');
       expect(catalog.isApproved(e)).toBe(true);

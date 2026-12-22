@@ -2293,6 +2293,7 @@ module.exports = {
   assertNoLiveAutoOrder,
   assertManualActionAllowed,
   orderedQuantityFor,
+  DISPATCHABLE_SOURCES,
   AUTO_ORDER_GATE: GATE,
   _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, caps, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, CAPS_LOCK_KEY, POLICY_KEY, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, startClaimHeartbeat, bellAlertParts, deliveryEvidence, autoInventoryPackMismatch },
 };

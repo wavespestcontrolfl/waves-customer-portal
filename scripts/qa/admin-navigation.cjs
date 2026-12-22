@@ -206,11 +206,14 @@ async function main() {
     check('Search Escape restores its trigger', await isFocused(searchBtn));
     await searchBtn.click();
     await finder.getByRole('button', { name: 'Ask Waves', exact: true }).click();
-    const assistantInput = desktop.getByPlaceholder(/Ask anything/);
-    await assistantInput.waitFor();
+    const assistantInput = desktop.getByLabel('Ask Waves AI', { exact: true });
+    await finder.waitFor({ state: 'hidden' });
+    check('Ask Waves in the finder puts the cursor in the box', await isFocused(assistantInput));
+    const photo = desktop.getByRole('button', { name: 'Add a photo', exact: true });
+    check('The box shows its buttons while it is in use', await photo.isVisible());
     await desktop.keyboard.press('Escape');
-    await assistantInput.waitFor({ state: 'hidden' });
-    check('Desktop finder-to-assistant handoff restores the original search trigger', await isFocused(searchBtn));
+    await photo.waitFor({ state: 'hidden' });
+    check('Escape leaves the box and hides its buttons', await assistantInput.isVisible() && !await isFocused(assistantInput));
 
     await desktop.reload();
     const pinnedGroup = desktop.getByRole('group', { name: 'Pinned pages' });
@@ -225,16 +228,14 @@ async function main() {
     await finder.getByText(/No pages match/).waitFor();
     check('No-match search offers a local empty state', await finder.getByText(/No pages match/).isVisible());
     await finder.getByRole('button', { name: 'Ask Waves', exact: true }).click();
-    await assistantInput.waitFor();
     await assistantInput.fill('Unsent fixture question');
     await desktop.keyboard.press('Control+k');
     await finder.waitFor();
     await finder.getByRole('button', { name: 'Ask Waves', exact: true }).click();
     await assistantInput.waitFor();
     check('Ask Waves keeps its unsent question across page search', await assistantInput.inputValue() === 'Unsent fixture question');
+    await assistantInput.fill('');
     await desktop.keyboard.press('Escape');
-    await assistantInput.waitFor({ state: 'hidden' });
-    check('Repeated mode switches retain the original keyboard focus target', await isFocused(searchBtn));
 
     for (const width of [820, 1024, 1440]) {
       await desktop.setViewportSize({ width, height: 900 });
@@ -315,26 +316,16 @@ async function main() {
     check('Same-page search dismisses page search', await mobileFinder.count() === 0);
     await topSearch.click();
     await mobileFinder.getByRole('button', { name: 'Ask Waves', exact: true }).click();
-    await mobile.getByPlaceholder(/Ask anything/).waitFor();
+    const mobileAsk = mobile.getByLabel('Ask Waves AI', { exact: true });
+    await mobileFinder.waitFor({ state: 'hidden' });
+    check('Phone: Ask Waves in the finder puts the cursor in the box', await isFocused(mobileAsk));
+    check('Phone box has 16px text and 44px height', await mobileAsk.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)) >= 16
+      && (await mobileAsk.boundingBox()).height >= 44);
     await mobile.keyboard.press('Escape');
-    await mobile.getByPlaceholder(/Ask anything/).waitFor({ state: 'hidden' });
-    check('Closing Ask Waves from page search returns focus to the top-bar search button', await isFocused(topSearch));
-    const topAsk = mobile.getByRole('button', { name: 'Ask Waves', exact: true });
-    await topAsk.click();
-    await mobile.getByPlaceholder(/Ask anything/).waitFor();
-    await mobile.keyboard.press('Escape');
-    await mobile.getByPlaceholder(/Ask anything/).waitFor({ state: 'hidden' });
-    check('Closing Ask Waves returns focus to the top-bar Ask button', await isFocused(topAsk));
 
     await mobile.goto(`${server.baseUrl}/admin/more`);
     await mobile.getByRole('group', { name: 'Pinned pages' }).waitFor();
     check('Phone Menu shares saved pinned pages', await mobile.getByRole('group', { name: 'Pinned pages' }).getByRole('link', { name: 'Inventory', exact: true }).isVisible());
-    await topSearch.click();
-    await mobileFinder.getByRole('button', { name: 'Ask Waves', exact: true }).click();
-    await mobile.getByPlaceholder(/Ask anything/).waitFor();
-    await mobile.keyboard.press('Escape');
-    await mobile.getByPlaceholder(/Ask anything/).waitFor({ state: 'hidden' });
-    check('Mobile finder-to-assistant handoff restores the persistent search trigger', await isFocused(topSearch));
     await topSearch.click();
     await mobileSearch.fill('Accounting');
     await mobile.evaluate(() => {
@@ -361,6 +352,7 @@ async function main() {
       && await tech.getByRole('button', { name: /^(Money|Sales|Growth)$/ }).count() === 0
       && await tech.getByRole('link', { name: 'Agents', exact: true }).count() === 0
       && await tech.getByRole('switch', { name: 'Field view', exact: true }).count() === 0);
+    check('A technician login has the Ask Waves box', await tech.getByLabel('Ask Waves AI', { exact: true }).isVisible());
     await shot(tech, 'technician-menu-390');
     await tech.getByRole('button', { name: 'Search pages', exact: true }).click();
     const techFinder = tech.getByRole('dialog', { name: 'Search Waves', exact: true });

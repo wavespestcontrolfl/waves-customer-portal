@@ -15,6 +15,7 @@ vi.mock("../../components/tech/TechNavigationLock", async (original) => ({ ...(a
 import FieldNotices from "./FieldNotices";
 
 const answers = {};
+const VISIT = { id: "visit-9", date: "2026-12-22", status: "confirmed", customerName: "Jordan Example" };
 const Where = () => { const l = useLocation(); return <output>{l.pathname + l.search}</output>; };
 const moved = vi.fn();
 const show = () => render(
@@ -51,32 +52,35 @@ it("shows a text to the technician's line, a due truck check, a document to sign
 
 it("opens the visit an arrival warning is about", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
-    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 } }] };
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
-  expect(await screen.findByText("/admin/today?alertVisit=visit-9")).toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("button", { name: "Open visit" }));
+  expect(await screen.findByText("/admin/dispatch?tab=schedule&date=2026-12-22&appointment=visit-9")).toBeInTheDocument();
 });
 
 it("keeps the page while a reply is sending: no notice button or link leaves it", async () => {
   lock.navigationBusy = true;
   answers["/tech/notifications"] = { notifications: [{ id: "n2", type: "follow_through_tracking", message: "Window ends soon",
-    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 } }] };
+    created_at: new Date().toISOString(), payload: { visit_id: "visit-9", customer_name: "Jordan Example", stage: 1 }, visits: [VISIT] }] };
   answers["/tech/truck-check"] = { truck: { id: "t1", name: "Truck 2" }, kit: [], due: true, lastCheck: null };
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "Open stop" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open visit" }));
   fireEvent.click(await screen.findByRole("link", { name: "Check truck" }));
   expect(screen.getByText("/admin/dispatch")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Open stop" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Open visit" })).toBeInTheDocument();
 });
 
 it("lists the technician's open visits from earlier days, each with a way to finish it", async () => {
   answers["/admin/schedule?date="] = { services: [], unfinishedPriorVisits: [{ id: "visit-7", status: "on_site",
     scheduledDate: "2026-12-20", windowStart: "09:00:00", customerName: "Riley Example", serviceType: "Pest" }] };
   show();
-  expect(await screen.findByText("Unfinished visits (1)")).toBeInTheDocument();
-  expect(screen.getByText(/Sun, Dec 20 · 9:00 AM/)).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Finish" })).toHaveAttribute("href",
-    "/admin/dispatch?tab=schedule&date=2026-12-20&completeService=visit-7&completeSheet=1");
+  expect(await screen.findByText("Unfinished visit")).toBeInTheDocument();
+  expect(screen.getByText("Marked on site · 9:00 AM")).toBeInTheDocument();
+  expect(screen.getByText("Sun, Dec 20")).toBeInTheDocument();
+  // It leaves when it is finished, never by an X.
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Finish" }));
+  expect(await screen.findByText("/admin/dispatch?tab=schedule&date=2026-12-20&completeService=visit-7&completeSheet=1")).toBeInTheDocument();
 });
 
 it("takes no space when nothing waits", async () => {
@@ -88,9 +92,9 @@ it("takes no space when nothing waits", async () => {
 
 it("opens the rain move options from a storm warning, and refreshes the schedule once the visit moved", async () => {
   answers["/tech/notifications"] = { notifications: [{ id: "n3", type: "storm_watch_alert", message: "Storm near your 2 PM",
-    created_at: new Date().toISOString(), payload: { job_id: "visit-4", city: "Sampleton" } }] };
+    created_at: new Date().toISOString(), payload: { job_id: "visit-4", city: "Sampleton" }, visits: [{ ...VISIT, id: "visit-4" }] }] };
   show();
-  fireEvent.click(await screen.findByRole("button", { name: "Review options" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Quick Move" }));
   expect(screen.getByRole("dialog", { name: "Move visit" })).toHaveTextContent("visit-4 weather_rain");
   fireEvent.click(screen.getByRole("button", { name: "Moved, no text" }));
   expect(screen.getByRole("dialog", { name: "Move visit" })).toBeInTheDocument();
@@ -98,4 +102,14 @@ it("opens the rain move options from a storm warning, and refreshes the schedule
   fireEvent.click(screen.getByRole("button", { name: "Close move" }));
   expect(screen.queryByRole("dialog", { name: "Move visit" })).toBeNull();
   expect(moved).toHaveBeenCalledTimes(1);
+});
+
+it("lets the technician message the office from here and shows the office's answer", async () => {
+  answers["/tech/office-chat"] = { enabled: true, messages: [
+    { id: "m1", sender: "technician", body: "Which gate is it?", photos: [], createdAt: "2026-12-21T14:00:00.000Z" },
+    { id: "m2", sender: "owner", replyToId: "m1", body: "The left one", photos: [], createdAt: "2026-12-21T14:05:00.000Z", gotItAt: null }] };
+  show();
+  expect(await screen.findByRole("region", { name: "Office answered" })).toHaveTextContent("You asked: Which gate is it?The left one");
+  fireEvent.click(screen.getByRole("button", { name: "Message office" }));
+  expect(await screen.findByRole("dialog", { name: "Message office" })).toBeInTheDocument();
 });

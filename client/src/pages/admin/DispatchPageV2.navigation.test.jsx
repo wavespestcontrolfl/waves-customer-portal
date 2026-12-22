@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
 import VisitDetailsButton from '../../components/schedule/VisitDetailsButton';
+import ScheduleSaveNotice, { clearScheduleSaveNotices } from '../../components/schedule/ScheduleSaveNotice';
 import { adminFetch } from '../../utils/admin-fetch';
 
 vi.mock('../../utils/admin-fetch', () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
@@ -299,6 +300,62 @@ it('keeps the mobile board Day and Week switches available', async () => {
   render(<MemoryRouter><DispatchPageV2 activeTab="board" /></MemoryRouter>);
   expect(await screen.findByRole('button', { name: 'Week', exact: true })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Day', exact: true })).toBeInTheDocument();
+});
+
+it('a phone opens Month, stays on it and returns to Day', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Month', exact: true }));
+  expect(await screen.findByText(/Month date:/)).toHaveTextContent('2026-09-12');
+  expect(screen.getByRole('button', { name: 'Month', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: '5-Day', exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Day', exact: true }));
+  await waitFor(() => expect(screen.queryByText(/Month date:/)).not.toBeInTheDocument());
+});
+
+it('a phone opens List with its own search in place of the date controls', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
+  expect(await screen.findByRole('button', { name: 'List', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: 'Next', exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Week', exact: true }));
+  expect(await screen.findByRole('button', { name: 'Next', exact: true })).toBeInTheDocument();
+});
+
+// The List row has no note; the sheet must get the day feed's row, or saving a note there replaces the stored one.
+it.each([['phone admin', 390, 'admin'], ['phone technician', 390, 'technician'], ['desktop technician', 1440, 'technician']])('List opens the full visit for a %s, never the partial row', async (_who, width, role) => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role }));
+  vi.stubGlobal('innerWidth', width);
+  const row = { id: 'service-one', customerName: 'Fixture', scheduledDate: '2026-09-30', status: 'confirmed' };
+  let fullVisits = [];
+  fetch.mockImplementation(async (url) => ({ ok: true, json: async () => String(url).includes('/schedule/list') ? { services: [row], total: 1 } : { alerts: [] } }));
+  vi.mocked(adminFetch).mockImplementation(async (url) => url === '/admin/schedule?date=2026-09-30'
+    ? { services: fullVisits, technicians: [] } : { services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /><ScheduleSaveNotice /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
+  const open = await screen.findByRole('button', { name: /Open appointment: Fixture/ });
+  fireEvent.click(open);
+  expect(await screen.findByText("Couldn't open that visit. Try again.")).toBeInTheDocument();
+  expect(screen.queryByText(/Complete details/)).not.toBeInTheDocument();
+  fullVisits = [{ ...row, notes: 'Stored note', linkedProject: { id: 'full-visit' } }];
+  fireEvent.click(open);
+  expect(await screen.findByText('Complete details full-visit')).toBeInTheDocument();
+  act(() => clearScheduleSaveNotices());
+});
+
+it('List opens the editor in place for the office on desktop', async () => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role: 'admin' }));
+  vi.stubGlobal('innerWidth', 1440);
+  const row = { ...enabledStandalone, customerName: 'Fixture', scheduledDate: '2026-09-30', status: 'confirmed' };
+  fetch.mockImplementation(async (url) => ({ ok: true, json: async () => String(url).includes('/schedule/list') ? { services: [row], total: 1 } : { alerts: [] } }));
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'List', exact: true }));
+  fireEvent.click(await screen.findByRole('button', { name: /Open appointment: Fixture/ }));
+  expect(await screen.findByText('Editing service service-standalone')).toBeInTheDocument();
 });
 
 it('the mobile Week list opens the Protocol panel, as the Day list does', async () => {

@@ -7,6 +7,7 @@ import {
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import YouTubeShortsCard from "../../components/social/YouTubeShortsCard";
+import { SourceLabel } from "../../components/admin/brandMarks";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { formatETDate } from "../../lib/timezone";
 import {
@@ -67,7 +68,6 @@ function Card({ className, ...props }) {
   );
 }
 
-const PLATFORM_ICONS = { facebook: "", instagram: "", linkedin: "", gbp: "" };
 
 // Autonomous run + credential health statuses. compliance_rejected belongs here
 // too: content-scheduler.js:746 writes it when the compliance judge parks a post.
@@ -254,7 +254,7 @@ function AutomationStatusBanner({ automation, pauseLoading, onTogglePause }) {
           <div
             className={cn(
               "w-2.5 h-2.5 rounded-full",
-              automation.paused ? "bg-alert-fg" : "bg-zinc-900",
+              automation.paused ? "bg-alert-fg" : "bg-[var(--waves-ring-quality)]",
             )}
           />
           <div>
@@ -741,7 +741,7 @@ function AutonomousDraftReview({ run, variants, chosenIdx, chosenVariant, chosen
                           className="rounded-md px-2.5 py-2 bg-white border-hairline border-zinc-200"
                         >
                           <div className="text-ui-body font-medium text-ink-secondary mb-1">
-                            {platformLabel(platform)}
+                            <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
                           </div>
                           <div className="text-ui-body text-zinc-900 whitespace-pre-wrap max-h-[110px] overflow-y-auto">
                             {String(text || "")}
@@ -1434,7 +1434,7 @@ function CampaignBuilderTab({ showToast, onSaved }) {
                   >
                     <div className="flex justify-between gap-3 mb-2">
                       <div className="text-ui-body font-medium text-zinc-900">
-                        {platformLabel(platform, { gbp: "Google Business Profile" })}
+                        <SourceLabel kind={platform}>{platformLabel(platform, { gbp: "Google Business Profile" })}</SourceLabel>
                       </div>
                       <Badge
                         tone={validation?.valid === false ? "alert" : "neutral"}
@@ -2186,11 +2186,8 @@ function ComposeTab({ showToast, onPublished }) {
                 {" "}
                 <div className="flex items-center gap-2 mb-2">
                   {" "}
-                  <span className="text-[18px]">
-                    {PLATFORM_ICONS[platform]}
-                  </span>{" "}
                   <span className="text-ui-body font-medium text-zinc-900">
-                    {platformLabel(platform, { gbp: "Google Business (all 4 locations)" })}
+                    <SourceLabel kind={platform}>{platformLabel(platform, { gbp: "Google Business (all 4 locations)" })}</SourceLabel>
                   </span>{" "}
                 </div>{" "}
                 <Textarea
@@ -2299,16 +2296,16 @@ function RSSTab({ showToast, onPublished }) {
           {checking ? "Checking..." : "Check & Auto-Publish New"}
         </Button>{" "}
       </div>{" "}
-      <div className="grid gap-2">
+      <div className="grid grid-cols-1 gap-2">
         {items.map((item, i) => (
           <Card
             key={i}
-            className="mb-0 flex justify-between items-center gap-4"
+            className="mb-0 flex flex-wrap justify-between items-center gap-4"
           >
             {" "}
-            <div className="flex-1 min-w-0">
+            <div className="flex-1 basis-48 min-w-0">
               {" "}
-              <div className="text-ui-body font-medium text-zinc-900 mb-1">
+              <div className="text-ui-body font-medium text-zinc-900 mb-1 break-words">
                 {item.title}
               </div>{" "}
               <div className="text-ui-body text-ink-secondary mb-1 overflow-hidden text-ellipsis whitespace-nowrap">
@@ -2532,7 +2529,7 @@ function AnalyticsTab() {
             >
               {" "}
               <div className="text-ui-body font-medium text-zinc-900">
-                {platformLabel(platform)}
+                <SourceLabel kind={platform}>{platformLabel(platform)}</SourceLabel>
               </div>{" "}
               <div className="flex gap-2 justify-center mt-2 text-ui-body">
                 {" "}
@@ -2570,8 +2567,8 @@ function AnalyticsTab() {
             No published posts
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table className="w-full border-collapse text-ui-body">
+          <div>
+            <Table layout="records" className="w-full border-collapse text-ui-body">
               <THead>
                 <TR className="text-ink-secondary text-left">
                   <TH className="px-2 py-1.5 font-medium">Post</TH>
@@ -2590,22 +2587,22 @@ function AnalyticsTab() {
                   const num = (v) => (e ? v : "—");
                   return (
                     <TR key={p.id}>
-                      <TD className="px-2 py-1.5 text-zinc-900 max-w-[360px] overflow-hidden text-ellipsis whitespace-nowrap">
+                      <TD data-label="Post" className="px-2 py-1.5 text-zinc-900 min-[1101px]:max-w-[360px] min-[1101px]:overflow-hidden min-[1101px]:text-ellipsis min-[1101px]:whitespace-nowrap">
                         {p.title || "(untitled)"}
                       </TD>
-                      <TD className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">
+                      <TD data-label="Published" className="px-2 py-1.5 text-ink-secondary whitespace-nowrap">
                         {p.publishedAt ? formatETDate(p.publishedAt) : "—"}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right">
+                      <TD nums data-label="Likes" className="px-2 py-1.5 text-right">
                         {num(e?.likes)}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right">
+                      <TD nums data-label="Comments" className="px-2 py-1.5 text-right">
                         {num(e?.comments)}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right">
+                      <TD nums data-label="Shares" className="px-2 py-1.5 text-right">
                         {e && e.shares != null ? e.shares : "—"}
                       </TD>
-                      <TD nums className="px-2 py-1.5 text-right text-zinc-900 font-medium">
+                      <TD nums data-label="Score" className="px-2 py-1.5 text-right text-zinc-900 font-medium">
                         {num(e?.score)}
                       </TD>
                     </TR>
@@ -2646,7 +2643,7 @@ function AnalyticsTab() {
                       }}
                       className={cn(
                         "w-full rounded-xs",
-                        w.published > 0 ? "bg-zinc-900" : "bg-zinc-200",
+                        w.published > 0 ? "bg-[var(--waves-ocean)]" : "bg-zinc-200",
                       )}
                     />{" "}
                     <div className="text-ui-body text-ink-secondary -rotate-45 origin-center whitespace-nowrap">

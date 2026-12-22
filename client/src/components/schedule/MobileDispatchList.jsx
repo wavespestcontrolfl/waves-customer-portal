@@ -11,6 +11,7 @@
 // ET-anchored: "today," week anchoring, and section headers all compute
 // against America/New_York — the business is in SW Florida. No UTC.
 
+import { rangeTotals } from './rangeTotals';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
@@ -21,6 +22,7 @@ import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib
 import InlineTechPicker from './InlineTechPicker';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import { ScheduleAccessLine } from './ScheduleAccess';
+import VisitNotes from './VisitNotes';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
 import { formatTimeWindow } from './timeWindow';
 import { paidReportNotSent } from './visitInvoice';
@@ -394,9 +396,7 @@ function VisitDetails({ service, compact, inlineVisit, tags }) {
       <VisitSummary service={service} compact={compact} tags={tags} />
       {/* The stop's gate and access codes (owner ruling 2026-10-26), inside the button so a tap opens the stop. */}
       <ScheduleAccessLine service={service} />
-      {inlineVisit?.notes.map(({ text, warn }) => (
-        <span key={text} className={warn ? 'phone-next-note phone-next-warning' : 'phone-next-note'}>{text}</span>
-      ))}
+      <VisitNotes rows={inlineVisit?.notes} />
     </>
   );
 }
@@ -803,12 +803,12 @@ function DayTotals({ doneCount, leftCount, openHours, driveLabel }) {
   );
 }
 
-function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeather, doneCount, leftCount, openHours, driveLabel }) {
+function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
   if (!weekDay) {
     return (
       <header data-route-totals={Boolean(inlineVisit)} className="schedule-status-header sticky top-0 z-10">
         <ScheduleStatusTicker
-          weather={dayWeather}
+          weather={dayWeather} plan={dayPlan}
           totals={{ inlineVisit: Boolean(inlineVisit), doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
         />
       </header>
@@ -838,7 +838,7 @@ function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeathe
   );
 }
 
-function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -894,7 +894,7 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, servi
   return (
     <section>
       <DaySegmentHeader
-        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} inlineVisit={inlineVisit} dayWeather={dayWeather}
+        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} inlineVisit={inlineVisit} dayWeather={dayWeather} dayPlan={dayPlan}
         doneCount={doneCount} leftCount={leftCount} openHours={openHours} driveLabel={driveLabel}
       />
       {displayRows.length === 0 ? (
@@ -921,7 +921,8 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, servi
   );
 }
 
-export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayWeather = null, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours }) {
+// The phone week's rows, and the totals of the week they belong to.
+function useWeekList({ mode, date, refreshKey, onStatsChange }) {
   const [weekData, setWeekData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -951,7 +952,19 @@ export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayW
     // stop to another day) invalidates the cached week list.
   }, [mode, weekStart, refreshKey]);
 
-  const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : !loading && !error && weekData?.startDate === weekStart;
+  const weekReady = !loading && !error && weekData?.startDate === weekStart;
+  useEffect(() => {
+    if (!weekReady) return;
+    const days = weekData.days || [];
+    onStatsChange?.(rangeTotals({ startDate: weekStart, dayCount: days.length, services: days.flatMap((d) => d.services || []) }));
+  }, [weekReady, weekData, weekStart, onStatsChange]);
+  return { weekData, setWeekData, weekReady, error };
+}
+
+export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
+  const { weekData, setWeekData, weekReady, error } = useWeekList({ mode, date, refreshKey, onStatsChange });
+
+  const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : weekReady;
   const move = listReady ? onReschedule : undefined;
   usePhoneListPosition(outlet, 'schedule', place, listReady, { date, viewMode: mode });
 
@@ -977,7 +990,7 @@ export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayW
     return (
       <div className="bg-white [&_button]:appearance-none" data-compact-day={compactDay}>
         <DaySegment
-          inlineVisit={inlineVisit} compactDay={compactDay} dayWeather={dayWeather} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
+          inlineVisit={inlineVisit} compactDay={compactDay} dayWeather={dayWeather} dayPlan={dayPlan} dateStr={date} services={services} reminders={reminders} scheduleBlocks={scheduleBlocks} dayDriveMinutes={dayDriveMinutes}
           onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder} reminderBusyId={reminderBusyId} onEdit={onEdit} onReschedule={move}
           onEnRoute={enRoute}
           onProtocol={onProtocol}

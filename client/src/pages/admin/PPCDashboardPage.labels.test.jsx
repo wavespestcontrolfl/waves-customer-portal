@@ -51,10 +51,10 @@ it("falls back to the current budget when base is unset, and counts active campa
 it("shows the Local Service Ads card only when an LSA campaign exists", async () => {
   const first = mount([campaign()]);
   await screen.findByText("Google Search Ads");
-  expect(screen.queryByText("Local Service Ads")).not.toBeInTheDocument();
+  expect(screen.queryByText("Google LSA")).not.toBeInTheDocument();
   first.unmount();
   mount([campaign(), campaign({ id: 3, platform: "google_lsa", campaign_type: "google_lsa", campaign_name: "LSA" })]);
-  expect(await screen.findByText("Local Service Ads")).toBeInTheDocument();
+  expect(await screen.findByText("Google LSA")).toBeInTheDocument();
 });
 
 it("keeps the combined totals platform-neutral when a Meta campaign is active", async () => {

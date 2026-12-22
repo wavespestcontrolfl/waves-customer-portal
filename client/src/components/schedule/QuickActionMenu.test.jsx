@@ -27,6 +27,8 @@ let now;
 let techTexts;
 const makeCode = vi.fn();
 vi.mock('../../hooks/useLinkLibrary', () => ({ default: (open) => ({ techLinkTextsEnabled: open && techTexts }) }));
+const staffFetch = vi.fn(async () => ({ enabled: false }));
+vi.mock('../../utils/admin-fetch', async (real) => ({ ...await real(), adminFetch: (...args) => staffFetch(...args) }));
 vi.mock('../../lib/quickLinkCodes', async (real) => ({ ...await real(), visitLinkForCode: (...a) => makeCode(...a) }));
 
 function renderMenu(props = {}) {
@@ -85,11 +87,11 @@ describe('QuickActionMenu rows', () => {
     expect(screen.queryByText(/mark prepaid/i)).not.toBeInTheDocument();
   });
 
-  it('technician login: Message, a dialer Call (never the Waves-line bridge) and Quick links as codes', () => {
+  it('technician login: Message, Call on the Waves line (no dialer link that would show their own cell) and Quick links as codes', () => {
     renderMenu({ office: false });
     expect(rowNames()).toEqual(['Message', 'Call', ...CODES, 'Close']);
-    expect(screen.getByRole('link', { name: 'Call' })).toHaveAttribute('href', 'tel:+19415550101');
-    expect(screen.queryByRole('button', { name: 'Call' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Call' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Call' })).toBeNull();
   });
 
   it('technician login: Protocol and En route from the compact card, with no reassignment', () => {
@@ -157,6 +159,25 @@ describe('QuickActionMenu Quick links', () => {
     fireEvent.click(within(code).getByRole('button', { name: 'Back' }));
     expect(screen.queryByRole('dialog', { name: 'Code to scan' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Text Pay balance link' })).toBeInTheDocument();
+  });
+
+  it('texting switched on: the review code offers a text for this visit, and Back returns to the code', async () => {
+    staffFetch.mockImplementation(async (path) => (path.includes('/setup') ? { enabled: true } : { name: 'Avery S.', cannotSend: 'Not sent. No number.' }));
+    renderMenu({ office: false });
+    now += MENU_SETTLE_MS;
+    tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
+    const pay = screen.getByRole('dialog', { name: 'Code to scan' });
+    await within(pay).findByRole('img');
+    expect(within(pay).queryByRole('button', { name: 'Text the link' })).not.toBeInTheDocument();
+    fireEvent.click(within(pay).getByRole('button', { name: 'Back' }));
+    tap(screen.getByRole('button', { name: 'Code Review request' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Text the link' }));
+    const text = await screen.findByRole('dialog', { name: 'Text review link' });
+    expect(await within(text).findByRole('alert')).toHaveTextContent('Not sent. No number.');
+    expect(staffFetch).toHaveBeenCalledWith(`/tech/review-text/prepare?visitId=${STOP.id}`);
+    fireEvent.click(within(text).getByRole('button', { name: 'Back' }));
+    expect(await screen.findByRole('dialog', { name: 'Code to scan' })).toBeInTheDocument();
+    staffFetch.mockImplementation(async () => ({ enabled: false }));
   });
 
   it('a code that cannot be made says why and can be tried again', async () => {
@@ -256,11 +277,11 @@ describe('QuickActionMenu never acts by itself', () => {
 
   it('a press that began before the menu settled does nothing, even when it lifts after', () => {
     const h = renderMenu({ office: false });
-    const call = screen.getByRole('link', { name: 'Call' });
+    const call = screen.getByRole('button', { name: 'Call' });
     now += MENU_SETTLE_MS - 50;
     fireEvent.pointerDown(call);
     now += 100;
-    // false = the click's default was prevented: the phone's dialer never opens.
+    // false = the click was stopped: no call is asked for.
     expect(fireEvent.click(call, { detail: 1 })).toBe(false);
     expect(h.onClose).not.toHaveBeenCalled();
   });

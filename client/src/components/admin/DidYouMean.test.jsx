@@ -98,9 +98,45 @@ describe('ScheduleClientSearch', () => {
     await screen.findByText('Orlan Stompf', {}, { timeout: 2000 });
     expect(screen.queryByTestId('did-you-mean')).toBeNull();
   });
+
+  it('shows how many visits are listed, gets the rest, and keeps what it has when that fails', async () => {
+    const page = (n, size) => Array.from({ length: size }, (_, i) => svc(`p${n}-${i}`, `c${n}`, `Orlan Page${n}`));
+    vi.mocked(adminFetch)
+      .mockResolvedValueOnce({ services: page(1, 50), total: 60 })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ services: [page(1, 1)[0], ...page(2, 10)], total: 60 });
+    render(<ScheduleClientSearch onSelect={() => {}} />);
+    const input = screen.getByRole('searchbox', { name: 'Search' });
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Orlan' } });
+    await screen.findByText('Showing 50 of 60', {}, { timeout: 2000 });
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more. Try again.');
+    expect(screen.getByText('Orlan Page1')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    await screen.findByText('Orlan Page2');
+    expect(screen.getAllByRole('button', { name: /Pest Control/ })).toHaveLength(60);
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(vi.mocked(adminFetch).mock.calls.map(([url]) => new URL(url, 'http://x').searchParams.get('page'))).toEqual(['1', '2', '2']);
+  });
 });
 
 describe('CreateAppointmentModal customer picker', () => {
+  it('drops the last search as soon as the text changes', async () => {
+    const reply = (body) => ({ ok: true, status: 200, json: async () => body });
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      if (String(url).includes('/admin/customers?search=Orlan&')) return Promise.resolve(reply({ customers: [exact] }));
+      return String(url).includes('/admin/customers?search=') ? new Promise(() => {}) : Promise.resolve(reply({}));
+    }));
+    render(<MemoryRouter><CreateAppointmentModal onClose={() => {}} onCreated={() => {}} onChange={() => {}} /></MemoryRouter>);
+    const input = screen.getByLabelText('Search customers by name or phone');
+    fireEvent.change(input, { target: { value: 'Orlan' } });
+    await screen.findByText(/Stompf/);
+    fireEvent.change(input, { target: { value: 'Orlando' } });
+    expect(screen.queryByText(/Stompf/)).toBeNull();
+    expect(screen.getByText('Searching…')).toBeInTheDocument();
+  });
+
   it('lists sound-alike customers under "Did you mean", after the exact ones', async () => {
     const reply = (body) => ({ ok: true, status: 200, json: async () => body });
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/admin/customers?search=')

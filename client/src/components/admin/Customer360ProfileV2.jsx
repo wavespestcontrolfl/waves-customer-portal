@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useIsStaffAdmin } from "../../hooks/useStaffRole";
+import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
  * the page /admin/customers?customerId= (`embedded`), and the popup that Messages, Calls and Schedule open.
@@ -32,7 +32,7 @@ import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import ContactRequestReview from "../visit/ContactRequestReview";
-import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import { GmailMark } from "./brandMarks";
@@ -4987,7 +4987,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk, onContactDecided }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onContactDecided }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5035,7 +5035,6 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
             <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
             {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
-            {onAsk && <Button className="shrink-0" onClick={onAsk}>Ask</Button>}
           </>
         )}
       </div>
@@ -5417,6 +5416,68 @@ function CustomerProfileOverview({
   );
 }
 
+// The customer's payments, each with a Refund button while money is left to refund.
+function CustomerPaymentHistory({ payments, setRefundPayment }) {
+  return (
+    <>
+      <SectionTitle>Payment History ({payments.length})</SectionTitle>
+      {payments.slice(0, 10).map((p, i) => {
+        const refundState = paymentRefundState(p);
+        const isFailed = p.status === "failed";
+        return (
+          <div
+            key={i}
+            className="py-2 text-14 border-b border-hairline border-zinc-200 flex justify-between items-center gap-3"
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "u-nums font-medium",
+                    refundState.full ? "text-ink-secondary" : "text-ink-primary",
+                  )}
+                >
+                  {fmtCurrency(p.amount)}
+                </span>
+                <Badge
+                  tone={
+                    refundState.full || refundState.partial || isFailed
+                      ? "alert"
+                      : invoiceStatusTone(p)
+                  }
+                >
+                  {refundState.full
+                    ? "Refunded"
+                    : refundState.partial
+                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
+                      : statusLabel(p.status)}
+                </Badge>
+              </div>
+              <div className="text-ink-secondary [overflow-wrap:anywhere]">
+                {[
+                  paymentSourceLabel(p),
+                  fmtDateOnly(p.payment_date),
+                ].filter(Boolean).join(" · ")}
+              </div>
+            </div>
+            {p.processor === "stripe" &&
+              p.status === "paid" &&
+              !refundState.full &&
+              refundState.remainingCents > 0 && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setRefundPayment(p)}
+                >
+                  Refund
+                </Button>
+              )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function CustomerProfileBilling({
   balanceOwed,
   overdueBalance,
@@ -5438,6 +5499,9 @@ function CustomerProfileBilling({
   onRefresh,
   reloadCustomer,
 }) {
+  // Whoever sees this tab may refund; a technician who handles billing sees nothing else on it.
+  const paymentHistory = <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />;
+  if (!isAdmin) return paymentHistory;
   return (
     <div className="c360-billing-content">
       {" "}
@@ -5534,61 +5598,7 @@ function CustomerProfileBilling({
       >
         All invoices
       </a>
-      <SectionTitle>Payment History ({payments.length})</SectionTitle>
-      {payments.slice(0, 10).map((p, i) => {
-        const refundState = paymentRefundState(p);
-        const isFailed = p.status === "failed";
-        return (
-          <div
-            key={i}
-            className="py-2 text-14 border-b border-hairline border-zinc-200 flex justify-between items-center gap-3"
-          >
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={cn(
-                    "u-nums font-medium",
-                    refundState.full ? "text-ink-secondary" : "text-ink-primary",
-                  )}
-                >
-                  {fmtCurrency(p.amount)}
-                </span>
-                <Badge
-                  tone={
-                    refundState.full || refundState.partial || isFailed
-                      ? "alert"
-                      : invoiceStatusTone(p)
-                  }
-                >
-                  {refundState.full
-                    ? "Refunded"
-                    : refundState.partial
-                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
-                      : statusLabel(p.status)}
-                </Badge>
-              </div>
-              <div className="text-ink-secondary [overflow-wrap:anywhere]">
-                {[
-                  paymentSourceLabel(p),
-                  fmtDateOnly(p.payment_date),
-                ].filter(Boolean).join(" · ")}
-              </div>
-            </div>
-            {isAdmin &&
-              p.processor === "stripe" &&
-              p.status === "paid" &&
-              !refundState.full &&
-              refundState.remainingCents > 0 && (
-                <Button
-                  variant="ghost"
-                  onClick={() => setRefundPayment(p)}
-                >
-                  Refund
-                </Button>
-              )}
-          </div>
-        );
-      })}
+      {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">
           {" "}
@@ -5639,14 +5649,12 @@ function CustomerProfileBilling({
         canEdit={isAdmin}
         onChanged={onRefresh}
       />{" "}
-      {isAdmin && (
-        <AnnualPrepayPanelV2
-          customer={c}
-          activeTerm={displayedAnnualPrepayTerm}
-          onOpen={() => setAnnualPrepayOpen(true)}
-          onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
-        />
-      )}
+      <AnnualPrepayPanelV2
+        customer={c}
+        activeTerm={displayedAnnualPrepayTerm}
+        onOpen={() => setAnnualPrepayOpen(true)}
+        onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
+      />
       <Customer360Estimates estimates={data.estimates || []} />
       {isAdmin && (
         <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
@@ -8705,9 +8713,17 @@ function CustomerRecordLayout({
   profileActionErr,
   dialogs,
 }) {
+  const { setAskSlot, closeRecordRef } = useIntelligenceBarActions();
+  useEffect(() => {
+    if (embedded || !closeRecordRef) return undefined;
+    closeRecordRef.current = onClose;
+    return () => { closeRecordRef.current = null; };
+  }, [embedded, closeRecordRef, onClose]);
   return (
     <CustomerRecordFrame embedded={embedded} dialogRef={dialogRef} name={name} onClose={onClose}>
       <CustomerTitleRow embedded={embedded} onBack={onClose} name={name} />
+      {/* The popup covers the page's own Ask Waves box, so the box moves in here. */}
+      {!embedded && <div ref={setAskSlot} className="c360-ask-slot" />}
       <div
         ref={panelRef}
         className="c360-panel bg-white w-full h-full flex flex-col overflow-y-auto text-zinc-900"
@@ -9823,11 +9839,11 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
-  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
+  const workspaceSections = customerSectionsFor({ isAdmin, canBill: useCanHandleBilling() });
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
-  const { open: openIntelligenceBar, lastMutation } = useIntelligenceBarActions();
+  const { lastMutation } = useIntelligenceBarActions();
   usePublishIntelligenceBarPageData({ customer_id: customerId, overlay: true });
   const {
     profileReloadKey,
@@ -10241,8 +10257,6 @@ export default function Customer360ProfileV2({
           onMessage={openMessages}
           onSendLink={sendLink}
           onContactDecided={() => refreshAfterSave()}
-          // The popup covers the shell's own Ask button.
-          onAsk={embedded ? undefined : openIntelligenceBar}
         />
       }
       activeTab={activeTab}

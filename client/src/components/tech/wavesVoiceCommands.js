@@ -37,7 +37,7 @@ const SPOKEN_PATTERNS = [
   ['close_stop', /\b(close\s+stop|finish\s+stop|close\s+visit|complete\s+stop)\b/i],
   ['what_remains', /\b(what\s+remains|what'?s\s+left|anything\s+left|departure\s+check|where\s+was\s+i)\b/i],
   ['what_did_we_promise', /\b(what\s+did\s+we\s+promise|customer\s+promise|promises|what\s+was\s+promised)\b/i],
-  ['need_office_help', /\b(need\s+office\s+help|ask\s+adam|office\s+help|field\s+help)\b/i],
+  ['need_office_help', /\b(need\s+office\s+help|message\s+(the\s+)?office|ask\s+adam|office\s+help|field\s+help)\b/i],
   ['next_stop', /\b(next\s+stop|where\s+next|next\s+house|next\s+visit)\b/i],
 ];
 
