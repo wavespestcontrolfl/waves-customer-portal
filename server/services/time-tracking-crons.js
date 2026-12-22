@@ -94,8 +94,7 @@ async function remindToClockOut(shift, hoursIn) {
 
 // Technicians at work with no shift today (owner 2026-12-21): a stop of theirs has been under way for 10 minutes, or their
 // shift start on one of their own work days passed 10 to 70 minutes ago (a ride-along day has no stop of its own).
-// Employees only: the test login has no hire date. A day on the time-off list is not a work day, and a technician whose
-// truck starts their clock (it did in the last 14 days) gets no morning reminder: a tap before the first stop is a flag.
+// Employees only: the test login has no hire date. A day on the time-off list is not a work day.
 function techniciansNotClockedIn(now) {
   const today = etDateString(now);
   const { hour, minute, dayOfWeek } = etParts(now);
@@ -107,10 +106,19 @@ function techniciansNotClockedIn(now) {
     .whereRaw(`(EXISTS (SELECT 1 FROM scheduled_services s WHERE s.technician_id = t.id AND s.scheduled_date = ?
         AND s.status IN ('en_route', 'on_site') AND COALESCE(s.en_route_at, s.arrived_at) <= ?)
       OR (? = ANY(t.work_days) AND ${sinceStart} BETWEEN ? AND ?
-        AND NOT EXISTS (SELECT 1 FROM payroll_time_off o WHERE o.technician_id = t.id AND o.work_date = ?)
-        AND NOT EXISTS (SELECT 1 FROM truck_clock_in_shadow k WHERE k.technician_id = t.id AND k.applied_at IS NOT NULL AND k.work_date > ?::date - 14)))`,
-    [today, new Date(now.getTime() - CLOCK_IN_GRACE_MIN * 60000), dayOfWeek, hour * 60 + minute, CLOCK_IN_GRACE_MIN, CLOCK_IN_GRACE_MIN + 60, today, today])
+        AND NOT EXISTS (SELECT 1 FROM payroll_time_off o WHERE o.technician_id = t.id AND o.work_date = ?)))`,
+    [today, new Date(now.getTime() - CLOCK_IN_GRACE_MIN * 60000), dayOfWeek, hour * 60 + minute, CLOCK_IN_GRACE_MIN, CLOCK_IN_GRACE_MIN + 60, today])
     .select('t.id');
+}
+
+// The clock card's own rule (TechTimeTrackingCard clockSteps): the truck starts the shift on arrival at the first stop, so a
+// technician it tracks is reminded only after 10 minutes at a stop with no shift, or on a day with no stop of their own.
+async function truckWillStartShift(technicianId, now) {
+  if (!await require('./truck-clock-in').truckStartsShiftFor(technicianId)) return false;
+  const stops = await db('scheduled_services').where({ technician_id: technicianId, scheduled_date: etDateString(now) })
+    .whereIn('status', ['pending', 'confirmed', 'en_route', 'on_site']).select('status', 'arrived_at');
+  const missed = (s) => s.status === 'on_site' && now - new Date(s.arrived_at) >= CLOCK_IN_GRACE_MIN * 60000;
+  return stops.length > 0 && !stops.some(missed);
 }
 
 // Shifts the truck started or moved today: the technician is told once. The pay write itself is truck-start-apply.js.
@@ -146,6 +154,7 @@ async function sendClockNotices(now = new Date()) {
     });
   }
   for (const tech of await techniciansNotClockedIn(now)) {
+    if (await truckWillStartShift(tech.id, now)) continue;
     await sendStaffNotice({ id: tech.id }, {
       type: CLOCK_CARD_TYPE,
       dedupeKey: `tech_clock_in:${tech.id}:${day}`,

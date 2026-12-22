@@ -11,6 +11,10 @@ jest.setTimeout(60000);
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/twilio', () => ({ sendSMS: jest.fn(), isKnownOwnerPhone: jest.fn(() => true) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn().mockResolvedValue({}) }));
+const mockSignedAgreement = new Set();
+jest.mock('../services/staff-onboarding', () => ({
+  ...jest.requireActual('../services/staff-onboarding'), hasCompletedIssuedRecord: async (_conn, id) => mockSignedAgreement.has(id),
+}));
 
 const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
@@ -39,16 +43,24 @@ describeDb('technician alerts on PostgreSQL', () => {
     });
     return id;
   };
+  // The truck starts the shift only for a linked truck and a signed vehicle agreement (truckStartsShiftFor).
+  const makeDriver = async () => {
+    const id = await makeTech({ bouncie_imei: `qa-${randomUUID().slice(0, 12)}` });
+    mockSignedAgreement.add(id);
+    return id;
+  };
   const cards = (id) => db('tech_notifications').where({ technician_id: id }).select('type', 'message', 'payload');
-  const visit = (technicianId, status, startedAt) => db('scheduled_services').insert({
-    id: randomUUID(), technician_id: technicianId, scheduled_date: DAY, service_type: 'Fixture Pest', status, en_route_at: startedAt,
+  const visit = (technicianId, status, startedAt = null, arrivedAt = null) => db('scheduled_services').insert({
+    id: randomUUID(), technician_id: technicianId, scheduled_date: DAY, service_type: 'Fixture Pest', status, en_route_at: startedAt, arrived_at: arrivedAt,
   });
   const truck = (technicianId, extra) => db('truck_clock_in_shadow').insert({
     technician_id: technicianId, work_date: DAY, trigger: 'first_arrival', event_at: at('07:42'), would_clock_in: true, ...extra,
   });
 
-  beforeEach(() => jest.clearAllMocks());
+  const truckMode = process.env.GATE_TRUCK_CLOCK_IN;
+  beforeEach(() => { jest.clearAllMocks(); process.env.GATE_TRUCK_CLOCK_IN = 'start'; });
   afterAll(async () => {
+    if (truckMode === undefined) delete process.env.GATE_TRUCK_CLOCK_IN; else process.env.GATE_TRUCK_CLOCK_IN = truckMode;
     for (const table of ['tech_notifications', 'truck_clock_in_shadow', 'payroll_time_off', 'time_entries', 'scheduled_services']) {
       await db(table).whereIn('technician_id', techIds).del();
     }
@@ -84,15 +96,34 @@ describeDb('technician alerts on PostgreSQL', () => {
     expect(await cards(id)).toEqual([]);
   });
 
-  test('no reminder: a shift that day, a day off, or a truck that starts the clock', async () => {
-    const [clockedIn, off, driver] = [await makeTech(), await makeTech(), await makeTech()];
+  test('no reminder: a shift that day, or a day off', async () => {
+    const [clockedIn, off] = [await makeTech(), await makeTech()];
     await db('time_entries').insert({
       technician_id: clockedIn, entry_type: 'shift', status: 'active', clock_in: at('08:01'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
     });
     await db('payroll_time_off').insert({ technician_id: off, work_date: DAY, kind: 'unpaid', minutes: 480 });
-    await truck(driver, { work_date: '2019-03-28', event_at: parseETDateTime('2019-03-28T07:42'), applied_at: at('07:44'), applied_action: 'ok_within_tolerance' });
     await sendClockNotices(at('08:15'));
-    expect(await Promise.all([clockedIn, off, driver].map(cards))).toEqual([[], [], []]);
+    expect(await Promise.all([clockedIn, off].map(cards))).toEqual([[], []]);
+  });
+
+  test('a truck that starts the shift: quiet before the first stop, a reminder after 10 minutes there or on a day with no stop', async () => {
+    const [waiting, driving, justArrived, atStop, rideAlong] = [await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver(), await makeDriver()];
+    await visit(waiting, 'confirmed');
+    await visit(driving, 'en_route', at('07:50'));
+    await visit(justArrived, 'on_site', at('07:40'), at('08:10'));
+    await visit(atStop, 'on_site', at('07:40'), at('08:05'));
+    await visit(rideAlong, 'cancelled');
+    await sendClockNotices(at('08:15'));
+    const sent = await Promise.all([waiting, driving, justArrived, atStop, rideAlong].map(async (id) => (await cards(id)).length));
+    expect(sent).toEqual([0, 0, 0, 1, 1]);
+  });
+
+  test('a truck start that was refused (agreement not signed) does not silence the reminder', async () => {
+    const id = await makeTech({ bouncie_imei: `qa-${randomUUID().slice(0, 12)}` });
+    await truck(id, { work_date: '2019-03-28', event_at: parseETDateTime('2019-03-28T07:42'), applied_at: at('07:44'), applied_action: 'skipped:agreement_not_signed_by_event' });
+    await visit(id, 'confirmed');
+    await sendClockNotices(at('08:15'));
+    expect((await cards(id)).map((c) => c.payload.headline)).toEqual(['You are not clocked in']);
   });
 
   test('a stop under way for 10 minutes with no shift reminds on any day; a newer one waits', async () => {
