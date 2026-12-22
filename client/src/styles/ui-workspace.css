@@ -225,6 +225,8 @@ button.ui-mic[aria-pressed="true"] {
   background-color: var(--waves-ice, #e3f5fd) !important; color: var(--waves-ocean, #065a8c) !important;
 }
 button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Any search box makes room for the shared mic while it shows (FocusedBoxMic puts its anchor right after the box). */
+input[type="search"]:has(+ :where([data-focused-box-mic-anchor])) { padding-right: 44px !important; }
 /* The mic sits at a search bar's right edge, so a screen's own clear button goes just left of it. */
 .ui-search + button.absolute { right: 36px !important; }
 .ui-search:has(+ button.absolute) input { padding-right: 80px !important; }
