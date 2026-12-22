@@ -1035,3 +1035,74 @@ describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard
   }, 20000);
 });
 
+
+// Weed spots are measured in gallons sprayed (owner 2026-12-21), on the same card as the lawn Complete sheet.
+describe('the Weed spots card', () => {
+  const MIXES = [{
+    note: null,
+    items: [
+      { productId: 'celsius', name: 'Celsius WG', ratePer1000: 0.085, rateUnit: 'oz', carrierGalPer1000: 2 },
+      { productId: 'surf', name: 'Nonionic Surfactant', concentrationPct: 0.25, carrierGalPer1000: 2 },
+    ],
+  }, { note: 'Celsius yearly limit reached; Blindside is used in its place.', items: [{ productId: 'blind', name: 'Blindside', ratePer1000: 0.149, rateUnit: 'oz', carrierGalPer1000: 1 }] }];
+  const products = [...CATALOG, { id: 'surf', name: 'Nonionic Surfactant', category: 'adjuvant', formulation: 'SL' }, { id: 'blind', name: 'Blindside', category: 'herbicide', formulation: 'WDG' }];
+  const open = async (mixes = [MIXES[0]]) => {
+    const request = makeRequest({ context: { ...CONTEXT, products, weedMix: { mixes } } });
+    render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
+    await screen.findAllByRole('button', { name: /^Weed spots/ });
+    return request;
+  };
+  const cards = () => screen.getAllByRole('group', { name: 'Weed spots' });
+  const tap = (label, card = cards()[0]) => fireEvent.click(within(card).getByRole('button', { name: label }));
+  const answerRest = () => {
+    fireEvent.click(issue('Dollarweed'));
+    fireEvent.click(screen.getByRole('button', { name: 'Moderate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
+  };
+
+  test('starts off and empty: nothing comes over from the last visit, and one pick records gallons and amounts', async () => {
+    const request = await open();
+    // Celsius was on the last visit at 1.5 oz: it is not offered with that amount.
+    expect(screen.queryByRole('button', { name: /^Celsius WG/ })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Weed spots' })).toBeNull();
+    fireEvent.click(tile('Weed spots'));
+    const ask = within(cards()[0]).getByRole('group', { name: 'How many gallons did you spray at this stop?' });
+    expect(within(ask).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true')).toEqual([]);
+    expect(within(cards()[0]).queryByText(/ gal = /)).toBeNull();
+    answerRest();
+    tap('Dollarweed');
+    tap('Front lawn');
+    expect(completeButton().disabled).toBe(true);
+    expect(screen.getByText('Pick how many gallons you sprayed on the weed spots.')).toBeTruthy();
+    tap('3');
+    expect(within(cards()[0]).getByText('3 gal = 3.6 g Celsius, 0.96 fl oz surfactant.')).toBeTruthy();
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    const sent = (await completeBody(request)).products;
+    expect(sent).toHaveLength(2);
+    expect(sent[0]).toMatchObject({ productId: 'celsius', applicationMethod: 'spot_treatment', sprayedGallons: 3, totalAmount: 3.615, amountUnit: 'g' });
+    expect(sent[1]).toMatchObject({ productId: 'surf', sprayedGallons: 3, totalAmount: 0.96, amountUnit: 'fl_oz' });
+    for (const row of sent) expect(row.areaValue ?? null).toBeNull();
+    expect(sent[0].rate ?? null).toBeNull();
+  });
+
+  test('a typed amount under "Different mix" stands over the worked-out one', async () => {
+    const request = await open();
+    fireEvent.click(tile('Weed spots'));
+    answerRest();
+    tap('Dollarweed'); tap('Front lawn'); tap('1'); tap('Different mix');
+    enterAmount('Celsius WG', 9);
+    tap('2');
+    await waitFor(() => expect(completeButton().disabled).toBe(false));
+    expect((await completeBody(request)).products[0]).toMatchObject({ productId: 'celsius', sprayedGallons: 2, totalAmount: 9, amountUnit: 'g' });
+  });
+
+  test('two mixes: two cards, each with its own gallons', async () => {
+    await open(MIXES);
+    for (const button of screen.getAllByRole('button', { name: /^Weed spots/ })) fireEvent.click(button);
+    tap('3', cards()[0]);
+    tap('½', cards()[1]);
+    expect(within(cards()[0]).getByText(/^3 gal = 3\.6 g Celsius/)).toBeTruthy();
+    expect(within(cards()[1]).getByText('½ gal = 2.1 g Blindside.')).toBeTruthy();
+    expect(within(cards()[1]).getByText(MIXES[1].note)).toBeTruthy();
+  });
+});

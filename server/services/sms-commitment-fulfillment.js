@@ -798,10 +798,10 @@ async function loadCustomerEvidence(conn, commitment, message, now) {
         return merged;
       });
     },
-    visit: () => conn('scheduled_services').where({ customer_id: customerId })
-      .where('created_at', '<=', now)
+    visit: () => conn('scheduled_services').where({ customer_id: customerId }).where('created_at', '<=', now)
       .modify((q) => { if (commitment.sms_context?.property_id) q.where({ property_id: commitment.sms_context.property_id }); })
       .where(function relevantActivity() {
+        if (commitment.kind === 'schedule_visit') return require('./schedule-visit-proof').whereMadeSince(this, conn, after);
         this.where('created_at', '>', after)
           .orWhere((q) => q.where('completed_at', '>', after).where('completed_at', '<=', now))
           .orWhereExists(conn('job_status_history as h').select(conn.raw('1'))
@@ -951,7 +951,9 @@ function visitWitnessAt(record, commitment) {
   // Progress alone does not prove a new booking. For scheduling requests,
   // only creation, a confirmed/rescheduled transition, or a logged date
   // move (reschedule_log before/after dates) establishes that act.
-  const transition = commitment.kind === 'technician_follow_up' ? record.transitioned_at : record.booked_at;
+  // A promise to schedule a visit is kept by a visit created or moved after it, never by one merely confirmed.
+  const transition = commitment.kind === 'technician_follow_up' ? record.transitioned_at
+    : commitment.kind !== 'schedule_visit' && record.booked_at;
   const move = commitment.kind === 'technician_follow_up' ? null : record.moved_at;
   const times = [activity, transition, move].filter(Boolean).map((v) => new Date(v))
     .filter((v) => !Number.isNaN(v.getTime()) && v > after);
@@ -1537,4 +1539,4 @@ async function checkSmsFulfillment(commitment, evidence, { eventOnly = false, re
   return groundFulfillment(result.json, evidence, commitment, { eventOnly });
 }
 
-module.exports = { loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };
+module.exports = { DESCRIBES_CURRENT_SQL, loadSmsFulfillmentEvidence, loadCustomerEmails, UNLINKED_FROM_BARE_EMAIL_REGEX, admissibleWitness, withExtendedEvidence, extendedEvidence, FULFILLMENT_POLICY_PROMISE_RECORDS, replyFulfillment, groundFulfillment, verifySmsFulfillment, revalidateSmsFulfillment, fulfillmentFingerprint, FULFILLMENT_POLICY, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow };

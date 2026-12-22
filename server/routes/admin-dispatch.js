@@ -5949,8 +5949,7 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       }
     }
 
-    const RainOut = require('../services/rain-out');
-    const result = await RainOut.commit({
+    const result = await require('../services/rain-out').commit({
       serviceId: req.params.serviceId,
       technicianId: svc.technician_id,
       reasonCode,
@@ -5975,6 +5974,8 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       requireAssignedTechnicianId: req.techRole !== 'admin' ? req.technicianId : null,
       // Save road buy: only an admin's Quick Move buys road times.
       ...(req.techRole === 'admin' && req.technicianId ? { roadSpender: req.technicianId } : {}),
+      // Set by quickMoveReply only (an approved card); an HTTP request has no such property.
+      approved: req.approvedMove,
     });
 
     if (!result.ok) {
@@ -6030,6 +6031,26 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
     return res.json(result);
   } catch (err) { next(err); }
 });
+
+// The two Quick Move route handlers above, run in process for the Intelligence Bar (quick-move-tools.js) as the office:
+// { status, json } exactly as the route would answer. `handler` is 'options' or 'commit'. A thrown error
+// propagates to the caller (the route would hand it to the error middleware). `approvedMove` binds a commit to the
+// card the operator confirmed (rain-out.js cardPins).
+async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actorTechnicianId = null, approvedMove = null }) {
+  const path = { options: '/:serviceId/rain-out-options', commit: '/:serviceId/rain-out' }[handler];
+  const route = router.stack.find((layer) => layer.route?.path === path)?.route;
+  if (!route) throw new Error(`unknown Quick Move handler: ${handler}`);
+  let failure = null;
+  const reply = { status: 200, json: undefined };
+  const res = {
+    status(code) { reply.status = code; return res; },
+    json(payload) { reply.json = payload; return res; },
+  };
+  const req = { params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId, approvedMove };
+  await route.stack.at(-1).handle(req, res, (err) => { failure = err; });
+  if (failure) throw failure;
+  return reply;
+}
 
 // POST /api/admin/dispatch/:serviceId/customer-pick
 // body: { reasonCode }
@@ -8719,6 +8740,7 @@ module.exports.normalizeHHMM = normalizeHHMM;
 module.exports.rescheduleReminderTime = rescheduleReminderTime;
 module.exports.planVisitMoveForStaff = planVisitMoveForStaff;
 module.exports.runPlannedVisitMove = runPlannedVisitMove;
+module.exports.quickMoveReply = quickMoveReply;
 module.exports._test = {
   pastRescheduleDateError,
   technicianPestRatingAllowedForService,

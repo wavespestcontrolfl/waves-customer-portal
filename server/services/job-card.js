@@ -68,6 +68,7 @@ const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
 const { loadLawnGrass } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
+const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Office fallback when a property has no coordinates — the same point the
 // day feed's current-conditions call uses (routes/admin-schedule.js).
@@ -634,13 +635,13 @@ async function loadJobCardFacts(serviceId, dbh = db, deps = {}, { displayContext
         dbh('property_preferences').where({ customer_id: svc.customer_id }).first(),
         allCodeSourcesPromise,
       ]);
-      return { prefs: primary || null, effective: null, allCodeSources };
+      return { prefs: await loadPrefsForVisit(dbh, primary || null), effective: null, allCodeSources };
     }
     const [effective, allCodeSources] = await Promise.all([
       PropertyPrefsStore.readEffectivePreferences(dbh, svc.customer_id, svc.property_id),
       allCodeSourcesPromise,
     ]);
-    return { prefs: effective && !effective.error ? effective.prefs : null, effective, allCodeSources };
+    return { prefs: await loadPrefsForVisit(dbh, effective && !effective.error ? effective.prefs : null), effective, allCodeSources };
   };
   const [prefsBundle, lastVisit, { issues, recentComplaints }, addons] = await Promise.all([
     // A failed preferences read is NOT an empty safety profile: the card

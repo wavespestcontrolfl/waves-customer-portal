@@ -23,6 +23,7 @@ function renderIndex(role, fieldView, { mobile = false } = {}) {
     <Route path="/admin" element={<AdminNavigationProvider user={{ id: 'acct-1', role }} enabled><Outlet context={{ user: { id: 'acct-1', role } }} /></AdminNavigationProvider>}>
       <Route index element={<AdminIndexRedirect />} />
       <Route path="today" element={<TodayPage />} />
+      <Route path="dispatch" element={<div>Dispatch page</div>} />
       <Route path="schedule" element={<div>Schedule page</div>} />
       <Route path="pipeline" element={<div>Quotes page</div>} />
       <Route path="dashboard" element={<div>Dashboard page</div>} />
@@ -54,9 +55,9 @@ describe('AdminIndexRedirect', () => {
     expect(screen.getByText('Today page (Field view landing)')).toBeInTheDocument();
   });
 
-  it('opens Today for a technician, unmarked', () => {
+  it('opens Schedule for a technician', () => {
     renderIndex('technician', false, { mobile: true });
-    expect(screen.getByText('Today page')).toBeInTheDocument();
+    expect(screen.getByText('Dispatch page')).toBeInTheDocument();
   });
 
   it('ignores a saved switch for a non-admin login other than the technician rule', () => {
