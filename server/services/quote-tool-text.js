@@ -52,7 +52,8 @@ async function queueWizardText({ to, leadId, estimateId, serviceLabel, link, pub
   );
   if (rows.length) return true;
   // The same quote priced again while its text is on the way out: as in waitAgain.
-  await conn(TEXTS).where({ phone_digits: last10(to), estimate_id: estimateId, outcome: 'sending' }).update({ details, due_at: dueAt });
+  await conn(TEXTS).where({ phone_digits: last10(to), estimate_id: estimateId, outcome: 'sending' })
+    .update({ lead_id: leadId, details, due_at: dueAt });
   return false;
 }
 
@@ -164,8 +165,10 @@ async function settleOne({ phone_digits: phoneDigits }, now, since) {
   if (!row) return 'waiting';
   const tooLate = now.getTime() - new Date(row.due_at).getTime() > TOO_LATE_MS;
   const settled = tooLate ? { outcome: 'too_late' } : await sendClaimed(row);
+  // Surely not sent, and a quote run ended meanwhile: that run's time counts, so it waits again.
+  const superseded = !['sent', 'sending'].includes(settled.outcome) && await ranAgain(db, row);
   await db(TEXTS).where({ phone_digits: phoneDigits, estimate_id: row.estimate_id, outcome: 'sending' })
-    .update(settled.outcome === 'newer_run' ? { outcome: null, decided_at: null } : settled);
+    .update(superseded ? { outcome: null, decided_at: null } : settled);
   return settled.outcome;
 }
 

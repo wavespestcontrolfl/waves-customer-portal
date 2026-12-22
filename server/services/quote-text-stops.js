@@ -26,9 +26,9 @@ const WINDOW_MS = 24 * 60 * 60 * 1000;
 const UNWORKED_LEAD_STATUSES = ['new', 'duplicate', 'estimate_sent', 'estimate_viewed'];
 const CONTACT_ACTIVITIES = ['note', 'updated', 'status_change', 'first_response', 'callback_scheduled', 'sms_sent', 'email_sent'];
 
-// Our own first answers to a web request. Any other text from us, by a person or by
-// a later step (a reply, a follow-up, a reminder), means they are not a lost visitor.
-const FIRST_ANSWER_TEXTS = ['auto_reply', 'lead_response', 'internal_alert'];
+// The standard answer to a web request. Any other text from us, by a person, the lead
+// agent or a later step (a follow-up, a reminder), means they are not a lost visitor.
+const FIRST_ANSWER_TEXTS = ['auto_reply', 'internal_alert'];
 
 // What a person does alone on the website; any other lead means contact with us.
 const SELF_SERVE_LEADS = ['form_submission', 'quote_wizard', 'lawn_diagnostic', 'pest_identifier'];
@@ -85,6 +85,8 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
     ['paid', () => theirs('payments').whereIn('status', ['processing', 'paid'])],
     ['paid', () => conn('estimate_deposits').where({ estimate_id: estimateId })],
     ['opted_out', () => conn('messaging_suppression').where({ active: true, phone: toE164(phoneDigits) })],
+    // Asked here by customer: the sender finds the customer by exact phone text only.
+    ['opted_out', () => conn('notification_prefs').whereIn('customer_id', customerIds).where({ sms_enabled: false })],
     ['they_texted', () => byPhone(deliveredTexts(conn).where({ direction: 'inbound' }).where('created_at', '>=', since), 'from_phone')],
     // Our mailbox, both ways: their email, or a reply a person sent them (automated email does not go through it).
     ['emailed', () => recent('emails', 'received_at').where((q) => q.whereIn('customer_id', customerIds)

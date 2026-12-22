@@ -154,6 +154,9 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
       direction: 'inbound', from_phone: phone, to_phone: '+19415550000', twilio_call_sid: `CA${randomUUID().replaceAll('-', '')}`, created_at: new Date('2026-06-01'),
       v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ consent: { sms_declined: true } }),
     })],
+    ['texts are switched off on the customer', 'opted_out', () => trx('notification_prefs')
+      .insert({ customer_id: customerId, sms_enabled: false }).onConflict('customer_id').merge({ sms_enabled: false })],
+    ['the lead agent already wrote to them', 'staff_contact', () => text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'lead_response' })],
     ['the same text went at once, before the switch', 'already_texted', () => trx('messaging_audit_log').insert({
       to_hash: 'synthetic', to_last4: '0000', lead_id: leadId, audience: 'lead', purpose: 'conversational', channel: 'sms',
       entry_point: 'public_quote_booking_sms', body_hash: 'synthetic', sent_at: new Date(),
@@ -242,6 +245,25 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(await run()).toEqual({ link_unavailable: 1 });
     expect(sent).toHaveLength(0);
     expect((await quoteRow()).estimate_data.estimatorEngine.delivering_token).toBe('theirs');
+  });
+
+  test('the same quote is being priced again right now: no text yet, and it waits ten minutes again', async () => {
+    await publishedQuote({ estimatorEngine: { delivering_at: new Date().toISOString(), delivering_token: 'that run' } });
+    await priceShown();
+    // The run ends between the claim of the row and its settlement.
+    const query = trx;
+    let ended = false;
+    mockConnection = new Proxy(trx, { get: (target, key) => {
+      if (key === 'transaction' && !ended) return async (work) => { ended = true; await priceShown(); return query.transaction(work); };
+      const value = target[key];
+      return typeof value === 'function' ? value.bind(target) : value;
+    } });
+    expect(await run()).toEqual({ link_unavailable: 1 });
+    mockConnection = trx;
+    expect(ended).toBe(true);
+    await publishedQuote();
+    expect(await run(10.2)).toEqual({ sent: 1 });
+    expect(sent).toHaveLength(1);
   });
 
   test('a grouped quote: its visible sibling is held too, and one on hold means no text', async () => {

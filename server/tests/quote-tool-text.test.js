@@ -86,7 +86,7 @@ describe('the switch', () => {
   test('on from the time it names', () => {
     expect(since('2026-12-22T07:00:00-05:00')).toEqual(now);
   });
-  test.each([[undefined], [''], ['true'], ['2026-12-22'], ['2026-12-22T07:00:00'], ['2026-12-22T07:00:01-05:00']])('%s = off', (value) => {
+  test.each([[undefined], [''], ['true'], ['2026-12-22'], ['2026-12-22T07:00:00'], ['2026-12-22T07:00:01-05:00'], ['2026-02-30T00:00:00Z']])('%s = off', (value) => {
     expect(since(value)).toBeNull();
   });
 });

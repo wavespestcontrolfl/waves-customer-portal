@@ -8301,8 +8301,7 @@ module.exports.leadDraftPropertyLookupLive = leadDraftPropertyLookupLive;
 // time with a zone: on from that time, for website quotes run and form drafts made after it; unset, unreadable
 // or still ahead = off. Kill = unset. What it does: services/quote-tool-text.js, quote-text-stops.js.
 function quoteToolTextSinceDate(env = process.env, now = new Date()) {
-  const raw = String(env.GATE_QUOTE_TOOL_TEXT_SINCE || '').trim();
-  const since = STRICT_ISO_WITH_OFFSET_RE.test(raw) ? new Date(raw) : null;
+  const since = strictIsoDate(env.GATE_QUOTE_TOOL_TEXT_SINCE);
   return since && since.getTime() <= now.getTime() ? since : null;
 }
 module.exports.quoteToolTextSinceDate = quoteToolTextSinceDate;
@@ -9357,8 +9356,9 @@ function unifiedCardAddTriggerLive() {
   return unifiedCardAddTriggerMode() === 'live';
 }
 const STRICT_ISO_WITH_OFFSET_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/;
-function unifiedCardAddSinceDate() {
-  const raw = String(process.env.GATE_UNIFIED_CARD_ADD_SINCE || '').trim();
+// A complete ISO time on a day that exists (JavaScript reads Feb 30 as Mar 2), else null.
+function strictIsoDate(value) {
+  const raw = String(value || '').trim();
   if (!STRICT_ISO_WITH_OFFSET_RE.test(raw)) return null;
   const parsed = new Date(raw);
   if (!Number.isFinite(parsed.getTime())) return null;
@@ -9366,6 +9366,9 @@ function unifiedCardAddSinceDate() {
   const check = new Date(Date.UTC(y, m - 1, d));
   if (check.getUTCFullYear() !== y || check.getUTCMonth() + 1 !== m || check.getUTCDate() !== d) return null;
   return parsed;
+}
+function unifiedCardAddSinceDate() {
+  return strictIsoDate(process.env.GATE_UNIFIED_CARD_ADD_SINCE);
 }
 // GATE_UNIFIED_CARD_ADD_TRIGGER readers, on their own lines so gate PRs never conflict.
 module.exports.unifiedCardAddTriggerMode = unifiedCardAddTriggerMode;
