@@ -51,7 +51,7 @@ describe('TechWalkupQrDrawer', () => {
     expect(screen.queryByRole('dialog', { name: 'Quote' })).not.toBeInTheDocument();
   });
 
-  it('renders QR code, first-name-only credit label, and zero raw UUID in visible text', async () => {
+  it('renders the QR code with the credit in its link, and no name or raw UUID in visible text', async () => {
     render(
       <TechWalkupQrDrawer
         open
@@ -62,7 +62,8 @@ describe('TechWalkupQrDrawer', () => {
 
     const dialog = screen.getByRole('dialog', { name: 'Quote' });
     expect(dialog).toBeInTheDocument();
-    expect(screen.getByText('Credited to Jordan')).toBeInTheDocument();
+    // The credit rides in the code's link; the pop-up does not say it (owner 2026-12-22).
+    expect(screen.queryByText(/Credited to/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Jordan Lee/)).not.toBeInTheDocument();
     expect(dialog.textContent).not.toContain(VALID_UUID);
 

@@ -26,11 +26,6 @@ export function buildWalkupQrUrl(techId) {
   return `${WALKUP_PAGE_URL}?${params.toString()}`;
 }
 
-function techFirstName(staffProfile) {
-  const full = typeof staffProfile?.name === 'string' ? staffProfile.name.trim() : '';
-  return full ? full.split(/\s+/)[0] : '';
-}
-
 function RouterNavigateBridge({ navRef }) {
   const navigate = useNavigate();
   useEffect(() => {
@@ -78,7 +73,7 @@ function useWalkupQrData(open, url) {
   return { qrSrc, qrFailed, walkupSetup };
 }
 
-function QrDrawerCard({ qrSrc, qrFailed, hasValidTechId, firstName, canHandPhone, copied, copyFailed, onClose, onHandPhone, onCopy }) {
+function QrDrawerCard({ qrSrc, qrFailed, canHandPhone, copied, copyFailed, onClose, onHandPhone, onCopy }) {
   return (
     <div
       className="tf-drawer-backdrop admin-shell-v2"
@@ -102,11 +97,6 @@ function QrDrawerCard({ qrSrc, qrFailed, hasValidTechId, firstName, canHandPhone
             {qrFailed && <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>}
           </div>
           {copyFailed && <p role="alert" className="text-14 text-center m-0">The link did not copy. Show the code instead.</p>}
-          {hasValidTechId && (
-            <p className="text-14 font-medium text-[var(--text-secondary)] text-center m-0">
-              {firstName ? `Credited to ${firstName}` : 'Credited to your profile'}
-            </p>
-          )}
           <div className={canHandPhone ? 'grid grid-cols-2 gap-2' : 'flex'}>
             {canHandPhone && (
               <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onHandPhone}>
@@ -134,7 +124,6 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
   const rawId = typeof staffProfile?.id === 'string' ? staffProfile.id.trim() : '';
   const hasValidTechId = TECH_UUID_RE.test(rawId);
   const url = buildWalkupQrUrl(hasValidTechId ? rawId : null);
-  const firstName = techFirstName(staffProfile);
   const { qrSrc, qrFailed, walkupSetup } = useWalkupQrData(open, url);
 
   useLockBodyScroll(open && !handPhoneOpen);
@@ -170,8 +159,6 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
           qrSrc={qrSrc}
           qrFailed={qrFailed}
           copyFailed={copyFailed}
-          hasValidTechId={hasValidTechId}
-          firstName={firstName}
           canHandPhone={walkupSetup?.enabled === true}
           copied={copied}
           onClose={onClose}
