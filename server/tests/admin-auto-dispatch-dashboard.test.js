@@ -1,14 +1,10 @@
 // Dashboard contract: current runtime status, preserved audit data, truthful
-// manual outcomes, admin-only access, and direct Agent Ops run visibility.
+// manual outcomes, and admin-only access.
 jest.mock('../models/db', () => { const db = jest.fn(); db.schema = { hasTable: jest.fn() }; return db; });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/auto-dispatch', () => ({ runAutoDispatch: jest.fn() }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn((key, fn) => fn()) }));
 jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(), gateEnvValue: jest.fn(() => false) }));
-jest.mock('../services/lead-attribution', () => ({}));
-jest.mock('../services/agent-activity', () => ({}));
-jest.mock('../services/model-switchboard', () => ({ AREAS: [] }));
-jest.mock('../services/model-discovery', () => ({}));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, res, next) => {
     if (!req.headers['x-test-role']) return res.sendStatus(401);
@@ -24,7 +20,6 @@ const { isEnabled } = require('../config/feature-gates');
 const { runAutoDispatch } = require('../services/auto-dispatch');
 const { runExclusive } = require('../utils/cron-lock');
 const autoDispatch = require('../routes/admin-auto-dispatch');
-const agents = require('../routes/admin-agents');
 let server, base;
 let rows, runRow, logs;
 const savedEnv = { mode: process.env.AUTO_DISPATCH_MODE, apply: process.env.AUTO_DISPATCH_ALLOW_APPLY };
@@ -39,7 +34,6 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use('/auto-dispatch', autoDispatch);
-  app.use('/agents', agents);
   await new Promise((resolve) => { server = app.listen(0, '127.0.0.1', resolve); });
   base = `http://127.0.0.1:${server.address().port}`;
 });
@@ -91,15 +85,4 @@ it('retains the apply gate and the shared-lock conflict response', async () => {
   expect(runAutoDispatch).not.toHaveBeenCalled();
   runExclusive.mockResolvedValue({ skipped: true, reason: 'lock_held' });
   expect((await request('/auto-dispatch/run', { method: 'POST', body: '{"mode":"dry_run"}' })).status).toBe(409);
-});
-it('shows failed day-move runs in Agent Ops even without a reorder ledger', async () => {
-  rows = [{ ...runRow, status: 'failed', id: 'independent-run' }];
-  const data = await (await request('/agents/overview')).json();
-  expect(data.tasks).toEqual(expect.arrayContaining([expect.objectContaining({ agentId: 'dispatch', status: 'needs_review', actionUrl: '/admin/agents?tab=dispatch&run=independent-run' })]));
-  expect(data.agents.find((agent) => agent.id === 'dispatch')).toMatchObject({ status: 'needs_review', primaryUrl: '/admin/agents?tab=dispatch' });
-});
-it('counts a healthy day-move run as information instead of approval work', async () => {
-  const data = await (await request('/agents/overview')).json();
-  expect(data.tasks.find((task) => task.source === 'auto_dispatch_runs')).toMatchObject({ status: 'info' });
-  expect(data.agents.find((agent) => agent.id === 'dispatch')).toMatchObject({ openTasks: 0, needsApproval: 0 });
 });

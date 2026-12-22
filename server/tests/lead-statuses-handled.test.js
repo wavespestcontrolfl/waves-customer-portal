@@ -65,7 +65,6 @@ describe("lead status 'handled'", () => {
     const files = [
       'routes/lead-webhook.js',
       'routes/public-property-lookup.js',
-      'routes/admin-agents.js',
       'services/estimate-clarify-asks.js',
       'services/lead-estimate-link.js',
       'services/call-recording-processor.js',
@@ -137,15 +136,6 @@ describe("lead status 'handled'", () => {
     expect(board).toMatch(/onDrop=\{acceptsDrops \? \(e\) => handleBoardDrop\(e, stage\) : undefined\}/);
   });
 
-  test('Agent Ops lead writes re-check the lead is still open AT the write (codex #5477 r12): a booking may have closed it as handled since the read', () => {
-    const src = fs.readFileSync(path.join(__dirname, '../routes/admin-agents.js'), 'utf8');
-    // mark-contacted and schedule-follow-up: conditional UPDATEs, 409 on 0 rows
-    expect(src.match(/db\('leads'\)\.where\('id', req\.params\.id\)\s*\.whereNotIn\('status', CLOSED_LEAD_STATUSES\)/g)).toHaveLength(2);
-    expect(src.match(/if \(!updated\) return res\.status\(409\)/g)).toHaveLength(2);
-    // draft-response: re-read under a share lock inside the draft transaction
-    expect(src).toMatch(/const stillOpen = await trx\('leads'\)\.where\(\{ id: lead\.id \}\)\s*\.whereNotIn\('status', CLOSED_LEAD_STATUSES\)\.forShare\(\)\.first\('id'\);\s*if \(!stillOpen\) return \{ closed: true \};/);
-  });
-
   test('Add Appt and the Intelligence Bar never act on a request a booking closed after the view was built (codex #5477 r18)', () => {
     const route = fs.readFileSync(path.join(__dirname, '../routes/admin-leads.js'), 'utf8');
     // Add Appt: refused under the lead lock, before any visit is inserted
@@ -209,8 +199,7 @@ describe("lead status 'handled'", () => {
     expect(read('../services/bi-agent-tools.js')).toMatch(/where\('first_contact_at', '>=', somDate\)\.modify\(scopeToProspects\)\.select\('status'\)/);
     // campaign actual_leads / actual_conversions
     expect(read('../routes/admin-leads.js')).toMatch(/\.whereNull\('deleted_at'\)\s*\.modify\(scopeToProspects\)\s*\.where\('first_contact_at', '>=', c\.start_date\)/);
-    // agents hub 30-day response / booked metrics, and the money-model lead count
-    expect(read('../routes/admin-agents.js')).toMatch(/where\('first_contact_at', '>=', since30\)\s*\.modify\(scopeToProspects\)/);
+    // the money-model lead count
     expect(read('../services/pricing-intelligence.js')).toMatch(/db\('leads'\)\.whereNull\('deleted_at'\)\.modify\(scopeToProspects\)\.count/);
   });
 });
