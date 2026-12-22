@@ -95,7 +95,6 @@ import {
 } from "../../components/ui";
 import {
   Flag,
-  Globe,
   Users,
   Bot,
   Phone,
@@ -119,6 +118,7 @@ import {
   Pencil,
   AlertTriangle,
 } from "lucide-react";
+import { GmailMark, WavesMark } from "../../components/admin/brandMarks";
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
 import {
   EDIT_REFUSED_SOURCES,
@@ -1608,8 +1608,32 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
 }
 const SOURCE_ICON = {
   lead_webhook: {
-    Icon: Globe,
+    Icon: WavesMark,
     title: "Website lead",
+  },
+  quote_wizard: {
+    Icon: WavesMark,
+    title: "Website quote",
+  },
+  email_inquiry: {
+    Icon: GmailMark,
+    title: "Email inquiry",
+  },
+  sms_intake: {
+    Icon: MessageSquare,
+    title: "Text message",
+  },
+  booking_assessment: {
+    Icon: CalendarCheck,
+    title: "Assessment booking",
+  },
+  service_report_cta: {
+    Icon: FileText,
+    title: "Service report tap",
+  },
+  lead_agent: {
+    Icon: Bot,
+    title: "Lead agent draft",
   },
   referral: {
     Icon: Users,
@@ -1628,6 +1652,17 @@ const SOURCE_ICON = {
     title: "Estimator engine draft — review before sending",
   },
 };
+
+function EstimateSourceIcon({ source, className }) {
+  const entry = SOURCE_ICON[source];
+  if (!entry) return null;
+  return (
+    <span title={entry.title} className={cn("inline-flex shrink-0 text-ink-tertiary", className)}>
+      <entry.Icon size={20} strokeWidth={1.75} aria-hidden />
+      <span className="sr-only">{entry.title}</span>
+    </span>
+  );
+}
 
 // Estimator-engine and ai_agent drafts carry their operator review material
 // (lane + reasons, or reasoning/assumptions/uncertainty) in the list payload —
@@ -2514,7 +2549,6 @@ function EstimatePipelineViewV2({
               {paging.displayedRows.map((e) => {
                 const urgency = getUrgencyIndicator(e);
                 const competitor = detectCompetitor(e.notes || e.description);
-                const source = SOURCE_ICON[e.source];
                 const amount = estimatePriceDisplay(e);
                 const canSend = canSendEstimate(e);
                 return (
@@ -2552,19 +2586,7 @@ function EstimatePipelineViewV2({
                           </span>
                         )}
                         {e.isPriority && <Badge tone="alert">Urgent</Badge>}
-                        {source && (
-                          <span
-                            title={source.title}
-                            className="inline-flex text-ink-tertiary"
-                          >
-                            {" "}
-                            <source.Icon
-                              size={14}
-                              strokeWidth={1.75}
-                              aria-hidden
-                            />{" "}
-                          </span>
-                        )}
+                        <EstimateSourceIcon source={e.source} />
                         <UrgencyBadge urgency={urgency} />
                         {competitor && (
                           <Badge
@@ -3543,7 +3565,6 @@ export function MobileEstimateRow({
         )}
       >
         <div className="flex items-center gap-1.5">
-        {" "}
         <div className="flex-1 min-w-0 flex flex-col gap-0.5">
           <div className="flex min-w-0 items-center gap-2">
             {hasCustomer ? (
@@ -3569,6 +3590,7 @@ export function MobileEstimateRow({
           {/* The status keeps its full width. The price shortens first (the
               full text is in its title), and the details get the width left. */}
           <div className="flex min-w-0 items-center overflow-hidden whitespace-nowrap text-ui-body text-ink-tertiary">
+              <EstimateSourceIcon source={estimate.source} className="mr-2" />
               <MobilePriceText text={amountInline} />
               <span
                 className={cn(

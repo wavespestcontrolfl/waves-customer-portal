@@ -165,6 +165,26 @@
       "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
+      "id": "cce615c80d478ba32bff7da8",
+      "module": "QuotePathPanel.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/QuotePathPanel.jsx",
+        "line": 58,
+        "handler": "QuotePathPanel"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/leads/analytics/quote-paths",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "j1tWcLmyHFazYhVVKxGgaYG2Fa6g1nQDDtNVyoqeR9Y",
+      "exception": {
+        "review": "Quote request vs quote wizard panel (Leads -> Analytics): admin-only aggregate read. Reviewed with server/tests/lead-quote-paths-postgres.test.js and client/src/pages/admin/QuotePathPanel.test.jsx.",
+        "reason": "Read-only: loads GET /admin/leads/analytics/quote-paths (adminAuthenticate + requireAdmin) and renders counts of people per path. No names or contacts in the response, no mutation, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
       "ui": {

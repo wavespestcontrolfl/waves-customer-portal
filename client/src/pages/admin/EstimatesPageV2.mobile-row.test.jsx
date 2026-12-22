@@ -41,6 +41,22 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
+describe("MobileEstimateRow source logo", () => {
+  it.each([
+    ["lead_webhook", "Website lead", "/waves-logo-ui.png"],
+    ["quote_wizard", "Website quote", "/waves-logo-ui.png"],
+    ["email_inquiry", "Email inquiry", "/integrations/gmail.svg"],
+  ])("shows the logo for %s", (source, title, src) => {
+    renderRow({ estimate: { ...ESTIMATE, source } });
+    expect(screen.getByTitle(title).querySelector("img")).toHaveAttribute("src", src);
+  });
+
+  it("shows no source logo on a manual estimate", () => {
+    const { container } = renderRow({ estimate: { ...ESTIMATE, source: "manual" } });
+    expect(container.querySelector("img")).toBeNull();
+  });
+});
+
 describe("MobileEstimateRow accessibility", () => {
   it("keeps the customer summary separate from the row action controls", async () => {
     const onOpenCustomerPanel = vi.fn();
