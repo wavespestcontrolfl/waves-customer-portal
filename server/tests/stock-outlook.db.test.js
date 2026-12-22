@@ -23,7 +23,8 @@ const SKIP = !process.env.DATABASE_URL;
 
   test('booked pest visits, recorded use, the pack size and an order on its way each reach the answer', async () => {
     const add = async (fields) => (await trx('products_catalog').insert({ id: randomUUID(), active: true, category: 'Synthetic', ...fields }).returning('id'))[0].id;
-    await trx('products_catalog').whereRaw("name ~* '^lesco\\s*cross-?check\\s*plus'").update({ active: false });
+    // The migrated catalog holds its own CrossCheck; only the first active row is the house mix's.
+    expect(await trx('products_catalog').whereILike('name', 'lesco cross%check plus%').update({ active: false })).toBeGreaterThan(0);
     const cross = await add({ name: 'LESCO CrossCheck Plus', inventory_unit: 'gal', inventory_on_hand: 0.03, container_size: '1 gal' });
     const spot = await add({ name: 'Synthetic Spot Herbicide', inventory_unit: 'oz', inventory_on_hand: 0.1086, container_size: '10 oz' });
     const used = await add({ name: 'Synthetic Steady Liquid', inventory_unit: 'gal', inventory_on_hand: 3, container_size: '1 gal' });
