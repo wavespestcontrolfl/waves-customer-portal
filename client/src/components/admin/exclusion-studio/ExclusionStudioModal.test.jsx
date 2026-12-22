@@ -2,6 +2,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor, cleanup, within } from '@testing-library/react';
 import ExclusionStudioModal from './ExclusionStudioModal';
+import { AdminPortalShellContext } from '../../tech/fieldPortal';
 import ExclusionStudioLauncher, { applyStudioPricingToForm, isStudioSaveCurrent, markStudioDraftsSynced } from './ExclusionStudioLauncher';
 
 const adminFetchMock = vi.fn();
@@ -259,6 +260,20 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     expect(studio.pins[0].label).toBe('South lanai fascia gap');
   });
 
+  it('sits on the page body, outside the scroll area, and keeps the admin look', async () => {
+    const { container } = render(
+      <AdminPortalShellContext.Provider value="admin-shell-v2">
+        <ExclusionStudioModal open estimateId="est-body" address="4120 Palm Breeze Ln" lat={27.38} lng={-82.45} onApply={() => {}} onClose={() => {}} />
+      </AdminPortalShellContext.Provider>,
+    );
+    const modal = await screen.findByTestId('exclusion-studio-modal');
+    expect(modal.parentElement).toBe(document.body);
+    expect(container.contains(modal)).toBe(false);
+    expect(modal.className).toContain('admin-shell-v2');
+    // Its own buttons stay out of a phone's lowest 140 px (owner 2026-12-21).
+    expect(modal.lastElementChild.className).toContain('max-md:portrait:pb-[140px]');
+  });
+
   it('guards in-flight save freshness, safe-area top headers, pending photo uploads, and unsynced offline persistence until server save', async () => {
     expect(isStudioSaveCurrent({ a: 1 }, JSON.stringify({ a: 1 }), 2, 1)).toBe(false);
     expect(isStudioSaveCurrent({ a: 1 }, JSON.stringify({ a: 1 }), 2, 2)).toBe(true);
@@ -267,11 +282,11 @@ describe('ExclusionStudioModal & ExclusionStudioLauncher', () => {
     adminFetchMock.mockResolvedValueOnce(IMAGERY_RESPONSE).mockImplementationOnce(() => new Promise((r) => { resolveUpload = r; }));
     const initialStudio = { address: '101 Beach Rd', runs: [], pins: [{ id: 'p-srv', n: 1, x: 0.2, y: 0.2, category: 'standard_point', confirmed: true, label: 'Server pin' }] };
     const onApply = vi.fn();
-    const { container, rerender } = render(
+    const { rerender } = render(
       <ExclusionStudioModal open estimateId="est-r3" address="101 Beach Rd" lat={27.38} lng={-82.45} initialStudio={initialStudio} onApply={onApply} onClose={() => {}} />,
     );
     await waitFor(() => expect(screen.getAllByTestId('studio-pin-marker')).toHaveLength(1));
-    expect(container.querySelector('header').className).toContain('safe-area-inset-top');
+    expect(document.querySelector('header').className).toContain('safe-area-inset-top');
 
     // Place pin #2 and start a slow photo upload -> Apply MUST stay disabled while uploading
     fireEvent.click(screen.getByRole('button', { name: 'Entry Pin' }));

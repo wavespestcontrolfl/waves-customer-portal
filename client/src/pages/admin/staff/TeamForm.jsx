@@ -491,7 +491,7 @@ export function TechnicianFormDialog({ tech, techs, gates, isAdmin, onClose, onS
           </Button>
           {showPayroll && <PayrollFields form={form} set={set} setForm={setForm} />}
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={saving}>Cancel</Button>
           <Button onClick={save} disabled={blocked} aria-busy={saving || undefined}>{saving ? "Saving…" : editingId ? "Save" : "Add"}</Button>
         </DialogFooter>

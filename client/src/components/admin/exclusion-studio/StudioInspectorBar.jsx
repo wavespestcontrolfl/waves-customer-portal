@@ -45,7 +45,7 @@ export default function StudioInspectorBar({ selectedRun, selectedPin, frame, up
   const rp = computeRouteProfit(quoteEstimate || {});
   const bandClass = rp.band === 'strong' ? 'text-emerald-700' : (rp.band === 'ok' ? 'text-zinc-900' : 'text-amber-700');
   return (
-    <div className="border-t border-zinc-200 bg-white px-3 py-2.5 space-y-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
+    <div className="border-t border-zinc-200 bg-white px-3 py-2.5 space-y-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] max-md:portrait:pb-[140px]">
       {selectedRun ? <RunEditor run={selectedRun} frame={frame} onUpdateRun={onUpdateRun} onDeleteRun={onDeleteRun} /> : null}
       {selectedPin ? <PinEditor pin={selectedPin} uploading={uploading} onUpdatePin={onUpdatePin} onDeletePin={onDeletePin} onUploadPhoto={onUploadPhoto} /> : null}
       {!selectedRun && !selectedPin && starterOutline ? (

@@ -327,9 +327,6 @@
     "client/src/pages/admin/AdsPage.jsx": {
       "raw-hex-color": 42
     },
-    "client/src/pages/admin/AgentOpsPage.jsx": {
-      "raw-hex-color": 23
-    },
     "client/src/pages/admin/AiDraftMetaPanel.jsx": {
       "browser-popup": 2,
       "raw-hex-color": 3

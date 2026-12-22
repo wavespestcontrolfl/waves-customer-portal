@@ -2,6 +2,9 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
 import AdminCommandHeader from "./AdminCommandHeader";
@@ -206,7 +209,7 @@ describe("AdminCommandHeader heading hierarchy", () => {
     // sticky header that tracked the iOS keyboard pan covered the focused
     // field on hub pages (SMS composer bug), so it must never carry a bare
     // "sticky" or a --vv-offset-top inset again.
-    expect(container.firstChild).toHaveClass("md:sticky", "md:top-0");
+    expect(container.firstChild).toHaveClass("ui-command-sticky", "md:sticky", "md:top-0");
     expect(container.firstChild).not.toHaveClass("sticky");
     expect(container.firstChild.className).not.toMatch(/vv-offset-top/);
     expect(container.querySelector(".border-b")).not.toBeInTheDocument();
@@ -228,6 +231,26 @@ describe("AdminCommandHeader heading hierarchy", () => {
       }),
     ).toHaveClass("text-16", "md:text-18");
     expect(container.firstChild).not.toHaveClass("md:sticky");
+    expect(container.firstChild).not.toHaveClass("ui-command-sticky");
+  });
+
+  it("fills exactly the shell's desktop top padding above a stuck header", () => {
+    // The stuck header pins below .admin-main's top padding, and scrolled
+    // text showed through that strip. index.css fills it with a band while a
+    // ui-command-sticky header is on the page. A smaller band leaves a strip;
+    // a larger one covers the page, so it must match AdminLayoutV2's padding.
+    const src = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+    const shell = readFileSync(resolve(src, "components/AdminLayoutV2.jsx"), "utf8");
+    const css = readFileSync(resolve(src, "index.css"), "utf8");
+    const padding = shell.match(/const MAIN_PADDING = \[\s*\{ top: (\d+), bottom: \d+, x: (\d+) \}/);
+    expect(padding, "desktop MAIN_PADDING in AdminLayoutV2.jsx").not.toBeNull();
+    const band = css.match(/@media \(min-width: 768px\) \{\s*\.admin-shell-v2 \.admin-main:has\(\.ui-command-sticky\)::before \{([^}]*)\}/);
+    expect(band, "desktop band rule in index.css").not.toBeNull();
+    const [, top, x] = padding;
+    expect(band[1]).toContain(`top: -${top}px;`);
+    expect(band[1]).toContain(`height: ${top}px;`);
+    expect(band[1]).toContain(`margin: -${top}px -${x}px 0;`);
+    expect(band[1]).toContain("background: var(--surface-page);");
   });
 
   it("uses the workspace section row by default", () => {

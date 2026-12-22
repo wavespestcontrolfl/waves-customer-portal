@@ -31,6 +31,18 @@ describe('page readiness reader', () => {
     expect(result.current.new.issues[0].label).toBe('Weather unknown');
   });
 
+  it('reads again when a save on the page changes what a check would say', async () => {
+    const label = visits => visits?.one?.issues[0]?.label;
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(response([{ serviceId: 'one', issues: [{ label: 'No grass type on file' }] }]))
+      .mockResolvedValue(response([{ serviceId: 'one', issues: [{ label: 'Weather unknown' }] }])));
+    const props = { services: [service('one')], date: '2026-09-04', active: true, refreshKey: 0 };
+    const { result, rerender } = renderHook(input => useDispatchReadiness(input), { initialProps: props });
+    await waitFor(() => expect(label(result.current)).toBe('No grass type on file'));
+    rerender({ ...props, refreshKey: 1 });
+    await waitFor(() => expect(label(result.current)).toBe('Weather unknown'));
+  });
+
   it('hides on gate-off and does no work outside the day view', async () => {
     const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ enabled: false }) });
     vi.stubGlobal('fetch', fetch);

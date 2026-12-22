@@ -467,6 +467,10 @@ function composePerplexity(integration, aux, present) {
   if (envSummary.missingRequired.length) {
     return baseHealth({ status: 'not_configured', label: statusLabel('not_configured'), reason: `Missing required config: ${envSummary.missingRequired.join(', ')}.`, lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
   }
+  // Same default as the prober (llm-mention-prober.js): unset = 300, and 0 = paused on purpose.
+  if (Number(process.env.LLM_MENTIONS_MAX_PROBES || 300) === 0) {
+    return baseHealth({ status: 'unknown', label: statusLabel('unknown'), reason: 'Paused: the daily AI mention checks are turned off.', lastCheckedAt: aux.perplexityRun?.lastRunAt || null, env: envSummary.rows, checkMode: 'sync' });
+  }
   if (aux.perplexityRun?.__error) {
     return baseHealth({ status: 'error', label: statusLabel('error'), reason: 'Could not read Perplexity mention history.', lastCheckedAt: null, env: envSummary.rows, checkMode: 'sync' });
   }

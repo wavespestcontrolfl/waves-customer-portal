@@ -9,10 +9,12 @@ const {
   AD_FILLER_RECAP_START,
   AD_FILLER_RECAP_END,
   _private: {
+    checkFridaySupplies,
     checkMattLaunchWatch,
     checkParkedZelleNotices,
     checkUnreadCriticalBells,
     checkPaymentsAndQuotes,
+    checkSpendAndCrons,
     checkHoldsPromisesComms,
     mapBriefHoldsAndPromises,
     dedupeUrgentCalls,
@@ -85,29 +87,80 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(out.text).toContain('Old backlog: 3 standing (Day-1 baseline saved)');
   });
 
-  test('Day-2 delta suppresses previously seen non-urgent items and caps each bucket at 5', () => {
+  const composeDay2 = (items, seenKeys) => composeMorningOpsAuditEmail({
+    checks: [makeCheck('yesterday_closeout', 'Closeout', items)],
+    isFriday: false,
+    priorState: { baselineDate: '2026-12-18', seenKeys },
+    autoDispatchNote: 'Auto-Dispatch email sent 4:41 AM ET',
+    nowDate: SAMPLE_DATE,
+  });
+  const dollarItem = (key, bucket, title, dollarImpact) => ({
+    key, bucket, title, detail: 'Needs decision', dollarImpact, urgent48h: false, link: '/admin/invoices',
+  });
+  const LATE_BILLS = dollarItem('overdue-invoices:abc', 'office', '9 invoices >7d past due ($2,100)', 2100);
+
+  test('after day 1, seen dollar items move to STILL OPEN and new items stay capped at 5 per bucket', () => {
     const items = [
-      { key: 'seen-old', bucket: 'adam', title: 'Old seen', detail: 'skip', dollarImpact: 900, urgent48h: false },
-      ...Array.from({ length: 7 }, (_, i) => ({
-        key: `new-adam-${i}`,
-        bucket: 'adam',
-        title: `New Adam ${i}`,
-        detail: 'Needs decision',
-        dollarImpact: 100,
-        urgent48h: false,
-      })),
+      dollarItem('seen-old', 'adam', 'Old seen', 900),
+      ...Array.from({ length: 7 }, (_, i) => dollarItem(`new-adam-${i}`, 'adam', `New Adam ${i}`, 100)),
     ];
-    const out = composeMorningOpsAuditEmail({
-      checks: [makeCheck('payments_and_quotes', 'Payments', items)],
-      isFriday: false,
-      priorState: { baselineDate: '2026-12-18', seenKeys: ['seen-old'] },
-      autoDispatchNote: 'Auto-Dispatch email sent 4:41 AM ET',
-      nowDate: SAMPLE_DATE,
-    });
-    expect(out.text).not.toContain('Old seen');
+    const out = composeDay2(items, ['seen-old']);
     expect(out.text).toContain('ADAM DECIDES (7)');
     expect(out.text).toContain('+2 more in portal');
-    expect(out.oldBacklogCount).toBe(1);
+    expect(out.text).toContain('STILL OPEN (1):\n- Old seen: Needs decision');
+    expect(out.text.match(/Old seen/g)).toHaveLength(1);
+    expect(out.subject).toMatch(/^FIX 8 · \$1,600 open/);
+    expect(out.oldBacklogCount).toBe(0);
+  });
+
+  test('late bills the owner already saw stay in the email, and that morning is not quiet', () => {
+    const out = composeDay2([LATE_BILLS], [LATE_BILLS.key]);
+    expect(out.isQuiet).toBe(false);
+    expect(out.surfacedCount).toBe(1);
+    expect(out.subject).toMatch(/^FIX 1 · \$2,100 open/);
+    expect(out.text).toContain('STILL OPEN (1):\n- 9 invoices >7d past due ($2,100)');
+    expect(out.html).toContain('STILL OPEN (1)');
+    expect(out.allKeys).toEqual([LATE_BILLS.key]);
+  });
+
+  test('STILL OPEN keeps the 3 biggest old dollar items; the backlog line counts the rest with their dollars', () => {
+    const old = [400, 100, 300, 200].map((d) => dollarItem(`old-${d}`, 'office', `Old bill ${d}`, d));
+    const noDollars = dollarItem('old-0', 'adam', 'Old note', 0);
+    const out = composeDay2([...old, noDollars], [...old, noDollars].map((i) => i.key));
+    const order = ['Old bill 400', 'Old bill 300', 'Old bill 200'].map((t) => out.text.indexOf(t));
+    expect(Math.min(...order)).toBeGreaterThan(-1);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+    expect(out.text).not.toContain('Old bill 100');
+    expect(out.text).toContain('Old backlog: 2 standing (unchanged) · $100');
+    expect(out.oldBacklogCount).toBe(2);
+  });
+
+  test('a full bucket of new items never cuts an old dollar item', () => {
+    const fresh = Array.from({ length: 6 }, (_, i) => ({
+      ...dollarItem(`new-${i}`, 'office', `New office ${i}`, 5000), urgent48h: true,
+    }));
+    const out = composeDay2([...fresh, LATE_BILLS], [LATE_BILLS.key]);
+    expect(out.text).toContain('OFFICE (VIRGINIA) DOES (6)');
+    expect(out.text).toContain('+1 more in portal');
+    expect(out.text).toContain('9 invoices >7d past due ($2,100)');
+  });
+
+  test('jobs cut off by a code update are not called failing', async () => {
+    const runJobs = async (rows) => {
+      const conn = jest.fn(() => ({ where: () => ({ select: async () => [] }) }));
+      conn.raw = jest.fn(async () => ({ rows }));
+      return (await checkSpendAndCrons(conn, SAMPLE_DATE)).items;
+    };
+    const cut = (job_name) => ({ job_name, consecutive_failures: 0, last_status: 'deploy_interrupted' });
+    const onlyCut = await runJobs([cut('job-a'), cut('job-b')]);
+    expect(onlyCut).toHaveLength(1);
+    expect(onlyCut[0].title).toBe('2 background jobs cut off by a code update');
+    expect(composeDay2(onlyCut, []).text).not.toContain('failing');
+
+    const both = await runJobs([{ job_name: 'job-c', consecutive_failures: 2, last_status: 'failed' }, cut('job-a')]);
+    expect(both.map((i) => i.title)).toEqual(['1 background cron failing', '1 background job cut off by a code update']);
+    expect(both[0].detail).toBe('job-c (2)');
+    expect(both[1].detail).toBe('job-a');
   });
 
   test('broken check fails closed with CHECK BROKE subject and section', () => {
@@ -129,11 +182,11 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(out.text).toContain('Checks run: 1 of 2');
   });
 
-  test('Friday email renders Friday Supplies Audit and Weekly Bell & Ads Hygiene', () => {
+  test('Friday email renders Friday supplies and Weekly Bell & Ads Hygiene', () => {
     const out = composeMorningOpsAuditEmail({
       checks: [
         makeCheck('friday_supplies_audit', 'Friday supplies', [], {
-          lines: ['Friday sweep (2026-12-25): 4 SKU checks, 1 order rec(s), 0 skipped.', 'SiteOne run: no result.'],
+          lines: ['Negative stock: 3 active product(s) below 0.'],
         }),
         makeCheck('friday_bell_ads_hygiene', 'Weekly hygiene', [], {
           lines: ['Top quiet-72h expired bells (7d): ops_digest (12).'],
@@ -145,9 +198,18 @@ describe('Morning Ops & Money Audit Email', () => {
       nowDate: new Date('2026-12-25T10:30:00Z'),
     });
     expect(out.isQuiet).toBe(false);
-    expect(out.text).toContain('FRIDAY SUPPLIES AUTO-ORDER AUDIT:');
-    expect(out.text).toContain('SiteOne run: no result.');
+    expect(out.text).toContain('FRIDAY SUPPLIES:');
+    expect(out.text).toContain('Negative stock: 3 active product(s) below 0.');
     expect(out.text).toContain('WEEKLY BELL & ADS HYGIENE:');
+  });
+
+  test('Friday supplies report stock and logging only, never a run of the stopped buying robot', async () => {
+    const conn = jest.fn((table) => { throw new Error(`read ${table}`); });
+    conn.raw = jest.fn(async (sql) => ({ rows: [/inventory_on_hand/.test(sql) ? { cnt: 3 } : { total: 20, logged: 18 }] }));
+    expect(await checkFridaySupplies(conn, new Date('2026-12-25T10:30:00Z'))).toEqual({
+      items: [],
+      meta: { lines: ['Negative stock: 3 active product(s) below 0.', 'Chemical logging (7d): 18/20 completed stops (90%).'] },
+    });
   });
 
   test('runMorningOpsAuditEmail refuses non-internal recipients fail-closed', async () => {

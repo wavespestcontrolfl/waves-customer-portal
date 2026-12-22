@@ -27,7 +27,7 @@ const DEFAULT_ASC_BASE = 'https://api.appstoreconnect.apple.com';
 const DEFAULT_ASC_APP_ID = '6782775654';
 const POSTHOG_DECIDE_URL = 'https://us.i.posthog.com/decide?v=3';
 const TURNSTILE_VERIFY_URL = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
-const CF_TOKEN_VERIFY_URL = 'https://api.cloudflare.com/client/v4/user/tokens/verify';
+const CF_API_BASE = 'https://api.cloudflare.com/client/v4';
 const GOOGLE_OIDC_URL = 'https://accounts.google.com/.well-known/openid-configuration';
 
 function cleanErr(value) {
@@ -234,23 +234,33 @@ async function checkCloudflareTurnstile(upsert) {
   }
 }
 
-async function checkCloudflareBrowser(upsert) {
-  const platform = 'cloudflare_browser';
-  const token = process.env.CF_BROWSER_RENDERING_TOKEN;
-  if (!token || !process.env.CF_ACCOUNT_ID) {
-    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'CF_BROWSER_RENDERING_TOKEN', status: 'not_configured', lastError: 'Missing CF_ACCOUNT_ID or CF_BROWSER_RENDERING_TOKEN' });
-  }
+// One verify call. Returns null when the token is active, else { status, lastError }.
+async function verifyCloudflareToken(url, token) {
   try {
-    const res = await fetchWithTimeout(CF_TOKEN_VERIFY_URL, { headers: { Authorization: `Bearer ${token}` } });
+    const res = await fetchWithTimeout(url, { headers: { Authorization: `Bearer ${token}` } });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.success && data.result?.status === 'active') {
-      return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'CF_BROWSER_RENDERING_TOKEN', status: 'healthy' });
-    }
-    const msg = data.errors?.[0]?.message || `HTTP ${res.status}`;
-    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'CF_BROWSER_RENDERING_TOKEN', status: statusFromHttp(res.status), lastError: cleanErr(msg) });
+    if (res.ok && data.success && data.result?.status === 'active') return null;
+    return { status: statusFromHttp(res.status), lastError: cleanErr(data.errors?.[0]?.message || `HTTP ${res.status}`) };
   } catch (err) {
-    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'CF_BROWSER_RENDERING_TOKEN', status: 'error', lastError: cleanErr(err.message) });
+    return { status: 'error', lastError: cleanErr(err.message) };
   }
+}
+
+async function checkCloudflareBrowser(upsert) {
+  const base = { platform: 'cloudflare_browser', tokenType: 'api_key', envVarName: 'CF_BROWSER_RENDERING_TOKEN' };
+  const token = process.env.CF_BROWSER_RENDERING_TOKEN;
+  const accountId = process.env.CF_ACCOUNT_ID;
+  if (!token || !accountId) {
+    return saveAndReturn(upsert, { ...base, status: 'not_configured', lastError: 'Missing CF_ACCOUNT_ID or CF_BROWSER_RENDERING_TOKEN' });
+  }
+  // Each address knows only its own kind of key: an account-owned key gets a 401
+  // from the user address, and the reverse. Only two refusals mean "expired"; any
+  // other mix is "error", which the daily run tries again.
+  const accountFailure = await verifyCloudflareToken(`${CF_API_BASE}/accounts/${encodeURIComponent(accountId)}/tokens/verify`, token);
+  const userFailure = accountFailure && await verifyCloudflareToken(`${CF_API_BASE}/user/tokens/verify`, token);
+  if (!accountFailure || !userFailure) return saveAndReturn(upsert, { ...base, status: 'healthy' });
+  const failure = [accountFailure, userFailure].find((f) => f.status !== 'expired') || accountFailure;
+  return saveAndReturn(upsert, { ...base, ...failure });
 }
 
 async function checkApns(upsert) {

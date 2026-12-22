@@ -113,7 +113,7 @@ describe('Close, already counted', () => {
   });
 
   it('if every listed receipt was undone, the dialog closes, the queue reloads and the server message shows', async () => {
-    const MESSAGE = 'The receipts for this product changed while you looked. Reload the Restock tab.';
+    const MESSAGE = 'The receipts for this product changed while you looked. Reload the Order tab.';
     installFetch({ action: (body) => (body.action === 'receive' && !body.confirm
       ? reply({ error: WARNING, code: 'already_counted_by_receipt', receiptFingerprint: 'fp-1' }, 409)
       : reply({ error: MESSAGE, code: 'receipts_changed' }, 409)) });

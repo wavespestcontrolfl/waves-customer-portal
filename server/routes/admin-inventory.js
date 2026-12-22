@@ -55,7 +55,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -63,9 +63,12 @@ const STAFF_INVENTORY_REQUEST = (req) => {
   // NOTE: /service-usage MUTATIONS are protocol CONFIG (products +
   // application rates that drive COGS/pricing) — owner-only. Per-job usage
   // is logged by the dispatch completion flow, not these endpoints.
+  // NOTE: POST /restock-requests/:id/action is admin-only (enforced here AND
+  // on the route handler itself so technicians cannot act on requests even
+  // when GATE_STAFF_DEFAULT_DENY is off).
+  if (req.method === 'POST' && p === '/restock-requests') return true;
   return /^\/[^/]+\/adjust$/.test(p)
     || /^\/waveguard-forecast\/[^/]+\/restock-request$/.test(p)
-    || /^\/restock-requests\/[^/]+\/action$/.test(p)
     || /^\/unit-review\/[^/]+\/fix$/.test(p);
 };
 router.use((req, res, next) => (
@@ -2950,8 +2953,13 @@ router.get('/stats', async (req, res, next) => {
       db.raw("COUNT(*) FILTER (WHERE status = 'approved') as approved"),
       db.raw("COUNT(*) FILTER (WHERE status = 'rejected') as rejected"),
     ))[0]);
-    // The badge counts what the Restock tab's active queue lists.
-    const restockOpen = await countOrNull('restock', countActiveRestockRequests);
+    // The badge counts what the Order tab's active queue lists: admins see the
+    // whole active queue; technicians see only their own active asks.
+    const restockOpen = await countOrNull('restock', () => (
+      req.techRole === 'admin'
+        ? countActiveRestockRequests()
+        : countActiveRestockRequests({ createdBy: req.technicianId || null })
+    ));
 
     // Technician projection (codex P2): only what their UI renders —
     // product totals, low stock, and open restock counts. Pricing averages
@@ -3048,19 +3056,19 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
       // since (an office unit fix) makes that number stale: refuse rather
       // than save it against the new unit. No unit sent = the standard order.
       const sentUnit = typeof body.unit === 'string' ? body.unit.trim().toLowerCase() : '';
-      const currentUnit = String(standard.unit || '').trim().toLowerCase();
+      const currentUnit = standard.unit.trim().toLowerCase();
       if (sentUnit && sentUnit !== currentUnit) {
         return res.status(409).json({ error: 'This product changed since the job card loaded. Reopen the job card and try again.', code: 'order_unit_changed' });
       }
       const asked = Number(body.requestedQuantity);
-      const quantity = sentUnit && Number.isFinite(asked) && asked > 0 ? Math.min(asked, standard.quantity * TECH_RESTOCK_MAX_PACKS) : standard.quantity;
+      const quantity = sentUnit && asked > 0 ? Math.min(asked, standard.quantity * TECH_RESTOCK_MAX_PACKS) : standard.quantity;
+      // The same ask as the Order screen's: one list, one office notice, one reply without office details.
       const result = await inventoryOperations.createRestockRequest(req.params.productId, {
-        requestedQuantity: quantity, ...(standard.unit ? { unit: standard.unit } : {}),
-        priority: 'high', allowDuplicate: false,
+        requestedQuantity: quantity, unit: standard.unit, priority: 'high', allowDuplicate: false,
         reason: `Job card: ${standard.name} (visit ${visitId.slice(0, 8)})`,
-      }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' })
+      }, { actorId: req.technicianId, actorName: req.technician?.name, source: 'tech_order_ask', notifyAdminOnTechAsk: true })
         .catch(withoutOrderDetails);
-      return res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
+      return res.json(require('../services/inventory-order-sizes').formatOrderRequestResponse(result, { isAdmin: false, actorId: req.technicianId, productName: standard.name }));
     }
     const result = await inventoryOperations.createRestockRequest(req.params.productId, {
       requestedQuantity: body.requestedQuantity, unit: body.unit, reason: body.reason,
@@ -3069,7 +3077,7 @@ router.post('/waveguard-forecast/:productId/restock-request', async (req, res, n
       neededBy: body.neededBy, targetStock: body.targetStock,
       forecastDays: body.forecastDays, committedDemand: body.committedDemand,
       projectedRemaining: body.projectedRemaining, firstShortDate: body.firstShortDate,
-    }, { actorId: req.technicianId, actorName: req.technician?.name || null, source: 'waveguard_inventory_forecast' });
+    }, { actorId: req.technicianId, actorName: req.technician?.name, source: 'waveguard_inventory_forecast' });
     res.json({ success: true, existing: result.existing, restockRequest: result.restockRequest });
   } catch (err) {
     if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
@@ -3176,16 +3184,49 @@ router.get('/restock-requests/:id/order-evidence', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-router.get('/restock-requests', async (req, res, next) => {
+// GET /order-catalog — the Order screen's product search (no prices, vendor names or SKUs, for either role).
+router.get('/order-catalog', async (req, res, next) => {
   try {
-    res.json(await require('../services/inventory-restock-queue').listRestockRequests({
-      status: req.query.status || 'open', limit: req.query.limit, showSpend: req.techRole === 'admin', officeDetail: req.techRole === 'admin', requestId: req.query.requestId,
+    res.json(await require('../services/inventory-restock-queue').searchProductsForOrder({
+      search: req.query.search,
+      isAdmin: req.techRole === 'admin', actorId: req.technicianId || null,
     }));
   } catch (err) { next(err); }
 });
 
-// POST /restock-requests/:id/action — update request status and optionally receive stock.
-router.post('/restock-requests/:id/action', async (req, res, next) => {
+router.get('/restock-requests', async (req, res, next) => {
+  try {
+    const isAdmin = req.techRole === 'admin';
+    const queue = require('../services/inventory-restock-queue');
+    const data = await queue.listRestockRequests({
+      status: req.query.status || 'open', limit: req.query.limit,
+      showSpend: isAdmin, officeDetail: isAdmin, requestId: req.query.requestId,
+      ...(isAdmin ? {} : { createdBy: req.technicianId || null }),
+    });
+    if (req.query.includeUsual === '1') data.usual = await queue.listUsualForOrder({ isAdmin, actorId: req.technicianId || null });
+    res.json(data);
+  } catch (err) { next(err); }
+});
+
+// POST /restock-requests — the Order screen's Add (admin) and Ask (technician, no visit needed).
+router.post('/restock-requests', async (req, res, next) => {
+  try {
+    const { createOrderScreenRequest } = require('../services/inventory-order-sizes');
+    res.json(await createOrderScreenRequest({
+      db, inventoryOperations, withoutOrderDetails, body: req.body || {},
+      isAdmin: req.techRole === 'admin', actorId: req.technicianId || null, actorName: req.technician?.name || null,
+    }));
+  } catch (err) {
+    if (err.statusCode) {
+      return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.details || {}) });
+    }
+    if (err.code === '23514') return res.status(400).json({ error: 'Invalid priority or request status' });
+    next(err);
+  }
+});
+
+// POST /restock-requests/:id/action — update request status and optionally receive stock (admin-only).
+router.post('/restock-requests/:id/action', requireAdmin, async (req, res, next) => {
   try {
     if (!(await db.schema.hasTable('product_restock_requests'))) return res.status(404).json({ error: 'Restock requests are not available' });
     const body = req.body || {};

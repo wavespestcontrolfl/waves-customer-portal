@@ -11368,7 +11368,7 @@ function initScheduledJobs() {
   cron.schedule('15 18 * * *', runTechHandoffCheckinTick, { timezone: 'America/New_York' });
   registerDeployKillRetry('tech-handoff-checkin', runTechHandoffCheckinTick);
 
-  scheduleMorningOpsAndInventory();
+  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
 
   logger.info('Scheduled jobs initialized');
 }
@@ -11381,18 +11381,6 @@ function runMorningOpsAuditTick() {
     const res = await require('./morning-ops-audit-email').runMorningOpsAuditEmail({ nowDate: new Date() });
     if (res && res.error === true) throw new Error('morning-ops audit email delivery failed');
   }).catch((err) => logger.error(`[morning-ops-audit] cron failed: ${err.message}`));
-}
-
-function scheduleMorningOpsAndInventory() {
-  // FRIDAYS 5:00 AM ET — Zero-tech-work full-auto inventory estimator (runs
-  // 10 min before the 5:10 AM ET Mac SiteOne runner and 30 min before the
-  // 5:30 AM ET Morning Ops audit email; owner 2026-12-19).
-  const runAutoInventoryShadowTick = () => runExclusive('auto-inventory-shadow', () => (
-    require('./procurement/auto-inventory-shadow').runAutoInventoryShadowSweep()
-  )).catch((err) => logger.error(`[auto-inventory-shadow] failed: ${err.message}`));
-  cron.schedule('0 5 * * 5', runAutoInventoryShadowTick, { timezone: 'America/New_York' });
-  registerDeployKillRetry('auto-inventory-shadow', runAutoInventoryShadowTick);
-  registerDeployKillRetry('morning-ops-audit-email', runMorningOpsAuditTick);
 }
 
 // Banking sync is a passive Stripe→DB mirror with no customer-facing side

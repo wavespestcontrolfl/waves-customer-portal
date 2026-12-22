@@ -26,18 +26,40 @@ function whereActiveRestock(query, hasOrders) {
     .orWhereRaw(`(prr.status = 'cancelled' AND NULLIF(vo.evidence->>'revokedAt', '') IS NULL AND ${maybePlacedSql('vo')})`));
 }
 
+const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
+const { LIVE_RESTOCK_STATUSES } = require('./procurement/live-restock-request');
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+
 // The Restock badge: how many requests the active queue lists, so the badge
 // never reads 0 while the tab still shows work (metrics audit 2026-11-01).
-async function countActiveRestockRequests() {
+// For technicians (`createdBy !== undefined`), counts only their own asks so
+// the Order tab badge matches "My asks".
+async function countActiveRestockRequests({ createdBy } = {}) {
   if (!(await db.schema.hasTable('product_restock_requests'))) return 0;
   const hasOrders = await db.schema.hasTable('vendor_orders');
   const query = db('product_restock_requests as prr')
     .modify((q) => { if (hasOrders) q.leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id'); });
+  if (createdBy !== undefined) {
+    query.where('prr.created_by', UUID_RE.test(String(createdBy || '')) ? createdBy : ZERO_UUID);
+  }
   const row = await whereActiveRestock(query, hasOrders).countDistinct('prr.id as count').first();
   return Number(row?.count || 0);
 }
 
-async function listRestockRequests({ status = 'active', limit = 100, showSpend = false, officeDetail = true, requestId, productId } = {}) {
+function applyRestockQueueFilters(query, { status, hasOrders, requestId, productId, createdBy }) {
+  let next = query;
+  if (status === 'active') next = whereActiveRestock(next, hasOrders);
+  else if (status !== 'all') next = next.whereIn('prr.status', [status]);
+  if (requestId) next = next.where('prr.id', requestId);
+  if (productId) next = next.where('prr.product_id', productId);
+  if (createdBy !== undefined) {
+    next = next.where('prr.created_by', UUID_RE.test(String(createdBy || '')) ? createdBy : ZERO_UUID);
+  }
+  return next;
+}
+
+async function listRestockRequests({ status = 'active', limit = 100, showSpend = false, officeDetail = true, requestId, productId, createdBy } = {}) {
     if (requestId && require('joi').string().guid().validate(requestId).error) throw Object.assign(new Error('Invalid restock request id'), { statusCode: 400, isOperational: true });
     if (productId && require('joi').string().guid().validate(productId).error) throw Object.assign(new Error('Invalid product id'), { statusCode: 400, isOperational: true });
     if (!(await db.schema.hasTable('product_restock_requests'))) {
@@ -55,6 +77,8 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
       .select(
         'prr.*',
         'pc.name as product_name',
+        db.raw("coalesce(nullif(pc.display_name, ''), pc.name) as short_name"),
+        'pc.container_size',
         'pc.category as product_category',
         'pc.inventory_on_hand',
         'pc.inventory_unit',
@@ -72,10 +96,7 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
       .orderByRaw('prr.needed_by asc nulls last')
       .orderBy('prr.created_at', 'desc')
       .limit(Math.max(1, Math.min(200, Number(limit) || 100)));
-    if (status === 'active') query = whereActiveRestock(query, hasOrders);
-    else if (status !== 'all') query = query.whereIn('prr.status', [status]);
-    if (requestId) query = query.where('prr.id', requestId);
-    if (productId) query = query.where('prr.product_id', productId);
+    query = applyRestockQueueFilters(query, { status, hasOrders, requestId, productId, createdBy });
     const rows = await query;
     // Technicians see the order outcome (placed / needs review), never the
     // spend: a single-product order total IS the unit cost — owner-only,
@@ -85,11 +106,16 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         id: row.id,
         productId: row.product_id,
         productName: row.product_name,
+        shortName: row.short_name,
         productCategory: row.product_category,
         status: row.status,
         priority: row.priority,
         requestedQuantity: row.requested_quantity != null ? Number(row.requested_quantity) : null,
         unit: row.unit,
+        amountText: orderAmountText(row.requested_quantity, row.unit, row),
+        boughtAt: boughtAt(row),
+        closedAt: row.closed_at,
+        cameIn: cameIn(row),
         currentStock: row.current_stock != null ? Number(row.current_stock) : null,
         liveStock: row.inventory_on_hand != null ? Number(row.inventory_on_hand) : null,
         inventoryUnit: row.inventory_unit,
@@ -116,6 +142,19 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         createdAt: row.created_at,
       })),
     };
+}
+
+// When a person marked the request bought (the Order screen's "Bought" button).
+function boughtAt(row) {
+  const last = restockMeta(row.metadata).lastManualAction;
+  return row.status === 'ordered' && last?.action === 'mark_ordered' ? last.recordedAt : null;
+}
+
+// Part of a line came in on an invoice, or all of it on the day it was asked for (order-list-close.js).
+function cameIn(row) {
+  const receipt = restockMeta(row.metadata).cameIn;
+  if (!receipt || !LIVE_RESTOCK_STATUSES.includes(row.status)) return null;
+  return { amountText: orderAmountText(receipt.quantity, receipt.unit, row), on: receipt.on, enough: receipt.enough === true };
 }
 
 function restockOrderView(row, showSpend, officeDetail = true) {
@@ -149,4 +188,79 @@ function restockOrderView(row, showSpend, officeDetail = true) {
   };
 }
 
-module.exports = { countActiveRestockRequests, listRestockRequests, restockMeta };
+// Active products for the Order screen, with no price, vendor or SKU. A technician sees only what technicians may pick.
+function orderProducts(isAdmin) {
+  const query = db('products_catalog as pc')
+    .where(function activeProducts() { this.where('pc.active', true).orWhereNull('pc.active'); })
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size');
+  return isAdmin ? query : query.where('pc.tech_selectable', true);
+}
+
+// Why a product has no Add button: it is on the list already. A technician never learns who else asked.
+function onListLabel(requests, { isAdmin, actorId }) {
+  const request = requests.find((row) => row.created_by === actorId) || requests[0];
+  if (!request) return null;
+  if (request.status === 'ordered') return 'Bought';
+  if (!isAdmin) return request.created_by === actorId ? 'Asked' : 'On the list';
+  if (request.source !== 'tech_order_ask') return 'On the list';
+  return `Asked by ${String(request.created_by_name || '').trim().split(/\s+/)[0] || 'a tech'}`;
+}
+
+async function decorateOrderProducts(products, viewer) {
+  if (!products.length) return [];
+  const ids = products.map((product) => product.id);
+  const [packSizes, live] = await Promise.all([
+    loadVerifiedPackSizes(db, ids),
+    db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name'),
+  ]);
+  return products.map((product) => {
+    const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
+    return {
+      id: product.id,
+      name: product.display_name || product.name,
+      inventoryOnHand: onHand,
+      inventoryUnit: product.inventory_unit || null,
+      low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
+      orderSize: buildOrderSize(product, packSizes[product.id] || null),
+      onList: onListLabel(live.filter((row) => row.product_id === product.id), viewer),
+    };
+  });
+}
+
+// The products people usually need, most bought first: bought at least twice in 120 days, or low and used on a visit
+// in the last 60. Buying history leads because the stock count can be wrong; a low product nobody uses stays out.
+async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
+  const recent = db('product_inventory_movements').whereRaw("created_at > now() - interval '120 days'").groupBy('product_id')
+    .select('product_id', db.raw("count(*) filter (where movement_type = 'restock') as buys"),
+      db.raw("count(*) filter (where movement_type = 'usage' and created_at > now() - interval '60 days') as uses"))
+    .as('recent');
+  const products = await orderProducts(isAdmin).join(recent, 'recent.product_id', 'pc.id')
+    .whereRaw('(recent.buys >= 2 or (recent.uses > 0 and pc.inventory_on_hand <= pc.low_stock_threshold))')
+    .orderBy('recent.buys', 'desc').orderBy('recent.uses', 'desc').orderBy('pc.name').limit(12);
+  const usual = await decorateOrderProducts(products, { isAdmin, actorId });
+  // The office has the list itself right above; a technician must also see that someone else already asked.
+  return isAdmin ? usual.filter((product) => !product.onList) : usual;
+}
+
+// The Order screen's search box: every word must match the product's name, category or active ingredient.
+async function searchProductsForOrder({ search = '', isAdmin = false, actorId = null } = {}) {
+  const words = String(search || '').trim().split(/\s+/).filter(Boolean).slice(0, 6);
+  if (!words.length) return { products: [] };
+  const query = orderProducts(isAdmin)
+    .orderByRaw('CASE WHEN pc.name ILIKE ? THEN 0 ELSE 1 END', [`%${words.join(' ')}%`]).orderBy('pc.name').limit(12);
+  for (const word of words) {
+    query.where(function matchWord() {
+      for (const column of ['pc.name', 'pc.display_name', 'pc.common_name', 'pc.category', 'pc.active_ingredient']) this.orWhereILike(column, `%${word}%`);
+    });
+  }
+  return { products: await decorateOrderProducts(await query, { isAdmin, actorId }) };
+}
+
+module.exports = {
+  countActiveRestockRequests,
+  listRestockRequests,
+  listUsualForOrder,
+  searchProductsForOrder,
+  restockMeta,
+};

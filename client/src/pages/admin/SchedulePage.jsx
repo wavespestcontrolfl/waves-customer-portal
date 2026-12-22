@@ -96,6 +96,7 @@ import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
+import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import VisitTextsSection from "../tech/VisitTextsSection";
 import { createPortal } from "react-dom";
@@ -7223,7 +7224,7 @@ const fmtAmount = formatMeasuredAmount;
 
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
-export function JobCardOrderButton({ productId, name, order, serviceId, D, compact = false }) {
+export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
   const [state, setState] = useState("idle");
   const [msg, setMsg] = useState("");
   const submit = async () => {
@@ -7235,7 +7236,7 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
           body: JSON.stringify({ requestedQuantity: order?.quantity || 1, unit: order?.unit || undefined, priority: "high", reason: `Job card: ${name}`, scheduledServiceId: serviceId || undefined }),
         });
         setState("done");
-        setMsg(data?.existing ? "Already on the order list" : "Added to the order list");
+        setMsg(data?.existing ? "It was already there" : "");
       } catch (err) {
         setState("idle");
         setMsg(err?.message || "Could not add");
@@ -7255,13 +7256,13 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
         style={{
-          minHeight: compact ? 36 : 44,
+          minHeight: 44,
           padding: "0 12px",
           borderRadius: 2,
           border: `1px solid ${D.heading}`,
           background: state === "confirm" ? D.heading : D.card,
           color: state === "confirm" ? D.white : D.heading,
-          fontSize: 12,
+          fontSize: 14,
           fontWeight: 500,
           textTransform: "uppercase",
           letterSpacing: "0.06em",
@@ -7269,10 +7270,10 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
           opacity: state === "done" ? 0.6 : 1,
         }}
       >
-        {state === "confirm" ? "Tap again to order" : state === "sending" ? "Adding…" : state === "done" ? "Ordered" : "Order more"}
+        {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
       </button>
-      {detail && <span style={{ fontSize: 12, color: D.muted }}>{detail}</span>}
-      {msg && <span style={{ fontSize: 12, color: D.muted }}>{msg}</span>}
+      {detail && <span style={{ fontSize: 14, color: D.muted }}>{detail}</span>}
+      {msg && <span style={{ fontSize: 14, color: D.muted }}>{msg}</span>}
     </div>
   );
 }
@@ -7386,16 +7387,23 @@ function JobCardSpreader({ spreader, pending, D }) {
   return <div style={{ fontSize: 14, color: D.text }}>{spreader.text}</div>;
 }
 
+// The schedule bar's words for company stock. Never an amount: an amount on the closed row is the dose.
+function jobCardStock(p) {
+  if (p.onHand != null && Number(p.onHand) <= 0) return { tone: "hold", label: "Out" };
+  if (p.short) return { tone: "hold", label: "Short" };
+  return p.lowStock ? { tone: "caution", label: "Low stock" } : null;
+}
+
 // `pending`: a "Use" tick is being read again; the amounts on this card belong to the old selection, so none shows.
 function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
   const amount = pending ? null : fmtAmount(p.planned?.amount, p.planned?.unit);
-  // The shortage line names the plan's requirement even when no dose amount is stated.
-  const demand = pending ? null : fmtAmount(p.demand?.amount, p.demand?.unit) || amount;
-  const short = p.short && !pending;
+  // What a short row is short of: the plan's amount, even when no dose is stated, or one full backpack when none is planned.
+  const shortOf = p.tankNeed ? `. One 4-gallon tank needs ${fmtAmount(p.tankNeed.amount, p.tankNeed.unit)}.` : ` vs ${fmtAmount(p.demand?.amount, p.demand?.unit)} planned.`;
+  const stock = pending ? null : jobCardStock(p);
   const right = (
     <>
       {p.conditional && <span style={{ fontSize: 11, color: D.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>If needed</span>}
-      {short && <JobCardChip tone="hold" label="Short" D={D} />}
+      {stock && <JobCardChip tone={stock.tone} label={stock.label} D={D} />}
       <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
       {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
@@ -7415,15 +7423,8 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
-        {short && (
-          <div style={{ color: D.red }}>
-            {demand
-              ? `On hand ${fmtAmount(p.onHand, p.onHandUnit)} vs ${demand} planned.`
-              : `On hand ${fmtAmount(p.onHand, p.onHandUnit)} — short of the planned amount.`}
-          </div>
-        )}
-        {!short && !pending && p.onHand != null && (
-          <div style={{ color: D.muted }}>On hand {fmtAmount(p.onHand, p.onHandUnit)}{p.lowStock ? " (low)" : ""}</div>
+        {!pending && p.onHand != null && (
+          <div style={{ color: p.short ? D.red : D.muted }}>On hand {fmtAmount(p.onHand, p.onHandUnit)}{p.short && shortOf}</div>
         )}
         {p.stockNote && <div style={{ color: D.muted }}>{p.stockNote}</div>}
         {p.rotation && <div style={{ color: D.muted }}>{p.rotation}</div>}
@@ -7435,7 +7436,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         )}
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
-        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} compact />}
+        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
     </JobCardCollapsible>
   );
@@ -7625,7 +7626,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 Label rate {mix.ratePerGallon ? `${formatLabelRate(mix.ratePerGallon.lo, mix.ratePerGallon.hi, mix.ratePerGallon.unit)} per gallon` : `${fmtAmount(mix.ratePer1000, mix.unit)} per 1,000 sq ft`}{mix.rateVerified ? "" : " (not yet verified)"}
               </div>
             )}
-            <JobCardOrderButton key={picked.id} productId={picked.id} name={picked.name} order={mix?.order} serviceId={serviceId} D={D} compact />
+            <JobCardOrderButton key={picked.id} productId={picked.id} name={picked.name} order={mix?.order} serviceId={serviceId} D={D} />
           </div>
         )}
       </div>
@@ -7792,7 +7793,8 @@ function JobCardMixSection({ card, lawn, D }) {
 // holds the "Use" ticks. Only a card the server marks `planOption` (the primary lawn plan's "if needed" line) gets a
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
-export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsRequest }) {
+// `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
+export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7800,9 +7802,12 @@ export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsReq
     return <div style={{ padding: 24, textAlign: "center", color: D.muted }}>Job card unavailable right now.</div>;
   }
   const products = card.products || [];
+  // The grass and size box says these plan blocks in plain words, so the warnings below it list only the others.
+  const planBlocks = (card.planBlocks || []).filter((b) => !card.lawnGrass?.covers.includes(b.code));
   return (
     <div>
       <JobCardStrip strip={card.strip} D={D} />
+      <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} framed />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
@@ -7825,10 +7830,10 @@ export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsReq
       )}
       <JobCardWeatherSection card={card} products={products} D={D} />
       <JobCardMixSection card={card} lawn={lawn} D={D} />
-      {!lawn?.pending && card.planBlocks?.length > 0 && (
+      {!lawn?.pending && planBlocks.length > 0 && (
         <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
           <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
-          {card.planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
+          {planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
           {lawn?.onOpenPlan && (
             <button
               type="button"
@@ -7912,7 +7917,8 @@ const PROTOCOL_THEME = {
 };
 
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
-export function ProtocolPanel({ service, onClose, initialSection = null }) {
+// `onLawnSaved`: a grass type or lawn size was saved on the Job tab, so the schedule's bar has to be read again.
+export function ProtocolPanel({ service, onClose, initialSection = null, onLawnSaved }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
@@ -7922,10 +7928,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
   const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
-  const [lawnContext, setLawnContext] = useState({
-    trackKey: null,
-    lawnSqft: null,
-  });
+  // `turf`: the turf-profile answer itself, which the Job tab's grass and size box saves against.
+  const [lawnContext, setLawnContext] = useState({ trackKey: null, lawnSqft: null });
   const [serviceProtocol, setServiceProtocol] = useState(null);
   const [matchedProtocolVisit, setMatchedProtocolVisit] = useState(null);
   const [protocolMatchReason, setProtocolMatchReason] = useState(null);
@@ -7953,6 +7957,10 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
   const [lawnPlanError, setLawnPlanError] = useState("");
   // The Plan tab's Refresh re-reads the plan AND the job card, so the two tabs never show two reads.
   const [refreshKey, setRefreshKey] = useState(0);
+  // Until the card's re-read lands the Job tab is pending: no amount from the old read shows.
+  const rereadCard = () => { setJobCardQuery(null); setRefreshKey((k) => k + 1); };
+  // A saved grass type or lawn size changes the card, the turf profile and mix read below, and the schedule's bar.
+  const onLawnGrassSaved = () => { rereadCard(); setLoadAttempt((attempt) => attempt + 1); onLawnSaved?.(); };
   const jobCardShownFor = useRef(null);
   const [loadErrors, setLoadErrors] = useState([]);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -8146,7 +8154,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
       setLoadErrors(failedSections);
       setLawnProtocol(lp?.track || null);
       setLawnMix(lm || null);
-      setLawnContext({ trackKey, lawnSqft });
+      setLawnContext({ trackKey, lawnSqft, turf: profileResponse });
       setServiceProtocol(sp?.program || null);
       setMatchedProtocolVisit(sp?.matchedVisit || null);
       setProtocolMatchReason(sp?.reason || null);
@@ -8369,7 +8377,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             <div style={{ marginTop: 4 }}>Available guidance is shown below.</div>
             <button
               type="button"
-              onClick={() => setLoadAttempt((attempt) => attempt + 1)}
+              onClick={() => { if (jobCardError) rereadCard(); setLoadAttempt((attempt) => attempt + 1); }}
               style={{ ...D.action, marginTop: 8 }}
             >
               Retry loading
@@ -8382,6 +8390,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             loading={jobCardLoading}
             error={jobCardError}
             D={D}
+            grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,
               ticks: selectedConditionalIds.join(","),
@@ -8401,11 +8410,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             plan={lawnPlanQuery === selectedQuery ? lawnPlan : null}
             loading={lawnPlanLoading || (Boolean(lawnPlan) && lawnPlanQuery !== selectedQuery)}
             error={lawnPlanError}
-            onRefresh={() => {
-              // Until the card's re-read lands the Job tab is pending: no amount from the old read shows.
-              setJobCardQuery(null);
-              setRefreshKey((k) => k + 1);
-            }}
+            onRefresh={rereadCard}
           />
         ) : activeSection === "visit_protocol" && protocolEnabled ? (
           cardPending ? (

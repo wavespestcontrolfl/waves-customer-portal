@@ -237,10 +237,12 @@ export default function AdminCommandHeader(rawProps) {
         // keyboard leaves — so it covered the field being typed in (the SMS
         // composer bug). Not being sticky removes the coupling entirely; the
         // fixed shell bar still tracks the pan on its own. At md+ there is
-        // no fixed bar and top-0 pins below the 24px page padding. z-20
-        // stays under the shell chrome (top bar 90 / tab bar 95 / backdrop
-        // 99 / sidebar 100) and Dialog overlays.
-        sticky && "md:sticky md:top-0",
+        // no fixed bar and top-0 pins below the 24px page padding; while a
+        // ui-command-sticky header is on the page, index.css fills that
+        // padding with a page-colour band so scrolled text cannot show
+        // above it. z-20 stays under the shell chrome (top bar 90 / tab bar
+        // 95 / backdrop 99 / sidebar 100) and Dialog overlays.
+        sticky && "ui-command-sticky md:sticky md:top-0",
         "relative z-20 mb-4 md:mb-5 md:bg-surface-page md:pb-3",
         className,
       )}

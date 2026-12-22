@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Dialog, DialogTitle } from './Dialog';
+import { Dialog, DialogBody, DialogFooter, DialogTitle } from './Dialog';
 
 afterEach(() => {
   cleanup();
@@ -185,5 +185,39 @@ describe('Dialog click boundary', () => {
     fireEvent.click(dialog.firstChild);
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(parentClick).not.toHaveBeenCalled();
+  });
+});
+
+// The bottom 140 px of an upright phone sit under Safari's toolbar and the tab bar (owner rule
+// 2026-12-02); since 2026-12-21 the shared parts keep a full-screen dialog's last buttons above them.
+describe('Dialog phone bottom space', () => {
+  const PHONE_SAFE_BOTTOM = 'max-md:portrait:pb-[140px]';
+  const PHONE_SAFE_BOTTOM_LAST = 'max-md:portrait:last:pb-[140px]';
+
+  it.each(['md', 'lg'])('gives a %s dialog, which fills the phone, the space on its footer and on a body that ends it', (size) => {
+    render(
+      <Dialog open size={size} onClose={() => {}} aria-label="Edit visit">
+        <DialogBody>Visit notes</DialogBody>
+        <DialogFooter><button type="button">Save</button></DialogFooter>
+      </Dialog>,
+    );
+    expect(screen.getByRole('button', { name: 'Save' }).closest('.ui-dialog-footer')).toHaveClass(PHONE_SAFE_BOTTOM);
+    expect(screen.getByText('Visit notes')).toHaveClass(PHONE_SAFE_BOTTOM_LAST);
+  });
+
+  it('leaves a short confirmation card, which stays centred on a phone, as it is', () => {
+    render(
+      <Dialog open size="sm" onClose={() => {}} aria-label="Archive">
+        <DialogBody>Archive this file?</DialogBody>
+        <DialogFooter><button type="button">Archive</button></DialogFooter>
+      </Dialog>,
+    );
+    expect(screen.getByRole('button', { name: 'Archive' }).closest('.ui-dialog-footer')).not.toHaveClass(PHONE_SAFE_BOTTOM);
+    expect(screen.getByText('Archive this file?')).not.toHaveClass(PHONE_SAFE_BOTTOM_LAST);
+  });
+
+  it('adds nothing to a footer used outside a dialog', () => {
+    render(<DialogFooter><button type="button">Apply</button></DialogFooter>);
+    expect(screen.getByRole('button', { name: 'Apply' }).closest('.ui-dialog-footer')).not.toHaveClass(PHONE_SAFE_BOTTOM);
   });
 });

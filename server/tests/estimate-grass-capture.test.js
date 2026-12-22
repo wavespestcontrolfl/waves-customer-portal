@@ -17,6 +17,13 @@ describe('grassTypeToPersist gates on a lawn service', () => {
     expect(grassTypeToPersist([pestSvc], data)).toBeNull();
     expect(grassTypeToPersist([], data)).toBeNull();
   });
+  test('a one-time lawn counts, on the mapped row or the engine line (owner 2026-12-21)', () => {
+    const inputs = { grassType: 'zoysia' };
+    expect(grassTypeToPersist([], { inputs, result: { oneTime: { items: [{ service: 'one_time_lawn' }] } } })).toBe('zoysia');
+    expect(grassTypeToPersist([pestSvc], { inputs, engineResult: { lineItems: [{ service: 'one_time_lawn' }] } })).toBe('zoysia');
+    // Another one-time service is not a lawn, whatever the form saved.
+    expect(grassTypeToPersist([], { inputs, result: { oneTime: { items: [{ service: 'one_time_pest' }] } } })).toBeNull();
+  });
   test('lawn estimate but no grass in data → null', () => {
     expect(grassTypeToPersist([lawnSvc], { inputs: {} })).toBeNull();
   });
