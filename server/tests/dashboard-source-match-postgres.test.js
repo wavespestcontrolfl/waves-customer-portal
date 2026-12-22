@@ -298,4 +298,30 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     });
     expect(await lastMonth() - before).toBeCloseTo(40, 2);
   });
+
+  test('by ZIP: 12 months of completed visits, callbacks and lost plan customers, without test accounts, biggest first', async () => {
+    const at = (zip, fields = {}) => customer({ zip, ...fields });
+    const done = (customerId, revenue, profit, day = -5) => trx('service_records').insert({
+      customer_id: customerId, service_date: dayFromToday(day), service_type: 'Pest Control Visit', status: 'completed', revenue, gross_profit: profit,
+    });
+    const id = await at('99901-1234');
+    await done(id, 900000, 400000);
+    await done(id, 5, 5, -400); // before the window
+    await done(await at(' 99902'), 800000, -100);
+    await done(await at('99901', testAccount()), 999999, 999999);
+    for (const is_callback of [false, true]) {
+      await trx('scheduled_services').insert({
+        customer_id: id, scheduled_date: dayFromToday(-5), service_type: 'Pest Control Visit', status: 'completed', is_callback,
+      });
+    }
+    const lost = { active: false, pipeline_stage: 'churned', monthly_rate: 50, waveguard_tier: 'Gold' };
+    await at('99901', { ...lost, churned_at: dayFromToday(-30) });
+    await at('99901', { ...lost, churned_at: dayFromToday(-400) }); // before the window
+    await at('99901', { ...lost, monthly_rate: 0, churned_at: dayFromToday(-30) }); // never on a priced plan
+    const { zips } = await (await fetch(`${base}/dashboard/profit-by-zip`)).json();
+    expect(zips.slice(0, 2)).toEqual([
+      { zip: '99901', revenue: 900000, profit: 400000, visits: 2, callbacks: 1, cancels: 1 },
+      { zip: '99902', revenue: 800000, profit: -100, visits: 0, callbacks: 0, cancels: 0 },
+    ]);
+  });
 });

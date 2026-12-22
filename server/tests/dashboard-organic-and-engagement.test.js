@@ -117,4 +117,34 @@ describe('admin-dashboard /report-engagement and /cash-runway routes', () => {
     mockComputeForecast.mockReturnValueOnce({ opening: { bank_usd: 18500, card_owed_usd: 0, partial: true }, missing: [gap] });
     expect((await invokeGet('/cash-runway')).body.opening).toEqual({ bank_usd: 18500, card_owed_usd: 0, card_partial: false, partial: true });
   });
+
+  describe('GET /cash-runway months of cash', () => {
+    const weeks = Array.from({ length: 13 }, (_, i) => ({
+      days: 7, money_out: { payroll: 500, repeating_bills: 200, card_owed: i === 0 ? 1100 : 0, hire: i > 6 ? 700 : 0 },
+    }));
+    const months = async (forecast) => {
+      mockLoadForecastInput.mockResolvedValueOnce({});
+      mockComputeForecast.mockReturnValueOnce({ missing: [], weeks, ...forecast });
+      return (await invokeGet('/cash-runway')).body.months_of_cash;
+    };
+
+    test('(checking less card owed) / a month of money out; the card is not counted twice and the hire is its own figure', async () => {
+      // $9,100 a quarter of 91 days = $3,041.67 a month; the hire adds $4,200.
+      expect(await months({ opening: { bank_usd: 7183.33, card_owed_usd: 1100 } })).toEqual({ months: 2, with_hire: 1.4 });
+    });
+
+    test('no planned hire has no second figure, and a card bill over the balance is zero months, not a negative', async () => {
+      const noHire = weeks.map((week) => ({ ...week, money_out: { ...week.money_out, hire: 0 } }));
+      expect(await months({ weeks: noHire, opening: { bank_usd: 500, card_owed_usd: 1100 } })).toEqual({ months: 0, with_hire: null });
+    });
+
+    test.each([
+      ['no bank balance', { opening: { bank_usd: null, card_owed_usd: 0 } }],
+      ['a partial bank balance', { opening: { bank_usd: 9000, card_owed_usd: 0, partial: true } }],
+      ['a card the forecast could not read', { opening: { bank_usd: 9000, card_owed_usd: 0 }, missing: [{ kind: 'card_not_in_feed' }] }],
+      ['no forecast weeks', { opening: { bank_usd: 9000, card_owed_usd: 0 }, weeks: [] }],
+    ])('is unknown with %s', async (_name, forecast) => {
+      expect(await months(forecast)).toBeNull();
+    });
+  });
 });
