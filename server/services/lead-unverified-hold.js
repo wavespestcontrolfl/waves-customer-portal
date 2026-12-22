@@ -34,6 +34,7 @@ const { inferredLeadZipCity } = require('./lead-service-area-guard');
 const { urgencyForTimeline } = require('./lead-timeline');
 const { quizNoteLine } = require('./lead-quiz');
 const { formatAddress } = require('../utils/address-normalizer');
+const { walkupScanNote } = require('./walkup-scan-credit');
 
 const HOLD_STAGE = 'lead_webhook_unverified';
 // Deliberately not one of the customer-originated channels the consent probes
@@ -115,7 +116,7 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, walkupTech = nu
   const quizNote = quizNoteLine(intake.quiz, intake.timeline);
   const noteLines = [
     intake.signHost ? `Saw our yard sign at: ${intake.signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service).` : '',
-    walkupTech ? `Walk-up QR scanned on site with ${walkupTech.name}.` : '',
+    walkupTech ? `${walkupScanNote(walkupTech)}.` : '',
     quizNote ? `${quizNote}.` : '',
     extraProperties.length
       ? `Visitor also asked to cover: ${extraProperties.map((p) => formatAddress({ line1: p.address_line1, line2: p.address_line2, city: p.city, state: p.state, zip: p.zip })).join('; ')}.`
@@ -146,7 +147,7 @@ async function holdUnverifiedLead({ intake, leadSourceId = null, walkupTech = nu
     ...(intake.additionalProperties && intake.additionalProperties.length
       ? { additional_properties: intake.additionalProperties } : {}),
     ...(intake.signHost ? { sign_host: intake.signHost } : {}),
-    ...(walkupTech ? { walkup_tech: { id: walkupTech.id, name: walkupTech.name } } : {}),
+    ...(walkupTech ? { walkup_tech: { id: walkupTech.id, name: walkupTech.name, ...(walkupTech.via ? { via: walkupTech.via } : {}) } } : {}),
     // The quiz pages' tap answers (services/lead-quiz.js), as on the verified path.
     ...(intake.quiz ? { quiz: intake.quiz } : {}),
     source_evidence: intake.sourceEvidence || null,

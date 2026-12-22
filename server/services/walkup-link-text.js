@@ -109,8 +109,8 @@ async function hasRecentLinkText(phone, database = db) {
  * counts for 14 days (owner 2026-12-21); after that `late` is true and the office decides. A failed lookup is null.
  */
 async function technicianOfLinkText(phone, database = db) {
+  if (!isValidNanpNumber(phone)) return null; // toE164 would cut a longer number down to somebody else's
   const normalized = toE164(phone);
-  if (!normalized) return null;
   try {
     const newest = await database('walkup_link_texts').where({ phone: normalized }).whereIn('outcome', ['claimed', 'sent'])
       .orderBy('created_at', 'desc').first('technician_id', 'outcome', 'sent_at');

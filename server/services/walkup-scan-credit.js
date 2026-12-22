@@ -26,7 +26,8 @@ const STAMP = "leads.extracted_data->'walkup_tech'";
 
 const walkupScanNote = (walkupTech) => {
   if (!walkupTech) return '';
-  return walkupTech.via === 'text' ? `Walk-up quote link texted by ${walkupTech.name}` : `Walk-up QR scanned on site with ${walkupTech.name}`;
+  if (walkupTech.via !== 'text') return `Walk-up QR scanned on site with ${walkupTech.name}`;
+  return `Walk-up quote link texted by ${walkupTech.name}${walkupTech.late ? ' more than 14 days ago' : ''}`;
 };
 
 // 'existing_customer' | 'open_lead' | null: who else this email already belongs to.

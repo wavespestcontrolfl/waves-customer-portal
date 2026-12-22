@@ -470,7 +470,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const signHostNote = signHost
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
-    const walkupTech = await resolveFormTech({ walkupTechId, formName, rawPhone });
+    const walkupTech = await resolveFormTech(intake);
     const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
@@ -1886,6 +1886,7 @@ function buildLeadWebhookIntake(body = {}) {
     ...attribution,
     formId: body.form_id || body['Form Id'] || '',
     formName: body.form_name || body['Form Name'] || body.source || '',
+    formSource: body.source || '',
     firstName,
     lastName,
     serviceInterest,

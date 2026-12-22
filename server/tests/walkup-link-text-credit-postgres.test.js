@@ -22,7 +22,7 @@ postgres('credit for a texted quote link', () => {
   const text = (patch = {}, hours = 2) => add('walkup_link_texts', {
     phone: PHONE, requested_by: tech, technician_id: tech, consent_text: 'x', outcome: 'sent', created_at: ago(hours), sent_at: ago(hours), ...patch,
   });
-  const form = (patch = {}) => resolveFormTech({ walkupTechId: null, formName: 'astro-walkup', rawPhone: '(941) 555-0177', ...patch }, { database: trx });
+  const form = (patch = {}) => resolveFormTech({ walkupTechId: null, formSource: 'astro-walkup', rawPhone: '(941) 555-0177', ...patch }, { database: trx });
   // The form saved its customer, then checks who gets the credit.
   const submit = async (walkupTech, customer = {}) => {
     const customerId = await add('customers', { first_name: 'Sample', last_name: 'Customer', phone: PHONE, address_line1: '77 Sample Way', city: 'Bradenton', zip: '34202', pipeline_stage: 'new_lead' });
@@ -73,7 +73,12 @@ postgres('credit for a texted quote link', () => {
     await text();
     expect(await form({ rawPhone: '9415550178' })).toBeNull();
     expect(await form({ rawPhone: '' })).toBeNull();
-    expect(await form({ formName: 'contact' })).toBeNull();
+    expect(await form({ formSource: 'contact' })).toBeNull();
+  });
+
+  it.each(['09415550177', '119415550177', '+449415550177', '5519415550177'])('nobody for %s: it only ends like the number that got the text', async (rawPhone) => {
+    await text();
+    expect(await form({ rawPhone })).toBeNull();
   });
 
   it.each([

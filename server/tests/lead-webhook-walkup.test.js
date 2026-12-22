@@ -250,6 +250,16 @@ describe('POST /api/leads walkup attribution', () => {
     expect(triggerNotification).toHaveBeenCalledWith('new_lead', expect.objectContaining({ source: 'Texted quote link (Jordan)' }));
   });
 
+  test.each([
+    ['the walk-up page under another form name', { form_name: 'Neighbor quote' }, true],
+    ['another form that borrows the name', { source: 'astro-contact', form_name: 'astro-walkup' }, false],
+  ])('a texted link counts by where the form came from: %s', async (_label, extra, counts) => {
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    expect((await post(walkupBody(extra))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech?.id).toBe(counts ? TECH_UUID : undefined);
+  });
+
   test('active walkup_tech_id sets assigned_to, extracted_data.walkup_tech, note, and bell source', async () => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee' };
     const res = await post(walkupBody({ walkup_tech_id: TECH_UUID }));
