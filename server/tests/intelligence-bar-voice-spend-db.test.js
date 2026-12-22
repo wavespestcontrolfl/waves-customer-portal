@@ -38,9 +38,20 @@ suite('voice command spend', () => {
   });
   test('three calls at once cannot share the last dollar', async () => {
     await spent(24);
-    const results = await Promise.all([claim(), claim(), claim()]);
-    expect(results.filter((r) => r.id)).toHaveLength(1);
-  });
+    // Saving is held until all three calls are under way, so they truly overlap: without the month's lock all three pass.
+    const hold = await db.transaction();
+    await hold.raw('LOCK TABLE voice_command_log IN SHARE MODE');
+    const calls = Promise.all([claim(), claim(), claim()]);
+    try {
+      const until = Date.now() + 10000;
+      for (let waiting = 0; waiting < 3;) {
+        if (Date.now() > until) throw new Error('The three calls never overlapped');
+        const { rows } = await hold.raw("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND locktype IN ('relation', 'advisory') AND database = (SELECT oid FROM pg_database WHERE datname = current_database())");
+        waiting = rows[0].n;
+      }
+    } finally { await hold.rollback(); }
+    expect((await calls).filter((r) => r.id)).toHaveLength(1);
+  }, 30000);
   test('the real cost replaces the reserve; without usage the reserve stays', async () => {
     const [one, two] = [await claim(), await claim()];
     await Spend.settle(one, { input_tokens: 1000, output_tokens: 100 });
