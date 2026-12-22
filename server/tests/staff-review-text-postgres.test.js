@@ -3,6 +3,7 @@
 // CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET ||= 'test-only-secret';
 process.env.GATE_REVIEW_SEQUENCES = 'true'; // read once, when the module loads
 const mockHandle = { trx: null };
 jest.mock('../models/db', () => {
@@ -42,7 +43,7 @@ postgres('review text from the app', () => {
   });
   const sendIt = async (req, ids, patch = {}) => {
     const shown = await staffText.prepare(req, ids);
-    return staffText.send(req, { ...ids, middle: shown.middle, lastFour: shown.lastFour, lastAskedAt: shown.lastAskedAt, ...patch });
+    return staffText.send(req, { ...ids, middle: shown.middle, numberKey: shown.numberKey, lastAskedAt: shown.lastAskedAt, ...patch });
   };
   const refusal = (promise) => promise.then(() => { throw new Error('expected a refusal'); }, (err) => err);
   const texts = () => sendCustomerMessage.mock.calls.length;
@@ -89,7 +90,7 @@ postgres('review text from the app', () => {
     const err = await refusal(staffText.prepare(asTech(matt), { visitId }));
     const unknown = await refusal(staffText.prepare(asTech(matt), { visitId: randomUUID() }));
     expect([err.status, err.message]).toEqual([404, unknown.message]);
-    expect((await refusal(staffText.send(asTech(matt), { visitId, middle: 'Thanks for having us out.', lastFour: '0142' }))).status).toBe(404);
+    expect((await refusal(staffText.send(asTech(matt), { visitId, middle: 'Thanks for having us out.', numberKey: 'x' }))).status).toBe(404);
     expect(texts()).toBe(0);
   });
 
@@ -131,6 +132,40 @@ postgres('review text from the app', () => {
     expect((await staffText.prepare(asTech(matt), { visitId: open })).cannotSend).toBeNull();
   });
 
+  test('an older visit of his own is refused; the newer one goes', async () => {
+    const id = await customer();
+    const older = await visit(id, matt, { scheduled_date: day(-20) });
+    const newer = await visit(id, matt, { scheduled_date: day(-2) });
+    expect((await staffText.prepare(asTech(matt), { visitId: older })).cannotSend).toMatch(/newer visit/);
+    expect((await refusal(sendIt(asTech(matt), { visitId: older }))).status).toBe(409);
+    await sendIt(asTech(matt), { visitId: newer });
+    expect(texts()).toBe(1);
+  });
+
+  test.each([
+    ['12 Heron Way', 'Heron Way'], ['12B Heron Way Apt 4', 'Heron Way'], ['1234 14th St W', '14th St W'], ['12 1/2 Heron Way #7', 'Heron Way'],
+    ['Unit 4 12 Heron Way', null], ['12 Heron Way 4B', null], ['12 Heron Way B', null], ['Heron Way 12', null], ['PO Box 12', null], ['', null],
+  ])('the list shows a street name only: "%s"', async (line, street) => {
+    const id = await customer({ first_name: 'Morgan', last_name: 'Palm', address_line1: line });
+    await visit(id, matt);
+    expect((await staffText.searchCustomers(asTech(matt), { q: 'Morgan Palm' })).customers[0].street).toBe(street);
+  });
+
+  test('a text stranded mid-send is never sent later by the cleanup', async () => {
+    const id = await customer();
+    await add('review_requests', {
+      customer_id: id, token: randomUUID().replace(/-/g, ''), channel: 'sms', status: 'sending', triggered_by: 'staff_review_text',
+      custom_body: 'Thanks for having us out.', claimed_at: new Date(Date.now() - 24 * 3600000),
+    });
+    const proven = jest.spyOn(Review, '_inlineSendEvidence').mockResolvedValue({ found: false });
+    await Review.processScheduled();
+    await Review.processScheduled();
+    expect(proven).toHaveBeenCalled();
+    proven.mockRestore();
+    expect(texts()).toBe(0);
+    expect((await trx('review_requests').where({ customer_id: id }).first()).status).toBe('suppressed');
+  });
+
   test('the credit follows the record the finish saved, not a newer one', async () => {
     const id = await customer();
     const visitId = await visit(id, matt);
@@ -148,7 +183,7 @@ postgres('review text from the app', () => {
     const id = await customer();
     const ids = { visitId: await visit(id, matt) };
     const shown = await staffText.prepare(office, ids);
-    const body = { ...ids, middle: shown.middle, lastFour: shown.lastFour, lastAskedAt: shown.lastAskedAt };
+    const body = { ...ids, middle: shown.middle, numberKey: shown.numberKey, lastAskedAt: shown.lastAskedAt };
     await staffText.send(office, body);
     expect((await refusal(staffText.send(office, body))).message).toMatch(/A review text went out .* Close this and open it again/);
     expect((await refusal(staffText.send(office, { ...body, lastAskedAt: 'not a date' }))).status).toBe(409);
@@ -199,7 +234,7 @@ postgres('review text from the app', () => {
       const contact = await real(...args);
       return reads > 1 ? { ...contact, phone: '+18135550142' } : contact;
     });
-    const err = await refusal(staffText.send(office, { visitId, middle: shown.middle, lastFour: shown.lastFour, lastAskedAt: null }));
+    const err = await refusal(staffText.send(office, { visitId, middle: shown.middle, numberKey: shown.numberKey, lastAskedAt: null }));
     spy.mockRestore();
     expect(err.message).toMatch(/number on file changed/);
     expect(texts()).toBe(0);
@@ -230,7 +265,7 @@ postgres('review text from the app', () => {
     const id = await customer();
     const ids = { visitId: await visit(id, matt) };
     const shown = await staffText.prepare(office, ids);
-    const body = { ...ids, middle: shown.middle, lastFour: shown.lastFour, lastAskedAt: shown.lastAskedAt };
+    const body = { ...ids, middle: shown.middle, numberKey: shown.numberKey, lastAskedAt: shown.lastAskedAt };
     await staffText.send(office, body);
     expect((await refusal(staffText.send(office, body))).message).toMatch(/open it again/);
     expect(texts()).toBe(1);
@@ -274,7 +309,7 @@ postgres('review text from the app', () => {
     const visitId = await visit(id, matt);
     for (const who of [asTech(matt), office]) {
       expect((await staffText.prepare(who, { visitId })).cannotSend).toMatch(reason);
-      expect((await refusal(staffText.send(who, { visitId, middle: 'Thanks for having us out.', lastFour: '0142' }))).status).toBe(409);
+      expect((await refusal(staffText.send(who, { visitId, middle: 'Thanks for having us out.', numberKey: 'x' }))).status).toBe(409);
     }
     expect(texts()).toBe(0);
   });
@@ -290,8 +325,8 @@ postgres('review text from the app', () => {
     const id = await customer();
     const ids = { visitId: await visit(id, matt) };
     const shown = await staffText.prepare(asTech(matt), ids);
-    await trx('customers').where({ id }).update({ phone: '+19415550188' });
-    expect((await refusal(staffText.send(asTech(matt), { ...ids, middle: shown.middle, lastFour: shown.lastFour }))).message).toMatch(/number on file changed/);
+    await trx('customers').where({ id }).update({ phone: '+18135550142' }); // the same last four digits
+    expect((await refusal(staffText.send(asTech(matt), { ...ids, middle: shown.middle, numberKey: shown.numberKey }))).message).toMatch(/number on file changed/);
     expect(texts()).toBe(0);
   });
 

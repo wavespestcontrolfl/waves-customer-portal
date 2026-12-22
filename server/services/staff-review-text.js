@@ -7,9 +7,9 @@
  *   visit, because the review bonus goes to the technician on the text. One text per visit, on top of the usual
  *   30-day and 3-in-6-months limits.
  * - The office: anyone, any time (owner 2026-10-01). The visit's technician keeps the credit, never the sender.
- * - The automatic review text stands down by itself: a scheduled one re-reads the delivered asks right before it
- *   sends, under the same per-customer lock, and enrollment honors the 30-day limit.
+ * - The automatic review text stands down by itself: it re-reads the delivered asks right before it sends.
  */
+const crypto = require('node:crypto');
 const db = require('../models/db');
 const { isTechnicianRequest, staffPastVisitFilter } = require('./technician-visit-scope');
 const { dateOnly } = require('./visit-groups');
@@ -75,8 +75,11 @@ const askedOn = (at) => `${formatETDate(at)} at ${formatETTime(at)}`;
 async function technicianStop(req, { visit, customer }) {
   const day = dateOnly(visit.scheduled_date);
   const newest = await byNewest(staffPastVisitFilter({ techRole: 'admin' }, db('scheduled_services'))
-    .where('scheduled_services.customer_id', customer.id)).first('scheduled_services.technician_id');
-  if (newest && newest.technician_id !== req.technicianId) return 'Another technician has visited since. The office can send this one.';
+    .where('scheduled_services.customer_id', customer.id)).first('scheduled_services.id', 'scheduled_services.technician_id');
+  if (newest && newest.id !== visit.id) {
+    return newest.technician_id === req.technicianId ? 'You have a newer visit with this customer. Send it from that one.'
+      : 'Another technician has visited since. The office can send this one.';
+  }
   const asked = await lastAskAt(customer.id, parseETDateTime(`${day}T00:00:00`));
   if (asked) return `Not sent. A review text already went out ${askedOn(asked)}.`;
   // The same look back the automatic asks take: a customer who wrote in to cancel or complain hears from the office.
@@ -111,6 +114,12 @@ async function loadDraft(req, ids) {
 }
 
 const lastFour = (phone) => String(phone || '').replace(/\D/g, '').slice(-4);
+// Stands for the full number the sender was shown. The screen gets four digits; Send must bring this key back.
+const numberKey = ({ customer, contact }) => (process.env.JWT_SECRET && contact.phone
+  ? crypto.createHmac('sha256', process.env.JWT_SECRET).update(`staff-review-text:${customer.id}:${contact.phone}`).digest('base64url') : null);
+// The street name alone. Any other number or a lone letter left in it may be a unit: then no street is shown.
+const streetName = (line) => require('../utils/address-normalizer').splitStreetLineUnit(line || '').street
+  .match(/^\d+[a-z]?(?:-\d+)?(?: \d\/\d)? ((?:\d+(?:st|nd|rd|th) )?[a-z][a-z .'-]*)(?<! [a-df-mo-rt-vx-z])$/i)?.[1] || null;
 const shortName = (row) => `${row.first_name || ''} ${String(row.last_name || '').trim().slice(0, 1)}`.trim()
   + (String(row.last_name || '').trim() ? '.' : '');
 
@@ -142,7 +151,7 @@ async function searchCustomers(req, { q }) {
         ...(isTechnicianRequest(req) ? {} : { customerId: row.id }),
         visitId: visit?.id || null,
         name: shortName(row),
-        street: String(row.address_line1 || '').replace(/^\s*[\d-]+\w?\s+/, '').trim() || null,
+        street: streetName(row.address_line1),
         city: row.city || null,
         visitedOn: visit ? dateOnly(visit.scheduled_date) : null,
         alreadyReviewed: row.has_left_google_review === true,
@@ -158,6 +167,7 @@ async function prepare(req, ids) {
   return {
     name: shortName(draft.customer),
     lastFour: lastFour(draft.contact.phone) || null,
+    numberKey: numberKey(draft),
     greeting: require('./post-visit-followup').buildGreeting(draft),
     middle: DEFAULT_MIDDLE,
     closing: CLOSING,
@@ -210,7 +220,7 @@ async function recordSend(req, draft, requestId) {
 async function send(req, body) {
   const draft = await loadDraft(req, body);
   if (draft.stop) throw cannotSend(draft.stop);
-  if (!body.lastFour || String(body.lastFour) !== lastFour(draft.contact.phone)) throw numberChanged();
+  if (!body.numberKey || body.numberKey !== numberKey(draft)) throw numberChanged();
   const check = wordingCheck(body.middle, draft);
   if (!check.ok) throw new ReviewTextRefusal(422, check.errors[0]);
   const office = !isTechnicianRequest(req);
@@ -225,10 +235,7 @@ async function send(req, body) {
     scheduledServiceId: draft.visit?.id || null,
     triggeredBy: 'staff_review_text',
     skipLegacyFollowup: true, // one text; the Day-3 reminder is not part of what the sender agreed to
-    strictChannel: true,
-    staffComposer: office,
-    allowActiveSequence: true,
-    manageRetryVia: 'none',
+    strictChannel: true, staffComposer: office, allowActiveSequence: true, manageRetryVia: 'none',
     approvedPhone: draft.contact.phone,
     shownAskAt: body.lastAskedAt || null, // a second tap after a slow answer stops here
   });

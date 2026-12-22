@@ -13,7 +13,7 @@ import TechWalkupQrDrawer from './TechWalkupQrDrawer';
 
 const VISIT = '99999999-2222-3333-4444-555555555555';
 const DRAFT = {
-  name: 'Taylor M.', lastFour: '0142', greeting: "Hi Taylor, it's Jordan from Waves.", middle: 'Thanks for having us out.',
+  name: 'Taylor M.', lastFour: '0142', numberKey: 'key-1', greeting: "Hi Taylor, it's Jordan from Waves.", middle: 'Thanks for having us out.',
   closing: 'Mind dropping a quick review?', aiAvailable: true, lastAskedAt: null, lastAsked: null, cannotSend: null,
 };
 const refuse = (status, message) => Object.assign(new Error(message), { status });
@@ -41,7 +41,7 @@ describe('ReviewTextCompose', () => {
     fireEvent.click(button);
     expect(await screen.findByText('Review link sent')).toBeInTheDocument();
     expect(sends()).toHaveLength(1);
-    expect(JSON.parse(sends()[0][1].body)).toEqual({ visitId: VISIT, middle: 'Thanks for today.', lastFour: '0142', lastAskedAt: null });
+    expect(JSON.parse(sends()[0][1].body)).toEqual({ visitId: VISIT, middle: 'Thanks for today.', numberKey: 'key-1', lastAskedAt: null });
     expect(screen.queryByRole('button', { name: 'Send text' })).not.toBeInTheDocument();
   });
 

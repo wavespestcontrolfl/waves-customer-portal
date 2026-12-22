@@ -1373,6 +1373,8 @@ function isHeldReportCandidate(seq) {
 
 async function preSendSuppressionReason(request, customer) {
   if (request.template_key === "yearly_ask") return "yearly_removed";
+  // A staff member's text goes when they tap Send, never from a retry or the stranded-send cleanup.
+  if (request.triggered_by === "staff_review_text") return "staff-text-not-retried";
   if (customer && customer.deleted_at) return "customer-deleted";
   if (customer && customer.has_left_google_review) return "already-reviewed-flag";
   if (OUTREACH.isAskTemplate(request.template_key) && await isEmailOnlyReviewPref(request.customer_id)) return "email_review_channel";

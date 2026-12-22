@@ -114,7 +114,7 @@ function ComposeForm({ ids, draft, onSent }) {
     setBusy(true);
     setProblem('');
     try {
-      const answer = await post('send', { ...ids, middle, lastFour: draft.lastFour, lastAskedAt: draft.lastAskedAt });
+      const answer = await post('send', { ...ids, middle, numberKey: draft.numberKey, lastAskedAt: draft.lastAskedAt });
       if (answer?.sent) return onSent();
       setProblem(answer?.error || 'The text was not sent.');
       setDone(true);
@@ -166,14 +166,6 @@ function useDraft(ids) {
   return state;
 }
 
-function Recipient({ draft }) {
-  return (
-    <p className="text-16 font-semibold m-0">
-      {draft.name}{draft.lastFour && !draft.cannotSend && <span className="font-normal"> · number ending {draft.lastFour}</span>}
-    </p>
-  );
-}
-
 /** One customer: the text, or why it cannot go. onShowCode puts the code back on the screen; onDone closes it all. */
 export function ReviewTextCompose({ visitId = null, customerId = null, onShowCode, onDone }) {
   const [ids] = useState(() => (visitId ? { visitId } : { customerId }));
@@ -184,7 +176,11 @@ export function ReviewTextCompose({ visitId = null, customerId = null, onShowCod
   const stopped = error || draft.cannotSend;
   return (
     <div className="space-y-3 text-[var(--text-primary)]">
-      {draft && <Recipient draft={draft} />}
+      {draft && (
+        <p className="text-16 font-semibold m-0">
+          {draft.name}{draft.lastFour && !stopped && <span className="font-normal"> · number ending {draft.lastFour}</span>}
+        </p>
+      )}
       {stopped && <p role="alert" className="text-16 m-0">{stopped}</p>}
       {stopped && <Button type="button" variant="primary" className={`${GOLD_BTN} w-full`} onClick={onShowCode}>Show the code</Button>}
       {sent && <p role="status" className="flex items-center gap-2 text-18 font-semibold m-0"><CheckCircle2 size={24} aria-hidden="true" />Review link sent</p>}
