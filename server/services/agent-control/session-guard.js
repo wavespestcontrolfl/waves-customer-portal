@@ -26,13 +26,12 @@ const POLL_MS = 1000;
 
 // Cents, list price. Sized from the sessions' own `usage.list_cost` on
 // 2026-10-08: a blog write or refresh ran 56 to 401 cents, a lead reply 22 to
-// 31. About 3 times the largest normal run; the meta, backlink and briefing
+// 31. About 3 times the largest normal run; the meta and backlink
 // lanes had no recent run to read. AGENT_SESSION_BUDGET_CENTS_<LANE> overrides one.
 const DEFAULT_BUDGET_CENTS = Object.freeze({
   agent_content: 1000,
   agent_meta: 100,
   agent_backlink: 500,
-  agent_bi: 300,
   agent_lead: 100,
 });
 

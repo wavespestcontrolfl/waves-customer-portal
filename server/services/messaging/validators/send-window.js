@@ -92,6 +92,9 @@ function hasValidWalkupConsentExemption(input, now) {
 //     automated rows stay fenced and re-defer via their retryable
 //     QUIET_HOURS_HOLD branch.
 const OPERATOR_ENTRY_POINTS = new Set([
+  // The office's Send report on a photo assessment (services/assessment-report-text.js, GATE_ASSESSMENT_ESTIMATE_PAGE):
+  // an admin's click on one report, the same standing as an estimate send.
+  'admin_assessment_report_send',
   'admin_communications_manual_sms',
   'admin_customer_intel_retention_approve',
   'admin_dashboard_ops_inbox_reply',

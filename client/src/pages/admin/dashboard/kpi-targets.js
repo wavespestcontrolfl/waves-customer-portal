@@ -1,9 +1,7 @@
 // Target resolution + tone for the KPI tiles.
 //
 // DEFAULT_KPI_TARGETS and kpiTargetTone live in shared/kpi-targets.cjs (the
-// @kpi-targets alias below) so the server (bi-agent-tools.js
-// get_operations_snapshot) reads the exact same defaults and tone rule the
-// dashboard tiles do — same precedent as @lawn-scores / @proposal-bid.
+// @kpi-targets alias below).
 // Import DEFAULT_KPI_TARGETS from '@kpi-targets' directly rather than from
 // this module — every caller does (AGENTS.md: no re-export shims for callers
 // this repo controls).

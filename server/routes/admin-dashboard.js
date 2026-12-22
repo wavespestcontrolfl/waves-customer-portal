@@ -727,10 +727,10 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const start = (range && range.from) || periodStartDate(period);
 
     // Optional window END override (range.to, an ET YYYY-MM-DD string) — lets
-    // a caller close a window BEFORE today, e.g. the Weekly BI Briefing ending
-    // its Monday-morning windows yesterday so Monday's not-yet-done jobs never
-    // count as an incomplete in completion_rate's denominator (Codex P1,
-    // bi-agent-tools.js:121). Every existing caller omits range.to, so
+    // a caller close a window BEFORE today, e.g. a morning read ending its
+    // window yesterday so today's not-yet-done jobs never
+    // count as an incomplete in completion_rate's denominator (Codex P1).
+    // Every existing caller omits range.to, so
     // endDate === todayStr and every query below is byte-identical to before
     // this change. A `to` later than today is clamped to today (never look
     // into the future); a `to` before `start` collapses the window to a

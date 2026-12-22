@@ -312,7 +312,7 @@ router.get('/sync-health', async (req, res, next) => {
 // GET /api/admin/seo/advisor — latest report
 router.get('/advisor', async (req, res, next) => {
   try {
-    const report = await db('seo_advisor_reports').orderBy('date', 'desc').first();
+    const report = await db('seo_advisor_reports').orderBy('date', 'desc').orderBy('created_at', 'desc').first();
     if (!report) return res.json({ report: null });
     res.json({
       report: {

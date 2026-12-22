@@ -47,8 +47,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Waves Admin
-        CFBundleShortVersionString: "1.11"
-        CFBundleVersion: "13"
+        CFBundleShortVersionString: "1.12"
+        CFBundleVersion: "14"
         LSRequiresIPhoneOS: true
         UILaunchScreen:
           UIColorName: ""
@@ -78,18 +78,20 @@ targets:
         NSPhotoLibraryUsageDescription: "Attach photos and videos to service reports."
         NSBluetoothAlwaysUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools and satisfies Stripe Terminal."
         NSBluetoothPeripheralUsageDescription: "Waves Admin links to Meta AI glasses over Bluetooth for hands-free field tools."
-        NSLocalNetworkUsageDescription: "Waves Admin connects to Meta AI glasses over local Wi-Fi to transfer service photos and silent clips."
-        NSBonjourServices:
-          - _bonjour._tcp
-        NSAccessorySetupKitSupports:
-          - WiFi
-        WiFiAwareServices:
-          _meta-datax._tcp:
-            Subscribable: {}
+        # Glasses photos over Bluetooth: 2-3 s, also with the phone locked, no Wi-Fi prompt.
+        # ONLY for a build installed directly on a phone. Apple's review can ask for an MFi
+        # number that Meta cannot give, so take out `external-accessory` and
+        # `com.meta.ar.wearable` before a TestFlight or App Store archive. The archive check
+        # under preBuildScripts stops an archive that still has them.
+        UISupportedExternalAccessoryProtocols:
+          - com.meta.ar.wearable
         UIBackgroundModes:
           - audio
           - bluetooth-central
           - bluetooth-peripheral
+          - external-accessory
+          # Parked GPS check for a photo with the phone locked. Runs only while a visit is active.
+          - location
         # Override per environment if needed. Leave empty to use the default
         # baked into API.swift (https://portal.wavespestcontrol.com/api).
         WAVESPAY_API_BASE: "https://portal.wavespestcontrol.com/api"
@@ -103,12 +105,22 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/WavesPay.entitlements
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 13
-        MARKETING_VERSION: "1.11"
+        CURRENT_PROJECT_VERSION: 14
+        MARKETING_VERSION: "1.12"
         WAVES_META_APP_ID: "0"
         WAVES_META_CLIENT_TOKEN: "0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
+    preBuildScripts:
+      - name: No accessory keys in a store archive
+        basedOnDependencyAnalysis: false
+        inputFiles:
+          - $(SRCROOT)/Resources/Info.plist
+        script: |
+          if [ "$ACTION" = "install" ] && grep -q -e "com.meta.ar.wearable" -e "external-accessory" "$SCRIPT_INPUT_FILE_0"; then
+            echo "error: Remove external-accessory and com.meta.ar.wearable from project.yml before a TestFlight or App Store archive."
+            exit 1
+          fi
     dependencies:
       - package: StripeTerminal
         product: StripeTerminal
