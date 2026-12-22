@@ -7,6 +7,7 @@ const googleAdsConfig = require('./ads/google-ads-config');
 const googleLsa = require('./ads/google-lsa');
 const plaidSync = require('./plaid-sync');
 const youtubeApi = require('./youtube-api');
+const { getIntegrationActivityCounts } = require('./integration-activity');
 
 const AD_SYNC_STALE_MS = 36 * 60 * 60 * 1000;
 const GSC_STALE_DAYS = 4;
@@ -498,9 +499,13 @@ function composeIntegrationHealth(integration, credByPlatform, present, aux) {
 }
 
 async function getIntegrationHealth() {
-  const [credentials, aux] = await Promise.all([
+  const [credentials, aux, activityById] = await Promise.all([
     tokenHealth.getAll(),
     readAuxHealthSnapshots(),
+    getIntegrationActivityCounts().catch((err) => {
+      logger.warn(`[integration-health] activity counts failed: ${err.message}`);
+      return {};
+    }),
   ]);
   const credByPlatform = credentials.reduce((acc, cred) => {
     acc[cred.platform] = cred;
@@ -525,6 +530,7 @@ async function getIntegrationHealth() {
       deprecating: !!integration.deprecating,
       env: health.env,
       gates: gateRows,
+      activity: activityById[integration.id] || null,
       health: {
         status: health.status,
         label: health.label,
