@@ -23,9 +23,7 @@ vi.mock('../../components/admin/AdminCommandHeader', () => ({
 }));
 
 vi.mock('./CredentialsPage', () => ({
-  default: ({ embedded }) => (
-    <div>{embedded ? 'Embedded credentials workspace' : 'Credentials page'}</div>
-  ),
+  default: () => <div>Credentials workspace</div>,
 }));
 
 import CompliancePage from './CompliancePage';
@@ -90,11 +88,11 @@ describe('CompliancePage Staff authentication', () => {
       .toHaveAttribute('data-ui-density', 'comfortable');
   });
 
-  it('deep-links to the embedded Credentials workspace', () => {
+  it('deep-links to the Credentials workspace', () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     renderCompliance('/admin/compliance?source=alert&tab=credentials');
 
-    expect(screen.getByText('Embedded credentials workspace')).toBeInTheDocument();
+    expect(screen.getByText('Credentials workspace')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Credentials' })).toHaveAttribute(
       'aria-current',
       'page',
@@ -110,7 +108,7 @@ describe('CompliancePage Staff authentication', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Credentials' }));
 
-    expect(screen.getByText('Embedded credentials workspace')).toBeInTheDocument();
+    expect(screen.getByText('Credentials workspace')).toBeInTheDocument();
     expect(screen.getByTestId('location-search')).toHaveTextContent(
       '?source=settings&tab=credentials',
     );
@@ -126,7 +124,7 @@ describe('CompliancePage Staff authentication', () => {
       screen.queryByRole('button', { name: 'Credentials' }),
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText('Embedded credentials workspace'),
+      screen.queryByText('Credentials workspace'),
     ).not.toBeInTheDocument();
     // The unrecognized deep-link falls back to the Dashboard tab.
     expect(screen.getByRole('button', { name: 'Dashboard' })).toHaveAttribute(
@@ -150,6 +148,16 @@ describe('CompliancePage Staff authentication', () => {
       && String(url).includes('limit=25')
       && String(url).includes('offset=0')
     ))).toBe(true));
+  });
+
+  it('reads a stored rate, unit and method in plain words', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const application = { id: 'a1', applicationDate: '2035-01-05', productName: 'Sample Herbicide', applicationRate: '0.6250', rateUnit: 'fl_oz/gal', applicationMethod: 'spot_treatment' };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ applications: [application], total: 1 }) })));
+    renderCompliance();
+    fireEvent.click(screen.getByRole('button', { name: 'Applications' }));
+    expect(await screen.findByText('0.625 fl oz/gal')).toBeInTheDocument();
+    expect(screen.getByText('Spot treatment')).toBeInTheDocument();
   });
 
   it('does not download an HTTP error as CSV and allows a successful retry', async () => {
@@ -270,7 +278,7 @@ describe('CompliancePage Staff authentication', () => {
     await screen.findByText('Fixture technician');
     fireEvent.click(screen.getByRole('button', { name: 'Edit license' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the license — fl_applicator_license must be 50 characters or fewer");
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the license: fl_applicator_license must be 50 characters or fewer");
     expect(screen.getByRole('dialog', { name: 'Edit license' })).toBeInTheDocument();
   });
 
@@ -309,7 +317,7 @@ describe('CompliancePage Staff authentication', () => {
       await screen.findByText('Fixture employee');
       expect(screen.getByText('ID card and training')).toBeInTheDocument();
       expect(screen.getByText(/apply by/)).toBeInTheDocument();
-      expect(screen.getByText('overdue')).toBeInTheDocument();
+      expect(screen.getByText('Overdue')).toBeInTheDocument();
       expect(screen.getByText('5-day check open')).toBeInTheDocument();
       expect(screen.getAllByRole('button', { name: 'Training log' })).toHaveLength(1);
       expect(screen.getAllByRole('button', { name: 'Print record' })).toHaveLength(1);
@@ -428,7 +436,7 @@ describe('CompliancePage dashboard failure states', () => {
     vi.unstubAllGlobals();
   });
 
-  it('renders the error copy and a Retry control when the dashboard request returns 500', async () => {
+  it('renders the error copy and a Try again control when the dashboard request returns 500', async () => {
     const fetchMock = vi.fn(async (url) => {
       if (String(url).includes('/dashboard')) return { ok: false, status: 500, json: async () => ({ error: 'boom' }) };
       return { ok: true, json: async () => ({}) };
@@ -436,10 +444,10 @@ describe('CompliancePage dashboard failure states', () => {
     vi.stubGlobal('fetch', fetchMock);
     renderCompliance();
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent(/Couldn't load the dashboard — HTTP 500/);
+    expect(alert).toHaveTextContent(/Couldn't load the dashboard: HTTP 500/);
     expect(screen.queryByText('Loading dashboard…')).not.toBeInTheDocument();
     const before = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     await waitFor(() => {
       const after = fetchMock.mock.calls.filter(([u]) => String(u).includes('/dashboard')).length;
       expect(after).toBe(before + 1);
@@ -537,7 +545,7 @@ describe('certificates and course hours', () => {
 });
 
 // Operations audit OP-08/OP-09: a failed restriction read is "unknown", never
-// "No Active Nitrogen Blackout" or "No lawn customers found", and a failed
+// "No active nitrogen blackout" or "No lawn customers found", and a failed
 // Check Limits says so for the customer that was checked.
 describe('CompliancePage nitrogen and limits failure states', () => {
   const ok = (body) => ({ ok: true, json: async () => body });
@@ -553,7 +561,7 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the blackout status as unknown with Retry when only the nitrogen read fails', async () => {
+  it('shows the blackout status as unknown with Try again when only the nitrogen read fails', async () => {
     let nitrogenFails = true;
     const fetchMock = vi.fn(async (url) => {
       if (String(url).includes('/nitrogen-status')) {
@@ -563,18 +571,18 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
     renderCompliance();
-    expect(await screen.findByText('Nitrogen Blackout Status Unknown')).toBeInTheDocument();
-    expect(screen.queryByText('No Active Nitrogen Blackout')).not.toBeInTheDocument();
-    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status — HTTP 503/);
+    expect(await screen.findByText('Nitrogen blackout status unknown')).toBeInTheDocument();
+    expect(screen.queryByText('No active nitrogen blackout')).not.toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
     nitrogenFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(await screen.findByText('No Active Nitrogen Blackout')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No active nitrogen blackout')).toBeInTheDocument();
   });
 
   it('never reports "No lawn customers found" for a failed nitrogen read on Limits', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url) => (String(url).includes('/nitrogen-status') ? fail(503) : ok({}))));
     renderCompliance('/admin/compliance?tab=limits');
-    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status — HTTP 503/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/Couldn't load nitrogen status: HTTP 503/);
     expect(screen.queryByText('No lawn customers found')).not.toBeInTheDocument();
   });
 
@@ -603,13 +611,18 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     // The row names its product, rule and unit; the two rules that need no look sit in the folded part.
     expect(screen.getByText('Yearly applications')).toBeInTheDocument();
     expect(screen.getByText('2 applications')).toBeInTheDocument();
+    // Status and severity read as words, not as the stored value. Status is the row's one coloured tag: severity is plain text in its cell.
+    expect(screen.getAllByText('Warning')).not.toHaveLength(0);
+    expect(screen.getByText('Hard block')).toHaveAttribute('data-label', 'Severity');
+    expect(screen.queryByText('warning')).not.toBeInTheDocument();
+    expect(screen.queryByText('hard block')).not.toBeInTheDocument();
     const folded = screen.getByText('Other rules (2)').closest('details');
     expect(folded).not.toHaveAttribute('open');
     expect(folded).not.toContainElement(screen.getByText('Sample Herbicide'));
     expect(folded).toContainElement(screen.getByText('Sample Fungicide'));
     expect(folded).toContainElement(screen.getByText('14 days'));
-    // A rule this page does not judge never reads "ok".
-    expect(folded).toContainElement(screen.getByText('not checked here'));
+    // A rule this page does not judge never reads "OK".
+    expect(folded).toContainElement(screen.getByText('Not checked here'));
     expect(folded).toContainElement(screen.getByText('MOA group 3A'));
   });
 
@@ -643,11 +656,11 @@ describe('CompliancePage nitrogen and limits failure states', () => {
 
     limitsFail = true;
     fireEvent.click(screen.getByRole('button', { name: 'Check limits for Second Sample' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check limits for Second Sample — HTTP 503");
+    expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check limits for Second Sample: HTTP 503");
     expect(screen.queryByRole('heading', { name: 'Synthetic Customer' })).not.toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
     limitsFail = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await screen.findByRole('heading', { name: 'Synthetic Customer' })).toBeInTheDocument();
     expect(urls.filter((url) => url.endsWith('/product-limits?customer_id=cust-2'))).toHaveLength(2);
   });
@@ -689,7 +702,7 @@ describe('cleared to work alone', () => {
     expect(await screen.findByText('GHP: 2 of 5 days')).toBeInTheDocument();
     expect(screen.getByText('16 of 40 hours, all categories')).toBeInTheDocument();
     expect(screen.getByText('Can one day count for both?')).toBeInTheDocument();
-    expect(screen.getByText('not entered')).toBeInTheDocument();
+    expect(screen.getByText('Not entered')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Clear Fixture tech/ })).not.toBeInTheDocument();
   });
 

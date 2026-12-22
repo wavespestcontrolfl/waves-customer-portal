@@ -136,6 +136,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/service-library/DiscountList.jsx',
   'pages/admin/service-library/SaveActions.jsx',
   'pages/admin/compliance/CertificateRecords.jsx',
+  'pages/admin/compliance/ComplianceLists.jsx',
+  'pages/admin/CompliancePage.jsx',
   'pages/admin/compliance/complianceShared.jsx',
   'pages/admin/compliance/SoloClearanceTab.jsx',
 ];

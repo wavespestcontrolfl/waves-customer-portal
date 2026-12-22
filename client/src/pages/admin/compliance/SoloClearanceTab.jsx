@@ -6,7 +6,7 @@ import { ActionFeedback, Badge, Button, Card, CardBody, Table, TBody, TD, TH, TH
 import { formatETDate } from "../../../lib/timezone";
 import { API, ErrorState, useFetch, useRecordSender } from "./complianceShared";
 
-const STATE_WORDS = { on_file: "on file", expired: "expired", no_expiry: "no expiry entered", not_entered: "not entered" };
+const STATE_WORDS = { on_file: "On file", expired: "Expired", no_expiry: "No expiry entered", not_entered: "Not entered" };
 const STATE_TONES = { on_file: "neutral", expired: "alert", no_expiry: "warn", not_entered: "warn" };
 
 function FieldDays({ service }) {
