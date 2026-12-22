@@ -80,11 +80,12 @@ function RatePassage({ direction }) {
 
 // A service lists products. That association alone does not verify which
 // pest, site or method applies, even for a product with one reviewed use.
-function RateUses({ product, direct, selected, select }) {
-  if (!product.directions?.length) return <p>{product.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p>;
+function RateUses({ product, uses, direct, selected, select }) {
+  if (!uses?.length) return <p>{product.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p>;
   return <div className="mt-2 space-y-2">
-    {!direct && <p>Choose the label use that matches the job.</p>}
-    {product.directions.map((d, index) => {
+    {product.noMatch ? <p>No reviewed match for those words. Choose a use only if it matches the job. If none does, check the label.</p> :
+      !direct && <p>Choose the label use that matches the job.</p>}
+    {uses.map((d, index) => {
       const title = [d.useSite, d.targets, d.method].filter(Boolean).join(" · ");
       const open = selected === d;
       return <div key={index}>
@@ -99,7 +100,9 @@ function RateUses({ product, direct, selected, select }) {
 
 function Sources({ products, rates, reference }) {
   const [selected, select] = useState(null);
-  const single = products.flatMap(p => p.directions || []).length === 1;
+  // A label row can name a pest more exactly than the question, as "Ants (excluding
+  // Pharaoh)" does for "ants". When nothing matches, offer the uses by title only.
+  const matches = products.flatMap(p => p.directions || []).length;
   if (!products.length) return <p>See the booked job for product details.</p>;
   return products.map((p, i) => {
     const label = productLabelLink({ labelUrl: p.labelUrl, epaRegNumber: p.epa });
@@ -108,7 +111,7 @@ function Sources({ products, rates, reference }) {
       <span>{[p.formulation, p.epa && p.epa !== "N/A" && "EPA " + p.epa].filter(Boolean).map((v, j) => <React.Fragment key={j}>{(!reference || j > 0) && " · "}{v}</React.Fragment>)}</span>
       {!rates && <LabelSections product={p} />}
       {p.documentNote && <p>{p.documentNote}</p>}
-      {rates && <RateUses product={p} direct={single && p.qualified} selected={selected} select={select} />}
+      {rates && <RateUses product={p} uses={matches ? p.directions : p.uses} direct={matches === 1 && p.qualified} selected={selected} select={select} />}
       <div className="flex flex-wrap items-center gap-x-4">
         {label ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={label.href}>{p.archived ? "Archived label" : label.text}</a> : <span>Label unavailable</span>}
         {p.sdsUrl ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={p.sdsUrl}>Safety sheet</a> : <span>SDS unavailable</span>}
