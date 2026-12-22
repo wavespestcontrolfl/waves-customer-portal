@@ -46,9 +46,13 @@ const TREATMENT_SCREENS = {
 const TABS = [
   { key: "catalog", label: "Catalog" },
   { key: "mixing", label: "Mixing" },
-  { key: "mix-safety", label: "Mix safety" },
-  { key: "truck-cards", label: "Truck cards" },
   { key: "discounts", label: "Discounts" },
+];
+// The second row under Mixing. Each screen keeps its own ?tab= value.
+const MIXING_VIEWS = [
+  { key: "mixing", label: "Calculator" },
+  { key: "mix-safety", label: "Safety" },
+  { key: "truck-cards", label: "Cards" },
 ];
 // A new service sends no closeout rule: the server sets them from its category and name, and the
 // record that opens after the create shows them. Columns no screen reads are not sent either.
@@ -457,7 +461,7 @@ function tabFromUrl(params) {
     const screen = params.get("protocolTab");
     return Object.hasOwn(TREATMENT_SCREENS, screen) ? screen : "mixing";
   }
-  return TABS.some((item) => item.key === tab) ? tab : "catalog";
+  return Object.hasOwn(TREATMENT_SCREENS, tab) || tab === "discounts" ? tab : "catalog";
 }
 
 // A move that stays on the Catalog tab keeps the open form: useOpenService asks about it, and
@@ -761,6 +765,7 @@ export default function ServiceLibraryPage() {
   const toastTimer = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromUrl(searchParams);
+  const isMixing = Object.hasOwn(TREATMENT_SCREENS, tab);
   const opened = useOpenService();
   const openedDiscount = useOpenService("discount");
   const openedRule = useOpenService("rule");
@@ -804,9 +809,13 @@ export default function ServiceLibraryPage() {
         title="Services"
         icon={Library}
         sections={TABS}
-        activeKey={tab}
+        activeKey={isMixing ? "mixing" : tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
+        secondarySections={isMixing ? MIXING_VIEWS : []}
+        secondaryActiveKey={tab}
+        onSecondaryChange={setTab}
+        secondaryAriaLabel="Mixing section"
         action={headerAction}
       />
 
