@@ -8,7 +8,8 @@
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 jest.setTimeout(60000);
 
-const describeOrSkip = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeOrSkip = SKIP ? describe.skip : describe;
 const http = require('http');
 const express = require('express');
 const jwt = require('jsonwebtoken');
