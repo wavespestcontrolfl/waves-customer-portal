@@ -49,6 +49,7 @@ async function main() {
         else if (api === '/admin/communications/agent-draft') body = { draft: null };
         else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
         else if (api === '/admin/voicemail/summary') body = { count: 0 };
+        else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
         else if (api === '/admin/communications/messages/read') body = { success: true };
         else { report.unmatched.push(api); status = 404; body = { error: 'No fixture' }; }
         return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });

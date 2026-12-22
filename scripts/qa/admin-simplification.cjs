@@ -105,6 +105,7 @@ async function main() {
       else if (api === '/admin/call-recordings/proposals') body = { proposals: [], has_more: false };
       else if (api === '/admin/call-recordings/live') body = { enabled: true, calls: [] };
       else if (api === '/admin/voicemail/summary' || api === '/admin/portal-inbox/summary') body = { count: 0 };
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       else if (api === '/admin/communications/blocked-numbers') body = { numbers: [] };
       else if (api === '/tech/rewards-scoreboard/availability') body = { available: false };
       else if (api === '/admin/sms-templates') body = { templates: [] };
