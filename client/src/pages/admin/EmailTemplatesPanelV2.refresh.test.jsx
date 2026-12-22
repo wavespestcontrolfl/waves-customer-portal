@@ -2,7 +2,10 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
+import { MemoryRouter } from "react-router-dom";
+import Panel from "./EmailTemplatesPanelV2";
+
+const EmailTemplatesPanelV2 = (props) => <MemoryRouter><Panel {...props} /></MemoryRouter>;
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 

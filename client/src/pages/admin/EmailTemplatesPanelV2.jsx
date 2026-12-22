@@ -18,6 +18,7 @@ import {
   cn,
   SearchInput,
 } from "../../components/ui";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
@@ -1167,6 +1168,45 @@ function BlockEditor({ blocks, onChange, variables }) {
   );
 }
 
+const changed = (current, saved) => Boolean(current) && JSON.stringify(current) !== JSON.stringify(saved);
+// A link to another email template keeps the panel open, and the panel asks by itself.
+const staysOnEmailTemplates = (url) => new URLSearchParams(url.hash.replace(/^#/, "")).get("tab") === "email_templates";
+
+// Runs what replaces the open template's text or settings: at once when all is
+// saved, otherwise only after staff choose to discard the changes.
+function useUnsavedEmailEdits({ detail, versionId, draft, settings, ask }) {
+  const version = detail?.versions?.find((v) => v.id === versionId);
+  const dirty = changed(draft, draftFromVersion(version)) || changed(settings, settingsFromTemplate(detail?.template));
+  useUnsavedLeaveGuard(dirty, undefined, { samePageKeepsWork: staysOnEmailTemplates });
+  return async (run) => {
+    if (dirty && !(await ask(`Discard unsaved changes to “${detail.template.name}”?`, { confirmLabel: "Discard changes" }))) return;
+    run();
+  };
+}
+
+// A link opens its template once, also while the panel is open. Without one the first
+// service template opens, and a reload keeps the template staff chose.
+function useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey, setFilter }) {
+  const linkedKeyRef = useRef(null);
+  useEffect(() => {
+    if (!templates.length) return undefined;
+    const key = linkedTemplateKey();
+    const linked = key !== linkedKeyRef.current && templates.find((t) => t.template_key === key);
+    linkedKeyRef.current = key;
+    if (!linked) {
+      setSelectedKey((prev) => prev || (templates.find((t) => t.mode === "service") || templates[0]).template_key);
+      return undefined;
+    }
+    let timer;
+    let live = true;
+    openTemplate(key, () => {
+      setFilter(linked.mode || "all");
+      if (live) timer = window.setTimeout(() => document.getElementById(`email-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
+    });
+    return () => { live = false; window.clearTimeout(timer); };
+  }, [routeHash, templates]);
+}
+
 export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [activeView, setActiveView] = useState("templates");
   const [templates, setTemplates] = useState([]);
@@ -1206,7 +1246,6 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [readErrors, setReadErrors] = useState({});
   const selectedKeyRef = useRef(selectedKey);
   selectedKeyRef.current = selectedKey;
-  const linkedKeyRef = useRef(null);
   const draftRef = useRef(draft);
   draftRef.current = draft;
   const detailSequence = useRef(0);
@@ -1216,23 +1255,6 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const deliverabilitySequence = useRef(0);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-
-  // A link opens its template once, also while the panel is open. Without one the first
-  // service template opens, and a reload keeps the template staff chose.
-  useEffect(() => {
-    if (!templates.length) return;
-    const key = linkedTemplateKey();
-    const linked = key !== linkedKeyRef.current && templates.find((t) => t.template_key === key);
-    linkedKeyRef.current = key;
-    if (!linked) {
-      setSelectedKey((prev) => prev || (templates.find((t) => t.mode === "service") || templates[0]).template_key);
-      return undefined;
-    }
-    setFilter(linked.mode || "all");
-    setSelectedKey(key);
-    const timer = window.setTimeout(() => document.getElementById(`email-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 80);
-    return () => window.clearTimeout(timer);
-  }, [routeHash, templates]);
 
   const loadTemplates = useCallback(() => {
     setLoading(true);
@@ -1262,7 +1284,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       .then((d) => {
         if (seq !== detailSequence.current || key !== selectedKeyRef.current) return;
         setDetail(d);
-        setTemplateSettings(settingsFromTemplate(d.template));
+        if (!keep.settings) setTemplateSettings(settingsFromTemplate(d.template));
         const version = latestDraft(d.versions) || activeVersion(d.versions, d.template);
         // `savedDraft` is the text a save sent: what staff typed since then stays.
         if (!keep.draft && !(keep.savedDraft && draftRef.current !== keep.savedDraft)) {
@@ -1416,6 +1438,15 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const detailMatchesSelected = Boolean(selectedKey && detail?.template?.template_key === selectedKey);
   const detailWriteDisabled = busy || !detailMatchesSelected;
   const canEdit = Boolean(detailMatchesSelected && draft && selectedVersion?.status === "draft");
+  const leaveEdits = useUnsavedEmailEdits({ detail, versionId: selectedVersionId, draft, settings: templateSettings, ask });
+  const openTemplate = (key, opened) => {
+    const open = () => {
+      setSelectedKey(key);
+      opened?.();
+    };
+    return key === selectedKey ? open() : leaveEdits(open);
+  };
+  useLinkedEmailTemplate({ templates, routeHash, openTemplate, setSelectedKey, setFilter });
 
   const parsedPayload = () => {
     try {
@@ -1468,7 +1499,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     try {
       const d = await adminFetch(`/admin/email-templates/${encodeURIComponent(key)}/versions`, { method: "POST" });
       if (key === selectedKeyRef.current) {
-        await loadDetail(key, { previewData: true });
+        await loadDetail(key, { previewData: true, settings: true });
         if (key === selectedKeyRef.current) setSelectedVersionId(d.version?.id || null);
       }
       setToast("Draft created");
@@ -1490,7 +1521,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         textBody: draft.textBody,
       }),
     });
-    await loadDetail(selectedKey, { previewData: true, savedDraft: draft });
+    await loadDetail(selectedKey, { previewData: true, settings: true, savedDraft: draft });
   };
 
   const saveDraft = async () => {
@@ -1563,7 +1594,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         method: "POST",
       });
       await loadTemplates();
-      await loadDetail(selectedKey, { previewData: true });
+      await loadDetail(selectedKey, { previewData: true, settings: true });
       setToast("Published");
     } catch (e) {
       setToast(`Publish failed: ${e.message}`);
@@ -1727,7 +1758,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
           isDefault: fixtures.length === 0,
         }),
       });
-      await loadDetail(selectedKey, { draft: true, previewData: true });
+      await loadDetail(selectedKey, { draft: true, previewData: true, settings: true });
       if (selectedKey === selectedKeyRef.current) applyFixture(d.fixture);
       setToast("Preview fixture created");
     } catch (e) {
@@ -1750,7 +1781,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
           payload: parsedPayload(),
         }),
       });
-      await loadDetail(selectedKey, { draft: true, previewData: true });
+      await loadDetail(selectedKey, { draft: true, previewData: true, settings: true });
       setToast("Preview fixture saved");
     } catch (e) {
       setToast(`Fixture save failed: ${e.message}`);
@@ -1767,7 +1798,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
       await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}/default`, {
         method: "POST",
       });
-      await loadDetail(selectedKey, { draft: true, previewData: true });
+      await loadDetail(selectedKey, { draft: true, previewData: true, settings: true });
       setToast("Default preview fixture updated");
     } catch (e) {
       setToast(`Default fixture failed: ${e.message}`);
@@ -1782,7 +1813,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
     setToast("");
     try {
       await adminFetch(`/admin/email-templates/fixtures/${selectedFixtureId}`, { method: "DELETE" });
-      await loadDetail(selectedKey, { draft: true });
+      await loadDetail(selectedKey, { draft: true, settings: true });
       setToast("Preview fixture deleted");
     } catch (e) {
       setToast(`Fixture delete failed: ${e.message}`);
@@ -1794,6 +1825,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   // The page header, drawn here as on the Email tab, so it stays in place while the templates load.
   const header = (
     <AdminCommandHeader {...navigation}
+      onSectionChange={(key) => leaveEdits(() => navigation.onSectionChange(key))}
       secondarySections={TEMPLATE_VIEWS} secondaryActiveKey={activeView} onSecondaryChange={setActiveView}
       secondaryAriaLabel="Email template views"
       action={{ key: "new-template", label: "New Template", onClick: () => { setActiveView("templates"); setNewTemplateOpen(true); } }} />
@@ -1818,12 +1850,10 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
         <TemplateIssuesPanel
           issues={templateIssues}
           loading={templateIssuesLoading}
-          onOpenTemplate={(key) => {
-            if (!key) return;
+          onOpenTemplate={(key) => key && openTemplate(key, () => {
             setFilter(templates.find((t) => t.template_key === key)?.mode || "all");
-            setSelectedKey(key);
             setActiveView("templates");
-          }}
+          })}
         />
       ) : activeView === "suppressions" ? (
         <SuppressionsPanel
@@ -1852,7 +1882,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
               value={newTemplate}
               busy={busy}
               onChange={setNewTemplate}
-              onCreate={createTemplate}
+              onCreate={() => leaveEdits(createTemplate)}
               onCancel={() => {
                 setNewTemplateOpen(false);
                 setNewTemplate(defaultNewTemplate());
@@ -1863,7 +1893,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
             <TemplateList
               templates={templates}
               selectedKey={selectedKey}
-              onSelect={setSelectedKey}
+              onSelect={openTemplate}
               filter={filter}
               onFilter={setFilter}
               onToggleStatus={toggleTemplateStatus}
@@ -1886,7 +1916,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
               </div>
             </div>
             <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-              <Button variant="primary" size="sm" onClick={() => loadDetail(selectedKey)} disabled={busy || !selectedKey}>
+              <Button variant="primary" size="sm" onClick={() => leaveEdits(() => loadDetail(selectedKey))} disabled={busy || !selectedKey}>
                 Reload
               </Button>
               {!canEdit && (
@@ -1926,9 +1956,11 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
                   value={selectedVersionId || ""}
                   onChange={(e) => {
                     const version = detail?.versions?.find((v) => v.id === e.target.value);
-                    setSelectedVersionId(e.target.value);
-                    setDraft(draftFromVersion(version));
-                    setPreview(null);
+                    leaveEdits(() => {
+                      setSelectedVersionId(version.id);
+                      setDraft(draftFromVersion(version));
+                      setPreview(null);
+                    });
                   }}
                 >
                   {(detail?.versions || []).map((v) => (
