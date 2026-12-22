@@ -17,6 +17,7 @@ const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/custom
 const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { techHandlesBilling, billingAccess, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -3971,7 +3972,10 @@ router.get('/:id', async (req, res, next) => {
         cancelFlowV2Enabled: require('../services/cancellation-resolution').cancelFlowV2Enabled,
       },
     });
-    res.json(isTechnician ? techSafe360Payload(payload, { technicianId: req.technicianId }) : payload);
+    if (!isTechnician) return res.json(payload);
+    const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
+    if (techHandlesBilling(req)) techPayload.payments = await techPaymentHistory(c.id);
+    res.json(techPayload);
   } catch (err) { next(err); }
 });
 
@@ -7156,12 +7160,15 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
 // =========================================================================
 // POST /api/admin/customers/:id/refund — Refund a Stripe payment
 // =========================================================================
-router.post('/:id/refund', requireAdmin, async (req, res, next) => {
+// Admin, or a technician who handles billing, for a customer on their route (tech-billing.js); a payer's payment stays with the office.
+router.post('/:id/refund', billingAccess(customerOfProfile), async (req, res, next) => {
+  let payment;
   try {
-    const { paymentId, amount, reason } = req.body;
+    const { paymentId, amount } = req.body;
+    const reason = req.body.reason || 'requested_by_customer';
     if (!paymentId) return res.status(400).json({ error: 'paymentId required' });
 
-    const payment = await db('payments').where({ id: paymentId, customer_id: req.params.id }).first();
+    payment = await refundablePayment(req, paymentId);
     if (!payment) return res.status(404).json({ error: 'Payment not found for this customer' });
     if (amount !== undefined && amount !== null && amount !== '') {
       const refundAmount = parseFloat(amount);
@@ -7176,12 +7183,16 @@ router.post('/:id/refund', requireAdmin, async (req, res, next) => {
     await auditCustomerMutation(req, 'customer.payment.refund', req.params.id, {
       paymentId,
       amount: amount || null,
-      reason: reason || 'requested_by_customer',
+      reason,
     }, true);
     const StripeService = require('../services/stripe');
-    const result = await StripeService.refund(paymentId, { amount, reason: reason || 'requested_by_customer' });
-    res.json(result);
-  } catch (err) { next(err); }
+    const result = await StripeService.refund(paymentId, { amount, reason });
+    await alertTechBilling(req, { customerId: req.params.id, what: `${money(result.refund_issued_amount)} refund`, did: 'refunded a payment' });
+    res.json(refundForCaller(req, result));
+  } catch (err) {
+    await alertUnsettledTechRefund(req, payment);
+    next(err);
+  }
 });
 
 // =========================================================================
