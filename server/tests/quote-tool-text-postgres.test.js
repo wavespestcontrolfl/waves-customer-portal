@@ -142,6 +142,13 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     ['the quote is archived', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ archived_at: new Date() })],
     ['the address is on hold', 'quote_closed', () => trx('estimates').where({ id: quoteId }).update({ estimate_data: JSON.stringify({ addressUnverified: true }) })],
     ['the office corrected the phone on the lead', 'phone_changed', () => trx('leads').where({ id: leadId }).update({ phone: '+19415550199' })],
+    ['the office took the phone off the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '' })],
+    ['the customer was deleted', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ deleted_at: new Date() })],
+    ['a visit is booked and still carries its old hold time', 'booked', () => visit({ reservation_expires_at: new Date(Date.now() - MINUTE) })],
+    ['the booking page was started from this quote with another phone', 'checkout_started', () => trx('booking_intents')
+      .insert({ phone: '9415550199', session_id: randomUUID(), pricing_estimate_id: quoteId, last_activity_at: new Date() })],
+    ['staff sent a follow-up from the quote', 'staff_contact', () => text({ direction: 'outbound', to_phone: phone, status: 'sent', message_type: 'estimate_followup_manual' })],
+    ['staff logged a follow-up on the quote', 'staff_contact', () => trx('estimates').where({ id: quoteId }).update({ last_follow_up_at: new Date() })],
     ['the office corrected the phone on the customer', 'phone_changed', () => trx('customers').where({ id: customerId }).update({ phone: '+19415550199' })],
     ['staff changed something on the lead', 'staff_contact', () => trx('lead_activities').insert({ lead_id: leadId, activity_type: 'updated', description: 'Lead updated: notes', performed_by: 'Staff' })],
     ['staff sent an older quote', 'other_quote', async () => {
@@ -188,7 +195,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
   test('booked while the text was on its way out: the last check stops it', async () => {
     await priceShown();
     beforeProvider = () => visit();
-    expect(await run()).toEqual({ not_sent: 1 });
+    expect(await run()).toEqual({ booked: 1 });
     expect(sent).toHaveLength(0);
   });
 
@@ -247,13 +254,16 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
   });
 
   test.each([
-    ['needs a price from the office', { link: null, estimateId: null, quoteRequired: true }],
-    ['shows a price again', { link: null, estimateId: null }],
-  ])('a new run that %s while the text was on its way out: the last check stops it', async (_label, over) => {
+    ['needs a price from the office', { link: null, estimateId: null, quoteRequired: true }, {}],
+    ['shows a price again', { link: null, estimateId: null }, { sent: 1 }],
+  ])('a new run that %s while the text was on its way out: the last check stops it', async (_label, over, later) => {
     await priceShown();
     beforeProvider = () => priceShown(over);
-    expect(await run()).toEqual({ not_sent: 1 });
+    expect(await run()).toEqual({ newer_run: 1 });
     expect(sent).toHaveLength(0);
+    // Another price: ten more minutes, then the text. The office's to price: none.
+    beforeProvider = async () => {};
+    expect(await run(10.2)).toEqual(later);
   });
 
   test('a check that fails means no text', async () => {

@@ -18,13 +18,17 @@ const { toE164 } = require('../utils/phone');
 const { KEY_PREFIX: FIRST_VISIT_KEY_PREFIX } = require('./estimate-first-visit-request');
 const { wizardDraftSelfServeBookable } = require('./booking-pay-at-visit');
 const { deliveredTexts } = require('./messaging/auto-text-holds');
-const { HUMAN_REPLY_TYPES } = require('./sms-suggest-mode');
+const { recipientStillCurrent } = require('./lead-auto-reply');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 
 const WINDOW_MS = 24 * 60 * 60 * 1000;
 // Statuses our own automation gives a web lead; any other is a person's doing.
 const UNWORKED_LEAD_STATUSES = ['new', 'duplicate', 'estimate_sent', 'estimate_viewed'];
 const CONTACT_ACTIVITIES = ['note', 'updated', 'status_change', 'first_response', 'callback_scheduled', 'sms_sent', 'email_sent'];
+
+// Our own first answers to a web request. Any other text from us, by a person or by
+// a later step (a reply, a follow-up, a reminder), means they are not a lost visitor.
+const FIRST_ANSWER_TEXTS = ['auto_reply', 'lead_response', 'internal_alert'];
 
 // What a person does alone on the website; any other lead means contact with us.
 const SELF_SERVE_LEADS = ['form_submission', 'quote_wizard', 'lawn_diagnostic', 'pest_identifier'];
@@ -39,10 +43,11 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
   if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
     || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
   if (estimate.status === 'draft' && !wizardDraftSelfServeBookable(estimate)) return 'not_bookable';
+  if (estimate.last_follow_up_at) return 'staff_contact';
   const lead = await conn('leads').where({ id: leadId }).first('phone');
-  const customer = estimate.customer_id && await conn('customers').where({ id: estimate.customer_id }).first('phone');
-  const phones = [lead?.phone, customer?.phone || estimate.customer_phone];
-  return phones.every((phone) => digitsOf(phone) === phoneDigits) ? null : 'phone_changed';
+  if (digitsOf(lead?.phone) !== phoneDigits) return 'phone_changed';
+  // A number taken off the customer counts as changed too.
+  return !estimate.customer_id || (await recipientStillCurrent(estimate.customer_id, phoneDigits, conn)).ok ? null : 'phone_changed';
 }
 
 /**
@@ -52,7 +57,7 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
 async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatuses }) {
   const estimate = await conn('estimates').where({ id: estimateId })
     .first('source', 'service_interest', 'estimate_data', 'customer_id', 'customer_phone', 'customer_email', 'status',
-      'archived_at', 'accepted_at', 'declined_at', 'created_at', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
+      'archived_at', 'accepted_at', 'declined_at', 'created_at', 'last_follow_up_at', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`));
   const closed = await linkStop(conn, estimate, { leadId, phoneDigits, openStatuses });
   if (closed) return closed;
 
@@ -70,9 +75,11 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
     // A cancelled visit counts too: they booked, so they did not leave at the price.
     ['booked', () => recent('scheduled_services')
       .where((q) => q.whereIn('customer_id', customerIds).orWhere({ source_estimate_id: estimateId }))
-      .where((q) => q.whereNull('reservation_expires_at').orWhereRaw('reservation_expires_at > now()'))],
+      // Only a held time runs out; a visit with a customer on it is booked, whatever the old stamp says.
+      .where((q) => q.whereNotNull('customer_id').orWhereNull('reservation_expires_at').orWhereRaw('reservation_expires_at > now()'))],
     ['checkout_started', () => conn('estimate_checkout_events').where({ estimate_id: estimateId })],
-    ['checkout_started', () => byPhone(recent('booking_intents', 'last_activity_at'), 'phone')],
+    ['checkout_started', () => recent('booking_intents', 'last_activity_at')
+      .where((q) => byPhone(q, 'phone').orWhere({ pricing_estimate_id: estimateId }))],
     ['card_added', () => theirs('payment_methods')],
     ['card_added', () => conn('estimate_card_holds').where({ estimate_id: estimateId })],
     ['paid', () => theirs('payments').whereIn('status', ['processing', 'paid'])],
@@ -98,8 +105,9 @@ async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatus
       .whereRaw("metadata->>'dedupeKey' = ?", [`${FIRST_VISIT_KEY_PREFIX}${estimateId}`])],
     ['called', () => whereNotSandboxCall(recent('call_log'))
       .where((q) => q.whereRaw(last10Is('from_phone'), [phoneDigits]).orWhereRaw(last10Is('to_phone'), [phoneDigits]))],
-    // Scheduled and in-flight replies count: a person is on it.
-    ['staff_contact', () => byPhone(recent('sms_log').where({ direction: 'outbound' }).whereIn('message_type', HUMAN_REPLY_TYPES), 'to_phone')],
+    // Scheduled and in-flight texts count.
+    ['staff_contact', () => byPhone(recent('sms_log').where({ direction: 'outbound' })
+      .whereRaw('(message_type = ANY(?)) IS NOT TRUE', [FIRST_ANSWER_TEXTS]), 'to_phone')],
     ['staff_contact', () => byPhone(recent('leads'), 'phone')
       .where((q) => q.whereNotNull('assigned_to').orWhereNotNull('deleted_at').orWhereNotIn('status', UNWORKED_LEAD_STATUSES))],
     ['staff_contact', () => recent('lead_activities').whereIn('activity_type', CONTACT_ACTIVITIES)

@@ -58,7 +58,7 @@ const sinceSwitch = (query, since) => query.where('due_at', '>=', new Date(since
 
 // A later price with no link of its own (the first quote stands): they are still
 // here, so the wait starts again. A row already on its way out ('sending') moves too:
-// its last check sees that and stops.
+// its last check sees that, stops, and the row waits again (settleOne).
 async function waitAgain(to, since, conn = db, now = new Date()) {
   await sinceSwitch(conn(TEXTS).where({ phone_digits: last10(to) }), since)
     .where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' })).update({ due_at: new Date(now.getTime() + WAIT_MS) });
@@ -69,7 +69,8 @@ async function waitAgain(to, since, conn = db, now = new Date()) {
 async function dropWaiting(to, conn = db) {
   const mine = () => conn(TEXTS).where({ phone_digits: last10(to) });
   await mine().whereNull('outcome').del();
-  await mine().where({ outcome: 'sending' }).update({ due_at: conn.fn.now() });
+  // On its way out: a time before every switch, so it stops and never comes due.
+  await mine().where({ outcome: 'sending' }).update({ due_at: new Date(0) });
 }
 
 async function deliver({ to, body, leadId, providerPreSendCheck }) {
@@ -131,8 +132,9 @@ async function sendUnderClaim(row) {
   const body = await renderWizardText({ firstName: gsmSafeName(lead?.first_name), serviceLabel, link: url, leadId: row.lead_id }, { noVariants: true });
   if (!body) return { outcome: 'template_off' };
   // Asked again by the sender, right before the provider call.
+  let late = null;
   const providerPreSendCheck = async ({ dbi } = {}) => {
-    const late = await ranAgain(dbi || db, row) || await stopFor(dbi || db, row);
+    late = await ranAgain(dbi || db, row) || await stopFor(dbi || db, row);
     return late ? { ok: false, code: late.toUpperCase(), reason: `Quote text stopped: ${late}` } : { ok: true };
   };
   const result = await deliver({ to: row.to_phone, body, leadId: row.lead_id, providerPreSendCheck })
@@ -144,7 +146,7 @@ async function sendUnderClaim(row) {
       .catch((err) => logger.warn(`[quote-tool-text] link receipt not recorded: ${err.code || err.name || 'error'}`));
   }
   if (settle.confirm) return { outcome: 'sent', twilio_sid: settle.confirm };
-  return { outcome: settle.release ? 'not_sent' : 'sending' };
+  return { outcome: settle.release ? late || 'not_sent' : 'sending' };
 }
 
 // Waiting texts whose ten minutes are over.
@@ -158,7 +160,8 @@ async function settleOne({ phone_digits: phoneDigits }, now, since) {
   if (!row) return 'waiting';
   const tooLate = now.getTime() - new Date(row.due_at).getTime() > TOO_LATE_MS;
   const settled = tooLate ? { outcome: 'too_late' } : await sendClaimed(row);
-  await db(TEXTS).where({ phone_digits: phoneDigits, estimate_id: row.estimate_id, outcome: 'sending' }).update(settled);
+  await db(TEXTS).where({ phone_digits: phoneDigits, estimate_id: row.estimate_id, outcome: 'sending' })
+    .update(settled.outcome === 'newer_run' ? { outcome: null, decided_at: null } : settled);
   return settled.outcome;
 }
 
