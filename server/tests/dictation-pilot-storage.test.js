@@ -66,7 +66,7 @@ describe('dictation pilot storage', () => {
     ['digit groups and words', 'four one one one and 1111 then 1111 and after that 1111'],
     ['a security code after other words', 'the security code on the back she said is 123'],
     ['the code on the back of the card', 'on the back of the card it says seven three one'],
-    ['a spelled-out CVV', 'The C V V on the back is 123'],
+    ['a spelled-out CVV', 'The C V V on the back is 123'], ['a hyphenated CVV', 'The C\u2011V\u2011V is 123'],
     ['a repeated-digit code', 'the CVV is triple five'], ['a code said as a time', 'the security code is nine thirty'],
     ['a code written as a time', 'the security code is 9:30'], ['a code written as an amount', 'the security code on the back is 1,234'],
     ['groups of three', '411 111 and 111 111 then 111 1'],
@@ -106,7 +106,7 @@ describe('dictation pilot storage', () => {
 
   test.each([
     ['a phone number', 'call 941-555-0100'], ['a number with slashes', 'call 941/555/0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'], ['a local number run together', 'call 5550100'], ['a local number with a pause', 'call 555, 0100'],
-    ['a mixed local number', 'call five five five 0100'], ['fillers inside a number', 'call five five five um 0100'], ['the other mix', 'call 555 zero one zero zero'], ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['another email ending', 'write jane at example.io'], ['an email with a space after the dot', 'write jane@example. com'], ['an email with spaces', 'write jane @ example.com'],
+    ['a mixed local number', 'call five five five 0100'], ['fillers inside a number', 'call five five five um 0100'], ['the other mix', 'call 555 zero one zero zero'], ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['another email ending', 'write jane at example.io'], ['a spoken email with a space after the dot', 'write jane at example. com'], ['an email with a space after the dot', 'write jane@example. com'], ['an email with spaces', 'write jane @ example.com'],
     ['a private link', 'pay portal.wavespestcontrol.com/l/Ab12'],
   ])('%s is taken out of the words and keeps the recording out', async (_name, words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);

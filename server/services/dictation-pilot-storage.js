@@ -42,7 +42,7 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
 // number, and "name at gmail dot com" or "name at gmail.com".
 const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:(?:um+|uh+|then|and|dash)[\s,.-]+)?(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
-const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+[\w-]+(?:\s+dot\s+|\.)|\s*@\s*[\w-]+(?:\s+dot\s+|\s*\.\s*))[a-z]{2,}\b/gi;
+const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+[\w-]+(?:\s+dot\s+|\.(?:\s(?=com\b))?)|\s*@\s*[\w-]+(?:\s+dot\s+|\s*\.\s*))[a-z]{2,}\b/gi;
 const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b(?:\d{3}[\s.,/-]+)?\d{3}[\s.,/-]*\d{4}\b/g;
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).filter((p) => !FILLER_RE.test(p)).map((p) => (/\d/.test(p) ? p : '0'));
@@ -87,7 +87,7 @@ function looksLikeCardReadback(text) {
   const words = numberWords(text);
   const sizes = words.map(digitsSaid);
   const anyNumber = (text.match(/[a-z]+|\d+/gi) || []).some(digitsSaid);
-  return (anyNumber && CARD_WORDS_RE.test(text))
+  return (anyNumber && CARD_WORDS_RE.test(text.replace(/-/g, ' ')))
     || unbrokenDigits(words) >= 13
     || longestDigitRun(sizes.map((n) => (n === 1 || n >= 4 ? n : 0)), 3) >= 15;
 }
