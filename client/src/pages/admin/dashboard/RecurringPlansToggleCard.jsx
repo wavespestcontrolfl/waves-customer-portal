@@ -14,7 +14,7 @@ import { mrrVerdict } from "./scorecard-metrics";
 // plan start and end dates at current rates, or the monthly-dues lane alone, from its stored snapshots.
 const SCOPES = [
   ["all", "All recurring plans"],
-  ["mrr", "Monthly dues (MRR)"],
+  ["mrr", "Monthly dues"],
 ];
 
 const planRows = (month) => [
@@ -63,19 +63,19 @@ function monthlyDuesCards({ mrrTrend: trend, mrrBridge: bridge, pending, onRetry
   const rows = (trend?.trend || []).map((month) => ({ ...month, label: month.month }));
   return [
     {
-      title: "MRR trend",
+      title: "Monthly dues trend",
       sub: growth != null ? `${growth >= 0 ? "↑" : "↓"} ${Math.abs(growth)}% avg monthly growth · last 12 months` : "last 12 months",
       body: (
-        <DashboardFeed value={trend} pending={pending.mrrTrend} label="recurring revenue trend" onRetry={onRetry}>
-          <MoneyTrend rows={rows} dataKey="mrr" label="MRR" />
+        <DashboardFeed value={trend} pending={pending.mrrTrend} label="monthly dues trend" onRetry={onRetry}>
+          <MoneyTrend rows={rows} dataKey="mrr" label="Monthly dues" />
         </DashboardFeed>
       ),
     },
     {
-      title: "MRR bridge",
-      sub: "why monthly-dues MRR moved",
+      title: "Monthly dues movement",
+      sub: "last 6 months",
       body: (
-        <DashboardFeed value={bridge} pending={pending.mrrBridge} label="recurring revenue bridge" onRetry={onRetry}>
+        <DashboardFeed value={bridge} pending={pending.mrrBridge} label="monthly dues movement" onRetry={onRetry}>
           <MrrBridgeCard bridge={bridge} />
         </DashboardFeed>
       ),

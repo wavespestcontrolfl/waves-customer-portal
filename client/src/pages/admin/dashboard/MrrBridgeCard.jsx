@@ -4,7 +4,7 @@ import { mrrBridgeVerdict } from "./scorecard-metrics";
 import PlanMovement from "./PlanMovement";
 import Verdict from "./Verdict";
 
-// Why monthly-dues MRR moved (/admin/dashboard/mrr-bridge, services/mrr-bridge.js): start, plus new, reactivated and
+// Why monthly dues moved (/admin/dashboard/mrr-bridge, services/mrr-bridge.js): start, plus new, reactivated and
 // expansion, minus contraction and churned, equals end to the cent. A month without customer snapshots on both
 // sides can only show what was added and lost.
 const gain = (label, part) => ({ label, count: part.count, amount: part.mrr, color: CHART_SUCCESS });
