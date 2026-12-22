@@ -13,7 +13,7 @@ const bar = (waiting, answers = {}) => vi.fn(async (path) => {
   if (answer instanceof Error) throw answer;
   return answer;
 });
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 test('shows the words that were said, and Review opens a new card in place without confirming it', async () => {
   const request = bar([item(1)], { 'show-again': { pendingAction: card('fresh') } });
@@ -32,6 +32,22 @@ test('a card that has not ended yet is shown as it is', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
   expect(await screen.findByRole('button', { name: 'Confirm' })).toBeInTheDocument();
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+test('a card that ends while it is open can be shown again, as the newest one, or dropped', async () => {
+  const request = bar([item(1)], { 'show-again': { pendingAction: { ...card('second'), expiresInMs: 0 } } });
+  const answer = (body) => ({ ok: true, status: 200, json: async () => body });
+  const fetch = vi.fn().mockResolvedValueOnce(answer({ success: true, pendingAction: { ...card('third'), expiresInMs: 0 } }))
+    .mockResolvedValueOnce(answer({ cancelled: true }));
+  vi.stubGlobal('fetch', fetch);
+  render(<VoiceWaiting request={request} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Review' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Show again' }));
+  await waitFor(() => expect(screen.getByText('Shown again below.')).toBeInTheDocument());
+  fireEvent.click(await screen.findByRole('button', { name: 'Drop it' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Show again' })).not.toBeInTheDocument());
+  expect(fetch.mock.calls.map(([path, options]) => [path.split('/').pop(), JSON.parse(options.body).pending_action_id]))
+    .toEqual([['show-again', 'second'], ['cancel-action', 'third']]);
 });
 
 test('Drop it removes the request; a refusal is said on its own row', async () => {

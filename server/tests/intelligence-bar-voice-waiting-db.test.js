@@ -202,6 +202,32 @@ suite('spoken requests wait until the evening (scripted model)', () => {
     expect(await db('ib_pending_actions').where({ requested_by: owner })).toHaveLength(1);
   }, 40000);
 
+  test('a booking whose price was already asked about is not asked again, unless the price changed since', async () => {
+    const id = await person('Oda');
+    const [service] = await db('services').where({ name: 'Rodent Inspection Service' }).returning('*').update({ is_active: true });
+    const catalog = Number(service.base_price);
+    const input = { customer_id: id, scheduled_date: addDays(6), service_type: service.name, time_window: '9:00 AM', price: catalog + 15 };
+    const book = async (extra) => {
+      mockModel.mockReset();
+      mockModel.mockResolvedValueOnce(toolCall('discover_capabilities', { query: 'create appointment book' }, 'discover'))
+        .mockResolvedValueOnce(toolCall('create_appointment', { ...input, ...extra }, 'act'))
+        .mockResolvedValue({ content: [{ type: 'text', text: 'Which price?' }], usage: {} });
+      return (await api('/query', { prompt: `Book Oda ${name} for a rodent inspection at ${input.price} dollars`, context: 'customers', session_id: crypto.randomUUID(), request_key: crypto.randomUUID(), pageData: { route: '/admin/customers' }, dictation_used: true })).body;
+    };
+    expect((await book({})).pendingActions).toEqual([]);
+    const [card] = (await book({ price_confirmed: true })).pendingActions;
+    await end(card);
+    try {
+      await db('services').where({ id: service.id }).update({ base_price: catalog + 5 });
+      expect(await showAgain(card)).toMatchObject({ status: 409, body: { code: 'price_read_back' } });
+      await db('services').where({ id: service.id }).update({ base_price: catalog });
+      const first = await showAgain(card);
+      expect(first).toMatchObject({ status: 200, body: { pendingAction: { tool: 'create_appointment' } } });
+      await end(first.body.pendingAction);
+      expect((await showAgain(first.body.pendingAction)).status).toBe(200);
+    } finally { await db('services').where({ id: service.id }).update({ base_price: service.base_price }); }
+  }, 40000);
+
   test('dropping an ended request takes it off the list for good', async () => {
     const { card } = await endedMove('Dee');
     expect((await api('/cancel-action', { pending_action_id: card.id })).body.cancelled).toBe(true);

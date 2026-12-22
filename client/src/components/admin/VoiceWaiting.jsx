@@ -73,7 +73,7 @@ export default function VoiceWaiting({ request, currentTask, onResolved }) {
           <li key={item.id} className="border border-zinc-300 rounded-xl px-3.5 py-3 bg-white">
             <p className="text-16 text-zinc-900 m-0">“{item.said}”</p>
             {cards[item.id]
-              ? <div className="-mb-3"><PendingActionsCard actions={[cards[item.id]]} onResolved={onResolved} /></div>
+              ? <div className="-mb-3"><PendingActionsCard waiting actions={[cards[item.id]]} onResolved={onResolved} /></div>
               : (
                 <div className="flex flex-wrap items-center gap-2 mt-2">
                   <Button variant="secondary" density="comfortable" type="button" disabled={busy === item.id} onClick={() => open(item)}>

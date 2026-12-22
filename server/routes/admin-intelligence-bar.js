@@ -1805,14 +1805,14 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
       // (_booking_price etc.) are unchanged. No catalog price: no guard.
       const priceConfirmedClaim = params.price_confirmed === true;
       delete params.price_confirmed;
+      delete params._booking_read_back;
       if (booking.source === 'stated' && booking.catalogPrice != null) {
-        const readBackKey = {
-          actorId: getAdminActorId(req), customerId: String(params.customer_id), statedPrice: booking.price,
-        };
-        if (priceConfirmedClaim && PriceReadBack.isConfirmed({ ...readBackKey, catalogPrice: booking.catalogPrice, requestStartedAt })) {
-          PriceReadBack.clear(readBackKey);
+        const asked = { actorId: getAdminActorId(req), customerId: String(params.customer_id), statedPrice: booking.price, catalogPrice: booking.catalogPrice, requestStartedAt };
+        if (PriceReadBack.isAnswered({ ...asked, claimed: priceConfirmedClaim, reproposal })) {
+          PriceReadBack.clear(asked);
+          params._booking_read_back = { statedPrice: asked.statedPrice, catalogPrice: asked.catalogPrice };
         } else {
-          PriceReadBack.recordReadBack({ ...readBackKey, catalogPrice: booking.catalogPrice, requestStartedAt });
+          PriceReadBack.recordReadBack(asked);
           const money = (n) => `$${Number(n).toFixed(2)}`;
           const comparedTo = booking.catalogPriceBasis
             ? `the table price for this home (${booking.catalogPriceBasis}) is` : 'the catalog price is';
@@ -2809,7 +2809,7 @@ async function prepareShownAgain(req, row, input, spoken = null) {
   const taskContext = spoken ? { ...spoken.target, ownerDirect: false, ...taskScopeFromProof(stored._ib_task_context) } : null;
   const productId = row.tool_name === 'update_restock_request' ? await VoiceWaiting.restockProduct(input.request_id) : stored.product_id;
   return proposePendingWrite({ ...base, toolUse: { name: row.tool_name, input }, taskContext,
-    reproposal: { groundedTarget: { productId: productId || null }, sourcePin } });
+    reproposal: { groundedTarget: { productId: productId || null }, answeredPrice: stored._booking_read_back || null, sourcePin } });
 }
 
 function getAdminActorId(req) {
