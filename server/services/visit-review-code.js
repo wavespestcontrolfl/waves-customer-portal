@@ -31,6 +31,7 @@ async function visitReviewCode(req, visitId) {
   const record = await require('./staff-review-text').visitRecord(visitId);
   if (!askWasOn(record?.structured_notes)) return NO_CODE;
   if (await require('./review-request').resultsVisitSkipFor({ customerId: customer.id, scheduledServiceId: visitId })) return NO_CODE;
+  if (await require('./review-request').customerHasLinkedGoogleReview(customer.id)) return NO_CODE;
   if (await require('./review-ask-drafter').__private.checkRecentFriction(customer)) return NO_CODE;
   const { url } = await require('./composer-customer-links').buildReviewRequestLink(customer.id);
   return { url: url || null };

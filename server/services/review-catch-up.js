@@ -17,7 +17,7 @@ const LIST_LIMIT = 300; // names shown, counted after everyone already asked is 
 const HISTORY_CHUNK = 10;
 
 // Newest visit that was really done, first. Off the list: any delivered ask, a review link they opened (a scanned code
-// counts), a review plan running, texts turned off.
+// counts), an ask waiting to go out, a review plan running, texts turned off.
 function candidates() {
   const customerRows = (table) => db(table).select(db.raw('1')).whereRaw(`${table}.customer_id = customers.id`);
   return db('customers')
@@ -30,7 +30,8 @@ function candidates() {
     .whereNull('customers.deleted_at')
     .whereRaw('customers.has_left_google_review IS NOT TRUE')
     .whereNotExists(customerRows('google_reviews'))
-    .whereNotExists(customerRows('review_requests').whereRaw('(review_requests.sms_sent_at IS NOT NULL OR review_requests.sent_at IS NOT NULL OR review_requests.redirected_at IS NOT NULL)')
+    .whereNotExists(customerRows('review_requests').whereRaw('(review_requests.sms_sent_at IS NOT NULL OR review_requests.sent_at IS NOT NULL OR review_requests.redirected_at IS NOT NULL'
+      + " OR review_requests.status = 'sending' OR (review_requests.status = 'pending' AND review_requests.scheduled_for IS NOT NULL))")
       .whereRaw(ASK_TOUCH_SQL))
     .whereNotExists(customerRows('review_sequences').whereIn('review_sequences.status', ['active', 'deferred', 'redeeming']))
     .whereNotExists(customerRows('notification_prefs')

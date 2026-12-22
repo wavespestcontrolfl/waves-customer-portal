@@ -116,6 +116,11 @@ postgres('the review code of a finished visit', () => {
     expect(await visitReviewCode(asTech(), visitId)).toEqual(NONE);
   });
 
+  it('no code for a customer whose Google review is matched to them', async () => {
+    await trx('google_reviews').insert({ customer_id: customerId, google_review_id: `t-${randomUUID()}`, star_rating: 5, reviewer_name: 'S', location_id: 'parrish' });
+    expect(await visitReviewCode(asTech(), visitId)).toEqual(NONE);
+  });
+
   it('no code for a customer who just wrote in to cancel', async () => {
     await trx('sms_log').insert({
       customer_id: customerId, direction: 'inbound', from_phone: '+19415550142', to_phone: '+19415550100', status: 'received',
