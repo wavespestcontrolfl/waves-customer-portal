@@ -200,6 +200,9 @@ function draftSnapshot(draftSession) {
 // counts: it would land on whichever email is there when it finishes.
 const composeStarted = (session) => Object.values(session.drafts.compose).some(Boolean) || uploadsIn(session, "compose").length > 0;
 const replyStarted = (session, id) => Boolean((session.drafts.replies[id] || "").trim() || session.drafts.copies[id]?.files || uploadsIn(session, `reply:${id}`).length);
+// A file picked after an email was submitted is a newer edit, even while it uploads: the
+// draft stays, or the file would land on whatever is written there next.
+const newerFile = (session, replyId) => uploadsIn(session, replyId ? `reply:${replyId}` : "compose").some((entry) => !entry.error);
 
 export default function useEmailEditor(userId) {
   const [draftSession] = useState(() => loadEmailDrafts(userId));
@@ -314,7 +317,7 @@ export default function useEmailEditor(userId) {
     const current = replyId
       ? { draftText: draftSession.drafts.replies[replyId] || "", ...draftSession.drafts.copies[replyId] }
       : { to: draftSession.drafts.compose.to, subject: draftSession.drafts.compose.subject, draftText: draftSession.drafts.compose.body, ...filledCopies(draftSession.drafts.compose), forward: draftSession.drafts.compose.forward };
-    if (emailPrint(current, Boolean(replyId)) !== entry.textPrint) { say("Marked as sent. Your newer edits stay in the draft."); return; }
+    if (newerFile(draftSession, replyId) || emailPrint(current, Boolean(replyId)) !== entry.textPrint) { say("Marked as sent. Your newer edits stay in the draft."); return; }
     if (replyId) setReplyDraft(replyId, "", null);
     else { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }
     say("Marked as sent. The draft was removed so it is not sent twice.");
@@ -325,13 +328,13 @@ export default function useEmailEditor(userId) {
   // whether it removed the draft.
   const withdrawIfQueued = (replyId, row) => {
     if (replyId) {
-      if (!sameCopies(draftSession.drafts.copies[replyId], row) || (draftSession.drafts.replies[replyId] || "") !== row.draftText) return false;
+      if (newerFile(draftSession, replyId) || !sameCopies(draftSession.drafts.copies[replyId], row) || (draftSession.drafts.replies[replyId] || "") !== row.draftText) return false;
       setReplyDraft(replyId, "", null);
       return true;
     }
     const current = draftSession.drafts.compose;
     const subject = current.subject.trim() || "(no subject)";
-    if (!sameCopies(current, row) || current.body !== row.draftText || current.to.trim() !== row.to || subject !== row.subject) return false;
+    if (newerFile(draftSession) || !sameCopies(current, row) || current.body !== row.draftText || current.to.trim() !== row.to || subject !== row.subject) return false;
     setComposeForm(() => EMPTY_COMPOSE);
     setShowCompose(false);
     return true;
@@ -443,8 +446,8 @@ export default function useEmailEditor(userId) {
       text,
       email.id,
       async (messageId) => {
-        const submittedCurrent = (draftSession.replyRevisions[email.id] || 0) === revision;
-        if (submittedCurrent) changeDrafts((current) => withReply(current, email.id, ""));
+        const submittedCurrent = (draftSession.replyRevisions[email.id] || 0) === revision && !newerFile(draftSession, email.id);
+        if (submittedCurrent) setReplyDraft(email.id, "", null);
         const clearedRevision = draftSession.replyRevisions[email.id] || 0;
         await onSent(email, sentReplyRow(email, messageId, text, copies, drafts.copies[email.id]?.files || []));
         // The thread refresh can be slow; a reply typed during it is newer too.
@@ -462,7 +465,7 @@ export default function useEmailEditor(userId) {
       null,
       async () => {
         // Only clear the submitted snapshot; edits can outlive this component.
-        const submittedCurrent = draftSession.drafts.compose === composeForm;
+        const submittedCurrent = draftSession.drafts.compose === composeForm && !newerFile(draftSession);
         if (submittedCurrent) {
           setComposeForm(() => EMPTY_COMPOSE);
           setShowCompose(false);
@@ -544,7 +547,7 @@ export default function useEmailEditor(userId) {
       // Compared by value: an edit changed back to the queued text is still
       // the queued email and must not stay behind as a sendable copy.
       const current = draftSession.drafts.compose;
-      if (!sameCopies(current, payload) || current.to.trim() !== payload.to || current.subject.trim() !== payload.subject || current.body !== payload.body) return false;
+      if (newerFile(draftSession) || !sameCopies(current, payload) || current.to.trim() !== payload.to || current.subject.trim() !== payload.subject || current.body !== payload.body) return false;
       setComposeForm(() => EMPTY_COMPOSE);
       setShowCompose(false);
       return true;
@@ -556,7 +559,7 @@ export default function useEmailEditor(userId) {
     if (!email || !text.trim() || draftSession.sending.reply || shared.scheduling) return undefined;
     nextReplyRevision(draftSession, email.id);
     return scheduleEmail("reply", replyPayload(email, filledCopies(drafts.copies[email.id]), text), email.id, sendAt, () => {
-      if (draftSession.drafts.replies[email.id] !== text) return false;
+      if (newerFile(draftSession, email.id) || draftSession.drafts.replies[email.id] !== text) return false;
       setReplyDraft(email.id, "", null);
       return true;
     }, onScheduled);
@@ -590,16 +593,15 @@ export default function useEmailEditor(userId) {
     // Like outreach reconciliation, these are explicit operator verdicts after
     // checking Sent. An empty search result never releases a send automatically.
     if (outcome === "sent") {
-      changeDrafts(current => key === "compose" ? { ...current, compose:
+      changeDrafts(current => newerFile(draftSession, attempt.replyId) ? current : key === "compose" ? { ...current, compose:
         ["to", "subject", "body"].every(field => current.compose[field] === attempt.snapshot[field]) && sameCopies(current.compose, attempt.snapshot)
           ? EMPTY_COMPOSE : current.compose,
       } : current.replies[attempt.replyId] === attempt.snapshot && sameCopies(current.copies[attempt.replyId], attempt.copies)
         ? withReply(current, attempt.replyId, "") : current);
+      if (!newerFile(draftSession, attempt.replyId)) dropUploads(draftSession, key);
       if (!draftSession.saved) return;
     }
-    if (updateEmailSendAttempt(draftSession, key, null, attempt.id)) {
-      setSendFeedback(feedbackFor(attempt.replyId));
-    }
+    if (updateEmailSendAttempt(draftSession, key, null, attempt.id)) setSendFeedback(feedbackFor(attempt.replyId));
   };
 
   const handleAiDraft = async (email, isSelected) => {

@@ -136,6 +136,47 @@ it("a file added after an unconfirmed reply stays when that reply is marked as s
   expect(editor.drafts.replies.e1).toBe("Yes.");
 });
 
+const lost = () => Promise.reject(new Error("offline"));
+const answers = {
+  "sent normally": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), answer: { success: true, messageId: "m1" } },
+  scheduled: { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), answer: { success: true, scheduled: { status: "scheduled" } } },
+  "marked as sent": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), then: (id) => editor.reconcileSend(id ? "reply:e1" : "compose", "sent") },
+  "found under Scheduled": { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), then: (id) => editor.confirmScheduleChecked(id), check: { success: true, scheduled: { status: "sent", to: "sam@example.com", subject: "Plan", draftText: "Here" } } },
+  "found in Sent": { go: (id) => editor.restoreScheduledDraft({ id: "s1", mayHaveSent: true, replyEmailId: id, to: "sam@example.com", subject: "Plan", draftText: "Here" }), then: (id) => editor.resolveSentCheck(id, true), check: { success: true } },
+};
+const cases = Object.keys(answers).flatMap((how) => [[how, "e1"], [how, undefined]]);
+const textOf = (id) => (id ? editor.drafts.replies.e1 || "" : editor.composeForm.body);
+
+// Runs one way an email leaves, with `meanwhile` after it was submitted and before its draft clears.
+async function leave(how, id, meanwhile) {
+  const { path, go, then, answer, check } = answers[how];
+  let settle;
+  adminFetch.mockImplementation((url, options) => {
+    if (url.endsWith("/files")) return new Promise((resolve) => uploads.push({ resolve, options }));
+    if (/reconcile|sent-check/.test(url)) return Promise.resolve(reply(200, check));
+    return then ? lost() : new Promise((resolve) => { settle = () => resolve(reply(200, answer)); });
+  });
+  render(<Screen replyId={id} />);
+  if (path) await edit(() => (id ? editor.setReplyDraft("e1", "Here") : editor.setComposeForm(() => ({ to: "sam@example.com", subject: "Plan", body: "Here" }))));
+  let done;
+  await edit(() => { done = go(id); });
+  await meanwhile();
+  await edit(async () => { if (then) await then(id); else { settle(); await done; } });
+}
+
+it.each(cases)("a file still uploading keeps the draft of an email %s (reply: %s)", async (how, id) => {
+  await leave(how, id, () => pick(file()));
+  expect(textOf(id)).toBe("Here");
+  await finish(0, reply(201, { file: stored }));
+  expect(editor.filesOf(id)).toEqual([stored]);
+});
+
+it.each(cases)("a refused file does not keep the draft of an email %s (reply: %s)", async (how, id) => {
+  await leave(how, id, () => pick(file("tour.mov", 19 * 1024 * 1024)));
+  expect(textOf(id)).toBe("");
+  expect(editor.uploadsOf(id)).toEqual([]);
+});
+
 it("a scheduled email carries its files and brings them back", async () => {
   render(<Screen />);
   await edit(() => { editor.restoreScheduledDraft({ to: "sam@example.com", subject: "Plan", draftText: "Here", cc: "", bcc: "", files: [stored] }); });
