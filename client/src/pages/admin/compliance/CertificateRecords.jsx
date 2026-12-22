@@ -68,9 +68,9 @@ function ProofLink({ token, documentId }) {
   return <><Button aria-label="Download proof" onClick={open}>Download</Button>{error && <ActionFeedback error>Couldn't open the file</ActionFeedback>}</>;
 }
 
-function ProofPicker({ token, technician, documents, value, onChange }) {
+// The form owns `uploading`, so it cannot save a record before the chosen file is attached to it.
+function ProofPicker({ token, technician, documents, value, onChange, uploading, setUploading }) {
   const [uploaded, setUploaded] = useState([]);
-  const [uploading, setUploading] = useState(false);
   const [error, setError] = useState(null);
   const fileRef = useRef(null);
   const choices = [...uploaded.filter((doc) => !documents.some((known) => known.id === doc.id)), ...documents];
@@ -117,6 +117,7 @@ function CertificateForm({ token, technician, target, data, onTarget, onSave, sa
   const [form, setForm] = useState({
     categories: stored?.categories || [], issued_on: stored?.issuedOn || "", expires_on: stored?.expiresOn || "", proof_document_id: stored?.proofDocumentId || "",
   });
+  const [uploading, setUploading] = useState(false);
   const set = (field, value) => setForm((current) => ({ ...current, [field]: value }));
   const toggle = (category) => set("categories", form.categories.includes(category) ? form.categories.filter((item) => item !== category) : [...form.categories, category]);
   const submit = (event) => {
@@ -126,10 +127,10 @@ function CertificateForm({ token, technician, target, data, onTarget, onSave, sa
   const isTraining = kind === "wdo_training";
   return <form onSubmit={submit} className="space-y-3">
     <div className="grid gap-3 sm:grid-cols-2">
-      <Field label="Certificate"><Select value={kind} onChange={(event) => onTarget(event.target.value === "county_fertilizer" ? `county_fertilizer:${data.options.counties[0]}` : event.target.value)}>
+      <Field label="Certificate"><Select disabled={uploading} value={kind} onChange={(event) => onTarget(event.target.value === "county_fertilizer" ? `county_fertilizer:${data.options.counties[0]}` : event.target.value)}>
         {KINDS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
       </Select></Field>
-      {county && <Field label="County"><Select value={county} onChange={(event) => onTarget(`${kind}:${event.target.value}`)}>
+      {county && <Field label="County"><Select disabled={uploading} value={county} onChange={(event) => onTarget(`${kind}:${event.target.value}`)}>
         {data.options.counties.map((name) => <option key={name} value={name}>{name}</option>)}
       </Select></Field>}
       <Field label={isTraining ? "Completed" : "Issued or last renewed"}><Input type="date" value={form.issued_on} onChange={(event) => set("issued_on", event.target.value)} /></Field>
@@ -141,8 +142,8 @@ function CertificateForm({ token, technician, target, data, onTarget, onSave, sa
         {data.options.categories.map((category) => <Checkbox key={category} label={category} checked={form.categories.includes(category)} onChange={() => toggle(category)} />)}
       </div>
     </fieldset>}
-    <ProofPicker token={token} technician={technician} documents={data.documents} value={form.proof_document_id} onChange={(id) => set("proof_document_id", id)} />
-    <Button type="submit" loading={saving}>Save certificate</Button>
+    <ProofPicker token={token} technician={technician} documents={data.documents} value={form.proof_document_id} onChange={(id) => set("proof_document_id", id)} uploading={uploading} setUploading={setUploading} />
+    <Button type="submit" loading={saving} disabled={uploading}>Save certificate</Button>
   </form>;
 }
 
@@ -205,6 +206,7 @@ const EMPTY_COURSE = { course_date: "", hours: "1", credit: "Core", provider: ""
 
 function CourseForm({ token, technician, data, saving, onSave }) {
   const [form, setForm] = useState(EMPTY_COURSE);
+  const [uploading, setUploading] = useState(false);
   const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
   // One class day often gives core and category hours, so the class stays filled in after a save.
   const submit = (event) => {
@@ -221,8 +223,8 @@ function CourseForm({ token, technician, data, saving, onSave }) {
       <Field label="Provider" required><Input value={form.provider} onChange={set("provider")} maxLength={200} required /></Field>
       <Field label="Subject" required><Input value={form.subject} onChange={set("subject")} maxLength={300} required /></Field>
     </div>
-    <ProofPicker token={token} technician={technician} documents={data.documents} value={form.proof_document_id} onChange={(id) => setForm((current) => ({ ...current, proof_document_id: id }))} />
-    <Button type="submit" loading={saving}>Add course hours</Button>
+    <ProofPicker token={token} technician={technician} documents={data.documents} value={form.proof_document_id} onChange={(id) => setForm((current) => ({ ...current, proof_document_id: id }))} uploading={uploading} setUploading={setUploading} />
+    <Button type="submit" loading={saving} disabled={uploading}>Add course hours</Button>
   </form>;
 }
 

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -426,6 +426,21 @@ describe('certificates and course hours', () => {
     fireEvent.change(screen.getByLabelText('Certificate'), { target: { value: 'county_fertilizer' } });
     expect(screen.getByLabelText('County')).toHaveValue('Manatee');
     expect(screen.getByLabelText('Expires')).toHaveValue('');
+  });
+
+  it.each([['Certificates', 'Save certificate'], ['Course hours', 'Add course hours']])('%s cannot be saved until the chosen proof file is uploaded', async (dialog, save) => {
+    const fetchMock = open();
+    const answer = fetchMock.getMockImplementation();
+    let finish;
+    fetchMock.mockImplementation((url, init) => (String(url).endsWith('/upload')
+      ? new Promise((resolve) => { finish = () => resolve({ ok: true, json: async () => ({ id: 'd2', title: 'New proof' }) }); })
+      : answer(url, init)));
+    fireEvent.click(await screen.findByRole('button', { name: dialog }));
+    fireEvent.change(await screen.findByLabelText('Proof file upload'), { target: { files: [new File(['x'], 'New proof.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: save })).toBeDisabled());
+    await act(async () => finish());
+    await waitFor(() => expect(screen.getByRole('button', { name: save })).toBeEnabled());
+    expect(screen.getByLabelText('Proof file')).toHaveValue('d2');
   });
 
   it('adds course hours with a proof file, and asks before removing a certificate', async () => {
