@@ -6204,8 +6204,7 @@ const ReviewService = {
    * queuedId} | null.
    */
   async _pendingOneOffAsk(customerId, { shownAskAt } = {}) {
-    // The staff review text passes the last ask its sender saw (null = none). Read here, under the send lock: of two
-    // people texting at once, the second sees the first one's text and stops.
+    // Staff review text: the last ask its sender saw (null = none). Of two people sending at once, the second stops here.
     if (shownAskAt !== undefined) {
       const at = await require("./review-ask-history").lastDeliveredAskAt(customerId, { includeReservations: false });
       if (at && !(at <= new Date(shownAskAt))) return { outcome: "newer_ask" };

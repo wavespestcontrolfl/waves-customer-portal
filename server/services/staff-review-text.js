@@ -16,7 +16,6 @@ const { dateOnly } = require('./visit-groups');
 const { formatETDate, formatETTime, parseETDateTime } = require('../utils/datetime-et');
 
 const REVIEW_TEXT_WINDOW_DAYS = 60;
-const SEARCH_LIMIT = 20;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLOSING = 'Mind dropping a quick review?';
 const DEFAULT_MIDDLE = 'Thanks for having us out.';
@@ -138,7 +137,7 @@ async function searchCustomers(req, { q }) {
     .modify((query) => {
       if (isTechnicianRequest(req)) query.whereIn('id', pastVisits(req).whereNotNull('scheduled_services.customer_id').select('scheduled_services.customer_id'));
     })
-    .orderBy('first_name').orderBy('last_name').orderBy('id').limit(SEARCH_LIMIT)
+    .orderBy('first_name').orderBy('last_name').orderBy('id').limit(20)
     .select('id', 'first_name', 'last_name', 'address_line1', 'city', 'has_left_google_review');
   const visits = rows.length
     ? await byNewest(pastVisits(req).whereIn('scheduled_services.customer_id', rows.map((row) => row.id))).select(visitColumns) : [];
@@ -195,10 +194,7 @@ async function refuseOutcome(result, customerId) {
   if (result.outcome === 'newer_ask') {
     throw cannotSend(`A review text went out ${askedOn(await lastAskAt(customerId))}. Close this and open it again to send another.`);
   }
-  if (result.outcome === 'cooldown') {
-    const at = await lastAskAt(customerId);
-    throw cannotSend(at ? `Not sent. A review text already went out ${askedOn(at)}.` : 'Not sent. A review text went out in the last 30 days.');
-  }
+  if (result.outcome === 'cooldown') throw cannotSend(`Not sent. A review text already went out ${askedOn(await lastAskAt(customerId))}.`);
   if (OUTCOME_MESSAGES[result.outcome]) throw cannotSend(OUTCOME_MESSAGES[result.outcome]);
   throw new ReviewTextRefusal(result.outcome === 'blocked' ? 409 : 502, 'The text was not sent. Show the code instead.');
 }
@@ -255,8 +251,7 @@ async function aiOptions(req, body) {
   const { etCalendarDaysBetween } = require('./review-ask-drafter').__private;
   const delayDays = draft.visit ? Math.max(0, etCalendarDaysBetween(dateOnly(draft.visit.scheduled_date), new Date()) || 0) : 1;
   return require('./review-wrapup-ai').generateReviewMiddleOptions({
-    cue: body.cue, firstName: draft.firstName, techName: draft.techName || '', serviceName: draft.visit?.service_type || '',
-    closing: CLOSING, delayDays,
+    cue: body.cue, firstName: draft.firstName, techName: draft.techName || '', serviceName: draft.visit?.service_type || '', closing: CLOSING, delayDays,
   });
 }
 
