@@ -21,6 +21,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 
 const { randomUUID } = require('node:crypto');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
+const { withdrawFlaggedPublications } = require('../services/website-quote-withdrawal');
 const { processWizardTexts, waitAgain, wizardPriceShown } = require('../services/quote-tool-text');
 
 const MINUTE = 60000;
@@ -181,6 +182,60 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     beforeProvider = () => visit();
     expect(await run()).toEqual({ not_sent: 1 });
     expect(sent).toHaveLength(0);
+  });
+
+  // A county flag on the address withdraws the quote (website-quote-withdrawal.js).
+  const CONTACT = { contactEmail: 'sam@example.com', fullAddress: '12 Sample St, Parrish, FL 34219' };
+  const withdraw = () => withdrawFlaggedPublications(trx, { ...CONTACT, leadId, contactPhone: phone });
+  const quoteRow = (id = quoteId) => trx('estimates').where({ id }).first('archived_at', 'estimate_data');
+  const publishedQuote = (extra = {}) => trx('estimates').where({ id: quoteId })
+    .update({ customer_email: CONTACT.contactEmail, estimate_data: JSON.stringify({ lead_id: leadId, websiteSelfService: {}, ...extra }) });
+
+  test('the quote cannot be withdrawn while its text is on the way out, and can be right after', async () => {
+    await publishedQuote();
+    await priceShown();
+    let refusal;
+    beforeProvider = async () => { refusal = await withdraw().catch((err) => err); };
+    expect(await run()).toEqual({ sent: 1 });
+    expect(refusal).toMatchObject({ code: 'DELIVERY_CLAIM_LIVE' });
+    expect((await quoteRow()).estimate_data.estimatorEngine).not.toHaveProperty('delivering_token');
+    await withdraw();
+    expect((await quoteRow()).archived_at).not.toBeNull();
+  });
+
+  test('a send that ends in an error still gives the quote back', async () => {
+    await publishedQuote();
+    await priceShown();
+    beforeProvider = async () => { throw new Error('timeout'); };
+    expect(await run()).toEqual({ sending: 1 });
+    expect((await quoteRow()).estimate_data.estimatorEngine).not.toHaveProperty('delivering_token');
+  });
+
+  test('someone else is sending the quote right now: no text, and their claim stays', async () => {
+    await publishedQuote({ estimatorEngine: { delivering_at: new Date().toISOString(), delivering_token: 'theirs' } });
+    await priceShown();
+    expect(await run()).toEqual({ link_unavailable: 1 });
+    expect(sent).toHaveLength(0);
+    expect((await quoteRow()).estimate_data.estimatorEngine.delivering_token).toBe('theirs');
+  });
+
+  test('a grouped quote: its visible sibling is held too, and one on hold means no text', async () => {
+    const groupId = randomUUID();
+    await publishedQuote();
+    await trx('estimates').where({ id: quoteId }).update({ estimate_group_id: groupId });
+    const sibling = await estimate({ estimate_group_id: groupId, customer_phone: '+19415550188', created_at: new Date(Date.now() - 60 * MINUTE) });
+    await priceShown();
+    let held;
+    beforeProvider = async () => { held = (await quoteRow(sibling)).estimate_data?.estimatorEngine?.delivering_token; };
+    expect(await run()).toEqual({ sent: 1 });
+    expect(held).toEqual(expect.any(String));
+    expect((await quoteRow(sibling)).estimate_data.estimatorEngine).not.toHaveProperty('delivering_token');
+
+    await trx('quote_wizard_texts').where({ phone_digits: digits }).del();
+    await trx('estimates').where({ id: sibling }).update({ estimate_data: JSON.stringify({ addressUnverified: true }) });
+    await priceShown();
+    expect(await run()).toEqual({ link_unavailable: 1 });
+    expect(sent).toHaveLength(1);
   });
 
   test('a check that fails means no text', async () => {

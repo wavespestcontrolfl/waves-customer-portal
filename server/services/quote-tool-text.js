@@ -15,6 +15,7 @@ const { sendCustomerMessage } = require('./messaging/send-customer-message');
 const { gsmSafeName } = require('./messaging/gsm-normalize');
 const { renderSmsTemplate } = require('./sms-template-renderer');
 const { quoteTextStop } = require('./quote-text-stops');
+const { takeQuoteDeliveryClaim, releaseQuoteDeliveryClaim } = require('./quote-delivery-claim');
 
 const TEMPLATE = 'quote_wizard_booking_invite';
 const TEXTS = 'quote_wizard_texts';
@@ -85,9 +86,24 @@ const stopFor = (conn, row) => quoteTextStop(conn, {
 
 // Sends one claimed row's text. Returns its outcome; 'sending' = not known.
 async function sendClaimed(row) {
-  const { serviceLabel, link, published } = row.details;
   const stop = await stopFor(db, row);
   if (stop) return { outcome: stop };
+  // Held across the last check and the provider call, as the quote run holds it:
+  // the quote cannot be withdrawn while its link is on the way out.
+  const token = await takeQuoteDeliveryClaim(row.estimate_id).catch((err) => {
+    logger.warn(`[quote-tool-text] delivery claim not taken, no text: ${err.code || err.name || 'error'}`);
+    return null;
+  });
+  if (!token) return { outcome: 'link_unavailable' };
+  try {
+    return await sendUnderClaim(row);
+  } finally {
+    await releaseQuoteDeliveryClaim(row.estimate_id, token);
+  }
+}
+
+async function sendUnderClaim(row) {
+  const { serviceLabel, link, published } = row.details;
   const lead = await db('leads').where({ id: row.lead_id }).first('first_name');
   const url = published
     ? await require('./short-url').shortenOrPassthrough(link, { kind: 'estimate', entityType: 'estimates', entityId: row.estimate_id })
