@@ -81,6 +81,7 @@ beforeEach(() => {
   routes = {
     "GET /admin/ads/route-fill": () => json(healthyPayload()),
     "GET /admin/ads/gap-rule": () => json({ error: "gap_rule_off" }, 404),
+    "GET /admin/ads/lsa-simulation": () => json(null),
   };
   vi.stubGlobal("localStorage", { getItem: () => "fixture-token" });
   vi.stubGlobal(
@@ -99,6 +100,13 @@ afterEach(() => {
 });
 
 describe("AdsRouteFillTab", () => {
+  it("a problem in the LSA simulation never hides the Route Fill status", async () => {
+    routes["GET /admin/ads/lsa-simulation"] = () => json({ error: "down" }, 500);
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText(/The LSA simulation did not load: down/)).toBeInTheDocument();
+    expect(screen.getByText("Route Fill status")).toBeInTheDocument();
+  });
+
   it("renders healthy watch-only state with honest Paused in Google status, $400 cost guard, and shared pool", async () => {
     render(<AdsRouteFillTab />);
     expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
