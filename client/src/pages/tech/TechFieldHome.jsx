@@ -27,12 +27,17 @@ function stopOpenBalanceAmount(stop) {
   return max;
 }
 
+// A technician login gets no gate guidance for a visit that has ended, only its entry gate pin.
+// A visitor gate belongs to one community, so the same pin on both stops means the same community.
+const sameGatePin = (a, b) => Boolean(a && b && a.lat === b.lat && a.lng === b.lng);
+
 function isSameCommunityAsPrevious(stops, stop) {
   const nbId = stop?.primary?.gateGuidance?.neighborhoodId;
   if (!nbId || !Array.isArray(stops)) return false;
   const visited = stops.filter((s) => s.key !== stop.key && s.services.some((r) => r.status === 'completed' || r.status === 'on_site'));
-  const last = visited[visited.length - 1];
-  return Boolean(last && last.primary?.gateGuidance?.neighborhoodId === nbId);
+  const last = visited[visited.length - 1]?.primary;
+  if (!last) return false;
+  return last.gateGuidance?.neighborhoodId === nbId || sameGatePin(last.gateWaypoint, stop.primary.gateWaypoint);
 }
 
 function FeaturedStopActions({ stop, sameCommunity, onOpen, disabled }) {
