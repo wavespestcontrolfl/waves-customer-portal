@@ -92,7 +92,13 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
     expect(matchMessages(clean.rules, 'Tribute Total WDG')[0]).toMatch(/St\. Augustine/i);
     expect(matchMessages(clean.rules, 'SpeedZone Southern')[0]).toMatch(/do NOT spray on any St\. Augustine lawn/i);
     expect(matchMessages(clean.rules, 'SpeedZone Southern EW')[0]).toMatch(/do NOT spray on any St\. Augustine lawn/i);
-    expect(matchMessages(clean.rules, 'SpeedZone Broadleaf')).toEqual([]);
+    for (const name of ['SpeedZone Broadleaf', 'SpeedZone', 'Speed Zone', 'Speed-Zone', 'SPEEDZONE EW', 'Speed-Zone Southern', 'SpeedZoneSouthern']) {
+      expect(matchMessages(clean.rules, name)).toEqual([expect.stringMatching(/do NOT spray on any St\. Augustine lawn/i)]);
+    }
+    // The Southern temperature limits stay on Southern; another SpeedZone has its own label.
+    const bermuda = activeGrassProductRules({ grassType: 'bermuda', otherGrasses: [] });
+    expect(matchMessages(bermuda.rules, 'SpeedZone Broadleaf')).toEqual([]);
+    expect(matchMessages(bermuda.rules, 'Speed-Zone Southern')).toEqual([expect.stringMatching(/50–85°F/)]);
     expect(matchMessages(clean.rules, 'Recognition Post Emergent Herbicide')[0]).toMatch(/ProVista/i);
 
     const carpetgrass = activeGrassProductRules({ grassType: 'st_augustine', otherGrasses: ['carpetgrass'] });
@@ -140,6 +146,7 @@ describe('activeGrassProductRules — non-blocking product/grass label warnings'
       expect(matchMessages(ctx.rules, 'Drive XLR8')[0]).toMatch(/Check grass first/i);
       expect(matchMessages(ctx.rules, 'Recognition')[0]).toMatch(/Fusilade II on Bermudagrass/i);
       expect(matchMessages(ctx.rules, 'SpeedZone Southern EW')[0]).toMatch(/NOT for any St\. Augustine/i);
+      expect(matchMessages(ctx.rules, 'SpeedZone Broadleaf')).toEqual([expect.stringMatching(/no SpeedZone of any kind on St\. Augustine/i)]);
       expect(matchMessages(ctx.rules, 'Headway Fungicide')[0]).toMatch(/Headway \(liquid\) on Bermudagrass.*3 fl oz/i);
       expect(matchMessages(ctx.rules, 'Headway G')[0]).toMatch(/Headway G \(granular\) on Bermudagrass.*3 lb/i);
       expect(matchMessages(ctx.rules, 'Dismiss 64 oz')[0]).toMatch(/85°F/i);

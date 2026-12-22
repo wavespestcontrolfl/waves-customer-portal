@@ -82,7 +82,7 @@ const PRODUCT_GRASS_RULES = Object.freeze([
   Object.freeze({
     key: 'speedzone_southern',
     shortName: 'SpeedZone Southern',
-    pattern: 'speed[\\s-]*zone',
+    pattern: 'speed[\\s-]*zone[\\s-]*southern',
     // Owner 2026-12-22: no SpeedZone on any St. Augustine. The label bans only some varieties; the Waves rule is stricter.
     restrictOn: Object.freeze(['st_augustine', 'carpetgrass']),
     cautionOn: Object.freeze(['bermuda', 'zoysia', 'bahia']),
@@ -97,6 +97,17 @@ const PRODUCT_GRASS_RULES = Object.freeze([
       bahia: 'SpeedZone Southern / EW: apply only 50–85°F and do not apply if <40°F is forecast within 10 days.',
     }),
     unknownGrassMessage: 'Check grass first: SpeedZone Southern / EW is NOT for any St. Augustine (Waves rule) or carpetgrass, and requires 50–85°F only, no <40°F within 10 days.',
+  }),
+  // Every other SpeedZone: only the St. Augustine ban. The Southern label limits above are not theirs.
+  Object.freeze({
+    key: 'speedzone_other',
+    shortName: 'SpeedZone',
+    pattern: 'speed[\\s-]*zone(?![\\s-]*southern)',
+    restrictOn: Object.freeze(['st_augustine']),
+    cautionOn: Object.freeze([]),
+    restrictedMessage: 'SpeedZone: do NOT spray on any St. Augustine lawn, whatever the variety (Waves rule).',
+    cautionMessage: '',
+    unknownGrassMessage: 'Check grass first: no SpeedZone of any kind on St. Augustine (Waves rule).',
   }),
   Object.freeze({
     key: 'recognition',
