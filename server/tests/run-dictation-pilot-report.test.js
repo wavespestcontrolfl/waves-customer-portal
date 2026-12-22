@@ -1,4 +1,9 @@
-const { parseArgs, formatDryRun, transcribeWithGemini, formatReport, wordDiff } = require('../scripts/run-dictation-pilot-report');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const {
+  parseArgs, formatDryRun, transcribeWithGemini, formatReport, wordDiff, writePrivate,
+} = require('../scripts/run-dictation-pilot-report');
 const { createSpendCapGuard } = require('../services/dictation-score-runner');
 const { buildBankSpellingIndex } = require('../utils/dictation-bank-spelling');
 
@@ -20,6 +25,9 @@ describe('options', () => {
   });
   test('a mistyped option stops before anything is spent', () => {
     expect(() => parseArgs(['--dryrun'], now)).toThrow(/Unknown option/);
+  });
+  test.each([[['--out', '--dry-run']], [['--cap']], [['--days', '--no-gemini']]])('%j is refused: an option is missing its value', (argv) => {
+    expect(() => parseArgs(argv, now)).toThrow(/needs a value/);
   });
   test('the cap cannot go over $1.50', () => {
     expect(() => createSpendCapGuard(parseArgs(['--cap', '1.51'], now).cap)).toThrow(/Spend cap/);
@@ -59,18 +67,37 @@ describe('report', () => {
   test('scores both engines against the wording the person kept', () => {
     const gemini = { texts: new Map([['clip-1', 'treated with Talstar'], ['clip-2', 'hello']]), failed: 0, notSent: 0, capReached: false };
     const clips = [clip(1), clip(2, { empty: true, heard: '', formattedText: '' })];
-    const text = formatReport({ ...window, clips, edits: [edit(), edit({ editId: 'e2', action: 'discarded' })], gemini, c2, guard: createSpendCapGuard(0.5) });
+    const { text, summary } = formatReport({ ...window, clips, edits: [edit(), edit({ editId: 'e2', action: 'discarded' })], gemini, c2, guard: createSpendCapGuard(0.5) });
     expect(text).toMatch(/Clips: 2, empty: 1/);
     expect(text).toMatch(/Drafts sent: 1, sent with no edits: 0 \(0%\)/);
     expect(text).toMatch(/Gemini was closer to the final wording: 1 of 1, exact: 1, OpenAI closer: 0/);
     expect(text).toMatch(/Edit: "treated with tall star" -> "treated with Talstar"/);
     expect(text).toMatch(/peak=12 Gemini heard: "hello"/);
+    expect(summary).not.toMatch(/tall star|Talstar|hello/);
+  });
+  test.each([
+    ['typed text around the clip', { editPairs: [], finalText: 'Hi Sam, treated with tall star' }],
+    ['an undone clip', { editPairs: [], finalText: 'typed instead' }],
+    ['a machine rewrite after the edit', { finalText: 'We treated your home with Talstar today' }],
+    ['a clip that is no longer stored', { clipIds: ['clip-1', 'gone'] }],
+    ['two rounds of edits', { editPairs: [{ before: 'treated with tall star', after: 'a' }, { before: 'b', after: 'treated with Talstar' }] }],
+  ])('%s is listed but never scored', (_name, over) => {
+    const { summary } = formatReport({ ...window, clips: [clip(1)], edits: [edit(over)], gemini: null, c2, guard: createSpendCapGuard(0.5) });
+    expect(summary).toMatch(/Drafts scored: 0\. Left out: 1/);
+    expect(summary).toMatch(/0 right, 0 wrong swaps/);
+  });
+  test('a rewritten report file is owner-only even over a readable one', () => {
+    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'pilot-')), 'r.md');
+    fs.writeFileSync(file, 'old', { mode: 0o644 });
+    writePrivate(file, 'new');
+    expect(fs.readFileSync(file, 'utf8')).toBe('new');
+    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
   });
   test('works without Gemini and says when the cap cut a run short', () => {
     const base = { ...window, clips: [clip(1)], edits: [edit()], c2, guard: createSpendCapGuard(0.5) };
-    expect(formatReport({ ...base, gemini: null })).not.toMatch(/Gemini was closer/);
+    expect(formatReport({ ...base, gemini: null }).text).not.toMatch(/Gemini was closer/);
     const cut = { texts: new Map(), failed: 0, notSent: 0, capReached: true };
-    expect(formatReport({ ...base, gemini: cut })).toMatch(/results are partial/);
+    expect(formatReport({ ...base, gemini: cut }).text).toMatch(/results are partial/);
   });
   test('word diff shows only what changed, with a little context', () => {
     expect(wordDiff('we will be there at two on Friday ok thanks', 'we will be there at three on Friday ok thanks')).toBe('"there at two on Friday" -> "there at three on Friday"');

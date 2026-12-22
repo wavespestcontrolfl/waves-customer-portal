@@ -88,7 +88,9 @@ describe('dictation pilot storage', () => {
     add('2026-12-23/old-write.json', '2026-12-23T14:00:00Z');
     add('2026-12-23/fresh.json', '2026-12-23T15:00:00Z');
     s3.store.set('dictation-score-test/other.json', { LastModified: new Date('2026-01-01T00:00:00Z') });
-    expect(await deleteExpiredPilotClips({ now }, deps)).toEqual({ scanned: 3, deleted: 2 });
+    expect(await deleteExpiredPilotClips({ now, dryRun: true }, deps)).toEqual({ scanned: 3, expired: 2, deleted: 0 });
+    expect(s3.store.size).toBe(4);
+    expect(await deleteExpiredPilotClips({ now }, deps)).toEqual({ scanned: 3, expired: 2, deleted: 2 });
     expect([...s3.store.keys()]).toEqual([`${PILOT_PREFIX}2026-12-23/fresh.json`, 'dictation-score-test/other.json']);
 
     const refusing = { send: async (cmd) => (cmd.constructor.name === 'ListObjectsV2Command'

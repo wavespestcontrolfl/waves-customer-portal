@@ -213,7 +213,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
       return res.json(withPilotClip(req, finalPayload, {
         mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'staff_mic', channel, context,
-        captureMeta, promptChars: prompt.length, bankSize, heard,
+        captureMeta, promptChars: prompt.length, bankSize, heard, panCount: result.panCount,
       }));
     } catch (err) { return next(err); }
   });

@@ -5760,7 +5760,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
     const answer = (payload) => res.json(require('../services/dictation-pilot-storage').withPilotClip(req, payload, {
       mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'visit_note', channel: 'tech_note', context: 'service',
-      captureMeta, heard: result.text,
+      captureMeta, heard: result.text, panCount: result.panCount,
     }));
     if (!result.ok) {
       logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);

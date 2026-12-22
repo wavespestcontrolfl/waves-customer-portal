@@ -152,6 +152,18 @@ describe('capture on the two dictation routes', () => {
     expect(mockSend).not.toHaveBeenCalled();
   });
 
+  test('a card number the transcriber already masked still keeps the recording out, on both routes', async () => {
+    mockTranscribe.mockResolvedValue({ text: 'card is [card ending 1111]', panCount: 1 });
+    await dictate();
+    transcribeVisitClip.mockResolvedValue({ ok: true, text: 'card is [card ending 1111]', panCount: 1 });
+    await dictateVisitNote();
+    expect(puts()).toHaveLength(2);
+    for (const put of puts()) {
+      expect(put.Key).toMatch(/\.json$/);
+      expect(JSON.parse(put.Body.toString())).toMatchObject({ audioKey: null, audioWithheld: 'card_number' });
+    }
+  });
+
   test('S3 failing leaves the words intact and logs only an error code', async () => {
     mockSend.mockRejectedValue(Object.assign(new Error('lanai secret'), { name: 'AccessDenied' }));
     const { status, body } = await dictate();

@@ -82,8 +82,9 @@ async function savePilotClip(input, deps = {}) {
   if (!Buffer.isBuffer(input.buffer) || !input.buffer.length) throw storageError(400, 'Empty clip audio');
   const heard = scrubPansDetailed(String(input.heard || ''));
   const formatted = scrubPansDetailed(String(input.formattedText || ''));
-  // The recording would still speak a card number the text no longer shows, so it is not kept.
-  const cardHeard = heard.count + formatted.count > 0;
+  // The recording would still speak a card number the text no longer shows, so it is not kept. The
+  // transcriber masks before we see the words, so its own count (`panCount`) is the main signal.
+  const cardHeard = Number(input.panCount) > 0 || heard.count + formatted.count > 0;
   const base = `${PILOT_PREFIX}${etDate}/${clipId}`;
   const meta = {
     clipId,
@@ -177,8 +178,11 @@ async function loadPilotAudio(key, deps = {}) {
 
 const loadPilotJson = async (key, deps = {}) => JSON.parse((await loadPilotAudio(key, deps)).toString('utf8'));
 
-/** Deletes every pilot object older than 7 days by write time or by its path date. Throws when S3 refuses any delete. */
-async function deleteExpiredPilotClips({ now = new Date() } = {}, deps = {}) {
+/**
+ * Deletes every pilot object older than 7 days by write time or by its path date. Runs nightly whatever the gate
+ * says (scheduler.js runNightlyRetentionSweeps). Throws when S3 refuses any delete.
+ */
+async function deleteExpiredPilotClips({ now = new Date(), dryRun = false } = {}, deps = {}) {
   const cutoffMs = now.getTime() - RETENTION_DAYS * 86400000;
   const oldestDate = etDateString(addETDays(now, -RETENTION_DAYS));
   const items = await listKeysUnder(PILOT_PREFIX, deps);
@@ -186,7 +190,7 @@ async function deleteExpiredPilotClips({ now = new Date() } = {}, deps = {}) {
     const date = keyDate(Key);
     return (date !== null && date < oldestDate) || (LastModified && new Date(LastModified).getTime() <= cutoffMs);
   }).map(({ Key }) => Key);
-  return { scanned: items.length, deleted: await deleteKeyList(expired, deps) };
+  return { scanned: items.length, expired: expired.length, deleted: dryRun ? 0 : await deleteKeyList(expired, deps) };
 }
 
 module.exports = {

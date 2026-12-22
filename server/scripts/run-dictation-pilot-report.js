@@ -8,8 +8,8 @@
  *   --no-gemini          edits and C2 only, $0
  *   --days N | --from YYYY-MM-DD --to YYYY-MM-DD   (default: 7 days ending today, ET)
  *   --cap USD            Gemini spend cap (default 0.50, most 1.50), checked before every call
- *   --cleanup-expired    delete pilot objects older than 7 days, then stop
- *   --out PATH           also write the report (owner-only file: it holds customer wording)
+ *   --cleanup-expired    delete pilot objects older than 7 days, then stop (with --dry-run: count only)
+ *   --out PATH           write the full report to an owner-only file and print only the summary
  */
 const fs = require('fs');
 const path = require('path');
@@ -30,8 +30,12 @@ const SWITCH_FLAGS = { '--dry-run': 'dryRun', '--cleanup-expired': 'cleanupExpir
 function parseArgs(argv, now = new Date()) {
   const out = { days: 7, cap: DEFAULT_CAP_USD, dryRun: false, cleanupExpired: false, noGemini: false };
   for (let i = 0; i < argv.length; i += 1) {
-    if (VALUE_FLAGS[argv[i]]) { out[VALUE_FLAGS[argv[i]]] = argv[i + 1]; i += 1; }
-    else if (SWITCH_FLAGS[argv[i]]) out[SWITCH_FLAGS[argv[i]]] = true;
+    if (VALUE_FLAGS[argv[i]]) {
+      // `--out --dry-run` must not swallow the dry run, nor a bare `--cap` lift the cap.
+      if (!argv[i + 1] || argv[i + 1].startsWith('--')) throw new Error(`${argv[i]} needs a value`);
+      out[VALUE_FLAGS[argv[i]]] = argv[i + 1];
+      i += 1;
+    } else if (SWITCH_FLAGS[argv[i]]) out[SWITCH_FLAGS[argv[i]]] = true;
     // A mistyped --dry-run must not become a paid run.
     else throw new Error(`Unknown option: ${argv[i]}`);
   }
@@ -96,11 +100,22 @@ async function transcribeWithGemini({ clips, guard, bankTerms, apiKey, deps = {}
 
 const sameWords = (a, b) => normalizeTokens(a).join(' ') === normalizeTokens(b).join(' ');
 
-/** One sent draft scored against the wording the person kept. Null when a clip or its Gemini words are missing. */
+/**
+ * True only when the draft was exactly its dictated clips, edited at most once and then sent. Typed or
+ * undone text, a mid-text insert or a Tidy would count against both engines, so such drafts are not scored.
+ */
+function isPlainDraft(edit, dictated) {
+  const [first, ...more] = edit.editPairs;
+  if (more.length || !sameWords(first ? first.before : edit.finalText, dictated)) return false;
+  return !first || sameWords(first.after, edit.finalText);
+}
+
+/** One sent draft scored against the wording the person kept. Null when it cannot be scored fairly. */
 function compareDraft({ edit, clipsById, geminiTexts, c2 }) {
   const clips = edit.clipIds.map((id) => clipsById.get(id));
   if (clips.some((c) => !c)) return null;
   const openai = clips.map((c) => c.formattedText).join(' ');
+  if (!isPlainDraft(edit, openai)) return null;
   const hasGemini = clips.every((c) => geminiTexts.has(c.clipId));
   const gemini = hasGemini ? clips.map((c) => formatLikeLive(c, geminiTexts.get(c.clipId))).join(' ') : null;
   const errorsVs = (text) => computeWordErrorRate(edit.finalText, text).errors;
@@ -129,6 +144,7 @@ function summaryLines({ clips, edits, drafts, gemini }) {
   const lines = [
     `- Clips: ${clips.length}, empty: ${clips.filter((c) => c.empty).length}`,
     `- Drafts sent: ${submitted.length}, sent with no edits: ${untouched} (${pct(untouched, submitted.length)})`,
+    `- Drafts scored: ${drafts.length}. Left out: ${submitted.length - drafts.length} (typed, undone or tidied text mixed in, or a clip is missing)`,
   ];
   if (gemini) {
     const compared = clips.filter((c) => gemini.texts.has(c.clipId));
@@ -159,10 +175,10 @@ function wordDiff(before, after) {
   return `"${cut(a)}" -> "${cut(b)}"`;
 }
 
-function editLines(draft) {
-  const out = [`### ${draft.edit.etDate} ${draft.edit.surface}`];
-  for (const p of draft.edit.editPairs) out.push(`- Edit: ${wordDiff(p.before, p.after)}`);
-  for (const [name, arm] of [['OpenAI', draft.openai], ['Gemini', draft.gemini]]) {
+function editLines(edit, draft) {
+  const out = [`### ${edit.etDate} ${edit.surface}${draft ? '' : ' (not scored)'}`];
+  for (const p of edit.editPairs) out.push(`- Edit: ${wordDiff(p.before, p.after)}`);
+  for (const [name, arm] of [['OpenAI', draft?.openai], ['Gemini', draft?.gemini]]) {
     if (!arm) continue;
     out.push(`- ${name} (${arm.errors} words off): "${oneLine(arm.text)}"`);
     for (const f of arm.c2?.fixAudit || []) out.push(`  - C2: "${f.heard}" -> "${f.spelled}" (${f.verdict})`);
@@ -170,19 +186,33 @@ function editLines(draft) {
   return out;
 }
 
+/** `summary` holds counts only; `text` adds the wording. */
 function formatReport({ from, to, clips, edits, gemini, c2, guard }) {
   const clipsById = new Map(clips.map((c) => [c.clipId, c]));
   const geminiTexts = gemini ? gemini.texts : new Map();
-  const drafts = edits.filter((e) => e.action === 'submitted').map((edit) => compareDraft({ edit, clipsById, geminiTexts, c2 })).filter(Boolean);
-  const empties = clips.filter((c) => c.empty);
-  return [
-    `# Dictation pilot ${from} to ${to}`, '',
-    ...summaryLines({ clips, edits, drafts, gemini }), '',
-    '## Edited drafts', ...drafts.filter((d) => d.edited).flatMap(editLines), '',
-    '## Empty clips',
-    ...empties.map((c) => `- ${c.recordedAt} ${c.surface} bytes=${c.bytes} durationSec=${c.durationSeconds} ${c.captureMeta}${geminiTexts.get(c.clipId) ? ` Gemini heard: "${oneLine(geminiTexts.get(c.clipId))}"` : ''}`), '',
-    `Gemini spend reserved: $${guard.spentUsd().toFixed(4)} of $${guard.capUsd.toFixed(2)}.`, '',
+  const submitted = edits.filter((e) => e.action === 'submitted');
+  const drafts = submitted.map((edit) => compareDraft({ edit, clipsById, geminiTexts, c2 })).filter(Boolean);
+  const summary = [
+    `# Dictation pilot ${from} to ${to}`, '', ...summaryLines({ clips, edits, drafts, gemini }),
+    `- Gemini spend reserved: $${guard.spentUsd().toFixed(4)} of $${guard.capUsd.toFixed(2)}`, '',
   ].join('\n');
+  const draftOf = (edit) => drafts.find((d) => d.edit === edit);
+  const text = [
+    summary,
+    '## Edited drafts', ...submitted.filter((e) => e.editPairs.length).flatMap((e) => editLines(e, draftOf(e))), '',
+    '## Empty clips',
+    ...clips.filter((c) => c.empty).map((c) => `- ${c.recordedAt} ${c.surface} bytes=${c.bytes} durationSec=${c.durationSeconds} ${c.captureMeta}${geminiTexts.get(c.clipId) ? ` Gemini heard: "${oneLine(geminiTexts.get(c.clipId))}"` : ''}`), '',
+  ].join('\n');
+  return { summary, text };
+}
+
+/** Writes customer wording to a fresh owner-only file; an older file's looser permissions are never kept. */
+function writePrivate(file, text) {
+  const target = path.resolve(file);
+  const temp = `${target}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+  fs.renameSync(temp, target);
+  return target;
 }
 
 async function loadC2({ required }) {
@@ -194,7 +224,7 @@ async function loadC2({ required }) {
 
 async function main(argv = process.argv.slice(2)) {
   const args = parseArgs(argv);
-  if (args.cleanupExpired) return `${JSON.stringify(await deleteExpiredPilotClips())}\n`;
+  if (args.cleanupExpired) return `${JSON.stringify(await deleteExpiredPilotClips({ dryRun: args.dryRun }))}\n`;
   const guard = createSpendCapGuard(args.cap);
   const { clips, edits } = await loadPilotWindow(args);
   if (args.dryRun) return formatDryRun({ clips, edits, guard, from: args.from, to: args.to });
@@ -203,8 +233,8 @@ async function main(argv = process.argv.slice(2)) {
   const c2 = await loadC2({ required: !args.noGemini });
   const gemini = args.noGemini ? null : await transcribeWithGemini({ clips, guard, bankTerms: c2.bankTerms, apiKey });
   const report = formatReport({ from: args.from, to: args.to, clips, edits, gemini, c2, guard });
-  if (args.out) fs.writeFileSync(path.resolve(args.out), report, { encoding: 'utf8', mode: 0o600 });
-  return report;
+  if (!args.out) return report.text;
+  return `${report.summary}\nFull report: ${writePrivate(args.out, report.text)}\n`;
 }
 
 if (require.main === module) {
@@ -213,4 +243,4 @@ if (require.main === module) {
     .catch((err) => { console.error(err.message || err); process.exit(1); });
 }
 
-module.exports = { parseArgs, loadPilotWindow, formatDryRun, transcribeWithGemini, formatReport, wordDiff };
+module.exports = { parseArgs, loadPilotWindow, formatDryRun, transcribeWithGemini, formatReport, wordDiff, writePrivate };
