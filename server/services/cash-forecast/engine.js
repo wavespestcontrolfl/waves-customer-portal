@@ -262,9 +262,11 @@ function spendTotals(classified, { from, to, skip = new Set() }) {
 }
 
 // Payments to cards outside the feed. Only what repeats from one month to the next is a weekly cost; a one-time payoff
-// is not. Per payee, counted back from its newest payment: a month's payments (25 days hold one monthly payment, the next
-// 25 hold the one before it) against the month before, and the smaller of the two repeats. A payee with nothing in the
-// last 35 days has stopped. leftOut is the rest: the difference, or a stopped payee's payments since `from`.
+// is not. Per payee, counted back from a payment: a month's payments (25 days hold one monthly payment, the next 25 hold
+// the one before it) against the month before, and the smaller of the two repeats. Every payment of the last 35 days is
+// tried and the most that repeats counts, so a payoff between two regular payments does not hide them. A payee with
+// nothing in the last 35 days has stopped. leftOut is the rest: the larger month less what repeats, or a stopped payee's
+// payments since `from`.
 function offFeedCardPayments(classified, { from, to }) {
   const [minGap, maxGap] = REPEAT_RULES.gapDays;
   const byPayee = new Map();
@@ -276,13 +278,19 @@ function offFeedCardPayments(classified, { from, to }) {
   let monthly = 0;
   let leftOut = 0;
   for (const payments of byPayee.values()) {
-    const last = payments.map((l) => l.day).sort().pop();
+    const recent = payments.map((l) => l.day).filter((day) => dayDiff(day, to) <= maxGap).sort();
     const paid = (after, through) => sum(payments.filter((l) => l.day > after && l.day <= through), (l) => l.amount);
-    const stopped = dayDiff(last, to) > maxGap;
-    const newest = paid(addDays(last, -minGap), last);
-    const before = paid(addDays(last, -2 * minGap), addDays(last, -minGap));
-    monthly += stopped ? 0 : Math.min(newest, before);
-    leftOut += stopped ? paid(addDays(from, -1), to) : Math.abs(newest - before);
+    if (!recent.length) {
+      leftOut += paid(addDays(from, -1), to);
+      continue;
+    }
+    const months = recent.map((day) => [
+      paid(addDays(day, -minGap), day),
+      paid(addDays(day, -2 * minGap), addDays(day, -minGap)),
+    ]);
+    const repeats = Math.max(...months.map((pair) => Math.min(...pair)));
+    monthly += repeats;
+    leftOut += Math.max(0, Math.max(...months[months.length - 1]) - repeats);
   }
   return { weekly: (monthly * 12 * 7) / 365, leftOut };
 }

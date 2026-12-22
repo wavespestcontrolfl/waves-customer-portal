@@ -451,6 +451,8 @@ describe('computeForecast', () => {
   test.each([
     ['one payoff with nothing before it', { '2026-10-20': 9000 }, 0, 9000],
     ['a payoff on top of a regular monthly payment: only the regular part stays', { '2026-09-08': MONTHLY_200_A_WEEK, '2026-10-08': MONTHLY_200_A_WEEK, '2026-10-20': 9000 }, 200, 9000],
+    ['a payoff three weeks after the last regular payment does not hide the regular part', { '2026-09-01': MONTHLY_200_A_WEEK, '2026-10-01': MONTHLY_200_A_WEEK, '2026-10-23': 9000 }, 200, 9000],
+    ['a payoff between two regular payments', { '2026-09-01': MONTHLY_200_A_WEEK, '2026-09-22': 9000, '2026-10-01': MONTHLY_200_A_WEEK }, 200, 9000],
     ['a big payoff, then a small payment a month later', { '2026-09-20': 9000, '2026-10-22': 86.905 }, 20, 8913.1],
     ['payments that stopped more than 35 days ago', { '2026-08-20': 700, '2026-09-20': 700 }, 0, 700],
     ['the longest regular gap, 35 days, newest payment 35 days before the window ends', { '2026-08-23': MONTHLY_200_A_WEEK, '2026-09-27': MONTHLY_200_A_WEEK }, 200, null],
