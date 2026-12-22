@@ -155,7 +155,7 @@ function useFocusedBox(micRef) {
 // Keeps `place` current for `el` through scroll, resize, the box's own size
 // changes and layout shifts nothing else announces (a slow check).
 function useBoxPlace(el, onGone) {
-  const [place, setPlace] = useState(null);
+  const [place, setPlace] = useState(() => (isBoxOpen(el) && isEligibleBox(el) ? placeFor(el) : null));
   const onGoneRef = useRef(onGone);
   onGoneRef.current = onGone;
   useEffect(() => {
@@ -168,7 +168,7 @@ function useBoxPlace(el, onGone) {
       frame = 0;
       if (!isBoxOpen(el)) onGoneRef.current?.(el);
       const next = isBoxOpen(el) && isEligibleBox(el) ? placeFor(el) : null;
-      setPlace((prev) => (prev && next && prev.top === next.top && prev.left === next.left && prev.size === next.size && prev.room === next.room && prev.boxLeft === next.boxLeft && prev.boxBottom === next.boxBottom && prev.boxWidth === next.boxWidth ? prev : next));
+      setPlace((prev) => (prev && next && prev.top === next.top && prev.left === next.left && prev.size === next.size && prev.room === next.room && prev.boxLeft === next.boxLeft && prev.boxTop === next.boxTop && prev.boxBottom === next.boxBottom && prev.boxWidth === next.boxWidth ? prev : next));
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -312,29 +312,59 @@ function talkBarStyleFor(place, shift) {
   return { top, left, width, zIndex: Z_INDEX };
 }
 
+// A dialog with a transform makes `fixed` relative to itself: measure once per place and shift back.
+// `edge` is the side of the node that `target.top` names.
+function useFixedShift(ref, host, target, phase, edge = "top") {
+  const [nudge, setNudge] = useState({ host, x: 0, y: 0 });
+  const measuredFor = useRef(null);
+  const left = target?.left;
+  const top = target?.top;
+  useLayoutEffect(() => {
+    if (host === document.body || left === undefined || !ref.current) return;
+    const key = `${left},${top},${phase}`;
+    if (measuredFor.current?.key === key && measuredFor.current.host === host) return;
+    measuredFor.current = { key, host };
+    const rect = ref.current.getBoundingClientRect();
+    const dx = left - rect.left;
+    const dy = top - rect[edge];
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+    setNudge((n) => ({ host, x: (n.host === host ? n.x : 0) + dx, y: (n.host === host ? n.y : 0) + dy }));
+  }, [host, left, top, phase, edge, ref]);
+  return nudge.host === host ? nudge : { x: 0, y: 0 };
+}
+
+const CARD_ROOM = 120; // the tallest card (two lines and its buttons) plus its gap
+
+/**
+ * A dictation card (Undo, retry, pending words) sits just above a multi-line box, so it never covers
+ * the words or the button under them. With no room above, or for a one-line box, it floats at the bottom.
+ */
+function BoxCard({ el, host, className = "", children, ...rest }) {
+  const ref = useRef(null);
+  const place = useBoxPlace(el);
+  const above = Boolean(place && !place.singleLine && place.boxTop >= CARD_ROOM);
+  const width = above ? Math.min(window.innerWidth - 16, Math.max(320, Math.min(420, place.boxWidth))) : 0;
+  const target = above ? { left: Math.max(8, Math.min(window.innerWidth - width - 8, place.boxLeft)), top: place.boxTop - 6 } : null;
+  const shift = useFixedShift(ref, host, target, "card", "bottom");
+  const style = target
+    ? { left: target.left + shift.x, top: target.top + shift.y, width, transform: "translateY(-100%)" }
+    : { left: "50%", bottom: "var(--admin-float-bottom, 16px)", width: "min(92vw, 420px)", transform: "translateX(-50%)" };
+  return createPortal(
+    <div ref={ref} data-focused-box-mic="true" className={`fixed box-border ${className}`} style={{ ...style, zIndex: Z_INDEX }} {...rest}>
+      {children}
+    </div>,
+    host,
+  );
+}
+
 function MicButton({ micRef, host, place, starting, listening, uploading, liveText, audioLevel, elapsedSeconds, onTap, onCancel }) {
   const isStarting = Boolean(starting && !listening);
   const phase = talkBarPhase({ starting: isStarting, recording: listening, uploading });
   const label = dictationButtonLabel({ starting, uploading, listening, title: "Dictate into this box" });
   const size = place?.size || 40;
   // Pinned to a box that left the screen: the bar stays reachable so a recording can be finished or cancelled.
-  // A dialog with a transform makes `fixed` relative to itself: measure once per place and shift back.
-  const [nudge, setNudge] = useState({ host, x: 0, y: 0 });
-  const measuredFor = useRef(null);
-  useLayoutEffect(() => {
-    if (host === document.body || !place || !micRef.current) return;
-    const key = `${place.left},${place.top},${phase || "idle"}`;
-    if (measuredFor.current?.key === key && measuredFor.current.host === host) return;
-    measuredFor.current = { key, host };
-    const rect = micRef.current.getBoundingClientRect();
-    const targetLeft = phase ? talkBarStyleFor(place, { x: 0, y: 0 }).left : place.left;
-    const targetTop = phase ? talkBarStyleFor(place, { x: 0, y: 0 }).top : place.top;
-    const dx = targetLeft - rect.left;
-    const dy = targetTop - rect.top;
-    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
-    setNudge((n) => ({ host, x: (n.host === host ? n.x : 0) + dx, y: (n.host === host ? n.y : 0) + dy }));
-  }, [host, place, micRef, phase]);
-  const shift = nudge.host === host ? nudge : { x: 0, y: 0 };
+  const target = phase && place ? talkBarStyleFor(place, { x: 0, y: 0 }) : place;
+  const shift = useFixedShift(micRef, host, target, phase || "idle");
 
   if (phase) {
     return createPortal(
@@ -437,14 +467,9 @@ function UndoToast({ undoEntry, notice, busy, failedClip, pendingInsert, tidyAva
   if (!toastHost || [notice, failedClip, pendingInsert, busy && !tidying].some(Boolean)) return null;
   const showTidy = Boolean(tidyAvailable && !undoEntry.tidied && undoEntry.snippet);
   const keepFocus = (e) => e.preventDefault();
-  return createPortal(
-    <div
-      className="waves-dictation-card fixed left-1/2 -translate-x-1/2 z-[1200] flex max-w-[92vw] flex-wrap items-center gap-2 px-3.5 py-2 text-ui-body shadow-md"
-      style={{ bottom: "var(--admin-float-bottom, 16px)" }}
-      data-testid="focused-mic-undo"
-      data-focused-box-mic="true"
-    >
-      <span className="font-medium">Dictation inserted</span>
+  return (
+    <BoxCard el={undoEntry.el} host={toastHost} className="waves-dictation-card flex items-center gap-2 px-3.5 py-2 text-ui-body shadow-md" data-testid="focused-mic-undo">
+      <span className="mr-auto font-medium">Dictation inserted</span>
       {showTidy && (
         <Button type="button" size="sm" variant="primary" data-testid="focused-mic-tidy" loading={tidying || undefined} disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}
@@ -458,26 +483,21 @@ function UndoToast({ undoEntry, notice, busy, failedClip, pendingInsert, tidyAva
       <Button type="button" size="sm" variant="ghost" disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onUndo}>
         Undo
       </Button>
-    </div>,
-    toastHost,
+    </BoxCard>
   );
 }
 
-function FloatingAssistBar({ host, failedClip, uploading, onRetry, onDiscardRetry, pendingInsert, onApplyPending, onDiscardPending }) {
+function FloatingAssistBar({ el, host, failedClip, uploading, onRetry, onDiscardRetry, pendingInsert, onApplyPending, onDiscardPending }) {
   const validPending = pendingInsert?.el?.isConnected ? pendingInsert : null;
   const activeHost = validPending ? hostFor(validPending.el) : host;
   if (!activeHost || (!failedClip && !validPending)) return null;
-  return createPortal(
-    <div
-      className="fixed left-1/2 -translate-x-1/2 w-[min(92vw,420px)]"
-      style={{ bottom: "var(--admin-float-bottom, 16px)", zIndex: Z_INDEX }}
-    >
+  return (
+    <BoxCard el={validPending?.el || el} host={activeHost}>
       <DictationRetryBar failedClip={failedClip} busy={uploading} onRetry={onRetry} onDiscard={onDiscardRetry} testId="focused-mic-retry-bar" />
       {validPending && (
         <PendingInsertBar label="Box edited while transcribing" busy={uploading} onInsert={onApplyPending} onDiscard={onDiscardPending} testId="focused-mic-pending-insert-bar" />
       )}
-    </div>,
-    activeHost,
+    </BoxCard>
   );
 }
 
@@ -662,7 +682,7 @@ function FocusedBoxMicInner() {
   const assist = (
     <>
       <Notice message={notice} host={host} />
-      <FloatingAssistBar host={host} failedClip={dict.failedClip} uploading={dict.uploading} onRetry={dict.retryFailedClip} onDiscardRetry={dict.discardFailedClip} pendingInsert={pendingInsert} onApplyPending={applyPendingInsert} onDiscardPending={() => setPendingInsert(null)} />
+      <FloatingAssistBar el={hostEl} host={host} failedClip={dict.failedClip} uploading={dict.uploading} onRetry={dict.retryFailedClip} onDiscardRetry={dict.discardFailedClip} pendingInsert={pendingInsert} onApplyPending={applyPendingInsert} onDiscardPending={() => setPendingInsert(null)} />
     </>
   );
   if (!uploadMode) return assist;

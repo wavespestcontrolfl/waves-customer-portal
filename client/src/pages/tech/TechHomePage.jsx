@@ -47,7 +47,6 @@ import { createPortal } from 'react-dom';
 import { io } from 'socket.io-client';
 import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
-import { buildScheduleQuickReplies } from '../../lib/scheduleQuickReplies';
 import { useCustomerSms } from '../../components/admin/customer360/CustomerSmsPanel';
 import TechFieldHome from './TechFieldHome';
 import TechHeldVisits from './TechHeldVisits';
@@ -485,7 +484,6 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   openMessages?.(target.customer, {
     layout: 'sheet',
     subtitle: target.subtitle,
-    quickReplies: buildScheduleQuickReplies(target.greetingFirstName),
   });
 }
 

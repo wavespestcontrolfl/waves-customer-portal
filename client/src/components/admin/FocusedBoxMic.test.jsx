@@ -638,6 +638,26 @@ describe("FocusedBoxMic", () => {
     expect(box).toHaveValue("Hello world — manually edited");
   });
 
+  it("sits the Undo card just above the box, clear of the dictated words, when there is room", async () => {
+    stubServer({ available: true });
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      return this.tagName === "TEXTAREA"
+        ? { top: 400, left: 12, right: 378, bottom: 500, width: 366, height: 100, x: 12, y: 400, toJSON() {} }
+        : { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+    });
+    await mount(<textarea aria-label="notes" defaultValue="" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "running late" }) }); });
+    const card = await screen.findByTestId("focused-mic-undo");
+    expect(card.style.top).toBe("394px");
+    expect(card.style.left).toBe("12px");
+    expect(card.style.width).toBe("366px");
+    expect(card.style.transform).toBe("translateY(-100%)");
+    expect(card.style.bottom).toBe("");
+  });
+
   it("restores pre-dictation text when Undo is tapped before any manual edit", async () => {
     stubServer({ available: true });
     await mount(<textarea aria-label="notes" defaultValue="Hello" />);
