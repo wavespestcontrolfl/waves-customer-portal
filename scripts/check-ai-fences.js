@@ -7,6 +7,7 @@ const { DEAD_BELL_BASELINE_REL, checkDeadBellBaselineGrowth } = require('./lib/d
 const { PAID_SDK_BASELINE_REL, checkPaidSdkBaselineGrowth } = require('./lib/paid-sdk-guards');
 const { DIRECT_MOVE_BASELINE_REL, checkDirectVisitMoveBaselineGrowth } = require('./lib/direct-visit-move-guards');
 const { PRELAUNCH_BASELINE_REL, checkPrelaunchFenceBaselineGrowth } = require('./lib/prelaunch-fences');
+const { reportOutcome } = require('./lib/check-outcome');
 const GIT_OPTS = { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] };
 const ZERO_SHA = '0000000000000000000000000000000000000000';
 const gitStrict = (cwd, args, env) => execFileSync('git', args, { cwd, ...GIT_OPTS, ...(env ? { env } : {}) });
@@ -83,6 +84,15 @@ function runAiFenceChecks(opts) {
   return { ok: godViolations.length === 0 && baselineErrors.length === 0, skipped: false, godViolations, godAccepted, baselineErrors };
 }
 
+function outcomeOf(res) {
+  if (res.skipped) return ['skipped', 'git found no base to compare with'];
+  if (res.ok) return ['ran', 'passed'];
+  const checked = res.godViolations.length > 0 || res.baselineErrors.some((e) => !e.startsWith('cannot resolve '));
+  return checked
+    ? ['blocked', `${res.godViolations.length + res.baselineErrors.length} code fence problem(s)`]
+    : ['skipped', `${res.baselineErrors[0]} (push stopped)`];
+}
+
 function parseArgs(argv) {
   const opts = {
     baseRef: 'origin/main', headRef: 'HEAD', remoteSha: '', skipGodFile: false,
@@ -114,6 +124,7 @@ function main() {
     res.baselineErrors.forEach((e) => console.error(`[ai-fences]   ${e}`));
     console.error('[ai-fences] Reuse an existing scheduler/public API, or set AI_FENCE_BASELINE_ACCEPTED="<reason>".');
   }
+  reportOutcome(...outcomeOf(res));
   if (!res.ok) process.exit(1);
 }
 

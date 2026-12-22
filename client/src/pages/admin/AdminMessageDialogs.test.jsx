@@ -5,7 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import CallLogTabV2, { SUMMARY_POLL_MS } from "./CallLogTabV2";
-import NotificationEventsTabV2 from "./NotificationEventsTabV2";
+import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 import CallRoutingSettingsV2 from "../../components/admin/CallRoutingSettingsV2";
 
@@ -24,14 +24,12 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it("keeps a template until deletion is explicitly approved", async () => {
-  fetch.mockResolvedValue(reply({ events: [{
-    event_key: "__sms_only__", name: "Other texts", sms_templates: [
-      { id: "fixture", body: "Sample", name: "Fixture", can_delete: true },
-    ],
-  }] }));
-  render(<NotificationEventsTabV2 isAdminRole />);
-  fireEvent.click(await screen.findByText(/Other texts/));
-  const remove = screen.getByRole("button", { name: "Delete" });
+  fetch.mockResolvedValue(reply({ issues: [], variants: [], templates: [
+    { id: "fixture", template_key: "fixture", category: "custom", body: "Sample", name: "Fixture", can_delete: true, is_active: true },
+  ] }));
+  render(<SmsTemplatesTabV2 />);
+  fireEvent.click(await screen.findByRole("button", { name: "Open Fixture" }));
+  const remove = screen.getByRole("button", { name: "Delete Fixture" });
   fireEvent.click(remove);
   await cancel();
   fireEvent.click(remove);
@@ -165,22 +163,4 @@ it("shows a missing account phone without opening a conversation on the estimate
   });
   expect(open).not.toHaveBeenCalled();
   expect(screen.queryByRole("dialog", { name: "Confirmation" })).toBeNull();
-});
-
-it("keeps the deletion question actionable when a different notification finishes saving", async () => {
-  let finish;
-  fetch.mockResolvedValueOnce(reply({ events: [{
-    event_key: "__sms_only__", name: "Other texts", sms_templates: [
-      { id: "first", body: "Original", name: "First", can_delete: true },
-      { id: "second", body: "Other", name: "Second", can_delete: false },
-    ],
-  }] })).mockImplementationOnce(() => new Promise((resolve) => { finish = () => resolve(reply({})); }))
-    .mockResolvedValue(reply({}));
-  render(<NotificationEventsTabV2 isAdminRole />);
-  fireEvent.click(await screen.findByText(/Other texts/));
-  fireEvent.click(screen.getAllByRole("button", { name: "Save" })[1]);
-  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
-  await act(async () => finish());
-  fireEvent.click(question().getByRole("button", { name: "Delete template" }));
-  await waitFor(() => expect(writes().map(([url]) => url.split("/").pop())).toEqual(["second", "first"]));
 });

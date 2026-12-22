@@ -165,6 +165,15 @@ describe("AdminDispatchPage", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
     expect(screen.getByRole("button", { name: "Schedule" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Add Reminder" })).toBeInTheDocument();
+  });
+
+  it("keeps a technician on the scoreboard while its check runs", () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=scoreboard");
+    expect(screen.getByRole("button", { name: "Scoreboard" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByText("Loading scoreboard…")).toBeInTheDocument();
+    expect(screen.queryByText(/Dispatch workspace:/)).not.toBeInTheDocument();
   });
 
   it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {

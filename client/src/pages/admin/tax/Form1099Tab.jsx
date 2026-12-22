@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -5,6 +6,7 @@ import {
   Button,
   Card,
   CardBody,
+  Field,
   Input,
   Select,
   Table,
@@ -101,6 +103,13 @@ const W9_OPTIONS = [
 
 const W9_LABELS = Object.fromEntries(W9_OPTIONS);
 
+// Track W-9 opens the form to work on, so it takes the action look. The shared styles turn
+// any button that carries aria-expanded into a view chip, so only the open state carries it.
+const TRACK_BUTTON = {
+  closed: { variant: "primary", children: "Track W-9" },
+  open: { variant: "ghost", "aria-expanded": true, children: "Close W-9" },
+};
+
 function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
   const t = payee.tracking || {};
   const [form, setForm] = useState({
@@ -128,19 +137,31 @@ function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
   };
   return (
     <form onSubmit={submit} className="flex flex-col gap-2 pt-2 border-t border-surface-border" data-testid={`tracker-${formType}-${payee.key}`}>
-      <div className="flex flex-wrap gap-2">
-        <Select aria-label={`Entity type for ${payee.name}`} className="flex-1 min-w-[160px]" value={form.entity_type} onChange={set("entity_type")} disabled={busy}>
-          {ENTITY_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </Select>
-        <Select aria-label={`W-9 status for ${payee.name}`} className="flex-1 min-w-[160px]" value={form.w9_status} onChange={set("w9_status")} disabled={busy}>
-          {W9_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
-        </Select>
-        <Input aria-label={`Legal name for ${payee.name}`} placeholder="Legal name on W-9 (optional)" className="flex-1 min-w-[180px]" value={form.display_name} onChange={set("display_name")} disabled={busy} />
+      <div className="flex flex-wrap items-start gap-2">
+        <Field label="Entity type" className="flex-1 min-w-[160px]">
+          <Select aria-label={`Entity type for ${payee.name}`} value={form.entity_type} onChange={set("entity_type")} disabled={busy}>
+            {ENTITY_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </Select>
+        </Field>
+        <Field label="W-9 status" className="flex-1 min-w-[160px]">
+          <Select aria-label={`W-9 status for ${payee.name}`} value={form.w9_status} onChange={set("w9_status")} disabled={busy}>
+            {W9_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </Select>
+        </Field>
+        <Field label="Legal name on W-9 (optional)" className="flex-1 min-w-[180px]">
+          <Input aria-label={`Legal name on W-9 for ${payee.name}`} value={form.display_name} onChange={set("display_name")} disabled={busy} />
+        </Field>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <Input aria-label={`W-9 received date for ${payee.name}`} placeholder="W-9 received YYYY-MM-DD" className="flex-1 min-w-[160px]" value={form.w9_received_on} onChange={set("w9_received_on")} disabled={busy} />
-        <Input aria-label={`Filed date for ${payee.name}`} placeholder="Filed date YYYY-MM-DD" className="flex-1 min-w-[160px]" value={form.filed_on} onChange={set("filed_on")} disabled={busy} />
-        <Input aria-label={`Notes for ${payee.name}`} placeholder="W-9 / filing notes (optional)" className="flex-1 min-w-[180px]" value={form.notes} onChange={set("notes")} disabled={busy} />
+      <div className="flex flex-wrap items-start gap-2">
+        <Field label="W-9 received date" className="flex-1 min-w-[160px]">
+          <Input type="date" aria-label={`W-9 received date for ${payee.name}`} value={form.w9_received_on} onChange={set("w9_received_on")} disabled={busy} />
+        </Field>
+        <Field label="1099 filed date" className="flex-1 min-w-[160px]">
+          <Input type="date" aria-label={`1099 filed date for ${payee.name}`} value={form.filed_on} onChange={set("filed_on")} disabled={busy} />
+        </Field>
+        <Field label="Notes (optional)" className="flex-1 min-w-[180px]">
+          <Input aria-label={`Notes for ${payee.name}`} value={form.notes} onChange={set("notes")} disabled={busy} />
+        </Field>
       </div>
       <div>
         <Button type="submit" size="sm" variant="primary" disabled={busy}>Save W-9 / filing</Button>
@@ -152,6 +173,9 @@ function PayeeTrackerForm({ year, formType, payee, busy, onSave }) {
 function PayeeStatusCell({ payee, formType, threshold, open, trackOpen, onToggle, onToggleTrack }) {
   const tracking = payee.tracking;
   const needsBadge = formType === "1099-MISC" ? "Needs a 1099-MISC" : "Needs a 1099-NEC";
+  // Every payee comes with a tracking record, "W-9 needed" by default. Over the
+  // threshold the status always shows; under it only a status someone saved.
+  const showW9 = !!tracking && !tracking.filed_on && (payee.needs_1099 ? !payee.exempt_corp : (tracking.w9_status || "needed") !== "needed");
   return (
     <div className="flex flex-col gap-1 items-start">
       {payee.needs_1099 ? (
@@ -162,9 +186,7 @@ function PayeeStatusCell({ payee, formType, threshold, open, trackOpen, onToggle
         <span className="text-sm text-ink-secondary">Under {money(threshold)}</span>
       )}
       {tracking?.filed_on && <span className="text-sm text-ink-secondary">Filed {readableDate(tracking.filed_on)}</span>}
-      {!tracking?.filed_on && tracking && payee.needs_1099 && !payee.exempt_corp && (
-        <span className="text-sm text-ink-secondary">{W9_LABELS[tracking.w9_status] || "W-9 needed"}</span>
-      )}
+      {showW9 && <span className="text-sm text-ink-secondary">{W9_LABELS[tracking.w9_status] || "W-9 needed"}</span>}
       {payee.unresolved && <span className="text-sm text-ink-secondary">Payee not in the bank text: check who you paid</span>}
       {payee.unclear_method && <span className="text-sm text-ink-secondary">Check how you paid</span>}
       {payee.needs_settlement_review && (
@@ -177,15 +199,11 @@ function PayeeStatusCell({ payee, formType, threshold, open, trackOpen, onToggle
           Line 17 payment: confirm whether attorney/legal (not corp-exempt) or accounting/CPA
         </span>
       )}
-      <div className="flex flex-wrap gap-1">
+      <div className="flex flex-wrap items-center gap-2">
         <Button variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
           {open ? "Hide payments" : "Show payments"}
         </Button>
-        {!payee.unresolved && (
-          <Button variant="ghost" size="sm" aria-expanded={trackOpen} onClick={onToggleTrack}>
-            {trackOpen ? "Close W-9" : "Track W-9"}
-          </Button>
-        )}
+        {!payee.unresolved && <Button size="sm" onClick={onToggleTrack} {...TRACK_BUTTON[trackOpen ? "open" : "closed"]} />}
       </div>
     </div>
   );
@@ -199,12 +217,12 @@ function PayeeRows({ year, formType, payee, threshold, open, trackOpen, busy, on
         <TD className="font-medium">
           <div>{displayName}</div>
           {payee.tracking?.display_name && payee.tracking.display_name !== payee.name && (
-            <div className="text-xs text-ink-secondary">Bank text: {payee.name}</div>
+            <div className="text-sm font-normal text-ink-secondary">Bank text: {payee.name}</div>
           )}
         </TD>
-        <TD className="text-right whitespace-nowrap">{money(payee.total)}</TD>
-        <TD className="text-right">{payee.count}</TD>
-        <TD>{channelsText(payee.channels)}</TD>
+        <TD data-label="Paid" className="text-right whitespace-nowrap">{money(payee.total)}</TD>
+        <TD data-label="Payments" className="text-right">{payee.count}</TD>
+        <TD data-label="How paid">{channelsText(payee.channels)}</TD>
         <TD>
           <PayeeStatusCell
             payee={payee}
@@ -247,39 +265,37 @@ function PayeeRows({ year, formType, payee, threshold, open, trackOpen, busy, on
 
 function PayeeTable({ year, formType, payees, threshold, openKey, trackKey, busy, setOpenKey, setTrackKey, onSaveTracking }) {
   return (
-    <div className="overflow-x-auto max-w-full">
-      <Table>
-        <THead>
-          <TR>
-            <TH>Payee</TH>
-            <TH className="text-right">Paid</TH>
-            <TH className="text-right">Payments</TH>
-            <TH>How paid</TH>
-            <TH>Status</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {payees.map((p) => {
-            const rowKey = `${formType}:${p.key}`;
-            return (
-              <PayeeRows
-                key={rowKey}
-                year={year}
-                formType={formType}
-                payee={p}
-                threshold={threshold}
-                open={openKey === rowKey}
-                trackOpen={trackKey === rowKey}
-                busy={busy}
-                onToggle={() => setOpenKey(openKey === rowKey ? null : rowKey)}
-                onToggleTrack={() => setTrackKey(trackKey === rowKey ? null : rowKey)}
-                onSaveTracking={onSaveTracking}
-              />
-            );
-          })}
-        </TBody>
-      </Table>
-    </div>
+    <Table layout="records">
+      <THead>
+        <TR>
+          <TH>Payee</TH>
+          <TH className="text-right">Paid</TH>
+          <TH className="text-right">Payments</TH>
+          <TH>How paid</TH>
+          <TH>Status</TH>
+        </TR>
+      </THead>
+      <TBody>
+        {payees.map((p) => {
+          const rowKey = `${formType}:${p.key}`;
+          return (
+            <PayeeRows
+              key={rowKey}
+              year={year}
+              formType={formType}
+              payee={p}
+              threshold={threshold}
+              open={openKey === rowKey}
+              trackOpen={trackKey === rowKey}
+              busy={busy}
+              onToggle={() => setOpenKey(openKey === rowKey ? null : rowKey)}
+              onToggleTrack={() => setTrackKey(trackKey === rowKey ? null : rowKey)}
+              onSaveTracking={onSaveTracking}
+            />
+          );
+        })}
+      </TBody>
+    </Table>
   );
 }
 
@@ -339,7 +355,7 @@ export default function Form1099Tab() {
         <CardBody className="flex flex-col gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="flex-1 min-w-[160px]">1099-NEC list</strong>
-            <Select aria-label="Year" className="w-28" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
+            <Select aria-label="Year" className="sm:w-28" value={String(year)} onChange={(e) => setYear(Number(e.target.value))}>
               {years.map((y) => <option key={y} value={y}>{y}</option>)}
             </Select>
           </div>

@@ -3,7 +3,7 @@
 // back through the window's own save path, so there is no second upload path.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  base64ToBlob, captureGlassesPhoto, checkGlassesCapability, getGlassesStatus, subscribeGlassesEvents,
+  base64ToBlob, captureGlassesPhoto, checkGlassesCapability, getGlassesStatus, setGlassesPhotoWindow, subscribeGlassesEvents,
 } from '../native/wavesAdminGlasses';
 
 const NOT_SAVED_MESSAGE = 'The glasses photo was not saved because this window was busy. Take it again.';
@@ -43,15 +43,21 @@ function useGlassesLink(onShortPress) {
     let unsubscribe = null;
     const onEvent = (ev) => {
       if (ev.event === 'deviceState') setConnected(Boolean(ev.connected));
-      if (ev.event === 'captureButton' && ev.press === 'shortPress') pressRef.current();
+      if (ev.event === 'captureButton' && ev.press === 'shortPress' && !ev.handledByApp) pressRef.current();
     };
     (async () => {
       if (!(await checkGlassesCapability()) || !alive) return;
       unsubscribe = subscribeGlassesEvents(onEvent);
+      setGlassesPhotoWindow(true);
       const status = await getGlassesStatus();
       if (alive && status?.status === 'ok') setConnected(Boolean(status.connected));
     })();
-    return () => { alive = false; unsubscribe?.(); };
+    return () => {
+      alive = false;
+      if (!unsubscribe) return;
+      unsubscribe();
+      setGlassesPhotoWindow(false);
+    };
   }, []);
   return connected;
 }
