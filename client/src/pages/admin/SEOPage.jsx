@@ -990,7 +990,7 @@ function GeoGridTab() {
             label="Found / pins"
             value={`${stats.found}/${stats.total}`}
           />
-          <GeoStat label="Last scan" value={formatETDateOnly(heat.scanDate) || "—"} />
+          <GeoStat label="Last scan" value={formatETDateOnly(heat.scanDate)} />
         </div>
       )}
 
