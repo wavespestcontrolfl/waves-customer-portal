@@ -42,8 +42,8 @@ const EDIT_ACTIONS = new Set(['submitted', 'discarded']);
 // time or in groups with pauses ("941, 555, 0100", "nine four one five five five ..."), a 7-digit local
 // number, and "name at gmail dot com" or "name at gmail.com".
 const SAID_NUMBER_RE = /\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7})(?:[\s,.()-]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|\d{1,7}))*\b/gi;
-const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+|\.)(?:com|net|org|edu|gov|us)\b/gi;
-const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b\d{3}[\s.,-]*\d{4}\b/g;
+const SAID_EMAIL_RE = /\b[\w.+-]+(?:\s+at\s+|\s*@\s*)[\w-]+(?:\s+dot\s+[a-z]{2,}|\.(?:com|co|net|org|edu|gov|us))\b/gi;
+const LOCAL_PHONE_RE = /(?<!\d[,.]?)\b(?:\d{3}[\s.,/-]+)?\d{3}[\s.,/-]*\d{4}\b/g;
 function maskSaidNumber(run) {
   const parts = run.match(/[a-z]+|\d+/gi).map((p) => (/\d/.test(p) ? p : '0'));
   const digits = parts.join('').length;
@@ -51,10 +51,15 @@ function maskSaidNumber(run) {
   return isPhone ? '[redacted-phone]' : run;
 }
 
+// Every screen below knows plain digits, hyphens and spaces only: full-width digits (NFKC), dash look-alikes,
+// odd spaces and invisible characters inside a number would hide it.
+const plainCharacters = (text) => String(text || '').normalize('NFKC')
+  .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(/\p{Zs}/gu, ' ');
+
 /** Every word this pilot keeps or compares goes through here: links first, while their digits are still whole. */
 function cleanPilotText(text) {
   const links = newState();
-  const { text: noCards, count } = scrubPansDetailed(redactString(String(text || ''), links));
+  const { text: noCards, count } = scrubPansDetailed(redactString(plainCharacters(text), links));
   const clean = redactContact(noCards).replace(SAID_NUMBER_RE, maskSaidNumber)
     .replace(LOCAL_PHONE_RE, '[redacted-phone]').replace(SAID_EMAIL_RE, '[redacted-email]');
   return { text: clean, cards: count, contacts: links.links + links.privateLinks > 0 || clean !== noCards };

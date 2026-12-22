@@ -51,6 +51,16 @@ describe('dictation pilot storage', () => {
     expect([...s3.store.values()][0].Body.toString()).not.toMatch(/4111 1111/);
   });
 
+  test.each([
+    ['nonbreaking hyphens', '\u2011'], ['en dashes', '\u2013'], ['minus signs', '\u2212'], ['nonbreaking spaces', '\u00a0'], ['zero-width spaces', '\u200b'],
+  ])('a card number split by %s is caught in clips and edits', async (_name, sep) => {
+    const words = `card ${CARD.replace(/ /g, sep)}`;
+    const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
+    const saved = await savePilotEdit(edit({ finalText: words }), deps);
+    expect(meta).toMatchObject({ audioKey: null, audioWithheld: 'card_number' });
+    for (const text of [meta.heard, saved.finalText]) expect(text.replace(/\D/g, '')).not.toContain('41111111');
+  });
+
   test('card numbers are scrubbed from every edit field', async () => {
     await savePilotEdit(edit({ editPairs: [{ before: `x ${CARD}`, after: `y ${CARD}` }], finalText: `z ${CARD}` }), deps);
     expect([...s3.store.values()][0]).toMatchObject({ ServerSideEncryption: 'AES256' });
@@ -70,8 +80,8 @@ describe('dictation pilot storage', () => {
   });
 
   test.each([
-    ['a phone number', 'call 941-555-0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'], ['a local number run together', 'call 5550100'], ['a local number with a pause', 'call 555, 0100'],
-    ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['an email with spaces', 'write jane @ example.com'],
+    ['a phone number', 'call 941-555-0100'], ['a number with slashes', 'call 941/555/0100'], ['a number read with pauses', 'call 941, 555, 0100'], ['a local number', 'call 555-0100'], ['a local number run together', 'call 5550100'], ['a local number with a pause', 'call 555, 0100'],
+    ['spoken digits', 'call nine four one five five five oh one oh oh'], ['a spoken email', 'write jane at example dot com'], ['a half-spoken email', 'write jane at example.com'], ['a spoken dot co email', 'write jane at example dot co'], ['an email with spaces', 'write jane @ example.com'],
     ['a private link', 'pay portal.wavespestcontrol.com/l/Ab12'],
   ])('%s is taken out of the words and keeps the recording out', async (_name, words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
