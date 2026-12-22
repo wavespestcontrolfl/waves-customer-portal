@@ -67,10 +67,13 @@ function fold(words) {
     else out.push(isZero(tokens, i, out[out.length - 1]) ? '0' : tokens[i]);
     i += ordinal?.used || number?.used || 1;
   }
-  return out.join(' ').replace(/\b(\d+) point (\d+)\b/g, '$1.$2').replace(/\b(\d+) and a half\b/g, '$1.5')
+  return out.join(' ').replace(/\b(\d+) point (\d{2,}|(?:\d|oh)(?: (?:\d|oh))*)\b/g, (m, whole, part) => `${whole}.${part.replace(/oh/g, '0').replace(/ /g, '')}`)
+    .replace(/\b(\d+) and a half\b/g, '$1.5')
     .replace(/\bhalf an? (?=[a-z])/g, '0.5 ').replace(/\bthis (?=(?:morning|afternoon)\b)/g, 'today ');
 }
 
+// A year in digits or as it is said: "2028", "twenty twenty eight".
+const YEAR = '(20\\d\\d|20 [23]\\d)';
 const plusDays = (now, days) => etDateString(addETDays(now, days));
 
 // Every reading of a weekday. "Thursday" said on a Thursday, and "next Thursday" while one is still ahead this week,
@@ -89,7 +92,7 @@ function weekdayReadings(now, name, word) {
 // Month 1-12 and a day, no year said = the next time that day comes. Null when there is no such day.
 function monthDay(now, month, day, year) {
   const at = (y) => validCalendarDate(`${y}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`) || null;
-  if (year) return at(year);
+  if (year) return at(year.replace(' ', ''));
   const { year: current } = etParts(now);
   const here = at(current);
   return here && here >= etDateString(now) ? here : at(current + 1);
@@ -110,10 +113,10 @@ const weekdayOf = (date) => WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()];
 const checked = (date, weekday) => (date && (!weekday || weekdayOf(date) === weekday) ? [date] : []);
 
 const DAY_FORMS = [
-  [new RegExp(`\\b(?:(?:this|next|coming) )?(?:${WEEKDAY} )?(?:the )?${MONTH} (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: (20\\d\\d))?\\b(?![:/.])`, 'g'),
+  [new RegExp(`\\b(?:(?:this|next|coming) )?(?:${WEEKDAY} )?(?:the )?${MONTH} (?:the )?(\\d{1,2})(?:st|nd|rd|th)?(?: ${YEAR})?\\b(?![:/.])`, 'g'),
     (m, now) => checked(monthDay(now, MONTHS.indexOf(m[2]) + 1, Number(m[3]), m[4]), m[1])],
-  [new RegExp(`\\b(?:(?:this|next) )?(?:${WEEKDAY} )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)? of ${MONTH}\\b`, 'g'),
-    (m, now) => checked(monthDay(now, MONTHS.indexOf(m[3]) + 1, Number(m[2])), m[1])],
+  [new RegExp(`\\b(?:(?:this|next) )?(?:${WEEKDAY} )?(?:the )?(\\d{1,2})(?:st|nd|rd|th)? of ${MONTH}(?: ${YEAR})?\\b`, 'g'),
+    (m, now) => checked(monthDay(now, MONTHS.indexOf(m[3]) + 1, Number(m[2]), m[4]), m[1])],
   [new RegExp(`\\b(?:${WEEKDAY} )?(\\d{1,2})/(\\d{1,2})(?:/(20\\d\\d))?\\b`, 'g'), (m, now) => checked(monthDay(now, Number(m[2]), Number(m[3]), m[4]), m[1])],
   [new RegExp(`\\b(?:(?:this|next) )?${WEEKDAY} the (\\d{1,2})(?:st|nd|rd|th)\\b`, 'g'), (m, now) => checked(dayOfMonth(now, Number(m[2])), m[1])],
   [/\bthe (\d{1,2})(?:st|nd|rd|th)\b(?! (?:street|avenue|ave|st|place|terrace|court|drive|floor))/g, (m, now) => checked(dayOfMonth(now, Number(m[1])))],
@@ -167,30 +170,40 @@ function clockReadings(hour, minute, half) {
   return [hhmm(hour >= 1 && hour <= 5 ? hour + 12 : hour, minute)];
 }
 
+// "Nine in the morning", "tomorrow morning at nine": the half of the day said with this one clock time.
+const SAID_AFTER = /^(?: in the)?\s+(morning|afternoon)\b/;
+const SAID_BEFORE = /\b(morning|afternoon)(?: at| around| about)?\s+$/;
+const halfSaid = (rest, index, end) => (SAID_AFTER.exec(rest.slice(end)) || SAID_BEFORE.exec(rest.slice(0, index)))?.[1];
+
 /** { times: [{ index, end, readings: ['15:00'] }], unsupported } from folded words with the days blanked out (daysIn().rest). */
 function timesIn(rest) {
   const times = [];
-  const part = /\b(morning|afternoon)\b/.exec(rest);
-  const half = part ? (part[1] === 'morning' ? 'am' : 'pm') : null;
+  const parts = [...rest.matchAll(/\b(morning|afternoon)\b/g)];
+  const mixed = new Set(parts.map((part) => part[1])).size > 1;
   let left = rest;
   const take = (form, read) => {
     left = left.replace(form, (...args) => {
       const groups = args.slice(0, args.findIndex((a, i) => i > 0 && typeof a === 'number'));
-      times.push({ index: args[groups.length], end: args[groups.length] + args[0].length, readings: read(groups) });
+      const index = args[groups.length];
+      times.push({ index, end: index + args[0].length, readings: read(groups, index, index + args[0].length) });
       return ' '.repeat(args[0].length);
     });
   };
-  const said = (word) => (word === 'am' || word === 'pm' ? word : half);
-  take(CLOCK_FORMS[0], (m) => clockReadings(Number(m[1]), Number(m[2] || m[3] || 0), said(m[4])));
-  take(CLOCK_FORMS[1], (m) => clockReadings(Number(m[1]), Number(m[2]), said(m[3])));
-  take(CLOCK_FORMS[2], (m) => clockReadings(Number(m[1]), Number(m[2]), half));
-  take(CLOCK_FORMS[3], (m) => clockReadings(Number(m[1]), Number(m[2] || 0), half));
-  take(CLOCK_FORMS[4], (m) => clockReadings(Number(m[1]), Number(m[2] || 0), half));
-  take(BARE_HALF_HOUR, (m) => clockReadings(Number(m[1]), Number(m[2]), half));
+  // Said elsewhere in the command ("move the morning visit to seven"), it only settles an hour that could be either.
+  const clock = (hour, minute, word, index, end) => {
+    const near = halfSaid(rest, index, end);
+    const half = word === 'am' || word === 'pm' ? word : near && (near === 'morning' ? 'am' : 'pm');
+    const readings = clockReadings(Number(hour), Number(minute || 0), half);
+    return readings.length > 1 && parts.length && !mixed ? [readings[parts[0][1] === 'morning' ? 0 : 1]] : readings;
+  };
+  take(CLOCK_FORMS[0], (m, ...at) => clock(m[1], m[2] || m[3], m[4], ...at));
+  take(CLOCK_FORMS[1], (m, ...at) => clock(m[1], m[2], m[3], ...at));
+  for (const form of [CLOCK_FORMS[2], CLOCK_FORMS[3], CLOCK_FORMS[4], BARE_HALF_HOUR]) take(form, (m, ...at) => clock(m[1], m[2], null, ...at));
   take(/\bnoon\b/g, () => ['12:00']);
-  if (part && !times.length) times.push({ index: part.index, end: part.index + part[0].length, readings: [part[1]] });
+  const noClock = !times.length;
+  if (noClock && parts.length) times.push({ index: parts[0].index, end: parts[0].index + parts[0][0].length, readings: [parts[0][1]] });
   times.sort((a, b) => a.index - b.index);
-  return { times, unsupported: CLOCK_NOT_READ.test(rest) };
+  return { times, unsupported: CLOCK_NOT_READ.test(rest) || (noClock && mixed) };
 }
 
 /** Every plain number in folded words with the days blanked out, in order: [{ value, index, end }]. */

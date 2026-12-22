@@ -11,6 +11,8 @@ const { etDateString } = require('../../utils/datetime-et');
 const TABLE = 'voice_command_log';
 const MONTHLY_LIMIT_USD = 25;
 const round6 = (n) => Math.ceil(n * 1e6) / 1e6;
+// A long prompt bills at the model's higher rates.
+const usd = (usage, price) => llmCost.costUsd('anthropic', usage, llmCost.ratesForCall(price, llmCost.promptTokens('anthropic', usage)));
 const hasCounts = (usage) => usage?.input_tokens != null && usage?.output_tokens != null;
 
 /**
@@ -19,7 +21,7 @@ const hasCounts = (usage) => usage?.input_tokens != null && usage?.output_tokens
  */
 async function reserve({ lane, model, maxInputTokens, maxOutputTokens, taskId = null, now = new Date() }) {
   const price = llmCost.priceFor((await llmCost.loadPrices(db)).map, model);
-  const worst = price && llmCost.costUsd('anthropic', { input_tokens: maxInputTokens, output_tokens: maxOutputTokens }, price);
+  const worst = price && usd({ input_tokens: maxInputTokens, output_tokens: maxOutputTokens }, price);
   if (!(worst > 0)) return { refused: 'unpriced' };
   const reserved = round6(worst);
   const month = etDateString(now).slice(0, 7);
@@ -34,7 +36,7 @@ async function reserve({ lane, model, maxInputTokens, maxOutputTokens, taskId = 
 
 /** The real cost in place of the reserve. A call that reported no usage keeps its reserve: the sum may read high, never low. */
 async function settle(claim, usage) {
-  const cost = hasCounts(usage) ? llmCost.costUsd('anthropic', usage, claim.price) : null;
+  const cost = hasCounts(usage) ? usd(usage, claim.price) : null;
   await db(TABLE).where({ id: claim.id }).update({ spent_usd: cost == null ? claim.reserved : round6(cost) });
 }
 

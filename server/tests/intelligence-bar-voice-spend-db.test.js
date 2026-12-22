@@ -18,7 +18,8 @@ suite('voice command spend', () => {
     process.env.DATABASE_URL = databaseUrl;
     db = require('../models/db');
     Spend = require('../services/intelligence-bar/voice-spend');
-    await db('llm_model_prices').insert({ model_key: MODEL, provider: 'anthropic', source: 'test', source_model_id: MODEL, input_per_mtok: 1, output_per_mtok: 5, fetched_at: db.fn.now() }).onConflict('model_key').merge();
+    await db('llm_model_prices').insert({ model_key: MODEL, provider: 'anthropic', source: 'test', source_model_id: MODEL, input_per_mtok: 1, output_per_mtok: 5, fetched_at: db.fn.now(),
+      pricing_tiers: JSON.stringify([{ min_prompt_tokens: 2e6, input_per_mtok: 3, output_per_mtok: 15 }]) }).onConflict('model_key').merge();
   }, 30000);
   beforeEach(() => db('voice_command_log').del());
   afterAll(async () => {
@@ -59,6 +60,12 @@ suite('voice command spend', () => {
     const cost = async (id) => Number((await db('voice_command_log').where({ id }).first()).spent_usd);
     expect(await cost(one.id)).toBeCloseTo(0.0015, 6);
     expect(await cost(two.id)).toBe(1);
+  });
+  test('a long prompt is reserved and settled at the higher rate it bills at', async () => {
+    const long = await claim({ maxInputTokens: 2e6 });
+    expect(long.reserved).toBe(6);
+    await Spend.settle(long, { input_tokens: 2e6, output_tokens: 0 });
+    expect(Number((await db('voice_command_log').where({ id: long.id }).first()).spent_usd)).toBe(6);
   });
   test('a call that never settled counts at its reserve', async () => {
     await spent(24.5, { spent_usd: null });

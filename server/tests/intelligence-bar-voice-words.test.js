@@ -13,6 +13,8 @@ test.each([
   ['Dec. 24th', [['2026-12-24']]],
   ['January fourth', [['2027-01-04']]],
   ['the 5th of January', [['2027-01-05']]],
+  ['the 5th of January 2028', [['2028-01-05']]],
+  ['January 5th twenty twenty eight', [['2028-01-05']]],
   ['Tuesday the 29th', [['2026-12-29']]],
   ['this afternoon', [['2026-12-21']]],
   ['next Thursday', [['2026-12-24', '2026-12-31']]],
@@ -30,9 +32,13 @@ test.each([
   ['at noon', [['12:00']]],
   ['Thursday morning', [['morning']]],
   ['at seven', [['07:00', '19:00']]],
+  ['from nine in the morning to three in the afternoon tomorrow', [['09:00'], ['15:00']]],
+  ['from nine in the morning to three', [['09:00'], ['15:00']]],
+  ['tomorrow morning at seven', [['07:00']]],
+  ['the morning visit to seven', [['07:00']]],
 ])('time: %s', (words, readings) => { expect(times(words)).toEqual(readings); });
 
-test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4'])('not read, so today\'s path: %s', (words) => {
+test.each(['in two weeks', 'next week', 'Thursday after 3', 'by Friday', 'the end of the month', 'between 2 and 4', 'from Thursday morning to Friday afternoon'])('not read, so today\'s path: %s', (words) => {
   expect(notRead(words)).toBe(true);
 });
 
@@ -43,6 +49,14 @@ test.each([
   ['from 45 to 52', [45, 52]],
   ['15, no, 50 dollars', [15, 50]],
 ])('amount: %s', (words, amounts) => { expect(Words.amountsIn(words, NOW).amounts).toEqual(amounts); });
+
+test.each([
+  ['two point five gallons', [2.5]],
+  ['two point zero five gallons', [2.05]],
+  ['two point oh five gallons', [2.05]],
+  ['two point two five gallons', [2.25]],
+  ['two point twenty five gallons', [2.25]],
+])('quantity: %s', (words, numbers) => { expect(Words.numbersIn(Words.fold(words)).map((n) => n.value)).toEqual(numbers); });
 
 test.each([
   ['the code is four five one two', ['4512']],
