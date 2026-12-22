@@ -3739,3 +3739,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** An audit of every Agents tab at 390px and 1440px in light and dark found these gaps in the three menu tabs. The hub drops its own grey page background, and the tabs drop the 12px phone inset they added inside the shell's 16px. The attention stripe on a lane card is red again; the shared card border colour had been painting over it. The model picker uses `SearchInput` with no visible label, and its lists and the Move a model lists have 14px corners. These files join the admin standard and dark-mode guards. The contract's Agents entry names the current tabs.
 **Retained** Data, endpoints, URLs, the picker's search and provider checks, and its accessible search name.
 **Next** Drafts, Shadow and Dispatch still need their own pass, one pull request each. Drafts already carries the standard marker but keeps its inline styles until then.
+
+## 2026-12-22 — Agents Drafts: phone-first look
+
+**Decision** The Drafts tab moves from inline `D` styles to the shared admin components: search first, draft types in one swipe row, dot tags, 14px floor and 44px targets. Approve & send, Revise and Reject sit on one row at their natural widths, so all three fit a phone; the links to the thread and the assessment sit under them. Search covers the loaded drafts only and says so when nothing matches. It never hides a draft whose revision is open, because that would drop the typed text.
+**Retained** Endpoints, payloads, the 30-second refresh and its guards, the lock on every card while one action runs, paging, both links, and the confirmation before every send or reject.
+**Next** Shadow and Dispatch, one pull request each.
