@@ -443,11 +443,9 @@ async function main() {
         `New lead dialog text below 14px at ${width}`,
       );
       await newLead.getByRole("button", { name: "Close" }).click();
-      // The drag board is for a mouse. A phone always shows the list.
-      if (width >= 768) {
-        await page.getByRole("button", { name: "Board", exact: true }).click();
-        await page.getByRole("region", { name: "Lead board" }).waitFor();
-      }
+      // One list at every width: no view buttons and no stage row.
+      for (const name of ["Lead view", "Stage"])
+        assert.equal(await page.getByRole("group", { name, exact: true }).count(), 0, `${name} buttons at ${width}`);
       const tabs = page.getByRole("navigation", { name: "Quotes section" });
       await tabs.getByRole("button", { name: "Sources", exact: true }).click();
       await page.getByText("Lead sources (1)").waitFor();
@@ -513,7 +511,6 @@ async function main() {
           legacyLeadLink: true,
           lostDisposition: true,
           leadDialog: true,
-          board: true,
           sources: true,
           analytics: true,
         });
@@ -633,7 +630,6 @@ async function main() {
         width,
         leadsList: true,
         leadDialog: true,
-        board: true,
         sources: true,
         analytics: true,
         estimates: true,
