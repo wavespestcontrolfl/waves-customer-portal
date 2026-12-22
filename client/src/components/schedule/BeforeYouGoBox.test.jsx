@@ -30,12 +30,14 @@ describe('BeforeYouGoBox', () => {
     expect(await screen.findByText("Couldn't load notes from calls.")).toBeInTheDocument();
   });
 
-  it('shows who said it and the calendar day, and marks a line with one tap', async () => {
+  it('shows who said it and the calendar day, and keeps Done and Wrong away until asked for', async () => {
     const request = vi.fn().mockResolvedValueOnce(box({ lines: [line] })).mockResolvedValueOnce(box({ lines: [{ ...line, state: 'done' }] }));
     render(<BeforeYouGoBox visitId="v1" request={request} />);
     expect(await screen.findByText('From a call: Dana (landlord), Dec 12')).toBeInTheDocument();
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Mark a note done or wrong' }));
     fireEvent.click(screen.getByRole('button', { name: 'Done: Getting in' }));
-    expect(await screen.findByText('Getting in · Done')).toBeInTheDocument();
+    expect(await screen.findByText('Getting in (done):')).toBeInTheDocument();
     expect(request).toHaveBeenLastCalledWith('/admin/schedule/v1/visit-notes', { method: 'POST', body: JSON.stringify({ callId: 'call-1', key: 'access', action: 'done' }) });
   });
 
@@ -67,10 +69,23 @@ describe('BeforeYouGoBox', () => {
     expect(await screen.findByRole('button', { name: 'Mark confirmed' })).toBeInTheDocument();
   });
 
+  it('writes the name once: the contact card has it, and a confirmed contact with nothing to add leaves no box', async () => {
+    const contact = { callId: 'call-1', key: 'contact:ab', name: 'Terry Sample', text: 'Lives there.', saidBy: 'Dana', saidOn: '2026-12-12', confirmed: false };
+    const { container } = render(<BeforeYouGoBox visitId="v1" nameShown request={vi.fn().mockResolvedValue(box({ contact }))} />);
+    expect(await screen.findByText('Lives there.')).toBeInTheDocument();
+    expect(screen.getByText(/Not confirmed yet/)).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('Terry Sample');
+    cleanup();
+    const request = vi.fn().mockResolvedValue(box({ contact: { ...contact, text: '', confirmed: true } }));
+    const quiet = render(<BeforeYouGoBox visitId="v1" nameShown request={request} />);
+    await waitFor(() => expect(request).toHaveBeenCalled());
+    expect(quiet.container).toBeEmptyDOMElement();
+  });
+
   it('never draws a suggestion outside the office, even if one is sent', async () => {
     signIn('technician');
     render(<BeforeYouGoBox visitId="v1" request={vi.fn().mockResolvedValue(box({ lines: [line], offers: [offer] }))} />);
-    await screen.findByText('Getting in');
+    await screen.findByText('Getting in:');
     expect(screen.queryByText(/Terry Sample/)).not.toBeInTheDocument();
   });
 

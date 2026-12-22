@@ -20,7 +20,9 @@ const S = {
   text: { margin: '2px 0 0', overflowWrap: 'anywhere' },
   muted: { margin: '2px 0 0', color: C.muted },
   buttons: { display: 'flex', gap: 8, marginTop: 8 },
-  head: { display: 'flex', alignItems: 'center', gap: 8 },
+  line: { marginTop: 8 },
+  label: { fontWeight: 600 },
+  foot: { display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 },
   quiet: { borderRadius: 10, borderColor: C.border },
 };
 
@@ -78,32 +80,32 @@ const heldText = (item) => {
   return item.text ? 'Ask the office for the rest of this note.' : 'Ask the office about this note.';
 };
 
-function NoteLine({ line, showSource, busy, tap }) {
+function NoteLine({ line, showSource, editing, busy, tap }) {
   const wrong = line.state === 'wrong';
   const done = line.state === 'done';
   return (
-    <div style={S.row}>
-      <div style={S.head}>
-        <span style={{ fontWeight: 500, flex: 1 }}>{line.label}{done ? ' · Done' : ''}{wrong ? ' · Marked wrong' : ''}</span>
+    <div style={S.line}>
+      <p style={{ ...S.text, ...(done || wrong ? { textDecoration: 'line-through', color: C.muted } : {}) }}>
+        <span style={S.label}>{line.label}{done ? ' (done)' : ''}{wrong ? ' (marked wrong)' : ''}{line.text ? ':' : ''}</span>{line.text ? ` ${line.text}` : ''}
+      </p>
+      {line.withheld && <p style={S.muted}>{heldText(line)}</p>}
+      {showSource && <p style={S.muted}>{source(line)}</p>}
+      {editing && <div style={S.buttons}>
         {done || wrong
           ? <Tap disabled={busy} onClick={() => tap(line, 'reopen')} label={`Undo: ${line.label}`}>Undo</Tap>
           : <>
             <Tap disabled={busy} onClick={() => tap(line, 'done')} label={`Done: ${line.label}`}>Done</Tap>
             <Tap disabled={busy} onClick={() => tap(line, 'wrong')} label={`Wrong: ${line.label}`}>Wrong</Tap>
           </>}
-      </div>
-      {line.text && <p style={{ ...S.text, ...(done || wrong ? { textDecoration: 'line-through', color: C.muted } : {}) }}>{line.text}</p>}
-      {line.withheld && <p style={S.muted}>{heldText(line)}</p>}
-      {showSource && <p style={S.muted}>{source(line)}</p>}
+      </div>}
     </div>
   );
 }
 
-function ContactSource({ contact, office, showSource, busy, tap }) {
+function ContactSource({ contact, office, nameShown, showSource, busy, tap }) {
   return (
-    <div style={S.row}>
-      <div style={{ fontWeight: 500 }}>Call to get in</div>
-      <p style={S.text}>{contact.name} · {contact.confirmed ? 'Confirmed' : 'Not confirmed yet'}</p>
+    <div style={S.line}>
+      <p style={S.text}><span style={S.label}>Call to get in{nameShown ? '' : `: ${contact.name}`}</span>{contact.confirmed ? '' : ' · Not confirmed yet'}</p>
       {contact.text && <p style={S.text}>{contact.text}</p>}
       {contact.withheld && <p style={S.muted}>{heldText(contact)}</p>}
       {showSource && <p style={S.muted}>{source(contact)}</p>}
@@ -130,18 +132,35 @@ function Offer({ offer, busy, tap }) {
   );
 }
 
-function BoxCard({ box, office, className, error, ...taps }) {
+// The on-site contact card beside the box already shows the name: with nothing to add, the box stays quiet.
+const contactAdds = (contact, nameShown) => Boolean(contact && (!nameShown || !contact.confirmed || contact.text || contact.withheld));
+
+function Foot({ said, canEdit, editing, onToggle }) {
+  if (!said && !canEdit) return null;
+  return (
+    <div style={S.foot}>
+      <p style={{ ...S.muted, flex: 1 }}>{said}</p>
+      {canEdit && <Tap variant="ghost" aria-expanded={editing} onClick={onToggle} label={editing ? 'Close note changes' : 'Mark a note done or wrong'}>{editing ? 'Close' : 'Update'}</Tap>}
+    </div>
+  );
+}
+
+function BoxCard({ box, office, nameShown, className, error, ...taps }) {
+  // Done and Wrong stay out of the way until someone asks for them (owner 2026-12-22: "dont want ot overload the tech").
+  const [editing, setEditing] = useState(false);
   const offers = office ? box.offers || [] : [];
-  if (!box.lines?.length && !offers.length && !box.contact) return null;
+  const lines = box.lines || [];
+  const contact = contactAdds(box.contact, nameShown) ? box.contact : null;
+  if (!lines.length && !offers.length && !contact) return null;
   // One call behind every line: who said it is written once.
-  const sources = [...new Set([box.contact, ...(box.lines || [])].filter(Boolean).map(source))];
+  const sources = [...new Set([contact, ...lines].filter(Boolean).map(source))];
   const showSource = sources.length > 1;
   return (
     <section data-testid="before-you-go" aria-label="Before you go" className={className} style={S.box}>
       <h3 style={S.title}>Before you go</h3>
-      {sources.length === 1 && <p style={S.muted}>From a call: {sources[0]}</p>}
-      {box.contact && <ContactSource contact={box.contact} office={office} showSource={showSource} {...taps} />}
-      {(box.lines || []).map((line) => <NoteLine key={`${line.callId}:${line.key}`} line={line} showSource={showSource} {...taps} />)}
+      {contact && <ContactSource contact={contact} office={office} nameShown={nameShown} showSource={showSource} {...taps} />}
+      {lines.map((line) => <NoteLine key={`${line.callId}:${line.key}`} line={line} showSource={showSource} editing={editing} {...taps} />)}
+      <Foot said={sources.length === 1 ? `From a call: ${sources[0]}` : ''} canEdit={lines.length > 0} editing={editing} onToggle={() => setEditing((on) => !on)} />
       {offers.length > 0 && <h4 style={S.sub}>Not on this visit yet. Techs can't see these.</h4>}
       {offers.map((offer) => <Offer key={`${offer.callId || 'last'}:${offer.key}`} offer={offer} {...taps} />)}
       {error && <p role="alert" style={S.text}>{error}</p>}
@@ -150,14 +169,14 @@ function BoxCard({ box, office, className, error, ...taps }) {
 }
 
 // children(contact) lets the office rail show the contact a tap just saved, without waiting for the schedule to reload.
-export default function BeforeYouGoBox({ visitId, request = staffRequest, className = '', children = null }) {
+export default function BeforeYouGoBox({ visitId, request = staffRequest, className = '', nameShown = false, children = null }) {
   // The signed-in role, never the screen: a technician opens the same visit Details as the office.
   const office = useIsStaffAdmin();
   const { box, failed, ...rest } = useVisitNotes(visitId, request);
   return (
     <>
       {failed && <p style={{ ...S.muted, fontSize: 14, marginBottom: 10 }}>Couldn't load notes from calls.</p>}
-      {box && <BoxCard box={box} office={office} className={className} busy={rest.busy} tap={rest.tap} error={rest.error} />}
+      {box && <BoxCard key={visitId} box={box} office={office} nameShown={nameShown || typeof children === 'function'} className={className} busy={rest.busy} tap={rest.tap} error={rest.error} />}
       {typeof children === 'function' ? children(box?.onSiteContact || null) : null}
     </>
   );

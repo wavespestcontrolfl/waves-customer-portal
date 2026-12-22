@@ -298,7 +298,7 @@ export default function VisitBriefOnSiteSection(props) {
   return (
     <>
       <OnSiteContactCard {...props} />
-      {request && services.filter((m) => m.id && isActiveMember(m)).map((m) => <BeforeYouGoBox key={m.id} visitId={m.id} request={request} />)}
+      {request && services.filter((m) => m.id && isActiveMember(m)).map((m) => <BeforeYouGoBox key={m.id} visitId={m.id} request={request} nameShown={Boolean(resolveOnSiteContact(m)?.name)} />)}
     </>
   );
 }
