@@ -11,8 +11,8 @@
  *                    container of an everyday pest liquid (the house mix), a quarter container of anything else.
  *
  * The 7-day read plans every booked lawn visit, too heavy for each schedule card, so one snapshot serves a process
- * for an hour and is rebuilt behind the reader, sooner when stock or an order changed for any reason but a finished
- * visit (stockChangeMark). Stock itself is never cached: callers compare their own live count.
+ * for an hour and is rebuilt behind the reader, sooner when any stock movement or order was recorded
+ * (stockChangeMark). Stock itself is never cached: callers compare their own live count.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -85,13 +85,13 @@ async function buildStockOutlook({ knex = db, now = new Date() } = {}) {
 }
 
 /**
- * Changes when a correction, a loss, a transfer, a receipt or an order is recorded. A finished visit's use does not count:
- * the snapshot already holds its demand. The counts are there because a slow write can commit behind a newer time.
+ * Changes when anything moves stock or an order: use on a visit too, since a tech can use more than was planned. The counts
+ * are there because a slow write can commit behind a newer time.
  */
 async function stockChangeMark(knex = db) {
   const latest = (table, column) => knex(table).first(knex.raw('count(*) as n'), knex.raw(`max(${column})::text as at`));
   const rows = await Promise.all([
-    latest('product_inventory_movements', 'created_at').whereNot('movement_type', 'usage'),
+    latest('product_inventory_movements', 'created_at'),
     latest('product_restock_requests', 'updated_at'),
     latest('vendor_orders', 'updated_at'),
   ]);

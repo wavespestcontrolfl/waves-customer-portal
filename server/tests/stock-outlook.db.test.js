@@ -46,14 +46,16 @@ jest.setTimeout(60000);
     expect(after.get(cross).onOrder).toBe(1);
     expect(lowReason(after.get(cross), 0.03, 'gal')).toBe('level');
 
-    // A finished visit's use leaves the mark alone; a correction and an order change each move it.
+    // Use on a visit (it can exceed the plan), a correction and an order change each move the mark; nothing else does.
     const move = (type) => trx('product_inventory_movements').insert({ id: randomUUID(), product_id: cross, movement_type: type, quantity: -1, unit: 'gal' });
     const start = await stockChangeMark(trx);
-    await move('usage');
     expect(await stockChangeMark(trx)).toBe(start);
+    await move('usage');
+    const afterUse = await stockChangeMark(trx);
+    expect(afterUse).not.toBe(start);
     await move('correction');
     const corrected = await stockChangeMark(trx);
-    expect(corrected).not.toBe(start);
+    expect(corrected).not.toBe(afterUse);
     await trx('product_restock_requests').where({ product_id: cross }).update({ status: 'cancelled', updated_at: new Date(Date.now() + 1000) });
     expect(await stockChangeMark(trx)).not.toBe(corrected);
   });
