@@ -1,7 +1,7 @@
 /**
  * 7-day admin-only dictation pilot (owner 2026-12-22, "7 day pilot"): private S3 copies of
  * real dictation clips plus the words before and after human edits, for the offline
- * OpenAI vs Gemini replay (scripts/run-dictation-pilot-report.js).
+ * OpenAI vs Gemini replay.
  *
  * Captures nothing unless GATE_DICTATION_PILOT_CAPTURE holds a date that has not passed AND the
  * caller is an admin login. Everything sits under `dictation-pilot/<ET date>/`, AES256, 7 days.
