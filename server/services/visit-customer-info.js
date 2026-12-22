@@ -265,8 +265,8 @@ function petColumns({ changes, clear, stored, redact }) {
     columns.pets_secured_plan = plan;
   }
   if (clear.includes('petsSecuredPlan')) columns.pets_secured_plan = null;
-  // "No pets here" empties every pet fact the technician's brief reads: the list, the count and the free-text note.
-  if (clear.includes('pets')) return { ...columns, pets_structured: [], pet_count: 0, pet_details: null };
+  // "No pets here" empties every pet fact the technician's brief reads: the list, the count, the note and the plan.
+  if (clear.includes('pets')) return { pets_secured_plan: null, ...columns, pets_structured: [], pet_count: 0, pet_details: null };
   if (!isBlank(changes.pets)) Object.assign(columns, petListColumns(changes.pets, storedPets(stored), stored, redact));
   return columns;
 }

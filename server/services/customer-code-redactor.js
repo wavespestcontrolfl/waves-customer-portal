@@ -9,7 +9,7 @@
  *   - the access codes section (customer_access_codes), including one waiting to be linked to this customer;
  *   - the gate directory of the neighborhood of each of the customer's homes (neighborhood_access).
  * A field can hold words beside its code ("gate 1234, door 5678#"), so each run with a figure in it is a code too. A
- * word beside a code is not: "gate" must stay readable in a pet note. A read that fails throws: nothing is shown.
+ * word beside a code is not: "gate" must stay readable in a pet note, and so must plain directions. A read that fails throws: nothing is shown.
  */
 const Scope = require('./technician-visit-scope');
 const Store = require('./property-preferences-store');
@@ -17,6 +17,16 @@ const Store = require('./property-preferences-store');
 const HIDDEN = '[redacted]';
 const HOME_CODE_FIELDS = ['neighborhood_gate_code', 'property_gate_code', 'garage_code', 'lockbox_code'];
 const squeezed = (value) => String(value || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+
+const hasFigure = (form) => /\p{Nd}/u.test(form);
+const wordsWithFigure = (value) => value.split(/\s+/).filter(hasFigure);
+// Figures with only marks or spaces between them: "12-34", "1 2 3 4".
+const spacedFigures = (value) => value.match(/\p{Nd}(?:[^\p{L}\p{N}\n]{0,3}\p{Nd})+/gu) || [];
+// Directions are sentences ("Use side gate, press 12-34"): only their figures are codes. One word alone is a code too,
+// because the directory files a word code ("bluebird") that way.
+const directionCodes = (value) => (/\s/.test(value.trim())
+  ? [...wordsWithFigure(value), ...spacedFigures(value)].filter((part) => squeezed(part).length >= 3)
+  : [value]);
 
 async function filedCodes(conn, customerId) {
   const customer = await conn('customers').where({ id: customerId }).first('gate_code');
@@ -29,17 +39,16 @@ async function filedCodes(conn, customerId) {
   return [
     customer?.gate_code,
     ...homes.flatMap((home) => HOME_CODE_FIELDS.map((field) => home?.[field])),
-    ...[...section, ...gates].flatMap((row) => [row.code, row.instructions]),
+    ...[...section, ...gates].flatMap((row) => [row.code, ...directionCodes(String(row.instructions || ''))]),
   ].map((value) => String(value || '').trim()).filter(Boolean);
 }
 
-const hasFigure = (form) => /\p{Nd}/u.test(form);
 // As written: the whole field, and each run in it with a figure.
 const writtenForms = (value) => [value, ...(value.match(/[\p{L}\p{N}#*]+/gu) || []).filter(hasFigure)]
   .flatMap((form) => [form, form.replace(/^[#*]+|[#*]+$/g, '')]).filter((form) => form.length >= 3);
 // Letters and figures only, for a code spaced or punctuated on either side ("12-34", "1 2 3 4", "A-12", "Blue Bird"):
 // the whole field, each word of it with a figure, and each group of figures with only marks or spaces between them.
-const joinedForms = (value) => [value, ...value.split(/\s+/).filter(hasFigure), ...(value.match(/\p{Nd}(?:[^\p{L}\p{N}\n]{0,3}\p{Nd})+/gu) || [])]
+const joinedForms = (value) => [value, ...wordsWithFigure(value), ...spacedFigures(value)]
   .map(squeezed).filter((form) => form.length >= (hasFigure(form) ? 3 : 6));
 
 // A field that is only a one or two character code ("7", "#7", "B2") is hidden as a word of its own, never inside one.
