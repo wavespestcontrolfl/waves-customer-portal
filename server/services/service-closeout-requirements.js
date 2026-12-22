@@ -125,6 +125,22 @@ function normalizeRequirements(row = {}, serviceType = null) {
   };
 }
 
+// The close-out rules a visit of this catalog row is held to now, under the
+// services column names. A guessed row (shouldInferRequirements) is held to a
+// fresh guess, not to its stored boxes, which can lag the guess; any other row
+// is held to its stored boxes. A save that changes one box starts from these,
+// so it cannot switch the others off (owner 2026-12-21).
+function closeoutRulesInForce(row = {}) {
+  const rules = normalizeRequirements(row);
+  return {
+    requires_service_report: rules.requiresServiceReport,
+    requires_application_log: rules.requiresApplicationLog,
+    required_photo_count: rules.requiredPhotoCount,
+    requires_customer_signature: rules.requiresCustomerSignature,
+    requires_customer_notice: rules.requiresCustomerNotice,
+  };
+}
+
 const REQUIREMENT_COLUMNS = [
   'id',
   'name',
@@ -442,6 +458,8 @@ module.exports = {
   EXPLICIT_KEY_APPLICATION_LOG,
   inferCloseoutDefaults,
   normalizeRequirements,
+  closeoutRulesInForce,
+  shouldInferRequirements,
   isNoPesticideCloseoutEligible,
   hasRodentBaitRefillEvidence,
   resolveCloseoutRequirementsForJobs,
