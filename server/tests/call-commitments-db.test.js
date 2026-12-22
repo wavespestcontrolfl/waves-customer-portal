@@ -443,10 +443,14 @@ maybeDescribe('call_commitments (live Postgres)', () => {
     await lapses(visitTo({ status: 'cancelled' }), visitTo({ status: 'pending' }));
     await lapses(visitTo({ status: 'rescheduled' }), visitTo({ status: 'pending' }));
     await lapses(visitTo({ status: 'skipped' }), visitTo({ status: 'pending' }));
-    // The call's duration posted after the proof: the booking was made while
-    // the call was still going (codex #5081 r8 P2).
     const callTo = (patch) => () => db('call_log').where({ id: call.id }).update(patch);
-    await lapses(callTo({ duration_seconds: 20 * 60 }), callTo({ duration_seconds: null }));
+    // Booked while the call was still going keeps the promise (owner 2026-12-22: counted from the call's start);
+    // a visit already on the books when the call began does not.
+    await callTo({ duration_seconds: 20 * 60 })();
+    expect(await cc.listSlotKeptCallIds(db)).not.toContain(call.id);
+    expect(await cc.refreshFulfillment(db, call.id)).toMatchObject({ reopened: 0 });
+    await callTo({ duration_seconds: null })();
+    await lapses(visitTo({ created_at: new Date(new Date(call.created_at).getTime() - 60 * 1000) }), visitTo({ created_at: new Date(Date.now() - 60 * 1000) }));
     await lapses(visitTo({ window_start: '16:30' }), visitTo({ window_start: '15:00' }));
     // Entered once the slot had come: a record of it, not the booking (codex #5081 r6 P2).
     await lapses(visitTo({ created_at: new Date(Date.parse(threePm) + 60 * 60 * 1000) }), visitTo({ created_at: new Date(Date.now() - 60 * 1000) }));
