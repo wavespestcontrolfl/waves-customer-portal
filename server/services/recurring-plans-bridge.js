@@ -19,6 +19,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { MEMBERSHIP_TIER_SQL, resolveBillingLane } = require('./billing-lane');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { excludeInternalTestCustomers } = require('./mrr-breakdown');
+const { PLAN_START_SQL } = require('./monthly-snapshot-buyer-columns');
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -71,14 +72,15 @@ function planRateOf(row) {
 }
 
 // Of what plans were worth a month 12 months ago, how much is still on a plan (owner 2026-12-22). A member
-// whose exit day is unknown is left out. Rates are today's or the one saved at cancellation, so a price change
-// is not counted. pct is null when nobody was on a plan that long ago.
+// whose exit day is unknown is left out. A customer of years who took a plan lately counts from the day the
+// plan began. Rates are today's or the one saved at cancellation, so a price change is not counted. pct is
+// null when nobody was on a plan that long ago.
 function planRevenueKept(rows, today = etDateString()) {
   const day = String(today);
   const since = `${Number(day.slice(0, 4)) - 1}${day.slice(4, 10)}`.replace('-02-29', '-02-28');
   const kept = { since, customers: 0, monthly: 0, keptCustomers: 0, keptMonthly: 0 };
   for (const row of rows) {
-    const start = dateOnlyString(row.conversion_date);
+    const start = dateOnlyString(row.plan_start);
     const live = isLivePlanMember(row);
     const exit = exitDateOf(row);
     const rate = planRateOf(row);
@@ -204,6 +206,7 @@ function planMemberRows(conn = db, extra = []) {
       'c.churned_at',
       'c.deleted_at',
       conn.raw(`${CONVERSION_DATE_SQL} as conversion_date`),
+      conn.raw(`${PLAN_START_SQL} as plan_start`),
       conn.raw("(c.pipeline_stage_changed_at AT TIME ZONE 'America/New_York')::date as stage_changed_et"),
       conn.raw("(c.deleted_at AT TIME ZONE 'America/New_York')::date as deleted_et"),
       ...extra,
