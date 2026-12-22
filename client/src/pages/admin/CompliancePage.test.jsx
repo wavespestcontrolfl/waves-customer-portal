@@ -704,6 +704,19 @@ describe('cleared to work alone', () => {
     })));
   });
 
+  it('a failed save asks again with the note still typed in', async () => {
+    const fetchMock = open(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear Fixture tech for Pest' }));
+    fireEvent.change(screen.getByLabelText('What they showed you'), { target: { value: 'Five ride-alongs' } });
+    fetchMock.mockImplementationOnce(async () => ({ ok: false, status: 503, json: async () => ({}) }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(await screen.findByText(/It was not saved. Try again./)).toBeInTheDocument();
+    expect(screen.getByLabelText('What they showed you')).toHaveValue('Five ride-alongs');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2));
+    await waitFor(() => expect(screen.queryByLabelText('What they showed you')).not.toBeInTheDocument());
+  });
+
   it('a cleared service keeps its warning and its history, and can be undone', async () => {
     const row = (id, decision) => ({ id, decision, note: `note ${id}`, decidedBy: 'Fixture owner', decidedAt: '2026-12-21T15:00:00Z' });
     open(true, { cleared: true, history: [row('2', 'cleared'), row('1', 'undone')] });

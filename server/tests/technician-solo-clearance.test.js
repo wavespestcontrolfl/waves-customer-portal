@@ -90,7 +90,8 @@ test('the newest decision is the answer, open items never undo it, and the histo
 });
 
 // The owner's rule (2026-12-21): it shows and warns. If booking, dispatch or visit close-out ever reads it, this fails.
-test('only the Compliance routes read the clearance list', () => {
+// The staff list is the one other reader: a person with a decision on file cannot be renamed into someone else.
+test('only the Compliance routes and the staff rename check read the clearance list', () => {
   const root = path.join(__dirname, '..');
   const readers = [];
   const walk = (dir) => fs.readdirSync(dir, { withFileTypes: true }).forEach((entry) => {
@@ -100,5 +101,5 @@ test('only the Compliance routes read the clearance list', () => {
     else if (entry.name.endsWith('.js') && /technician_solo_clearances|technician-solo-clearance/.test(fs.readFileSync(full, 'utf8'))) readers.push(path.relative(root, full));
   });
   walk(root);
-  expect(readers.sort()).toEqual(['routes/admin-compliance-v2.js', 'services/technician-solo-clearance.js']);
+  expect(readers.sort()).toEqual(['routes/admin-compliance-v2.js', 'routes/admin-timetracking.js', 'services/technician-solo-clearance.js']);
 });
