@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * The first-days checklist of a hire, on the offer card: the items the owner
  * marks done after the offer is signed. The server sends each item's label and
@@ -13,7 +14,7 @@ const doneLine = (item) => `Done ${formatTimelineTime(item.doneAt)}${item.doneBy
 export default function OfferFirstDays({ firstDays, busy, canAct, onSet }) {
   if (!firstDays?.items?.length) return null;
   return (
-    <div className="border-hairline border border-zinc-200 rounded p-3 mb-3" data-testid="offer-first-days">
+    <div className="rounded-[14px] border border-solid border-zinc-200 p-3 mb-3" data-testid="offer-first-days">
       <div className="text-14 font-medium text-zinc-900 mb-2">First days checklist</div>
       <ul className="flex flex-col gap-3">
         {firstDays.items.map((item) => (

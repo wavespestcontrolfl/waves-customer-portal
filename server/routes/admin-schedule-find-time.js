@@ -112,6 +112,17 @@ async function pendingPropertyStamp({ customerId, propertyId }) {
   };
 }
 
+function targetPropertyId(pendingStamp, visit, propertyId) {
+  return pendingStamp?.property_id || visit?.visit_property_id || propertyId || null;
+}
+
+function validatePropertyIdParam({ propertyId, hint, serviceId, customerId }) {
+  if (propertyId === undefined) return;
+  if (!hint || (!serviceId && !customerId) || typeof propertyId !== 'string' || !propertyId.trim()) {
+    throw httpError(400, 'propertyId requires hint mode and a serviceId or customerId');
+  }
+}
+
 async function resolveFindTimeTarget({ serviceId, propertyId, customerId, address, lat, lng }) {
   let targetLat = finiteNumber(lat);
   let targetLng = finiteNumber(lng);
@@ -119,6 +130,7 @@ async function resolveFindTimeTarget({ serviceId, propertyId, customerId, addres
   let customer = null;
   let targetAddress = address || null;
   let resolvedCustomerId = customerId || null;
+  let resolvedPropertyId = targetPropertyId(null, null, propertyId);
   let profileLabel = null;
   let pendingStamp = null;
 
@@ -132,18 +144,12 @@ async function resolveFindTimeTarget({ serviceId, propertyId, customerId, addres
     const visit = await db('scheduled_services')
       .where('scheduled_services.id', serviceId)
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
-      .first(
-        ...serviceLocationSelects(db),
-        'scheduled_services.customer_id as visit_customer_id',
-        'customers.profile_label as visit_profile_label',
-      );
+      .first(...serviceLocationSelects(db), 'scheduled_services.customer_id as visit_customer_id', 'scheduled_services.property_id as visit_property_id', 'customers.profile_label as visit_profile_label');
     if (!visit) throw httpError(404, 'Visit not found');
     resolvedCustomerId = resolvedCustomerId || visit.visit_customer_id || null;
     profileLabel = visit.visit_profile_label || null;
-    // A pending Service address selection outranks the stored stamp: the
-    // save applies it, so the hint must price the destination the save
-    // will leave, not the one it replaces.
     pendingStamp = propertyId ? await pendingPropertyStamp({ customerId: visit.visit_customer_id, propertyId }) : null;
+    resolvedPropertyId = targetPropertyId(pendingStamp, visit, propertyId);
     const location = await resolveServiceLocation(pendingStamp || visit, pendingStamp ? undefined : targetAddress);
     targetAddress = location.address || null;
     targetLat = finiteNumber(location.lat);
@@ -217,6 +223,7 @@ async function resolveFindTimeTarget({ serviceId, propertyId, customerId, addres
       address: targetAddress,
       source,
       customerId: customer?.id || resolvedCustomerId,
+      propertyId: resolvedPropertyId,
       profileLabel: customer?.profile_label || profileLabel,
     },
     pendingStamp,
@@ -413,9 +420,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
     // A pending Service address only means something for an existing
     // visit (the edit form); the stamp helper 422s on an id that is not
     // one of the customer's active saved addresses.
-    if (propertyId !== undefined && (!hint || !serviceId || typeof propertyId !== 'string' || !propertyId.trim())) {
-      throw httpError(400, 'propertyId requires hint mode and a serviceId');
-    }
+    validatePropertyIdParam({ propertyId, hint, serviceId, customerId });
 
     const today = etDateString();
     const from = dateFrom || today;
@@ -613,7 +618,7 @@ router.post('/', trackRoadLimit, async (req, res) => {
       rainSpan: rainPlan.rainSpan,
       // The chips' Google prices are staff-only and counted against the
       // staff user who asked (Codex #6881 security).
-      paidRoads, roadSpender: req.technicianId,
+      paidRoads, roadSpender: req.technicianId, conn: db,
     });
     const pickedOut = built.picked;
     // The staff line for a stopped spending limit. Nothing refused: no field.

@@ -4,7 +4,7 @@ const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { toE164, isValidNanpNumber, isLikelyE164, phoneIdentityKey } = require('../utils/phone');
 const { stoppedSql } = require('./reminder-stop-sql');
 const { contactAllows } = require('./contact-notification-prefs');
-const { redactFreeTextAccessCodes } = require('./technician-visit-scope');
+const { redactFreeTextAccessCodes, TECH_ACCESS_CODE_ENDED_STATUSES } = require('./technician-visit-scope');
 const { dateOnlyString } = require('../utils/date-only');
 
 const TABLE = 'visit_onsite_contacts';
@@ -179,7 +179,7 @@ async function assertNotBuyerMainPhoneInTx(trx, customerId, phoneE164) {
   if (customerIdKey && customerIdKey === phoneIdentityKey(phoneE164)) throw operationalErr(422, 'INVALID_ONSITE_CONTACT', "That is already the customer's main phone number.");
 }
 
-async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy, mode }) {
+async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedBy, mode, onlyIfEmpty = false }) {
   if (!scheduledServiceId || !parsed || parsed.action === 'omit') return { changed: false, action: 'omit' };
   const actor = updatedBy || null;
   try {
@@ -198,16 +198,21 @@ async function saveOnSiteContactInTx(trx, { scheduledServiceId, parsed, updatedB
       .first('id', 'customer_id', 'scheduled_date', 'window_start', 'status', 'en_route_at')) || { id: scheduledServiceId };
     await assertNotBuyerMainPhoneInTx(trx, visit.customer_id, c.phone_e164);
     const now = trx.fn.now();
-    await trx(TABLE)
+    const write = trx(TABLE)
       .insert({
         scheduled_service_id: scheduledServiceId, name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key,
         role: c.role, updated_by: actor, created_at: now, updated_at: now,
       })
-      .onConflict('scheduled_service_id')
-      .merge({
-        name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
-        updated_by: actor, updated_at: now,
-      });
+      .onConflict('scheduled_service_id');
+    // onlyIfEmpty (a person a call named): a contact already on the visit is never replaced, and nothing else is touched.
+    if (onlyIfEmpty) {
+      const added = await write.ignore().returning('scheduled_service_id');
+      return { changed: added.length > 0, action: 'set' };
+    }
+    await write.merge({
+      name: c.name, phone_e164: c.phone_e164, phone_key: c.phone_key, role: c.role,
+      updated_by: actor, updated_at: now,
+    });
     await syncAdminOnSiteRecipientInTx(trx, { scheduledServiceId, visit, contact: c, mode: mode || 'edit' });
     return { changed: true, action: 'set' };
   } catch (err) {
@@ -362,7 +367,8 @@ async function loadAutoTextVisitIds(conn, rows, customerByVisit) {
 
 async function loadOnSiteContactsByVisitIds(conn, visits, { includePhone = false } = {}) {
   const byId = new Map();
-  const list = Array.isArray(visits) ? visits.filter((v) => v && v.id) : [];
+  // Without the phone it is a technician's read: the contact leaves their view once the visit has ended (owner 2026-12-22).
+  const list = Array.isArray(visits) ? visits.filter((v) => v && v.id && (includePhone || !TECH_ACCESS_CODE_ENDED_STATUSES.includes(v.status))) : [];
   if (!list.length) return byId;
   const ids = [...new Set(list.map((v) => v.id))];
   let rows;
@@ -499,7 +505,7 @@ async function visitOnSitePhoneMatches(conn, scheduledServiceId, phoneKey) {
 
 module.exports = {
   TABLE, ONSITE_CONTACT_ROLES, ONSITE_ROLE_KEYS,
-  phoneKeyOf, formatRoleLabel, formatDisplayPhone, allowAdminPhone,
+  phoneKeyOf, toE164, formatRoleLabel, formatDisplayPhone, allowAdminPhone,
   parseOnSiteContactInput, parseOrThrowOnSiteContact, saveOnSiteContactInTx,
   saveCreatedVisitOnSiteContacts, copyOnSiteContactForReplacement,
   isOnSiteSmsBlocked, loadBlockedVisitIds, projectOnSiteContact,
