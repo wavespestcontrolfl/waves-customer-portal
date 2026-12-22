@@ -152,4 +152,4 @@ async function sendAssessmentReportText({ type, assessmentId, to, firstName, rep
   return outcome;
 }
 
-module.exports = { sendAssessmentReportText, TEMPLATE_KEY, ENTRY_POINT };
+module.exports = { sendAssessmentReportText, holderTurnedTextsOff, TEMPLATE_KEY, ENTRY_POINT };

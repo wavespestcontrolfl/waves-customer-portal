@@ -20,7 +20,7 @@ import MobileListFilters from "../../../components/admin/MobileListFilters";
 import SafeMarkdown from "../../../components/SafeMarkdown";
 import { useUnsavedLeaveGuard } from "../../../hooks/useUnsavedLeaveGuard";
 import { adminFetch } from "../../../utils/admin-fetch";
-import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, confidenceLabel, formatDate, parseArray, plainLabel, withoutRepeatedTitle } from "./config";
+import { ADMIN_ARTICLE_TEXT, ADMIN_ARTICLE_THEME, LEAVE_UNSAVED, confidenceLabel, formatDate, parseArray, plainLabel, withoutRepeatedTitle } from "./config";
 
 const WRITTEN_EXCLUDE_SOURCES = "auto-sync,wiki-sync,wiki-import,email-division-fact-register,lawn-archive";
 
@@ -204,7 +204,7 @@ function useEntryEditor(selected, confirm) {
 
   // Makes the move at once when nothing is unsaved; otherwise asks first.
   const leaveThen = useCallback(async (move) => {
-    const stay = dirty && !(await confirm("Leave without saving your changes?", { confirmLabel: "Discard changes", cancelLabel: "Keep editing" }));
+    const stay = dirty && !(await confirm(...LEAVE_UNSAVED));
     if (!stay) move();
   }, [dirty, confirm]);
 
@@ -348,12 +348,11 @@ function KnowledgeEntryDetail({
         {actionError && <ActionFeedback error className="mt-4">{actionError}</ActionFeedback>}
       </CardBody>
 
-      {editable && (
+      {editable && !editing && (
         <EntryActions
           selected={selected}
           busy={busy}
           writing={writing}
-          editing={editing}
           onEdit={() => { setEditing(true); setEditContent(selected.content); }}
           onVerify={onVerify}
           onFlag={onFlag}
@@ -367,8 +366,8 @@ function KnowledgeEntryDetail({
 
 // The saved article's actions. While one write is on its way the other buttons
 // wait. A flagged article has no Flag: it is flagged already, Verify clears it.
-// Edit also waits while the editor is open: it would start the typing over.
-function EntryActions({ selected, busy, writing, editing, onEdit, onVerify, onFlag, onToggleTech, onDelete }) {
+// The row is not shown while the editor is open: Save and Cancel are the moves there.
+function EntryActions({ selected, busy, writing, onEdit, onVerify, onFlag, onToggleTech, onDelete }) {
   const key = (action) => `${action}:${selected.id}`;
   const waits = (action) => writing && !busy(key(action));
   const action = (name, label, onClick) => ({ key: name, label, loading: busy(key(name)), disabled: waits(name), onClick });
@@ -377,7 +376,7 @@ function EntryActions({ selected, busy, writing, editing, onEdit, onVerify, onFl
       <ActionSlider
         label="Article actions"
         actions={[
-          { key: "edit", label: "Edit", disabled: writing || editing, onClick: onEdit },
+          { key: "edit", label: "Edit", disabled: writing, onClick: onEdit },
           action("tech", selected.visible_to_techs ? "Hide from techs" : "Show to techs", () => onToggleTech(selected)),
           action("verify", "Verify", () => onVerify(selected.id)),
           selected.status !== "flagged" && action("flag", "Flag", () => onFlag(selected.id)),

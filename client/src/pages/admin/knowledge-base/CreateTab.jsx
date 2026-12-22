@@ -14,8 +14,8 @@ import {
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES, plainLabel } from "./config";
 
-// The New article form: the body and the footer of the popup the Knowledge page opens.
-export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile }) {
+// The New article form: the body and the footer of the popup the Knowledge page opens. onTyped() hears every change to a field.
+export default function CreateTab({ showFeedback, onCreated, onCancel, onTyped, isMobile }) {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("general");
   const [content, setContent] = useState("");
@@ -65,7 +65,7 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile 
   return (
     <>
       <DialogBody>
-      <fieldset disabled={saving} className="m-0 min-w-0 space-y-4 border-0 p-0">
+      <fieldset disabled={saving} onChange={onTyped} className="m-0 min-w-0 space-y-4 border-0 p-0">
         <Field label="Title" required error={!title.trim() && error === "Title is required." ? error : undefined}>
           <Input
             value={title}

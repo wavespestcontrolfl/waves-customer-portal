@@ -3,6 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { webcrypto } from "node:crypto";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { UiSurface } from "../../../../components/ui";
 import { adminFetch } from "../../../../utils/admin-fetch";
@@ -74,9 +75,12 @@ const bodies = (suffix) => adminFetch.mock.calls
   .map(([, options]) => JSON.parse(options.body));
 
 // The page owns the state on screen and draws the tab's "Add draft" action and its state row in the page header.
+// Before it shows another section it asks the tab through `leave`.
 function Facts({ showFeedback }) {
   const [status, setStatus] = React.useState("draft");
+  const [elsewhere, setElsewhere] = React.useState(false);
   const header = React.useRef(null);
+  const leave = React.useRef(null);
   return (
     <UiSurface density="comfortable">
       <button type="button" onClick={() => header.current.add()}>Add draft</button>
@@ -85,13 +89,16 @@ function Facts({ showFeedback }) {
           {item.label}
         </button>
       ))}
-      <CompanyFactsTab showFeedback={showFeedback} status={status} onStatus={setStatus} headerRef={header} />
+      <button type="button" onClick={() => leave.current(() => setElsewhere(true))}>Health & Gaps</button>
+      {elsewhere
+        ? <p>Another section</p>
+        : <CompanyFactsTab showFeedback={showFeedback} status={status} onStatus={setStatus} headerRef={header} leaveGuardRef={leave} />}
     </UiSurface>
   );
 }
 
 function mount(showFeedback = vi.fn()) {
-  render(<Facts showFeedback={showFeedback} />);
+  render(<MemoryRouter><Facts showFeedback={showFeedback} /></MemoryRouter>);
   return showFeedback;
 }
 
@@ -368,6 +375,8 @@ describe("Company facts tab", () => {
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
     fireEvent.click(screen.getByRole("button", { name: "Approved" }));
+    // The save has not answered yet, so the form still counts as unsaved typing.
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     await screen.findByText("Approved one");
     release();
     await waitFor(() => expect(adminFetch.mock.calls.some(([, options]) => options?.method === "PATCH")).toBe(true));
@@ -704,7 +713,7 @@ describe("Company facts tab", () => {
     expect(title.closest("[data-highlighted]")).not.toBeNull();
   });
 
-  it("with another editor open, stays put and offers Show it for the new draft", async () => {
+  it("with another editor open, stays put and offers Show it, which asks before it drops that editor's typing", async () => {
     serve({
       owner: true,
       pages: {
@@ -725,6 +734,7 @@ describe("Company facts tab", () => {
     expect(screen.getByRole("button", { name: "Approved" })).toHaveAttribute("aria-current", "page");
     expect(screen.getAllByLabelText(/Topic/).some((box) => box.value === "Half-typed")).toBe(true);
     fireEvent.click(show);
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     const title = await screen.findByText("New replacement draft");
     expect(screen.getByRole("button", { name: "Drafts" })).toHaveAttribute("aria-current", "page");
     expect(title.closest("[data-highlighted]")).not.toBeNull();
@@ -950,9 +960,89 @@ describe("Company facts tab", () => {
     expect(row("Retire this fact").map((button) => button.textContent)).toEqual(["Retire fact", "Keep it"]);
   });
 
+  const draftAndApproved = () => serve({
+    owner: true,
+    pages: {
+      draft: { first: { facts: [fact()], nextCursor: null } },
+      approved: { first: { facts: [fact({ id: "a1", topic: "Approved one", status: "approved", approved_at: "2026-11-25T16:00:00Z" })], nextCursor: null } },
+    },
+  });
+  const QUESTION = "Leave without saving your changes?";
+
+  it("asks before another state drops what was typed into a card, and stays when told to keep editing", async () => {
+    draftAndApproved();
+    mount();
+    await screen.findByText("Service area");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Half-typed" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approved" }));
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.getByRole("button", { name: "Drafts" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByLabelText(/Topic/)).toHaveValue("Half-typed");
+
+    fireEvent.click(screen.getByRole("button", { name: "Approved" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    await screen.findByText("Approved one");
+    expect(screen.getByRole("button", { name: "Approved" })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("does not ask when nothing was typed, when the state on screen is tapped again, or after Cancel", async () => {
+    draftAndApproved();
+    mount();
+    await screen.findByText("Service area");
+    // An editor nobody typed in.
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approved" }));
+    await screen.findByText("Approved one");
+    expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+
+    // The state already on screen: nothing would be dropped.
+    fireEvent.click(screen.getByRole("button", { name: "Drafts" }));
+    await screen.findByText("Service area");
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Half-typed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Drafts" }));
+    expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Topic/)).toHaveValue("Half-typed");
+
+    // Cancel is the plain way out: it drops the typing, and nothing is left to ask about.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: "Approved" }));
+    await screen.findByText("Approved one");
+    expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Health & Gaps" }));
+    expect(await screen.findByText("Another section")).toBeInTheDocument();
+  });
+
+  it("keeps Add a draft open across a state change without asking, and asks before another section closes it", async () => {
+    draftAndApproved();
+    mount();
+    await screen.findByText("Service area");
+    fireEvent.click(screen.getByRole("button", { name: "Add draft" }));
+    fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "New topic" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Approved" }));
+    await screen.findByText("Approved one");
+    expect(screen.queryByText(QUESTION)).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Topic/)).toHaveValue("New topic");
+
+    fireEvent.click(screen.getByRole("button", { name: "Health & Gaps" }));
+    expect(await screen.findByText(QUESTION)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keep editing" }));
+    expect(screen.queryByText("Another section")).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Topic/)).toHaveValue("New topic");
+
+    fireEvent.click(screen.getByRole("button", { name: "Health & Gaps" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Another section")).toBeInTheDocument();
+  });
+
   it("carries no second title, intro text or state buttons of its own: the page header has them", async () => {
     serve({ owner: true, pages: { draft: { first: { facts: [fact()], nextCursor: null } } } });
-    render(<UiSurface density="comfortable"><CompanyFactsTab showFeedback={vi.fn()} status="draft" onStatus={vi.fn()} headerRef={{ current: null }} /></UiSurface>);
+    const tab = <CompanyFactsTab showFeedback={vi.fn()} status="draft" onStatus={vi.fn()} headerRef={{ current: null }} leaveGuardRef={{ current: null }} />;
+    render(<MemoryRouter><UiSurface density="comfortable">{tab}</UiSurface></MemoryRouter>);
     await screen.findByText("Service area");
 
     expect(screen.queryByRole("heading", { name: "Company facts" })).not.toBeInTheDocument();

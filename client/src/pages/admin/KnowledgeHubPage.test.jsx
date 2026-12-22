@@ -34,15 +34,26 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
   },
 }));
 
-// The tab as the page sees it: the state it is told to show, and the two header moves it hands back.
+// The tab as the page sees it: the state it is told to show, the two header moves it hands back, and its question
+// before the page shows another section (once a form was typed in, the move is held until "Leave anyway").
 vi.mock("./knowledge-base/company-facts/CompanyFactsTab", () => ({
-  default: ({ status, onStatus, headerRef }) => {
+  default: ({ status, onStatus, headerRef, leaveGuardRef }) => {
     const [adding, setAdding] = React.useState(false);
+    const [typed, setTyped] = React.useState(false);
+    const [held, setHeld] = React.useState(null);
     React.useEffect(() => {
       headerRef.current = { add: () => setAdding(true), choose: onStatus };
-      return () => { headerRef.current = null; };
+      leaveGuardRef.current = (move) => (typed ? setHeld(() => move) : move());
+      return () => { headerRef.current = null; leaveGuardRef.current = null; };
     });
-    return <div>Company Facts Workspace<output data-testid="fact-state">{status}{adding ? " adding" : ""}</output></div>;
+    return (
+      <div>
+        Company Facts Workspace
+        <output data-testid="fact-state">{status}{adding ? " adding" : ""}</output>
+        <button type="button" onClick={() => setTyped(true)}>Type in a fact form</button>
+        {held && <button type="button" onClick={held}>Leave anyway</button>}
+      </div>
+    );
   },
 }));
 
@@ -310,6 +321,45 @@ describe("KnowledgeHubPage unified 3-tab workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Company facts" }));
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
     expect(await screen.findByText("Company Facts Workspace")).toBeInTheDocument();
+  });
+
+  it("asks the open Company facts tab before a section tab replaces it", async () => {
+    renderHub("/admin/knowledge?tab=company-facts", "admin");
+    fireEvent.click(screen.getByRole("button", { name: "Type in a fact form" }));
+    fireEvent.click(screen.getByRole("button", { name: "Health & Gaps" }));
+    expect(screen.getByText("Company Facts Workspace")).toBeInTheDocument();
+    expect(screen.queryByText("Health and Gaps Workspace")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave anyway" }));
+    expect(await screen.findByText("Health and Gaps Workspace")).toBeInTheDocument();
+  });
+
+  it("asks before Escape drops a New article someone typed in, and lets Cancel close it without a question", async () => {
+    renderHub("/admin/knowledge", "admin");
+    const popup = () => screen.queryByRole("dialog", { name: "New article" });
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "New article" }));
+    const escape = () => fireEvent.keyDown(document.activeElement, { key: "Escape" });
+
+    // Nothing typed: Escape closes it at once.
+    open();
+    escape();
+    expect(popup()).not.toBeInTheDocument();
+
+    open();
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Half an article" } });
+    escape();
+    fireEvent.click(await screen.findByRole("button", { name: "Keep editing" }));
+    expect(screen.getByLabelText(/Title/)).toHaveValue("Half an article");
+    escape();
+    fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
+    await waitFor(() => expect(popup()).not.toBeInTheDocument());
+
+    // Cancel is the plain way out.
+    open();
+    fireEvent.change(screen.getByLabelText(/Title/), { target: { value: "Half an article" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(popup()).not.toBeInTheDocument();
+    expect(screen.queryByText("Leave without saving your changes?")).not.toBeInTheDocument();
   });
 
   it("shows the collections as words on a phone too, with no drop-down, and none to a technician", async () => {

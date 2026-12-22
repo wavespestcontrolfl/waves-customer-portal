@@ -301,6 +301,18 @@ it('keeps the mobile board Day and Week switches available', async () => {
   expect(screen.getByRole('button', { name: 'Day', exact: true })).toBeInTheDocument();
 });
 
+it('a phone opens Month, stays on it and returns to Day', async () => {
+  vi.stubGlobal('innerWidth', 390);
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(<MemoryRouter initialEntries={['/admin/dispatch?tab=schedule&date=2026-09-12']}><DispatchPageV2 activeTab="board" /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Month', exact: true }));
+  expect(await screen.findByText(/Month date:/)).toHaveTextContent('2026-09-12');
+  expect(screen.getByRole('button', { name: 'Month', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.queryByRole('button', { name: '5-Day', exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Day', exact: true }));
+  await waitFor(() => expect(screen.queryByText(/Month date:/)).not.toBeInTheDocument());
+});
+
 it('the mobile Week list opens the Protocol panel, as the Day list does', async () => {
   vi.stubGlobal('innerWidth', 390);
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
