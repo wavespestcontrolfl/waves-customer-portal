@@ -66,6 +66,7 @@ describe('dictation pilot storage', () => {
     ['digit groups and words', 'four one one one and 1111 then 1111 and after that 1111'],
     ['a security code after other words', 'the security code on the back she said is 123'],
     ['the code on the back of the card', 'on the back of the card it says seven three one'],
+    ['a repeated-digit code', 'the CVV is triple five'], ['a code said as a time', 'the security code is nine thirty'],
     ['groups of three', '411 111 and 111 111 then 111 1'],
     ['number pairs', '41 11 11 11 um 11 11 11 11'],
     ['pairs said as words', 'forty one eleven eleven eleven eleven eleven eleven eleven'],
@@ -76,7 +77,7 @@ describe('dictation pilot storage', () => {
     expect((await savePilotEdit(edit({ finalText: words }), deps)).finalText).toBe('[removed: possible card number]');
   });
 
-  test.each(['five fifty five oh one hundred', '4111 1111', 'four one one one um one one one one', '41 11 and 11 11'])('half a card number or a phone said in pairs (%s) drops the text and the recording', async (words) => {
+  test.each(['five fifty five oh one hundred', 'five five five twelve thirty', '4111 1111', 'four one one one um one one one one', '41 11 and 11 11'])('half a card number or a phone said in pairs (%s) drops the text and the recording', async (words) => {
     const meta = await savePilotClip(clip({ heard: words, formattedText: 'ok' }), deps);
     expect(meta.audioKey).toBeNull();
     expect(meta.heard).not.toMatch(/\d|\bone\b/);

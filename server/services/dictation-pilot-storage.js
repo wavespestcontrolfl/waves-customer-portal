@@ -58,13 +58,14 @@ function maskSaidNumber(run) {
 const plainCharacters = (text) => String(text || '').normalize('NFKC')
   .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\p{Pd}\u2212]/gu, '-').replace(/\p{Zs}/gu, ' ');
 
-// Fail closed where the card scrubber needs a clean run. The whole text goes, not one span, on: 3+ digits in
-// words that talk about a card or its code; 13+ digits in any grouping with only filler words
-// between; or 15+ digits said singly or in groups of 4 or more with at most 3 words between. Dates, clock times and 1,200 do not count.
+// Fail closed where the card scrubber needs a clean run. The whole text goes, not one span, on: any number in
+// words that talk about a card or its code; 13+ digits in any grouping with only filler words between; or 15+
+// digits said singly or in groups of 4 or more with at most 3 words between. Spoken tens count as two digits.
+// Dates, clock times and 1,200 do not count.
 const CARD_WORDS_RE = /\b(?:cards?|credit|debit|visa|mastercard|amex|discover|cvv|cvc|security code|expir\w*)\b/i;
 const NOT_CARD_DIGITS_RE = /\b\d{1,2}\/\d{1,2}(?:\/\d{2,4})?\b|\b\d{1,2}:\d{2}\b|\b\d{1,3}(?:,\d{3})+\b/g;
-const ONE_DIGIT_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|double|triple|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/i;
-const TWO_DIGIT_RE = /^(?:ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|hundred)$/i;
+const ONE_DIGIT_RE = /^(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)$/i;
+const TWO_DIGIT_RE = /^(?:ten|eleven|twelve|(?:thir|four|fif|six|seven|eigh|nine)teen|(?:twen|thir|for|fif|six|seven|eigh|nine)ty|hundred|double|triple)$/i;
 const FILLER_RE = /^(?:then|and|um+|uh+|ah|erm|okay|ok|so|dash|space|slash|next|again|after|that)$/i;
 function digitsSaid(word) {
   if (/^\d+$/.test(word)) return word.length;
@@ -86,7 +87,7 @@ function looksLikeCardReadback(text) {
   const words = numberWords(text);
   const sizes = words.map(digitsSaid);
   const total = sizes.reduce((sum, n) => sum + n, 0);
-  return (total >= 3 && CARD_WORDS_RE.test(text))
+  return (total > 0 && CARD_WORDS_RE.test(text))
     || unbrokenDigits(words) >= 13
     || longestDigitRun(sizes.map((n) => (n === 1 || n >= 4 ? n : 0)), 3) >= 15;
 }
