@@ -7795,7 +7795,7 @@ function JobCardMixSection({ card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest }) {
+export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest, onInfoChanged }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7810,7 +7810,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
       <JobCardStrip strip={card.strip} D={D} />
       <JobCardLawnGrass {...grassBox} lawnGrass={card.lawnGrass} request={adminFetch} D={D} />
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} framed />
-      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
+      <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} onChanged={onInfoChanged} />
       {card.paragraph?.text && (
         <p style={{ fontSize: 14, lineHeight: 1.5, color: D.text, margin: "0 0 14px" }}>{card.paragraph.text}</p>
       )}
@@ -8391,7 +8391,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             card={jobCard}
             loading={jobCardLoading}
             error={jobCardError}
-            D={D}
+            D={D} onInfoChanged={rereadCard}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,

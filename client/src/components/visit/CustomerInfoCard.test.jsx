@@ -101,8 +101,22 @@ describe('CustomerInfoCard', () => {
     type('Pet 2 name', 'Koi');
     fireEvent.change(within(screen.getByRole('group', { name: 'Pet 2' })).getByLabelText('Kind'), { target: { value: 'Fish pond' } });
     click('Save pets');
+    expect(screen.getByText('This removes Biscuit from the file.')).toBeTruthy();
+    expect(puts()).toEqual([]);
+    click('Remove and save');
     await screen.findByText('Saved.');
     expect(puts()[0].body).toMatchObject({ section: 'pets', version: 'p1', changes: { pets: [{ from: 1, name: 'Mochi', type: 'Cat' }, { from: null, name: 'Koi', type: 'Fish pond' }] }, clear: [] });
+  });
+
+  it("emptying a saved name asks first and says it is on purpose", async () => {
+    await show();
+    click('Edit pets');
+    type('Pet 1 name', ' ');
+    click('Save pets');
+    expect(screen.getByText('This removes the name of Biscuit from the file.')).toBeTruthy();
+    click('Remove and save');
+    await screen.findByText('Saved.');
+    expect(puts()[0].body.changes.pets).toEqual([{ from: 0, name: ' ', type: 'Dog', clear: ['name'] }, { from: 1, name: 'Mochi', type: 'Cat' }]);
   });
 
   it('removing every pet asks first', async () => {
@@ -111,7 +125,7 @@ describe('CustomerInfoCard', () => {
     click('Remove pet 2');
     click('Remove pet 1');
     click('Save pets');
-    expect(screen.getByText('This removes all pets from the file.')).toBeTruthy();
+    expect(screen.getByText('This removes all pets and the visit-day plan from the file.')).toBeTruthy();
     click('Remove and save');
     await screen.findByText('Saved.');
     expect(puts()[0].body).toMatchObject({ changes: {}, clear: ['pets'] });
@@ -131,6 +145,50 @@ describe('CustomerInfoCard', () => {
     expect(await screen.findByText(/Not saved. Someone else changed the sprinklers first/)).toBeTruthy();
     expect(screen.getByText('35')).toBeTruthy();
     expect(puts()).toHaveLength(1);
+  });
+
+  it('saving one section never moves the facts an open editor started from', async () => {
+    await show();
+    click('Edit pets');
+    click('Remove pet 1');
+    click('Edit sprinklers');
+    type('Zones', '7');
+    // Meanwhile someone else changed the pets; the sprinkler save answers with their newer list.
+    info = facts();
+    info.pets = { ...info.pets, pets: [{ name: 'Rex', type: 'Dog', breed: '' }], version: 'p2' };
+    click('Save sprinklers');
+    await screen.findByText('Saved.');
+    click('Save pets');
+    click('Remove and save');
+    await waitFor(() => expect(puts()).toHaveLength(2));
+    // The version it was opened on goes back, so the server refuses instead of overwriting their change.
+    expect(puts()[1].body).toMatchObject({ section: 'pets', customerId: 'c1', version: 'p1', changes: { pets: [{ from: 1, name: 'Mochi', type: 'Cat' }] } });
+  });
+
+  it('tells its screen when the facts on file changed, and only then', async () => {
+    const onChanged = vi.fn();
+    await show({ onChanged });
+    click('Edit pets');
+    click('Save pets');
+    await screen.findByRole('button', { name: 'Edit pets' });
+    expect(onChanged).not.toHaveBeenCalled();
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'In the garage');
+    click('Save pets');
+    await screen.findByText('Saved.');
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    request.mockRejectedValueOnce(Object.assign(new Error('changed'), { status: 409, details: { code: 'info_changed', info: facts() } }));
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'Outside');
+    click('Save pets');
+    await screen.findByText(/Not saved. Someone else changed the pets first/);
+    expect(onChanged).toHaveBeenCalledTimes(2);
+    request.mockRejectedValueOnce(Object.assign(new Error('down'), { status: 500 }));
+    click('Edit pets');
+    type('Where are the pets on visit day?', 'Outside');
+    click('Save pets');
+    await screen.findByText('down');
+    expect(onChanged).toHaveBeenCalledTimes(2);
   });
 
   it('a refused save keeps the typing and says why', async () => {

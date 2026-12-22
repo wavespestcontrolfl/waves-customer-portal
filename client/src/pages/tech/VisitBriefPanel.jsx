@@ -1542,7 +1542,7 @@ function HomeSections({ stop, byService, request, onSaved }) {
       {members.map((member) => (
         <div key={member.id}>
           {members.length > 1 && <SectionLabel>{member.customerName || member.customer_name}</SectionLabel>}
-          <CustomerInfoCard request={request} serviceId={member.id} style={{ margin: '14px 0' }} />
+          <CustomerInfoCard request={request} serviceId={member.id} onChanged={onSaved} style={{ margin: '14px 0' }} />
         </div>
       ))}
     </>

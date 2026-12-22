@@ -170,6 +170,19 @@ const petRows = (p) => [
 // Each row remembers which saved pet it is (`from`), so the server keeps that pet's breed and other details.
 const petDraft = (p) => ({ pets: p.pets.map(({ name, type }, from) => ({ from, name, type })), petsSecuredPlan: p.petsSecuredPlan });
 
+const petLabel = (pet, i) => plain(pet.name) || `pet ${i + 1}`;
+// An emptied name or kind is a removal: the row says so, because a blank alone keeps what is saved.
+function petRow({ from, name, type }, saved) {
+  const was = saved[from] || {};
+  const clear = [['name', name], ['type', type]].filter(([field, value]) => plain(was[field]) && !plain(value)).map(([field]) => field);
+  return { from, name, type, ...(clear.length ? { clear } : {}) };
+}
+function petRemovals(rows, saved) {
+  const gone = saved.filter((pet) => !rows.some((row) => row.from === pet.from)).map((pet) => petLabel(pet, pet.from));
+  const emptied = rows.flatMap((row) => (row.clear || []).map((field) => `the ${field === 'name' ? 'name' : 'kind'} of ${petLabel(saved[row.from], row.from)}`));
+  return [...gone, ...emptied];
+}
+
 function petSave(draft, p) {
   const saved = petDraft(p);
   const changes = {};
@@ -179,7 +192,13 @@ function petSave(draft, p) {
     clear.push('pets');
     removes.push('all pets');
     if (p.petDetails) removes.push(`the note “${p.petDetails}”`);
-  } else if (!same(draft.pets, saved.pets)) changes.pets = draft.pets;
+    if (p.petsSecuredPlan) removes.push('the visit-day plan');
+    return { changes, clear, removes };
+  }
+  if (!same(draft.pets, saved.pets)) {
+    changes.pets = draft.pets.map((pet) => petRow(pet, saved.pets));
+    removes.push(...petRemovals(changes.pets, saved.pets));
+  }
   if (plain(draft.petsSecuredPlan) !== p.petsSecuredPlan) {
     if (plain(draft.petsSecuredPlan)) changes.petsSecuredPlan = plain(draft.petsSecuredPlan);
     else { clear.push('petsSecuredPlan'); removes.push('the visit-day plan'); }
@@ -221,7 +240,6 @@ const SECTIONS = {
   pets: { title: 'Pets', rows: petRows, toDraft: petDraft, toSave: petSave, Editor: PetEditor },
 };
 const IDLE = { busy: false, error: '', confirming: null };
-const withoutKeys = (pets) => pets.map(({ from, name, type }) => ({ from, name, type }));
 
 function RemoveCheck({ removes, onYes, onNo }) {
   return (
@@ -237,7 +255,10 @@ function RemoveCheck({ removes, onYes, onNo }) {
 
 function SectionEditor({ name, info, locked, save, onClose }) {
   const { title, toDraft, toSave, Editor } = SECTIONS[name];
-  const facts = info[name];
+  // What this editor was opened on. Saving the other section refreshes `info`; this draft must still be judged, and its
+  // version sent, against the facts the person saw.
+  const [opened] = useState(info);
+  const facts = opened[name];
   const [draft, setDraft] = useState(() => toDraft(facts));
   const [state, setState] = useState(IDLE);
   const blocked = state.busy || locked;
@@ -246,9 +267,8 @@ function SectionEditor({ name, info, locked, save, onClose }) {
     const { changes, clear, removes } = toSave(draft, facts);
     if (!Object.keys(changes).length && !clear.length) return onClose('');
     if (removes.length && !confirmed) return setState({ ...IDLE, confirming: removes });
-    if (changes.pets) changes.pets = withoutKeys(changes.pets);
     setState({ ...IDLE, busy: true });
-    const failure = await save({ section: name, customerId: info.customerId, version: facts.version, changes, clear });
+    const failure = await save({ section: name, customerId: opened.customerId, version: facts.version, changes, clear });
     if (!failure) return onClose('Saved.');
     if (failure.changed) return onClose(`Not saved. Someone else changed the ${title.toLowerCase()} first. This is what is on file now. Tap Edit to try again.`, true);
     return setState({ ...IDLE, error: failure.error });
@@ -288,8 +308,9 @@ function InfoSection({ name, info, locked, save }) {
   );
 }
 
-// Mount it with key={serviceId}: another visit is another card, and a draft never follows to it.
-export default function CustomerInfoCard({ request, serviceId, sections = ['sprinklers', 'pets'], locked = false, style }) {
+// Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
+// the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
+export default function CustomerInfoCard({ request, serviceId, sections = ['sprinklers', 'pets'], locked = false, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -310,16 +331,18 @@ export default function CustomerInfoCard({ request, serviceId, sections = ['spri
       const out = await request(`/admin/visit-customer-info/${serviceId}`, { method: 'PUT', body: JSON.stringify(body) });
       if (!out?.info) return { error: 'Could not confirm the save. Reload the visit and check.' };
       setInfo(out.info);
+      onChanged?.();
       return null;
     } catch (err) {
       const refused = err?.details || err?.body || {};
       if (refused.code === 'info_changed' && refused.info) {
         setInfo(refused.info);
+        onChanged?.();
         return { changed: true };
       }
       return { error: String(err?.message || 'Could not save.').slice(0, 200) };
     }
-  }, [request, serviceId]);
+  }, [request, serviceId, onChanged]);
 
   if (!request || !serviceId || status === 'none') return null;
   return (

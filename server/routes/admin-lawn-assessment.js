@@ -1990,6 +1990,8 @@ router.post('/irrigation-capture', async (req, res, next) => {
     if (parsed.errors.length) return res.status(400).json({ error: parsed.errors[0], details: parsed.errors });
     if (!(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Customer not found' });
     const outcome = await db.transaction(async (trx) => {
+      // The preference lock before the visit row, as every other preference writer takes them: the other way round deadlocks.
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(customerId)]);
       if (isTechnicianRequest(req)) await assertVisitStillOwned(req, trx, serviceId);
       return applyTechIrrigationCaptureToPrefs({ trx, customerId, serviceId, checks: parsed.fields });
     });
