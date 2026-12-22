@@ -70,7 +70,11 @@ beforeEach(() => {
   mockState.tables = { invoices: INVOICE, customers: { first_name: 'Diane', last_name: 'Dizon' } };
   mockRecord.mockResolvedValue({ invoice: INVOICE, receipt: null, closeout: null, settledAmount: 120 });
   mockNotify.mockResolvedValue({ id: 'bell-1' });
-  jest.spyOn(InvoiceService, 'voidInvoice').mockImplementation(async () => { mockState.tables.invoices = { ...INVOICE, status: 'void' }; return mockState.tables.invoices; });
+  jest.spyOn(InvoiceService, 'voidInvoice').mockImplementation(async (_id, { billingTech } = {}) => {
+    const invoice = { ...INVOICE, status: 'void' };
+    if (billingTech) billingTech.committed = invoice;
+    return invoice;
+  });
 });
 afterAll(() => { delete process.env.GATE_TECH_BILLING; });
 

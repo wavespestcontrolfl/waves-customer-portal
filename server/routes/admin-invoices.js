@@ -2334,19 +2334,14 @@ router.post('/:id/charge-card', async (req, res, next) => {
   }
 });
 
-// A technician's void rings once, for the void itself: not for repeating it on an invoice that was already void, and
-// still when a step after it committed failed (voidInvoice throws then, with the invoice void).
+// A technician's void rings once, for the void this request committed (voidInvoice notes it on `tech`): not for a repeat
+// or somebody else's void, and still when a step after the commit failed.
 async function voidForTechnician(req) {
-  // For the bell only: a failed read never stops the void or hides its answer.
-  const read = async () => { try { return await db('invoices').where({ id: req.params.id }).first(); } catch { return null; } };
-  const before = await read();
+  const tech = billingTech(req);
   try {
-    return await InvoiceService.voidInvoice(req.params.id, { billingTech: billingTech(req) });
+    return await InvoiceService.voidInvoice(req.params.id, { billingTech: tech });
   } finally {
-    const after = await read();
-    if (before?.status !== 'void' && after?.status === 'void') {
-      await alertTechBilling(req, { invoice: after, what: `voided ${money(after.total)} invoice`, did: 'voided it' });
-    }
+    if (tech.committed) await alertTechBilling(req, { invoice: tech.committed, what: `voided ${money(tech.committed.total)} invoice`, did: 'voided it' });
   }
 }
 

@@ -58,6 +58,9 @@ async function lockTechVisit(trx, req, visitWhere, { noWait = false } = {}) {
 // Who the money writers prove the route for: undefined for an admin or an automated caller.
 const billingTech = (req) => (isTechnicianRequest(req) ? { techRole: req.techRole, technicianId: req.technicianId } : undefined);
 
+// Proof for the route's bell that this request's own transaction committed, kept even if a later step throws.
+const noteCommitted = (tech, invoice) => { if (tech) tech.committed = invoice; };
+
 // billingAccess checked the route before the write began. The writers call this last inside their transaction, so a
 // customer moved to another technician in between rolls the whole write back. noWait: it never adds to a deadlock.
 async function fenceTechRoute(trx, tech, customerId) {
@@ -121,5 +124,5 @@ async function alertTappedPrepay({ metadata, amount_received: received, amount }
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, fenceTechRoute, techPrepayInvoice, alertTechBilling, alertTechPrepay, alertTappedPrepay, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, fenceTechRoute, techPrepayInvoice, alertTechBilling, alertTechPrepay, alertTappedPrepay, invoiceForCaller, money, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };
