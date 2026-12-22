@@ -2,6 +2,7 @@
 import React, { useState } from "react";
 import { cn } from "../ui";
 import { brandLogo } from "../../lib/brandLogos";
+import { payeeLogo } from "../../lib/moneyBrands";
 
 // `website` is the vendor's own site, never a product or price page (that can be another store).
 // A brand's logo on a white tile, or its first letter when there is no logo or
@@ -27,6 +28,19 @@ export function BrandName({ name, website }) {
     <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle">
       <BrandLogo name={name} website={website} size="sm" />
       <span className="min-w-0 break-words">{name}</span>
+    </span>
+  );
+}
+
+// A payee on the money screens: the logo when `of` (the vendor's name or the bank's text)
+// is a brand we know, else only the text, so a person never gets a letter tile.
+export function PayeeName({ of, children = of }) {
+  const logo = payeeLogo(of);
+  if (!logo) return children;
+  return (
+    <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle">
+      <BrandLogo logo={logo} name={of} size="sm" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
     </span>
   );
 }

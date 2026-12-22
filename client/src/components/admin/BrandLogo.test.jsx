@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test } from 'vitest';
-import { BrandLogo, BrandName } from './BrandLogo';
+import { BrandLogo, BrandName, PayeeName } from './BrandLogo';
 import { brandLogo } from '../../lib/brandLogos';
 
 afterEach(cleanup);
@@ -27,10 +27,14 @@ test.each([
   [undefined],
 ])('gives no logo for %o', (vendor) => expect(brandLogo(vendor)).toBeNull());
 
-test('every shipped vendor logo is used, and every mapped file is shipped', async () => {
+test('every shipped logo is used, and every mapped file is shipped', async () => {
   const folder = resolve(process.cwd(), process.cwd().endsWith('client') ? '.' : 'client', 'public/brands');
   const source = await import('../../lib/brandLogos.js?raw');
-  const mapped = [...source.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]).sort();
+  const money = await import('../../lib/moneyBrands.js?raw');
+  const mapped = [...new Set([
+    ...[...source.default.matchAll(/^ {2}\["([^"]+)"/gm)].map((m) => m[1]),
+    ...[...money.default.matchAll(/^ {2}\[b\("([^"]+)"\)/gm)].map((m) => m[1]),
+  ])].sort();
   expect(existsSync(folder)).toBe(true);
   expect(readdirSync(folder).filter((f) => f !== 'README.md').sort()).toEqual(mapped);
 });
@@ -47,4 +51,12 @@ test('an unknown vendor shows its first letter, hidden from screen readers', () 
   const { container } = render(<BrandLogo name="synthetic Supply" />);
   expect(screen.getByText('S')).toBeInTheDocument();
   expect(container.firstChild).toHaveAttribute('aria-hidden', 'true');
+});
+
+test('a payee gets a logo only when it is a brand we know', () => {
+  const { container, rerender } = render(<PayeeName of="Wawa">Fuel, truck 1</PayeeName>);
+  expect(container.querySelector('img')).toHaveAttribute('src', '/brands/wawa.ico');
+  expect(container).toHaveTextContent(/^Fuel, truck 1$/);
+  rerender(<PayeeName of="Pat Example" />);
+  expect(container.innerHTML).toBe('Pat Example');
 });
