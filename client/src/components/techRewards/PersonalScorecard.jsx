@@ -246,11 +246,20 @@ function RewardDetails({ board, section, notice, privateDetails }) {
   </>;
 }
 
+// "Good morning, Matt" in Eastern time; no name on file gives the greeting alone (owner 2026-12-21).
+export function scoreboardGreeting(name, now = new Date()) {
+  const hour = Number(now.toLocaleString('en-US', { timeZone: 'America/New_York', hour: 'numeric', hourCycle: 'h23' }));
+  const first = String(name || '').trim().split(/\s+/)[0];
+  const words = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return first && !first.includes('@') ? `${words}, ${first}` : words;
+}
+
 export default function PersonalScorecard({ board, onMonthChange, onRefresh, parts, notice, history, privateDetails }) {
   const [section, setSection] = useState('Overview');
   const { monthly, streak, leanV3 } = board;
   if (leanV3?.fieldPaused !== false) {
     return <section aria-label={`Scoreboard for ${board.technician.name}`}>
+      <p className="mb-3 mt-0 text-ui-title font-semibold waves-heading">{scoreboardGreeting(board.technician.name)}</p>
       <Card className="p-4" role="status">Scoreboard paused. Check back when parked and between visits or after your shift.</Card>
       <Button type="button" onClick={onRefresh} className="mt-3 w-full">Check again</Button>
     </section>;
@@ -258,6 +267,7 @@ export default function PersonalScorecard({ board, onMonthChange, onRefresh, par
   // The service includes a tentative Gold month in currentGoldStreak.
   const months = monthly.status === 'closed' ? streak.currentGoldStreak : streak.consecutiveGoldPrior;
   return <section className="personal-score" aria-label={`Scoreboard for ${board.technician.name}`}>
+    <p className="m-0 text-ui-title font-semibold waves-heading [overflow-wrap:anywhere]">{scoreboardGreeting(board.technician.name)}</p>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 className="m-0 text-ui-title font-semibold waves-heading">My scoreboard</h2>
       {board.availableMonths?.length > 0 && <Select aria-label="Scoreboard month" value={board.month} onChange={e => onMonthChange(e.target.value)}>
