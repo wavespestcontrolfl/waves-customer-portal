@@ -164,7 +164,7 @@ export default function LinksTab({
                       </div>
                     </div>
                     <Tag tone={linkTagTone(item.status)} className="shrink-0">
-                      {item.status}
+                      {String(item.status || "").replace(/_/g, " ")}
                     </Tag>
                   </div>
                   <div className="mt-2 grid grid-cols-1 gap-0.5 text-14 text-zinc-500">
