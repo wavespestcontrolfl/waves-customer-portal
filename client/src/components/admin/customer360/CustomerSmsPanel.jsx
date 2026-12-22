@@ -28,7 +28,7 @@ import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
-import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
+import { applyQuickReply, quickReplyDraftRows, refreshLateDraft } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
@@ -93,6 +93,8 @@ function readDraft(customerId) {
     return "";
   }
 }
+// What the box opens with: this person's unsent draft, else the caller's text.
+const seedDraft = (identity, initialDraft) => refreshLateDraft(readDraft(identity), initialDraft) || initialDraft;
 function writeDraft(customerId, value) {
   try {
     const key = draftKey(customerId);
@@ -556,6 +558,7 @@ function CustomerSmsComposer({
   nameCheck,
   quickReplies,
   quickReplyResetKey,
+  draftNote,
   onDraftChange,
   onQuickReplySelect,
   onComposerFocus,
@@ -590,6 +593,7 @@ function CustomerSmsComposer({
             className="text-16 customer-sms-textarea"
             disabled={sending}
           />
+          {draftNote ? <div className="mt-2 text-14 font-medium text-[color:var(--waves-tint-warn-ink)]">{draftNote}</div> : null}
           <GreetingNameNote check={nameCheck} disabled={sending} />
           <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-14" aria-live="polite">
@@ -622,7 +626,7 @@ export default function CustomerSmsPanel({
   isAdmin = true,
   subtitle = "",
   fromNumber,
-  quickReplies = null, onSiteVisitId, link,
+  quickReplies = null, onSiteVisitId, link, draftNote,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
@@ -636,7 +640,7 @@ export default function CustomerSmsPanel({
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [draft, setDraft] = useState(() => (identity ? combineAppendedDraft(readDraft(identity) || initialDraft, appendDraft, readConsultationLine(identity)) : ""));
+  const [draft, setDraft] = useState(() => (identity ? combineAppendedDraft(seedDraft(identity, initialDraft), appendDraft, readConsultationLine(identity)) : ""));
   // The latest draft, for the appendDraft effect to build on without a
   // setState updater (see that effect).
   const draftRef = useRef(draft);
@@ -678,7 +682,7 @@ export default function CustomerSmsPanel({
     setLiveNote("");
     setReviewAsk(identity ? readReviewAsk(identity) : null);
     knownIdsRef.current = new Set();
-    const base = identity ? readDraft(identity) || initialDraft : "";
+    const base = identity ? seedDraft(identity, initialDraft) : "";
     draftRef.current = base;
     setDraft(base);
   }, [identity, initialDraft]);
@@ -939,7 +943,7 @@ export default function CustomerSmsPanel({
         sendError={sendError}
         sentNote={sentNote}
         nameCheck={nameCheck}
-        quickReplies={quickReplies} quickReplyResetKey={identity}
+        quickReplies={quickReplies} quickReplyResetKey={identity} draftNote={draftNote}
         onDraftChange={onDraftChange} onQuickReplySelect={handleQuickReplyTap}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send} sendOnEnter={!isMobile}

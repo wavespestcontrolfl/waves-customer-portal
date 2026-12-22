@@ -21,6 +21,7 @@ import { serviceColor } from '../../lib/service-colors';
 import { TIMEZONE, etDateString, etParts, isETToday, addETDays } from '../../lib/timezone';
 import InlineTechPicker from './InlineTechPicker';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
+import DriveLine, { lateMessageVisit } from './DriveLine';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import VisitNotes from './VisitNotes';
 import { openHoursForTech, hourToHHMM, useHourClock, NOT_OCCUPYING } from './openHours';
@@ -127,61 +128,6 @@ export function sortByWindow(services) {
       return a.i - b.i;
     })
     .map((x) => x.s);
-}
-
-// The drive into a stop, drawn as a thin line above its card (owner
-// 2026-10-05): "59 min drive from <previous stop>". The server stamps each
-// leg on one card only (driveInShown) and names the stop it comes from, so
-// the line stays right when techs' stops interleave. Red when the tech would
-// land past the customer's 2-hour arrival window (driveLateMin), named in
-// clock time (owner 2026-11-01, option A): "23 min drive from <previous
-// stop> · 2h 36m past the 4–6 PM window". Absent fields (week view, older payload)
-// and a leg without coordinates render nothing, never "0 min".
-// Visits that can no longer run late: on the way, being worked, or done.
-const ON_THE_WAY = new Set(['en_route', 'on_site', 'in_progress', 'completed']);
-
-// "15 min" under an hour, else "2h 36m" (the day total's style).
-function lateLabel(min) {
-  const total = Math.round(min);
-  if (total < 60) return `${total} min`;
-  const h = Math.floor(total / 60);
-  return total % 60 ? `${h}h ${total % 60}m` : `${h}h`;
-}
-
-function DriveLine({ service, statusById }) {
-  if (!service.driveInShown || !Number.isFinite(service.driveFromPrevMin)) return null;
-  // The server names the unreached visits that make the stop late
-  // (driveLateServiceIds; a completed first card can sit on a stop still
-  // at risk). Marking them en route changes their status before the next
-  // refresh, so the red drops once every one of them is on the way.
-  const atRisk = Array.isArray(service.driveLateServiceIds) && service.driveLateServiceIds.length
-    ? service.driveLateServiceIds : [service.id];
-  const late = Number.isFinite(service.driveLateMin) && service.driveLateMin > 0
-    && atRisk.some((id) => !ON_THE_WAY.has(statusById?.get(id) ?? service.status));
-  // A finished visit's drive is history (owner 2026-10-05, idea 6) — unless
-  // a later visit at the same stop is still at risk.
-  if (service.status === 'completed' && !late) return null;
-  const from = service.drivePrevName ? ` from ${service.drivePrevName}` : '';
-  // The window the stop misses, as the server measured it (a split visit's
-  // later member or a visit group's shared range, not always this card's).
-  const missed = service.driveLateWindowStart && service.driveLateWindowEnd
-    ? `the ${formatWindow({ windowStart: service.driveLateWindowStart, windowEnd: service.driveLateWindowEnd })} window`
-    : 'the arrival window';
-  return (
-    <div
-      data-drive-line="true"
-      data-drive-late={late ? 'true' : undefined}
-      className={
-        'phone-drive-line flex items-center justify-center text-center text-14 u-nums font-medium ' +
-        (late ? 'bg-alert-bg text-alert-fg' : 'text-ink-secondary')
-      }
-    >
-      <span className="min-w-0">
-        {service.driveFromPrevMin} min drive{from}
-        {late && ` · ${lateLabel(service.driveLateMin)} past ${missed}`}
-      </span>
-    </div>
-  );
 }
 
 // Week-list section header for each day: Today / Tomorrow / else weekday +
@@ -751,11 +697,11 @@ function withOpenHours(sorted, openHours) {
   return rows;
 }
 
-function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
+function MobileDayEntry({ entry, prevName, inlineVisit, compactDay, dateStr, visitsById, reminderBusyId, onReminderStatusChange, onEditReminder, onReassignReminder, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign, onOpenStopMenu, onRefresh, onCreateSlot, freeFor, soleFreeTech }) {
   if (entry.type === 'reminder') {
     return (
       <Fragment>
-        <DriveLine service={entry.reminder} statusById={statusById} />
+        <DriveLine service={entry.reminder} visitsById={visitsById} prevName={prevName} />
         <RouteReminderRow
           reminder={entry.reminder} mobile busy={reminderBusyId === entry.reminder.id}
           onStatusChange={onReminderStatusChange} onEdit={onEditReminder} onReassign={onReassignReminder}
@@ -774,15 +720,17 @@ function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, r
       />
     );
   }
+  // A late line texts its own customer, so that card's row does not repeat the button.
+  const lateVisit = onMessageLate && isETToday(dateStr) ? lateMessageVisit(svc, visitsById, { requireCustomerId: !canAssign }) : null;
   return (
     <Fragment>
-      <DriveLine service={svc} statusById={statusById} />
+      <DriveLine service={svc} visitsById={visitsById} prevName={prevName} onMessage={lateVisit && (() => onMessageLate(lateVisit, svc))} />
       <AppointmentRow
         inlineVisit={inlineVisit?.stop === svc ? inlineVisit : null}
         dayCard={compactDay}
         compact={compactDay && onOpenStopMenu && compactDayStop(svc, dateStr)}
         service={svc} onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol}
-        onViewAudit={onViewAudit} onMessage={onMessage} owesCompletion={owesCompletion}
+        onViewAudit={onViewAudit} onMessage={lateVisit === svc ? undefined : onMessage} owesCompletion={owesCompletion}
         technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
       />
     </Fragment>
@@ -838,7 +786,7 @@ function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeathe
   );
 }
 
-function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
+function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   const sorted = useMemo(() => sortByWindow(services || []), [services]);
   const now = useHourClock();
   // Techs marked out for the day can't take a booking; with the whole roster
@@ -890,7 +838,7 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPl
   // skipped or no-show visit is neither.
   const doneCount = sorted.filter((s) => s.status === 'completed').length;
   const leftCount = sorted.filter((s) => !NOT_OCCUPYING.has(s.status)).length;
-  const statusById = useMemo(() => new Map((services || []).map((s) => [s.id, s.status])), [services]);
+  const visitsById = useMemo(() => new Map((services || []).map((s) => [s.id, s])), [services]);
   return (
     <section>
       <DaySegmentHeader
@@ -905,13 +853,13 @@ function DaySegment({ dateStr, inlineVisit, compactDay, dayWeather = null, dayPl
           No appointments
         </div>
       ) : (
-        displayRows.map((entry) => (
+        displayRows.map((entry, i) => (
           <MobileDayEntry
             key={entry.type === 'reminder' ? `rem-${entry.reminder.id}` : (entry.item.svc ? entry.item.svc.id : `open-${entry.item.hour}`)}
-            entry={entry} inlineVisit={inlineVisit} compactDay={compactDay} dateStr={dateStr} statusById={statusById}
+            entry={entry} prevName={displayRows[i - 1]?.item?.svc?.customerName} inlineVisit={inlineVisit} compactDay={compactDay} dateStr={dateStr} visitsById={visitsById}
             reminderBusyId={reminderBusyId} onReminderStatusChange={onReminderStatusChange} onEditReminder={onEditReminder} onReassignReminder={onReassignReminder}
             onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit}
-            onMessage={onMessage} owesCompletion={owesCompletion} technicians={technicians}
+            onMessage={onMessage} onMessageLate={onMessageLate} owesCompletion={owesCompletion} technicians={technicians}
             canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
             onCreateSlot={onCreateSlot} freeFor={freeFor} soleFreeTech={soleFreeTech}
           />
@@ -961,7 +909,7 @@ function useWeekList({ mode, date, refreshKey, onStatsChange }) {
   return { weekData, setWeekData, weekReady, error };
 }
 
-export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
+export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayWeather = null, dayPlan, date, outlet, place, dayReady = true, offlineSnapshotAt, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, refreshKey, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, onMessageLate, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, bookingHours, onStatsChange }) {
   const { weekData, setWeekData, weekReady, error } = useWeekList({ mode, date, refreshKey, onStatsChange });
 
   const listReady = mode === 'day' ? dayReady && !offlineSnapshotAt : weekReady;
@@ -995,7 +943,7 @@ export default function MobileDispatchList({ mode, inlineVisit, compactDay, dayW
           onEnRoute={enRoute}
           onProtocol={onProtocol}
           onViewAudit={onViewAudit}
-          onMessage={onMessage}
+          onMessage={onMessage} onMessageLate={onMessageLate}
           owesCompletion={owesCompletion}
           technicians={technicians}
           canAssign={canAssign}

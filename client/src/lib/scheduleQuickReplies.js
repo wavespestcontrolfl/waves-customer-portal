@@ -99,15 +99,36 @@ export function resolveQuickReplyFirstName(firstName) {
   return collapsed;
 }
 
-export function buildScheduleQuickReplies(firstName) {
+// "45 minutes", "1 hour", "4 hours 10 minutes": to the nearest 5, never 0.
+function lateDuration(minutes) {
+  const total = Math.max(5, Math.round(minutes / 5) * 5);
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return [h && `${h} ${h === 1 ? "hour" : "hours"}`, m && `${m} minutes`].filter(Boolean).join(" ");
+}
+
+// The late line's own "Running behind" (owner 2026-12-22): the schedule's
+// figure and the window it misses, in place of "about 15 minutes".
+export function runningLateBody({ minutes, window }) {
+  return `We're running about ${lateDuration(minutes)} behind${window ? ` your ${window} window` : ""}. Sorry for the wait!`;
+}
+
+// A late text left unsent keeps the figure it was written with. Reopened from
+// the late line, only that sentence is brought up to date; typed words stay.
+const LATE_SENTENCE_RE = /We're running about [^.]*? behind[^.]*\. Sorry for the wait!/;
+export function refreshLateDraft(savedDraft, lateText) {
+  const fresh = LATE_SENTENCE_RE.exec(lateText || "")?.[0];
+  return fresh ? savedDraft.replace(LATE_SENTENCE_RE, () => fresh) : savedDraft;
+}
+
+// `late` ({ minutes, window }) is set when the sheet opens from a late line.
+export function buildScheduleQuickReplies(firstName, late = null) {
   const greetingName = resolveQuickReplyFirstName(firstName);
   const greeting = `Hi ${greetingName}, it's Waves.`;
-  return SCHEDULE_QUICK_REPLY_TEMPLATES.map((tpl) => ({
-    id: tpl.id,
-    label: tpl.label,
-    body: tpl.body,
-    fullText: `${greeting} ${tpl.body}`,
-  }));
+  return SCHEDULE_QUICK_REPLY_TEMPLATES.map((tpl) => {
+    const body = late && tpl.id === "running_behind" ? runningLateBody(late) : tpl.body;
+    return { id: tpl.id, label: tpl.label, body, fullText: `${greeting} ${body}` };
+  });
 }
 
 const FALLBACK_FULL_TEXTS = new Set(

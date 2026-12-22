@@ -4,6 +4,7 @@ import {
   applyQuickReply,
   buildScheduleQuickReplies,
   quickReplyDraftRows,
+  refreshLateDraft,
   resolveQuickReplyFirstName,
 } from "./scheduleQuickReplies";
 
@@ -143,5 +144,28 @@ describe("scheduleQuickReplies wording & merge rules", () => {
     expect(quickReplyDraftRows(chips, "On my way")).toBe(2);
     expect(quickReplyDraftRows(chips, "Line 1\nLine 2")).toBe(4);
     expect(quickReplyDraftRows(chips, chips[1].fullText)).toBe(4);
+  });
+});
+
+describe("the late line's Running behind text", () => {
+  const lateText = (minutes, window = "3:00\u20135:00 PM") => buildScheduleQuickReplies("Jordan", { minutes, window })[0].fullText;
+
+  it("says the schedule's own figure and window, and changes no other reply", () => {
+    expect(lateText(248)).toBe("Hi Jordan, it's Waves. We're running about 4 hours 10 minutes behind your 3:00\u20135:00 PM window. Sorry for the wait!");
+    expect(buildScheduleQuickReplies("Jordan", { minutes: 248, window: "" }).slice(1)).toEqual(buildScheduleQuickReplies("Jordan").slice(1));
+  });
+
+  it.each([[1, "5 minutes"], [42, "40 minutes"], [58, "1 hour"], [66, "1 hour 5 minutes"], [120, "2 hours"]])(
+    "rounds %i minutes to %s", (minutes, words) => expect(lateText(minutes)).toContain(`about ${words} behind your`));
+
+  it("leaves the window out when the schedule sent none", () => {
+    expect(lateText(40, "")).toBe("Hi Jordan, it's Waves. We're running about 40 minutes behind. Sorry for the wait!");
+  });
+
+  it("brings an unsent late text up to date and keeps the words typed around it", () => {
+    expect(refreshLateDraft(`${lateText(248)} See you soon.`, lateText(60))).toBe(`${lateText(60)} See you soon.`);
+    expect(refreshLateDraft(buildScheduleQuickReplies("Jordan")[0].fullText, lateText(60))).toBe(lateText(60));
+    expect(refreshLateDraft("Is the gate open?", lateText(60))).toBe("Is the gate open?");
+    expect(refreshLateDraft(lateText(248), "")).toBe(lateText(248));
   });
 });
