@@ -607,3 +607,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
 .tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
 .tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }
+/* What waits for the technician, above the scoreboard and the schedule. Takes no space when nothing waits. */
+.tf-landing-notices { display: grid; gap: 12px; background: transparent; }
+.tf-landing-notices:not(:empty) { padding: 12px 12px 0; }
+.tf-landing-notices > * { margin: 0 !important; }

@@ -38,6 +38,7 @@ const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/P
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
+const FieldNotices = lazyPanel(() => import("./FieldNotices"));
 const DispatchPageV2 = lazyPanel(() => import("./DispatchPageV2"));
 const NeighborhoodGateCodesPage = lazyPanel(() => import("./NeighborhoodGateCodesPage"));
 
@@ -198,6 +199,7 @@ export default function AdminDispatchPage() {
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
     >
       {ownsHeader && renderHeader()}{" "}
+      {!isAdmin && [TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab) && <Suspense fallback={null}><FieldNotices /></Suspense>}
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
