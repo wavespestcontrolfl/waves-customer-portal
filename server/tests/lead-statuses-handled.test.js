@@ -195,8 +195,6 @@ describe("lead status 'handled'", () => {
     // IB response-time buckets: the won-per-bucket denominator
     const ib = read('../services/intelligence-bar/leads-tools.js');
     expect(ib).toMatch(/\.whereNotNull\('response_time_minutes'\)\s*\.modify\(scopeToProspects\)/);
-    // BI agent customer snapshot: closeRate = won / all leads in the pipeline map
-    expect(read('../services/bi-agent-tools.js')).toMatch(/where\('first_contact_at', '>=', somDate\)\.modify\(scopeToProspects\)\.select\('status'\)/);
     // campaign actual_leads / actual_conversions
     expect(read('../routes/admin-leads.js')).toMatch(/\.whereNull\('deleted_at'\)\s*\.modify\(scopeToProspects\)\s*\.where\('first_contact_at', '>=', c\.start_date\)/);
     // the money-model lead count

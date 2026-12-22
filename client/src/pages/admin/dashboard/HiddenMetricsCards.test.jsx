@@ -5,7 +5,6 @@ import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import OpsScoreboardCard from "./OpsScoreboardCard";
-import WeeklyBiCard from "./WeeklyBiCard";
 import CashRunwayCard from "./CashRunwayCard";
 
 afterEach(cleanup);
@@ -48,31 +47,6 @@ describe("OpsScoreboardCard", () => {
     );
     expect(screen.getByText("call data unavailable")).toBeInTheDocument();
     expect(screen.getByText("drive data unavailable")).toBeInTheDocument();
-  });
-});
-
-describe("WeeklyBiCard", () => {
-  it("renders summary and toggles action items & anomalies", () => {
-    render(
-      <WeeklyBiCard
-        data={{
-          reports: [{
-            id: "r1",
-            week_of: "2026-11-23",
-            summary: "Revenue rose 12% week over week.",
-            action_items: "- Follow up on 4 unpaid invoices\n- Review voicemail hours",
-            anomalies_section: "Tuesday voicemail rate spiked to 35%.",
-          }],
-        }}
-      />,
-    );
-    expect(screen.getByText("Week of Nov 23, 2026")).toBeInTheDocument();
-    expect(screen.getByText("Revenue rose 12% week over week.")).toBeInTheDocument();
-    expect(screen.queryByText(/Follow up on 4 unpaid invoices/)).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Show 2 action items/ }));
-    expect(screen.getByText("Follow up on 4 unpaid invoices")).toBeInTheDocument();
-    expect(screen.getByText(/Tuesday voicemail rate spiked to 35%\./)).toBeInTheDocument();
   });
 });
 

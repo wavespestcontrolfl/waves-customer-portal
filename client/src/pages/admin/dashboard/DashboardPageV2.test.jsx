@@ -102,9 +102,7 @@ const FIXTURES = {
     aiRouteDays: { share: 0.8, daysFollowed: 4, denominator: 5 },
     customerPickerConversion: { numerator: 3, denominator: 6, share: 0.5 },
   },
-  "/admin/dashboard-ops/bi/reports": {
-    reports: [{ id: "bi-1", week_of: "2026-06-29", summary: "Strong week for pest renewals.", action_items: "- Call overdue accounts" }],
-  },
+  "/admin/dashboard-ops/paid-callbacks": { items: [] },
   "/admin/dashboard/report-engagement": {
     total: { sent: 80, opened: 52, open_rate_pct: 65 },
     reserviceWithin14Days: { pest: { visits: 60, reserviced: 1, rate_pct: 1.7 }, lawn: { visits: 20, reserviced: 0, rate_pct: 0 } },
@@ -391,9 +389,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),
     );
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Weekly Monday BI briefing"),
-    );
+    expect(screen.queryByText("Weekly Monday BI briefing")).not.toBeInTheDocument();
     // GROWTH
     await screen.findByText("Google Reviews");
     expect(document.getElementById("growth")).toContainElement(

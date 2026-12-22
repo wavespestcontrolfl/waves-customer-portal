@@ -146,7 +146,7 @@ describe('agent-control lane policies', () => {
     sb = require('../services/model-switchboard');
   });
 
-  const MANAGED_AGENT_LANES = ['agent_bi', 'agent_lead', 'agent_content', 'agent_meta', 'agent_backlink'];
+  const MANAGED_AGENT_LANES = ['agent_lead', 'agent_content', 'agent_meta', 'agent_backlink'];
   // Lanes that must never substitute a provider: the answer IS the
   // measurement (mention probes), the exam leg is frozen (sealed eval), or a
   // judge whose scores are only comparable on one model (shadow judge). Call
@@ -196,7 +196,7 @@ describe('agent-control lane policies', () => {
     expect(unknown.budget).toEqual(policies.DEFAULT_RUNTIME.budget);
     expect(policies.policyFor(undefined).side_effect_class).toBeNull();
 
-    const agent = policies.policyFor('agent_bi');
+    const agent = policies.policyFor('agent_lead');
     expect(agent.budget).toEqual({ max_steps: 200, max_tool_calls: 400, max_retries: 1, max_cost_usd: null });
     expect(agent.human_wait_alert_ms).toBe(policies.DEFAULT_RUNTIME.human_wait_alert_ms);
     // The merge never hands out the frozen default budget object itself.
@@ -204,7 +204,7 @@ describe('agent-control lane policies', () => {
     expect(policies.DEFAULT_RUNTIME.budget.max_steps).toBe(50);
   });
 
-  it('the six Managed-Agents lanes are session-ledgered with an explicit budget', () => {
+  it('the Managed-Agents lanes are session-ledgered with an explicit budget', () => {
     const sessionLanes = Object.entries(policies.LANE_RUNTIME).filter(([, e]) => e.ledger === 'session').map(([id]) => id).sort();
     expect(sessionLanes).toEqual([...MANAGED_AGENT_LANES].sort());
     for (const id of MANAGED_AGENT_LANES) {

@@ -1,10 +1,7 @@
 'use strict';
 
-// Target resolution + tone for the KPI tiles — shared between the dashboard
-// client (client/src/pages/admin/dashboard/kpi-targets.js, which re-exports
-// these two) and the server (server/services/bi-agent-tools.js
-// get_operations_snapshot), so the Weekly BI Briefing's tone can never
-// disagree with the dashboard tile it is describing.
+// Target resolution + tone for the KPI tiles on the dashboard
+// (client/src/pages/admin/dashboard/kpi-targets.js re-exports these two).
 //
 // DEFAULT_KPI_TARGETS mirrors the thresholds that were hardcoded in the
 // section JSX before the kpi_targets store existed — an empty store or a
