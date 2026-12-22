@@ -114,7 +114,7 @@ describe('Referrals dialogs and payout feedback', () => {
     routes['POST /admin/referrals/enroll'] = () => json(409, { error: 'Already a promoter' });
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Promoters/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Enroll Customer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll customer' }));
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAccessibleName('Enroll Customer as Promoter');
     fireEvent.change(within(dialog).getByLabelText('Search customers to enroll'), { target: { value: 'ada' } });
@@ -128,7 +128,7 @@ describe('Referrals dialogs and payout feedback', () => {
   it('Enroll: a failed customer search says so and new text drops the old rows', async () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Promoters/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Enroll Customer' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Enroll customer' }));
     const dialog = await screen.findByRole('dialog');
     const box = within(dialog).getByLabelText('Search customers to enroll');
     fireEvent.change(box, { target: { value: 'ada' } });
@@ -137,6 +137,35 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.change(box, { target: { value: 'adam' } });
     expect(within(dialog).queryByRole('button', { name: /Ada Lovelace/ })).toBeNull();
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Customers could not be searched');
+  });
+
+  it('Submit referral: needs a name and phone, keeps the draft and the reason on a refusal, closes on success', async () => {
+    const bodies = [];
+    let status = 400;
+    routes['POST /admin/referrals/submit'] = (opts) => {
+      bodies.push(JSON.parse(opts.body));
+      return json(status, status === 400 ? { error: 'promoterId or customerId required' } : { referral: {} });
+    };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit referral' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Submit referral' });
+    const submit = within(dialog).getByRole('button', { name: 'Submit' });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText(/^Friend's name/), { target: { value: 'Pat Friend' } });
+    fireEvent.change(within(dialog).getByLabelText(/^Phone/), { target: { value: '555-0199' } });
+    fireEvent.click(submit);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('promoterId or customerId required');
+    expect(within(dialog).getByLabelText(/^Friend's name/)).toHaveValue('Pat Friend');
+    status = 200;
+    fireEvent.change(within(dialog).getByLabelText('Promoter ID'), { target: { value: 'pr1' } });
+    fireEvent.click(submit);
+    expect(await screen.findByText('Referral submitted')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bodies).toEqual([
+      { promoterId: '', name: 'Pat Friend', phone: '555-0199', email: '', address: '', notes: '' },
+      { promoterId: 'pr1', name: 'Pat Friend', phone: '555-0199', email: '', address: '', notes: '' },
+    ]);
   });
 
   it('Payout approval: shows the server message and blocks a second click while pending', async () => {
@@ -228,7 +257,37 @@ describe('Referrals dialogs and payout feedback', () => {
     await renderPage();
     fireEvent.click(screen.getByRole('button', { name: /^Settings/ }));
     expect(await screen.findByLabelText('Base URL')).toBeInTheDocument();
-    expect(screen.getByLabelText('Invite SMS')).toBeInTheDocument();
-    expect(screen.getAllByRole('button').some((b) => /: (Enabled|Disabled)$/.test(b.getAttribute('aria-label') || ''))).toBe(true);
+    expect(screen.getByLabelText('Invite text')).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Program active' })).toBeDisabled();
+  });
+
+  it('Settings: money reads in dollars and saves whole cents; an untouched amount goes back as it was read', async () => {
+    const stored = { ...SETTINGS, referrer_reward_cents: 2500, min_payout_cents: 1999, bonus_gold_cents: null };
+    routes['GET /admin/referrals/settings'] = () => json(200, { settings: stored });
+    const bodies = [];
+    routes['PUT /admin/referrals/settings'] = (opts) => {
+      bodies.push(JSON.parse(opts.body));
+      return json(200, { settings: bodies.at(-1) });
+    };
+    await renderPage();
+    fireEvent.click(screen.getByRole('button', { name: /^Settings/ }));
+    const reward = () => screen.getByLabelText('Referrer reward ($)');
+    expect(await screen.findByLabelText('Referrer reward ($)')).toHaveValue(25);
+    expect(reward()).toBeDisabled();
+    expect(screen.getByLabelText('Minimum payout ($)')).toHaveValue(19.99);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    fireEvent.change(reward(), { target: { value: '32.55' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(bodies).toHaveLength(1));
+    expect(bodies[0]).toEqual({ ...stored, referrer_reward_cents: 3255 });
+    await screen.findByRole('button', { name: 'Edit settings' });
+
+    // Cancel puts the saved amount back in the box.
+    fireEvent.click(screen.getByRole('button', { name: 'Edit settings' }));
+    fireEvent.change(reward(), { target: { value: '9' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(reward()).toHaveValue(32.55);
+    expect(bodies).toHaveLength(1);
   });
 });
