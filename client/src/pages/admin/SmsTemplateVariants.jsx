@@ -51,7 +51,7 @@ function VariantSummary({ variant, saving, onEdit, onDelete }) {
   const name = variant.name || variant.variant_key;
   return (
     <>
-      <div className="min-w-0 flex-1">
+      <div className="min-w-[220px] flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-14 font-medium text-ink-primary">{name}</span>
           <Badge tone={variant.status === "active" ? "strong" : "neutral"}>{variant.status || "draft"}</Badge>
@@ -71,7 +71,8 @@ function VariantSummary({ variant, saving, onEdit, onDelete }) {
 // `state` and `actions` live in the templates tab, so a variant draft outlives its closed editor.
 export function SmsTemplateVariants({ templateKey, state, actions }) {
   const saving = Boolean(state.saving);
-  const variants = state.byKey[templateKey] || [];
+  const loaded = state.byKey[templateKey];
+  const variants = loaded || [];
   const loadError = state.loadErrors[templateKey];
 
   const row = (variant) => {
@@ -114,7 +115,7 @@ export function SmsTemplateVariants({ templateKey, state, actions }) {
       {loadError ? (
         <ActionFeedback error onRetry={() => actions.load(templateKey)}>Variants could not load: {loadError}</ActionFeedback>
       ) : variants.map(row)}
-      {!loadError && !variants.length ? (
+      {!loadError && loaded && !variants.length ? (
         <div className="text-14 text-ink-tertiary">No active SMS variants configured for this template.</div>
       ) : null}
     </div>

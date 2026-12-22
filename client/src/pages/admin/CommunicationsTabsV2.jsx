@@ -37,15 +37,14 @@
 //   return many records. Confirm reasonable bounded response size.
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useState, useEffect, useRef } from "react";
-import { SmsTemplateVariants, variantDraftId } from "./SmsTemplateVariants";
+import { SmsTemplateEditor } from "./SmsTemplateEditor";
+import { SmsTemplateIssues, SmsTemplateList } from "./SmsTemplateList";
+import { variantDraftId } from "./SmsTemplateVariants";
 import {
   ActionFeedback,
-  Badge,
   Button,
   Card,
   CardBody,
-  Switch,
-  Textarea,
   Table,
   THead,
   TBody,
@@ -92,35 +91,12 @@ function variantDraftFrom(variant = {}) {
   };
 }
 
-function issueMetadata(issue = {}) {
-  const value = issue.metadata || {};
-  if (typeof value === "object" && !Array.isArray(value)) return value;
-  try {
-    const parsed = JSON.parse(value);
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function issueTime(value) {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-}
-
 // ── SMS Templates Tab ───────────────────────────────────────────────
 
 export function SmsTemplatesTabV2() {
   const [templates, setTemplates] = useState([]);
   const [loading, setLoading] = useState(true);
-  // Open editors by template id, so opening a second one keeps the first one's text.
+  // Unsaved text by template id, so opening another template keeps it.
   const [drafts, setDrafts] = useState({});
   const setDraft = (id, body) => setDrafts((prev) => ({ ...prev, [id]: body }));
   const [saving, setSaving] = useState(null);
@@ -135,8 +111,8 @@ export function SmsTemplatesTabV2() {
   const [variantErrors, setVariantErrors] = useState({});
   const [variantSaving, setVariantSaving] = useState(null);
   const [templateIssues, setTemplateIssues] = useState([]);
-  const [filter, setFilter] = useState("all");
-  const [highlightKey, setHighlightKey] = useState(null);
+  const [search, setSearch] = useState("");
+  const [selectedId, setSelectedId] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [issuesError, setIssuesError] = useState(false);
@@ -177,14 +153,7 @@ export function SmsTemplatesTabV2() {
     const match = templates.find((t) => t.template_key === key);
     if (!match) return;
     hashApplied.current = true;
-    setFilter("all");
-    setHighlightKey(key);
-    window.setTimeout(() => {
-      document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({
-        block: "center",
-        behavior: "smooth",
-      });
-    }, 80);
+    jumpToTemplate(key);
   }, [templates]);
 
   const handleSave = async (id) => {
@@ -391,23 +360,25 @@ export function SmsTemplatesTabV2() {
     setLoadAttempt((n) => n + 1);
   };
 
-  const jumpToTemplate = (templateKey) => {
-    if (!templateKey) return;
-    setFilter("all");
-    setHighlightKey(templateKey);
-    window.setTimeout(() => {
-      document.getElementById(`sms-template-row-${templateKey}`)?.scrollIntoView({
-        block: "center",
-        behavior: "smooth",
-      });
-    }, 80);
+  const showRow = (key) => {
+    window.setTimeout(() => document.getElementById(`sms-template-row-${key}`)?.scrollIntoView({ block: "center", behavior: "instant" }), 80);
   };
-
-  const categories = [...new Set(templates.map((t) => t.category))];
-  const filtered =
-    filter === "all"
-      ? templates
-      : templates.filter((t) => t.category === filter);
+  const openTemplate = (template) => {
+    setSelectedId(template.id);
+    loadVariants(template.template_key);
+  };
+  const jumpToTemplate = (templateKey) => {
+    const match = templates.find((t) => t.template_key === templateKey);
+    if (!match) return;
+    setSearch("");
+    openTemplate(match);
+    showRow(templateKey);
+  };
+  const selected = templates.find((t) => t.id === selectedId);
+  const backToList = () => {
+    setSelectedId(null);
+    showRow(selected.template_key);
+  };
 
   if (loading)
     return (
@@ -432,202 +403,50 @@ export function SmsTemplatesTabV2() {
         </ActionFeedback>
       ) : null}
       {toggleError ? <ActionFeedback error>{toggleError}</ActionFeedback> : null}
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div className="text-14 text-ink-secondary">
-          <span className="font-mono u-nums text-ink-primary">{filtered.length}</span> SMS templates
-        </div>
-        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Template categories">
-          <Button aria-pressed={filter === "all"} onClick={() => setFilter("all")} className="min-w-11">
-            All
-          </Button>
-          {categories.map((c) => (
-            <Button key={c} aria-pressed={filter === c} onClick={() => setFilter(c)}>
-              {c}
-            </Button>
-          ))}
-        </div>
-      </div>
       {issuesError ? (
         <ActionFeedback error onRetry={() => setIssuesAttempt((n) => n + 1)}>
           Recent template issues are unavailable.
         </ActionFeedback>
       ) : null}
-      {templateIssues.length ? (
-        <Card>
-          <CardBody>
-            <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-              <div className="text-14 font-medium text-ink-primary">
-                Recent template issues
-              </div>
-              <Button
-                size="sm"
-                onClick={() => adminFetch("/admin/sms-templates/issues?limit=10")
-                  .then((d) => {
-                    setTemplateIssues(d.issues || []);
-                    setIssuesError(false);
-                  })
-                  .catch(() => setIssuesError(true))}
-              >
-                Refresh
-              </Button>
-            </div>
-            <div className="flex flex-col gap-2">
-              {templateIssues.map((issue) => {
-                const meta = issueMetadata(issue);
-                return (
-                  <button
-                    key={issue.id || `${meta.template_key}-${issue.created_at}`}
-                    type="button"
-                    onClick={() => jumpToTemplate(meta.template_key)}
-                    className="w-full text-left rounded-xs border-hairline border-zinc-200 bg-zinc-50 hover:bg-zinc-100 transition-colors p-2"
-                  >
-                    <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-14 font-mono text-ink-primary">
-                        {meta.template_key || "unknown_template"}
-                      </span>
-                      <span className="text-14 text-ink-tertiary">
-                        {issueTime(issue.created_at)}
-                      </span>
-                    </div>
-                    <div className="mt-1 text-14 text-ink-secondary">
-                      {meta.event_type || "render_issue"}: {meta.reason || "Template could not render"}
-                    </div>
-                    {(meta.workflow || meta.entity_id) ? (
-                      <div className="mt-1 text-14 text-ink-tertiary">
-                        {[meta.workflow, meta.entity_type, meta.entity_id].filter(Boolean).join(" · ")}
-                      </div>
-                    ) : null}
-                    {meta.unresolved_placeholders?.length ? (
-                      <div className="mt-1 text-14 text-alert-fg">
-                        {meta.unresolved_placeholders.map((key) => `{${key}}`).join(", ")}
-                      </div>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-          </CardBody>
-        </Card>
-      ) : null}
-      <div className="flex flex-col gap-2">
-        {filtered.map((t) => (
-          <Card
-            key={t.id}
-            id={`sms-template-row-${t.template_key}`}
-            className={cn(
-              "transition-shadow",
-              highlightKey === t.template_key && "ring-2 ring-zinc-900 ring-offset-2",
-            )}
-          >
-            <CardBody>
-              <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-                <div className="flex items-center gap-2 flex-wrap">
-                  <span className="text-14 font-medium text-ink-primary">
-                    {t.name}
-                  </span>
-                  <Badge tone="neutral" className="capitalize">
-                    {t.category}
-                  </Badge>
-                  {t.is_internal && <Badge tone="neutral">Internal</Badge>}
-                </div>
-                <div className="flex items-center gap-2">
-                  <Switch
-                    aria-label={`${t.is_active ? 'Disable' : 'Enable'} ${t.name}`}
-                    checked={t.is_active}
-                    disabled={!!togglingIds[t.id]}
-                    onChange={() => toggleActive(t)}
-                  />
-                  {drafts[t.id] !== undefined ? (
-                    <>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        onClick={() => handleSave(t.id)}
-                        disabled={Boolean(saving)}
-                      >
-                        {saving === t.id ? "Saving…" : "Save"}
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => setDraft(t.id, undefined)}
-                      >
-                        Cancel
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      onClick={() => {
-                        setDraft(t.id, t.body);
-                        setSaveError(t.id, "");
-                        loadVariants(t.template_key);
-                      }}
-                    >
-                      Edit
-                    </Button>
-                  )}
-                  {canDeleteSmsTemplate(t) ? (
-                    <Button
-                      variant="ghost" size="sm"
-                      aria-label={`Delete ${t.name}`}
-                      onClick={() => handleDelete(t)}
-                      disabled={deleting === t.id}
-                    >
-                      Delete
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-              {drafts[t.id] !== undefined ? (
-                <div className="flex flex-col gap-2">
-                  <Textarea
-                    aria-label={`${t.name} text`}
-                    value={drafts[t.id]}
-                    onChange={(e) => {
-                      setDraft(t.id, e.target.value);
-                      setSaveError(t.id, "");
-                    }}
-                    rows={4}
-                  />
-                  {saveErrors[t.id] ? (
-                    <div className="text-14 text-alert-fg">{saveErrors[t.id]}</div>
-                  ) : null}
-                  <SmsTemplateVariants templateKey={t.template_key} state={variantState} actions={variantActions} />
-                </div>
-              ) : (
-                <div className="text-14 text-ink-secondary leading-relaxed whitespace-pre-wrap">
-                  {t.body}
-                </div>
-              )}
-              {(() => {
-                const vars = (() => {
-                  if (!t.variables) return [];
-                  if (Array.isArray(t.variables)) return t.variables;
-                  if (typeof t.variables !== "string") return [];
-                  try {
-                    const parsed = JSON.parse(t.variables);
-                    return Array.isArray(parsed) ? parsed : [];
-                  } catch {
-                    return [];
-                  }
-                })();
-                return vars.length > 0 ? (
-                  <div className="mt-2 flex gap-1 flex-wrap">
-                    {vars.map((v) => (
-                      <span
-                        key={v}
-                        className="text-14 px-1.5 py-0.5 rounded-xs bg-zinc-50 text-ink-tertiary border-hairline border-zinc-200 font-mono"
-                      >
-                        {`{${v}}`}
-                      </span>
-                    ))}
-                  </div>
-                ) : null;
-              })()}
-            </CardBody>
-          </Card>
-        ))}
+      <div className="grid items-start gap-4 md:grid-cols-[minmax(280px,2fr)_minmax(0,3fr)]">
+        {/* A phone shows the list or the open template; a desktop shows both. */}
+        <div className={cn("flex min-w-0 flex-col gap-4", selected && "max-md:hidden")}>
+          {templateIssues.length ? (
+            <SmsTemplateIssues issues={templateIssues} onOpen={jumpToTemplate} onRefresh={() => setIssuesAttempt((n) => n + 1)} />
+          ) : null}
+          <SmsTemplateList
+            templates={templates}
+            search={search}
+            onSearch={setSearch}
+            selectedId={selectedId}
+            isUnsaved={(t) => drafts[t.id] !== undefined && drafts[t.id] !== t.body}
+            togglingIds={togglingIds}
+            onSelect={openTemplate}
+            onToggle={toggleActive}
+          />
+        </div>
+        {selected ? (
+          <div className="flex min-w-0 flex-col items-start gap-2 md:sticky md:top-40 md:max-h-[calc(100vh-11rem)] md:overflow-y-auto [&>*]:w-full">
+            {/* On a phone, focus brings the top of the opened template into view. */}
+            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:!hidden" onClick={backToList}>Back to text templates</Button>
+            <SmsTemplateEditor
+              template={selected}
+              draft={drafts[selected.id]}
+              error={saveErrors[selected.id]}
+              saving={Boolean(saving)}
+              deleting={deleting === selected.id}
+              onDraft={(body) => {
+                setDraft(selected.id, body);
+                setSaveError(selected.id, "");
+              }}
+              onSave={() => handleSave(selected.id)}
+              onDelete={canDeleteSmsTemplate(selected) ? () => handleDelete(selected) : undefined}
+              variants={{ state: variantState, actions: variantActions }}
+            />
+          </div>
+        ) : (
+          <div className="text-14 text-ink-secondary max-md:hidden">Choose a template to read or change its text.</div>
+        )}
       </div>
     </div>
   );
