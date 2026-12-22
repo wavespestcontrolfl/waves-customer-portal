@@ -185,7 +185,7 @@ describe('send paths resolve the single recipient through the opt-in hold', () =
     const source = read('services/review-request.js');
     expect(source.match(/getServiceContactSmsRecipient\(/g).length).toBe(1);
     expect(source).toMatch(/const destinations = \[\.\.\.new Set\(\[getServiceContactSmsRecipient\(owner\)\.phone, owner\?\.phone\]/);
-    expect(source.match(/await resolveServiceContactSmsRecipient\(/g).length).toBe(4);
+    expect(source.match(/await resolveServiceContactSmsRecipient\(/g).length).toBe(5); // the fifth: a staff text's last number check
   });
 
   test('the staff review-request card pins and rechecks the same recipient the sender resolves', () => {

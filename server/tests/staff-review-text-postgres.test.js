@@ -166,16 +166,6 @@ postgres('review text from the app', () => {
     expect(texts()).toBe(0);
   });
 
-  test('after an on-site text the finish mints no second link; without one it does', async () => {
-    for (const [send, expected] of [[true, null], [false, expect.objectContaining({ url: expect.any(String) })]]) {
-      const id = await customer();
-      const visitId = await visit(id, matt, { status: 'on_site' });
-      if (send) await sendIt(asTech(matt), { visitId });
-      const serviceRecordId = await add('service_records', { customer_id: id, scheduled_service_id: visitId, technician_id: matt, service_date: day(0), service_type: 'Pest Control' });
-      expect(await Review.createInline({ customerId: id, serviceRecordId })).toEqual(expected);
-    }
-  });
-
   test('an older visit of his own is refused; the newer one goes', async () => {
     const id = await customer();
     const older = await visit(id, matt, { scheduled_date: day(-20) });

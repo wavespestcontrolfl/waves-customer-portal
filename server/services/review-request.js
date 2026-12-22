@@ -3421,9 +3421,6 @@ const ReviewService = {
     if (serviceRecordId) {
       const existing = await db("review_requests")
         .where({ service_record_id: serviceRecordId })
-        // A staff review text sent on site, before this visit had a record, is this visit's ask too.
-        .orWhere((q) => q.where({ customer_id: customerId, triggered_by: "staff_review_text" }).where("sms_sent_at", ">", new Date(Date.now() - 30 * 86400000)))
-        .orderByRaw("sms_sent_at DESC NULLS LAST")
         .first();
       if (existing) {
         if (
