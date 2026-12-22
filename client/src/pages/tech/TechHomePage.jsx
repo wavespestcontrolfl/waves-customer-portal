@@ -98,6 +98,7 @@ import TechEstimateSheet from '../../components/tech/TechEstimateSheet';
 import useTechEstimateSetup from '../../components/tech/useTechEstimates';
 import VisualNotesPanel from '../../components/tech/VisualNotesPanel';
 import { useFeatureFlag, useFeatureFlagReady } from '../../hooks/useFeatureFlag';
+import { ReportFieldsFailed, useReportFields } from '../../hooks/useReportFields';
 import {
   bindStaffSocketTokenExpiry,
   clearStaffDeviceData,
@@ -1106,16 +1107,7 @@ export default function TechHomePage({ section = 'today' }) {
     setContinueProjectId(null);
     fetchSchedule();
   }, [fetchSchedule, projectEditorDirty, confirm]);
-  const [projectTypesRegistry, setProjectTypesRegistry] = useState(null);
-  useEffect(() => {
-    if (!continueProjectId || projectTypesRegistry) return;
-    fetch(`${API}/api/admin/projects/types`, {
-      headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
-    })
-      .then((r) => r.json())
-      .then((d) => setProjectTypesRegistry(d.types || {}))
-      .catch(() => setProjectTypesRegistry({}));
-  }, [continueProjectId, projectTypesRegistry]);
+  const reportFields = useReportFields(Boolean(continueProjectId));
   const openProjectOrContinue = useCallback((service) => {
     // Terminal guard (Codex P1 + r3, stricter than DispatchPageV2's
     // projectCompletionIsClosed on purpose): a completed visit, a closed
@@ -1401,9 +1393,10 @@ export default function TechHomePage({ section = 'today' }) {
                 Loading report…
               </div>
             )}>
+              <ReportFieldsFailed fields={reportFields} card className="mb-3" />
               <ProjectDetail
                 projectId={continueProjectId}
-                typesRegistry={projectTypesRegistry}
+                typesRegistry={reportFields.registry}
                 onDirtyChange={setProjectEditorDirty}
                 onClose={closeProjectEditor}
                 onChanged={() => fetchSchedule()}
