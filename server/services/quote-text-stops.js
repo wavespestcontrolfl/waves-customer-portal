@@ -49,6 +49,7 @@ async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
   const customerIds = [estimate.customer_id, ...customers.map((c) => c.id)].filter(Boolean);
   const leads = await byPhone(recent('leads'), 'phone').select('email');
   const addresses = [estimate, ...customers, ...leads].map((r) => String(r.customer_email || r.email || '').trim().toLowerCase()).filter(Boolean);
+  const leadIds = byPhone(conn('leads'), 'phone').select('id');
   const theirs = (table) => recent(table).whereIn('customer_id', customerIds);
 
   const checks = [
@@ -89,7 +90,7 @@ async function quoteTextStop(conn, { estimateId, phoneDigits, openStatuses }) {
       .where((q) => q.whereNotNull('assigned_to').orWhereNotNull('deleted_at').orWhereNotIn('status', UNWORKED_LEAD_STATUSES))],
     ['staff_contact', () => recent('lead_activities').whereIn('activity_type', CONTACT_ACTIVITIES)
       .whereRaw("COALESCE(performed_by, '') <> 'system'")
-      .whereIn('lead_id', byPhone(conn('leads'), 'phone').select('id'))],
+      .whereIn('lead_id', leadIds)],
     // The form's own unsent draft is not a quote they have.
     ['other_quote', () => byPhone(conn('estimates'), 'customer_phone').whereNot({ id: estimateId }).whereNull('archived_at')
       .where('created_at', '>=', estimate.created_at).whereRaw("NOT (source = 'lead_webhook' AND status = 'draft')")],
