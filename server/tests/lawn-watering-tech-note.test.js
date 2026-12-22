@@ -60,7 +60,7 @@ function harness({ noClaim, notes = {}, svc = {}, sendTechNotification, claimed 
   };
   const deps = {
     db, sendCustomerMessage: jest.fn(), getTemplate: jest.fn(), mergeNotes, raiseAdminAlert,
-    sendTechNotification: tech, throwIfDeliveryUnverified: (r) => r,
+    sendTechNotification: tech, pushFieldTechnician: jest.fn(async () => true), throwIfDeliveryUnverified: (r) => r,
   };
   return { state, deps, mergeNotes, raiseAdminAlert, tech, db };
 }
@@ -82,6 +82,10 @@ describe('lawn watering tech note', () => {
         reason: 'water_in_conflict',
       },
     }, expect.anything());
+    // The card is read too late on its own: the technician's phone rings too (owner 2026-12-21).
+    expect(h.deps.pushFieldTechnician.mock.calls).toEqual([['tech-1', {
+      title: 'Do not water this lawn now', body: h.tech.mock.calls[0][1].message, tag: 'lawn_watering_tech_note:svc-1',
+    }]]);
     expect(h.raiseAdminAlert).not.toHaveBeenCalled();
     expect(h.deps.sendCustomerMessage).not.toHaveBeenCalled();
     // The marker is claimed in the card's own transaction, never by a separate write.
@@ -151,6 +155,7 @@ describe('lawn watering tech note', () => {
     const h = harness({ noClaim: CONFLICT, claimed: 0 });
     expect(await sendLawnWateringSms(h.state, h.deps)).toEqual({ status: 'tech_noted_no_instruction' });
     expect(h.tech).not.toHaveBeenCalled();
+    expect(h.deps.pushFieldTechnician).not.toHaveBeenCalled();
     expect(h.raiseAdminAlert).not.toHaveBeenCalled();
     expect(h.state.notes.lawnWateringTechNoteAt).toBeUndefined();
   });

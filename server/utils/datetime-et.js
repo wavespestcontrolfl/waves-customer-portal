@@ -491,6 +491,41 @@ function etCalendarDaysUntil(value, now = new Date()) {
   return Math.round((Date.parse(etCalendarDayOf(value)) - Date.parse(etDateString(now))) / 86400000);
 }
 
+// Start (00:00:00) and end (23:59:59) of an Eastern calendar day, DST-safe.
+// Accepts a 'YYYY-MM-DD' date string (read literally as that ET day) or a Date
+// / timestamp string (resolved to its America/New_York calendar day).
+function resolveETDayString(input = new Date()) {
+  if (typeof input === 'string') {
+    const literal = validCalendarDate(input);
+    if (literal) return literal;
+  }
+  const at = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(at.getTime())) return null;
+  return etDateString(at);
+}
+
+function startOfETDay(input = new Date()) {
+  const day = resolveETDayString(input);
+  return day ? parseETDateTime(`${day}T00:00:00`) : new Date(NaN);
+}
+
+function endOfETDay(input = new Date()) {
+  const day = resolveETDayString(input);
+  return day ? parseETDateTime(`${day}T23:59:59`) : new Date(NaN);
+}
+
+// End of the Eastern calendar day (23:59:59 America/New_York) N ET calendar
+// days after `base`. Uses ET calendar arithmetic (never a fixed -4/-5 offset
+// or raw +N*86400s) so DST transitions and late-night UTC dates always land at
+// 23:59:59 America/New_York of the date the customer page prints.
+function endOfETDayAfterDays(base = new Date(), days = 0) {
+  const day = resolveETDayString(base);
+  if (!day) return new Date(NaN);
+  const offset = Number.isFinite(Number(days)) ? Number(days) : 0;
+  const targetDay = etDateString(addETDays(parseETDateTime(`${day}T12:00:00`), offset));
+  return parseETDateTime(`${targetDay}T23:59:59`);
+}
+
 function dateOnlyString(value) {
   if (!value) return value;
   if (value instanceof Date) return value.toISOString().slice(0, 10);
@@ -502,6 +537,7 @@ module.exports = {
   lastCompletedWeekEndingET,
   TZ, parseETDateTime, parseQuotedETDeadline, parseQuotedETDay, expandWeekdayAbbreviations, etWallClockOccurrences, formatETDay, formatETDate, formatETDateWithYear, formatETDayDate, formatETTime, etCalendarDayOf, etCalendarDaysUntil,
   etParts, etDateString, etOffsetIso, addETDays, addETBusinessDays, addETDaysAtWallClock, addETMonthsByWeekday, etNthWeekdayOfMonth, startOfETMonth,
+  startOfETDay, endOfETDay, endOfETDayAfterDays,
   etMonthStart, etMonthEnd, etQuarterStart, etYearStart, etWeekStart, validCalendarDate, validScheduleDate,
   sameDayWindowElapsed, windowDurationMinutes, deriveWindowEnd,
 };

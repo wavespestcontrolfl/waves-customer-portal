@@ -32,12 +32,15 @@ const DISPOSITION_MISMATCH_ALERT = 0.05;
 // appointment_agreed is graded by the extractor's own rule text (one source):
 // a paraphrase here drifted from production twice (10-05, #5994).
 const { auditAppointmentContract } = require('./prompts/appointment-confirmed-rules');
+const { SPAM_RULES } = require('./prompts/spam-rules');
 
 const auditPromptWith = (contract) => `You are auditing one phone-call analysis for Waves Pest Control (pest control + lawn care, SW Florida; "Agent" = staff, "Caller" = the external customer/contact). Judge ONLY from the transcript. Return ONLY JSON:
 {"is_lead": boolean, "is_spam": boolean, "is_voicemail": boolean, "appointment_agreed": boolean, "quote_promised": boolean, "complaint": boolean, "excerpt": "<=25 words supporting your most important judgment"}
 Rules: a two-party conversation (both speakers 3+ turns) is never a voicemail; a caller with a service request/address/quoted price is never spam; is_lead uses production's meaning: true only for a NEW prospect, a caller who is not yet a Waves customer and asks about service, prices or a first booking (a prospect calling back about an earlier quote still counts). A current Waves customer is never a new lead, even when asking about another or additional service, a quote, a new pest or a visit. A call about a visit set before this call is not a new lead either, even from a caller who is not yet a customer: confirming, checking on or rescheduling a visit already booked or promised for a stated day or time, or asking why no one came for it, is scheduling for that visit, as production files it; such a caller is a new lead only when they also ask for service beyond that visit. A prospect who was only promised a callback and gets a first visit set on this call is still a new lead. A CALLER ON FILE line, when present, says what the caller's number matched before the call; rely on it unless the transcript shows the caller is a different person asking about their own property. Each transcript is preceded by a CALL DIRECTION line — read it, since it can warn that the printed speaker labels are unreliable and tell you to judge by what each party says instead.
 appointment_agreed is production's appointment_confirmed field: answer it exactly as these production extraction rules decide it (the preferred_date_time and confirmed_start_at details do not apply to you):
-${contract}`;
+${contract}
+is_spam is production's field too: answer it by these production extraction rules (lead_quality does not apply to you):
+${SPAM_RULES}`;
 // AUDIT_PROMPT grades an answer the V2 extractor wrote (its four V2-only confirmation rules
 // included); AUDIT_PROMPT_V1 grades an answer the V1 extractor wrote. auditPromptFor picks.
 const AUDIT_PROMPT = auditPromptWith(auditAppointmentContract('the date the call took place'));
@@ -432,6 +435,22 @@ function productionAnswers(call) {
   };
 }
 
+// Production raises the spam flag on every wrong number on purpose: the flag stops
+// the call from creating a customer (extraction-compat HARD_SPAM_CALL_NATURES), and
+// the disposition holds the real answer. When that disposition is wrong_number_closed
+// and the auditor heard no lead and no complaint, the two agree, so the flag is not a spam mistake.
+// A lead, complaint, booking or quote heard on such a call still counts.
+function isAgreedWrongNumber(call, prod, verdict) {
+  return prod.is_spam && call.disposition === 'wrong_number_closed' && verdict.is_spam === false
+    && !['is_lead', 'complaint', 'appointment_agreed', 'quote_promised'].some((f) => verdict[f] === true);
+}
+
+// The fields where the auditor disagrees with production.
+function auditDiffs(call, prod, verdict) {
+  const agreedWrongNumber = isAgreedWrongNumber(call, prod, verdict);
+  return Object.keys(prod).filter((f) => Boolean(prod[f]) !== Boolean(verdict[f]) && !(f === 'is_spam' && agreedWrongNumber));
+}
+
 // One call to every live provider, then one record per provider that
 // answered, each handed the others' answers. Returns { typesafe, cloudflare }
 // as 'recorded' | 'failed' (cloudflare only when asked).
@@ -577,12 +596,11 @@ async function runSelfAudit(depsIn = {}) {
     }
     audited++;
     const prod = productionAnswers(call);
-    const diffs = [];
-    for (const f of Object.keys(prod)) {
-      checkedFields++;
-      if (Boolean(prod[f]) !== Boolean(verdict[f])) { disagreements++; diffs.push(f); }
-    }
-    if (prod.is_spam && verdict.is_spam === false) spamFalsePositives++;
+    const diffs = auditDiffs(call, prod, verdict);
+    checkedFields += Object.keys(prod).length;
+    disagreements += diffs.length;
+    const spamFalsePositive = prod.is_spam && diffs.includes('is_spam');
+    if (spamFalsePositive) spamFalsePositives++;
     // ANY terminal disposition that routes an auditor-confirmed lead away
     // from revenue counts as drift — not just the discard-shaped ones.
     const LEAD_LOSING = ['spam_discarded', 'wrong_number_closed', 'no_action_needed', 'vendor_logged', 'voicemail_processed', 'cancellation_processed'];
@@ -598,8 +616,8 @@ async function runSelfAudit(depsIn = {}) {
           twilio_call_sid: call.twilio_call_sid,
           call_created_at: call.created_at,
           audit_source: 'self_audit',
-          category: f === 'is_spam' && prod.is_spam && !verdict.is_spam ? 'spam_false_positive' : 'field_drift',
-          severity: f === 'is_spam' && prod.is_spam && !verdict.is_spam ? 'customer_harm' : 'data_quality',
+          category: f === 'is_spam' && spamFalsePositive ? 'spam_false_positive' : 'field_drift',
+          severity: f === 'is_spam' && spamFalsePositive ? 'customer_harm' : 'data_quality',
           field: f,
           old_value: String(prod[f]),
           new_value: String(Boolean(verdict[f])),

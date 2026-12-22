@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
 import { matchingProducts, productSearch } from "./fieldProductSearch";
@@ -232,4 +232,78 @@ it("answers dictated words at once, with no Search button to press", async () =>
   expect(screen.queryByRole("button", { name: "Search" })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
   expect(await screen.findByText("Reviewed passage")).toBeVisible();
+});
+
+const sop = { available: true, revision: "abc1234567", effectiveDate: "2026-10-01", grass: null, mainGoal: "Lower the count.",
+  service: { ...services[0], month: null, visitTitle: "Barrier visit" },
+  labels: { sections: ["Safety", "Steps", "If needed", "Notes"], notice: "Check the product label before use." },
+  safetyRules: ["Wear gloves."], primaryLines: ["Treat foliage."], secondaryLines: ["Skip blooms."], notes: ["Log standing water."],
+  products: [{ product: "Training A", epa: "123-456", labelUrl: "https://example.test/a.pdf", sdsUrl: "https://example.test/a-sds.pdf" },
+    { product: "Old Dust", labelUrl: "https://example.test/old.pdf", archived: true, documentNote: "Check the container." }] };
+const json = body => async () => ({ ok: true, json: async () => body });
+const catalogOf = list => json({ services: list, products });
+
+async function openSop(name = "View Monthly service SOP") {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  fireEvent.click(await screen.findByRole("button", { name }));
+  return screen.findByRole("dialog");
+}
+
+it("shows the whole SOP on screen from the PDF's own request and returns focus on Escape", async () => {
+  adminFetch.mockClear();
+  adminFetch.mockImplementationOnce(catalogOf(services)).mockImplementationOnce(json(sop));
+  const dialog = await openSop();
+  expect(dialog).toHaveAccessibleName("Monthly service SOP");
+  await within(dialog).findByText("Treat foliage.");
+  for (const text of ["Barrier visit", "Effective 2026-10-01", "Revision abc1234567", "Check the product label before use.",
+    "Lower the count.", "Wear gloves.", "Skip blooms.", "Log standing water.", "Check the container."]) expect(within(dialog).getByText(text)).toBeVisible();
+  expect(within(dialog).getByRole("link", { name: "Label" })).toHaveAttribute("href", "https://example.test/a.pdf");
+  expect(within(dialog).getByRole("link", { name: "SDS" })).toHaveAttribute("href", "https://example.test/a-sds.pdf");
+  expect(within(dialog).getByRole("link", { name: "Archived label" })).toHaveAttribute("href", "https://example.test/old.pdf");
+
+  adminFetch.mockImplementationOnce(async () => ({ ok: false, headers: new Headers() }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Download PDF" }));
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("Could not download");
+  const [viewed, saved] = adminFetch.mock.calls.slice(1).map(([url]) => new URL(url, "https://example.test").searchParams);
+  expect(saved.get("pdf")).toBe("1");
+  for (const key of ["serviceId", "month", "grass", "visit"]) expect(viewed.get(key)).toBe(saved.get(key));
+
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "View Monthly service SOP" })).toHaveFocus();
+  expect(screen.getByText(/Could not download/)).toBeVisible();
+});
+
+it("recovers from a failed load by retry and by reconnecting", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  adminFetch.mockImplementationOnce(catalogOf(services)).mockRejectedValueOnce(new TypeError("offline"));
+  const dialog = await openSop();
+  expect(await within(dialog).findByRole("alert")).toHaveTextContent("You are offline");
+  expect(within(dialog).queryByRole("button", { name: "Download PDF" })).toBeNull();
+  online.mockReturnValue(true);
+  adminFetch.mockRejectedValueOnce(new Error("server"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  expect(await within(dialog).findByText("Could not load this SOP.")).toBeVisible();
+  adminFetch.mockImplementation(async url => (url.includes("services=1") ? catalogOf(services)() : json(sop)()));
+  act(() => { window.dispatchEvent(new Event("online")); });
+  expect(await within(dialog).findByText("Treat foliage.")).toBeVisible();
+  // The reconnect redraws the list behind the sheet. Focus still returns to this service.
+  const row = await waitFor(() => screen.getByLabelText("View Monthly service SOP"));
+  fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+  expect(row).toHaveFocus();
+  online.mockRestore();
+});
+
+it("titles a checklist as scope and closeout, and offers no View without a published SOP", async () => {
+  const list = [services[1], { id: "three", name: "Lawn care", isLawn: true, available: false },
+    { id: "four", name: "General Appointment", serviceKey: "general_appointment", available: false }];
+  adminFetch.mockImplementationOnce(catalogOf(list)).mockImplementationOnce(json({ ...sop, service: { ...services[1], visitTitle: "Lawn visit" }, products: [],
+    labels: { sections: ["Scope & limits", "Steps", "Closeout", "Notes"], notice: "Check the booked scope before starting." } }));
+  const dialog = await openSop("View Lawn visit checklist");
+  expect(await within(dialog).findByRole("heading", { name: "Scope & limits" })).toBeVisible();
+  expect(within(dialog).getByRole("heading", { name: "Closeout" })).toBeVisible();
+  expect(within(dialog).queryByRole("heading", { name: "Products" })).toBeNull();
+  expect(screen.getAllByText(/^View$/)).toHaveLength(1);
+  expect(screen.getByText("Select a grass type first")).toBeVisible();
+  expect(screen.getByText("Unavailable")).toBeVisible();
 });

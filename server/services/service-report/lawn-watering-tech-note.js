@@ -101,7 +101,15 @@ async function sendWateringTechNote({ record, svc, notes, noClaim }, deps) {
   };
   const outcome = await claimAndWriteCard({ record, svc, noClaim, marker }, deps);
   if (!outcome) return null;
-  if (outcome === 'written' && notes) Object.assign(notes, marker);
+  if (outcome === 'written') {
+    if (notes) Object.assign(notes, marker);
+    // The technician may already be walking to the truck: the card alone is read too late.
+    await (deps.pushFieldTechnician || require('../tech-notify').pushFieldTechnician)(svc.technician_id, {
+      title: noClaim.reason === 'water_in_conflict' ? CLASH_HEADLINE : TECH_NOTE_HEADLINE,
+      body: techNoteMessage(noClaim),
+      tag: `${TECH_NOTE_TYPE}:${svc.id}`,
+    });
+  }
   return 'tech_noted_no_instruction';
 }
 

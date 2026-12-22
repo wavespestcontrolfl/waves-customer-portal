@@ -322,7 +322,7 @@ export const ADMIN_NAV_ITEMS = {
   books: {
     id: "books",
     path: "/admin/accounting",
-    label: "General Ledger",
+    label: "Ledger",
     keywords: ["accounting", "general ledger", "books", "chart of accounts", "balance sheet", "reconcile", "quickbooks"],
     icon: BookOpen,
     adminOnly: true,

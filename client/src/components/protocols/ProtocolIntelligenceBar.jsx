@@ -7,6 +7,7 @@ import { productLabelLink } from "../../lib/product-label";
 import { etDateString } from "../../lib/timezone";
 import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
 import DictationButton from "../tech/DictationButton";
+import ServiceSopSheet from "./ServiceSopSheet";
 
 const API = "/admin/protocols/programs?";
 const topics = ["Mix rate", "This month", "Safety", "Label"];
@@ -242,22 +243,60 @@ function useFieldLibrary({ month, grass, stage, selection, productId, onCatalogK
   return { catalog, services, products, reference, selected, detail, params, retry: () => setReload(n => n + 1) };
 }
 
+const DOWNLOAD_ERROR = "Could not download this file. Try again.";
+
+// Same request as the PDF without pdf=1, so the screen and the file carry one revision.
+function SopViewer({ service, query, inField, busy, download, onClose, setPageMessage }) {
+  const [reload, setReload] = useState(0);
+  const [message, setMessage] = useState("");
+  const detail = useLibraryData(query + "&reload=" + reload);
+  const retry = () => setReload(n => n + 1);
+  useEffect(() => {
+    if (!detail.error) return undefined;
+    window.addEventListener("online", retry);
+    return () => window.removeEventListener("online", retry);
+  }, [detail.error]);
+  // The page shows it too, for a download that fails after this sheet closes.
+  const report = text => { setMessage(text); setPageMessage(text); };
+  return <ServiceSopSheet {...{ service, inField, detail, retry, onClose, message }} saving={busy === service.id} busy={!!busy}
+    onDownload={() => download(service, query, report)} />;
+}
+
+function ServiceRow({ s, selected, pick, busy, onView, onDownload }) {
+  const kind = s.checklist ? " checklist" : " SOP";
+  return <div className="flex items-stretch gap-2">
+    <button className={active(selected === s) + " flex-1 min-w-0 text-left py-2"} aria-pressed={selected === s} onClick={() => pick(s)}>{s.name}</button>
+    {s.available ? <>
+      <Button variant="primary" density="comfortable" data-view-sop={s.id} aria-label={"View " + s.name + kind} onClick={onView} className="min-h-12 px-3 shrink-0">View</Button>
+      <Button variant="primary" density="comfortable" aria-label={"Download " + s.name + kind} disabled={!!busy} onClick={onDownload} className="min-h-12 gap-1 px-2 w-28 shrink-0">
+        {busy === s.id ? "Saving…" : s.checklist ? "Checklist" : "Download"}<ArrowDownToLine className="shrink-0" size={16} aria-hidden />
+      </Button>
+    </> : <span className="pg-muted inline-flex items-center justify-center text-center w-28 shrink-0">{s.isLawn ? "Select a grass type first" : "Unavailable"}</span>}
+  </div>;
+}
+
 function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
   const [busy, setBusy] = useState("");
-  async function download(s) {
-    setBusy(s.id); setMessage("");
-    try { await downloadServicePdf(params(s)); }
-    catch { setMessage("Could not download this file. Check the service and visit."); }
+  const [viewing, setViewing] = useState(null);
+  const list = React.useRef(null);
+  const lastViewed = React.useRef("");
+  // Safari does not focus a tapped button, and a reconnect redraws the rows, so
+  // return focus to the row's current View button instead of the remembered one.
+  useEffect(() => {
+    if (viewing) { lastViewed.current = viewing.service.id; return; }
+    list.current?.querySelector(`[data-view-sop="${lastViewed.current}"]`)?.focus({ preventScroll: true });
+  }, [viewing]);
+  async function download(s, query, report) {
+    setBusy(s.id); report("");
+    try { await downloadServicePdf(query); }
+    catch { report(DOWNLOAD_ERROR); }
     finally { setBusy(""); }
   }
-  return <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
-      {visible.map(s => <div key={s.id} className="flex items-stretch gap-2">
-        <button className={active(selected === s) + " flex-1 min-w-0 text-left py-2"} aria-pressed={selected === s} onClick={() => pick(s)}>{s.name}</button>
-        {s.available ? <Button variant="primary" density="comfortable" aria-label={"Download " + s.name + (s.checklist ? " checklist" : " SOP")} disabled={!!busy} onClick={() => download(s)} className="min-h-12 gap-1 px-2 w-28">
-          {busy === s.id ? "Saving…" : s.checklist ? "Checklist" : "Download"}<ArrowDownToLine className="shrink-0" size={16} aria-hidden />
-        </Button> : <span className="pg-muted inline-flex items-center justify-center w-28">{s.isLawn ? "Select grass" : "Unavailable"}</span>}
-      </div>)}
-    </div>;
+  return <div ref={list} className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+    {visible.map(s => <ServiceRow key={s.id} {...{ s, selected, pick, busy }} onDownload={() => download(s, params(s), setMessage)}
+      onView={e => setViewing({ service: s, query: params(s), inField: Boolean(e.currentTarget.closest(".tech-field")) })} />)}
+    {viewing && <SopViewer {...viewing} {...{ busy, download }} setPageMessage={setMessage} onClose={() => setViewing(null)} />}
+  </div>;
 }
 
 // Inventory's ?category= link opens with that category already searched.

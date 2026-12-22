@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import TimeTrackingPage from "./TimeTrackingPage";
 import NewsletterPage from "./NewsletterPage";
@@ -73,17 +73,17 @@ it("moves only the active ledger action above the tabs on phones", async () => {
     enabled: true, accounts: [], entries: [], vendors: [], periods: [],
   })));
   window.history.replaceState({}, "", "/admin/accounting?tab=coa");
-  render(<AccountingPage />);
-  const nav = await screen.findByRole("tablist");
+  render(<BrowserRouter><AccountingPage /></BrowserRouter>);
+  const nav = await screen.findByRole("navigation", { name: "Ledger sections" });
   for (const [tab, name] of [
-    ["Chart of Accounts", /New Account/],
-    ["Journal Entries", /New Journal Entry/],
-    ["Vendors & Close Books", /Add Vendor/],
+    ["Accounts", /New account/],
+    ["Journal", /New Journal Entry/],
+    ["Close", /Add Vendor/],
   ]) {
-    fireEvent.click(screen.getByRole("tab", { name: tab }));
+    fireEvent.click(screen.getByRole("button", { name: tab }));
     const button = await screen.findByRole("button", { name });
     expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /New Account|New Journal Entry|Add Vendor/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /New account|New Journal Entry|Add Vendor/ })).toHaveLength(1);
   }
   vi.stubGlobal("innerWidth", 1280);
   fireEvent(window, new Event("resize"));
@@ -94,7 +94,7 @@ it("moves only the active ledger action above the tabs on phones", async () => {
 it("clears both journal dates without clearing the mobile search", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ enabled: true, accounts: [], entries: [] })));
   window.history.replaceState({}, "", "/admin/accounting?tab=journal");
-  render(<AccountingPage />);
+  render(<BrowserRouter><AccountingPage /></BrowserRouter>);
   const search = await screen.findByRole("searchbox", { name: "Search journal entries" });
   expect(search).not.toHaveAttribute("placeholder");
   fireEvent.change(search, { target: { value: "fixture" } });

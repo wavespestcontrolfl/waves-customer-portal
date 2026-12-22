@@ -16,6 +16,7 @@ const { excludePendingFirstBookings } = require('./estimate-conversion-guard');
 const { ESTIMATE_SEND_EXPIRY_DAYS } = require('./admin-estimate-persistence');
 const { EXPIRED_DISPOSITION_SQL } = require('./estimate-disposition');
 const { FIXED_BID_VALIDITY_ABSENT_SQL } = require('./proposal-bid');
+const { addETDays, startOfETDay } = require('../utils/datetime-et');
 const { evaluateReplyExpiryPause, replyExtensionDeadline, shouldPauseEstimateExpiry } = require('./estimate-expiry-reply-guard');
 const { firstDeliveryEvidenceMs, isUndeliveredSelfServe } = require('./self-serve-estimates');
 
@@ -260,8 +261,11 @@ async function notifyExpiredEstimates(expiredRows) {
 
 async function runEstimateExpiration() {
   const thresholdDays = getThresholdDays();
-  const ageCutoff = new Date(Date.now() - thresholdDays * 24 * 60 * 60 * 1000);
   const now = new Date();
+  // ET calendar-day cutoff: a quote sent on Day 0 stays live through 23:59:59 ET
+  // of Day N (the date the customer page prints), so the 6am ET run on Day N
+  // never prematurely expires an early-morning send.
+  const ageCutoff = startOfETDay(addETDays(now, -thresholdDays));
   const flippedColumns = ['id', 'customer_name', 'monthly_total', 'annual_total', 'onetime_total', 'disposition', 'sent_at', 'viewed_at', 'last_viewed_at', 'view_count'];
 
   // Rule 1: aged-out — sent/viewed with sent_at older than the cutoff and
@@ -292,7 +296,10 @@ async function runEstimateExpiration() {
     .where(function () {
       this.whereNull('expires_at')
         .orWhere('expires_at', '<=', now)
-        .orWhereRaw("expires_at <= sent_at + (? * interval '1 day') + interval '1 hour'", [ESTIMATE_SEND_EXPIRY_DAYS]);
+        .orWhereRaw(
+          "expires_at <= ((date_trunc('day', sent_at AT TIME ZONE 'America/New_York') + (? * interval '1 day') + interval '23 hours 59 minutes 59 seconds') AT TIME ZONE 'America/New_York') + interval '1 hour'",
+          [ESTIMATE_SEND_EXPIRY_DAYS],
+        );
     })
     // Hold: a first-booking customer's estimate stays live until the visit
     // resolves — the archive sweep (which runs before this in the 6am chain)

@@ -21,6 +21,7 @@
 
 const crypto = require('crypto');
 const db = require('../../models/db');
+const { endOfETDayAfterDays } = require('../../utils/datetime-et');
 const logger = require('../logger');
 const { generateEstimate } = require('../pricing-engine');
 const {
@@ -1339,8 +1340,7 @@ async function writeGuardedLeadEstimateLink(context, estimateId) {
 
 async function createDraftEstimate({ intent, engineInput, engineResult, totals, lane, laneReasons, propertyFacts, propertyFactsV2 = null, comps, calibration, model, call, context, membershipSnapshot = null, priorQualifyingServices = [], origin = null, returningSetupFeeWaiver = null }) {
   const token = crypto.randomBytes(16).toString('hex');
-  const expiresAt = new Date();
-  expiresAt.setDate(expiresAt.getDate() + 7);
+  const expiresAt = endOfETDayAfterDays(new Date(), 7);
 
   // Operator-only review content (lane reasons, arbitration provenance,
   // transcript evidence, model/call ids) lives in estimate_data — the public

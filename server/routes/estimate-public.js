@@ -8100,7 +8100,7 @@ ${shellQuestionsBar()}
   const API = '/api/estimates/' + encodeURIComponent(TOKEN);
   const ESTIMATE_ASK_TOKEN = ${safeJsonForScript(estimateAskToken)};
   const DEFAULT_RECURRING_FREQUENCY = ${safeJsonForScript(selectedRecurringFrequencyKey)};
-  const INITIAL_SERVICE_MODE = ${safeJsonForScript(isOneTimeOnly ? 'one_time' : 'recurring')};
+  const INITIAL_SERVICE_MODE = ${safeJsonForScript(resolveSsrInitialServiceMode(estimate, isOneTimeOnly, canChooseOneTime, estData))};
   const REQUIRE_PAYMENT_SETUP_BEFORE_SLOTS = ${safeJsonForScript(requirePaymentSetupBeforeSlots)};
   const BILLING_INTERVAL_MONTHS = ${safeJsonForScript(billingIntervalMonthsForFrequencyKey(selectedRecurringFrequencyKey))};
   const PRICE_PERIOD_WORD = ${safeJsonForScript(recurringPricePeriodWord)};
@@ -8629,9 +8629,8 @@ ${ssrMonthlyAverage ? `  // Monthly average: the average is computed for the ser
       document.querySelectorAll('[data-pay-pref]').forEach((b) => { b.disabled = false; });
     }
   }
-  document.querySelectorAll('[data-mode-set]').forEach((btn) => {
-    btn.addEventListener('click', () => setServiceMode(btn.dataset.modeSet));
-  });
+  document.querySelectorAll('[data-mode-set]').forEach((btn) => { btn.addEventListener('click', () => setServiceMode(btn.dataset.modeSet)); });
+  if (INITIAL_SERVICE_MODE === 'one_time' && document.querySelector('[data-mode-set="one_time"]')) setServiceMode('one_time');
 
   function syncPaymentMode() {
     const isOneTime = bookingState.serviceMode === 'one_time';
@@ -11227,9 +11226,8 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
     const isOneTimeOnly = isStructuralOneTimeOnlyEstimate(estData, estimate);
     const oneTimeChoicePrice = resolveAcceptOneTimeTotal(estimateForPricing, pricingBundle);
     const canChooseOneTime = !!estimate.show_one_time_option && oneTimeChoicePrice > 0;
-    if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
-      return res.status(400).json({ error: 'one-time option is not available for this estimate' });
-    }
+    const modeErr = dualOptionAcceptModeError({ isOneTimeOnly, canChooseOneTime, requestedOneTime, estData, body: req.body });
+    if (modeErr) return res.status(400).json({ error: modeErr });
     // Customer-choice "treat as one-time" — either the estimate is
     // structurally one-time-only, OR the customer picked the one-time
     // toggle on the v2 view (serviceMode='one_time'). Gates the same
@@ -12570,10 +12568,7 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         try {
           const EstimateConverter = require('../services/estimate-converter');
           const frozenRecurring = EstimateConverter.recurringServicesFromEstimateData(nextEstimateData);
-          if (nextEstimateData.acceptedSetupFeeAmount == null
-            && EstimateConverter.shouldIncludeWaveGuardSetupFeeForRecurring({
-              recurringServices: frozenRecurring, estimateData: nextEstimateData,
-            })) {
+          if (shouldFreezeAcceptSetupFee({ treatAsOneTime, nextEstimateData, frozenRecurring, EstimateConverter })) {
             // Frozen-disclosure resolver: the amount the quote showed, with
             // the constant only as the pre-freeze legacy fallback.
             nextEstimateData.acceptedSetupFeeAmount = EstimateConverter.frozenSetupFeeAmount(nextEstimateData);
@@ -19768,7 +19763,7 @@ const estimateCodeEntryOn = () => featureGates.isEnabled('estimatePromoCode') ||
 // accepted, and the one code (of either kind) already on it. With the
 // referral gate off it is the promo block unchanged. A read failure hides
 // the block and never fails the page.
-async function estimatePromoCodeViewFor(estimate) {
+async function estimatePromoCodeViewFor(estimate, { strict = false } = {}) {
   try {
     const open = isEstimateAcceptActive(estimate) && !estimate.price_locked_at;
     const promo = await require('../services/estimate-promo-code').promoCodeViewForEstimate(estimate, { open });
@@ -19778,6 +19773,7 @@ async function estimatePromoCodeViewFor(estimate) {
     return { canEnter: true, applied: null, acceptsReferral: true, ...(promo ? {} : { acceptsPromo: false }) };
   } catch (err) {
     logger.warn(`[estimate-public] promo code block suppressed for estimate ${estimate.id}: ${err.code || err.message}`);
+    if (strict) throw err;
     return null;
   }
 }
@@ -31175,6 +31171,37 @@ function addMissingBilledPerApplicationFlags(bundle) {
 // P1): the flags in this bundle and the cta.monthlyBilled beside it are read
 // by the same page, and a lookup that succeeds for one call and fails for the
 // other would tell it two contradictory things about the same plan.
+function resolveSsrInitialServiceMode(estimate, isOneTimeOnly, canChooseOneTime, estData) {
+  const accepted = estimate?.status === 'accepted' ? estimate.accepted_service_mode : null;
+  if (accepted === 'one_time' || accepted === 'recurring') return accepted;
+  if (isOneTimeOnly) return 'one_time';
+  return canChooseOneTime && estData?.initialServiceMode === 'one_time' ? 'one_time' : 'recurring';
+}
+
+function dualOptionAcceptModeError({ isOneTimeOnly, canChooseOneTime, requestedOneTime, estData, body }) {
+  if (!isOneTimeOnly && canChooseOneTime && estData?.initialServiceMode === 'one_time' && !body?.serviceMode) {
+    return 'Please select a service option before accepting.';
+  }
+  if (requestedOneTime && !isOneTimeOnly && !canChooseOneTime) {
+    return 'one-time option is not available for this estimate';
+  }
+  return null;
+}
+
+function shouldFreezeAcceptSetupFee({ treatAsOneTime, nextEstimateData, frozenRecurring, EstimateConverter }) {
+  return !treatAsOneTime
+    && nextEstimateData.acceptedSetupFeeAmount == null
+    && EstimateConverter.shouldIncludeWaveGuardSetupFeeForRecurring({
+      recurringServices: frozenRecurring, estimateData: nextEstimateData,
+    });
+}
+
+function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pricingBundle) {
+  if (estimate.status === 'accepted' || defaultServiceMode === 'one_time') return {};
+  if (estimate.show_one_time_option !== true || estData?.initialServiceMode !== 'one_time') return {};
+  return Number(pricingBundle?.anchorOneTimePrice || 0) > 0 ? { initialServiceMode: 'one_time' } : {};
+}
+
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
@@ -32003,7 +32030,10 @@ async function publicPdfBillingWithMode(documentEstimate, documentBilling) {
   const recurringMode = typeof proposalRecurringMode === 'function'
     ? await proposalRecurringMode(documentEstimate, documentBilling)
     : undefined;
-  return recurringMode ? { ...documentBilling, recurringMode } : documentBilling;
+  const withMode = recurringMode ? { ...documentBilling, recurringMode } : documentBilling;
+  const { resolveDocumentSetupFeeForPdf } = require('../services/estimate-document-setup-fee');
+  const setupFeeDisplay = await resolveDocumentSetupFeeForPdf(documentEstimate, withMode);
+  return setupFeeDisplay ? { ...withMode, setupFeeDisplay } : withMode;
 }
 
 router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
@@ -33091,6 +33121,48 @@ function whatYouPayForData(input = {}) {
 
 const { resolveEstimateContactPhone, estimateReferenceCode } = require('../services/estimate-contact-phone');
 
+function bundleForSetupFeeProjection(estimateData, proposalBilling, pricingBundle, isLocked, closePrepayForMultiHour) {
+  const snap = estimateData && estimateData.sendSnapshot ? estimateData.sendSnapshot.pricingBundle : null;
+  const live = proposalBilling && proposalBilling.livePricing ? proposalBilling.livePricing.bundle : null;
+  const raw = isLocked ? snap : (live || pricingBundle || null);
+  return !isLocked && closePrepayForMultiHour && raw ? closeAnnualPrepayOnBundle(raw) : raw;
+}
+
+async function loadPromoCodePair(estimate) {
+  const promoCodeForSetup = await estimatePromoCodeViewFor(estimate, { strict: true }).catch(() => ({ lookupFailed: true }));
+  return {
+    promoCodeForSetup,
+    promoCode: promoCodeForSetup && promoCodeForSetup.lookupFailed ? null : promoCodeForSetup,
+  };
+}
+
+async function resolveProposalSetupFeeProjection({
+  estimate, estimateData, proposalForView, proposalBilling, recurringMode,
+  pricingBundle, closePrepayForMultiHour, whatYouPayLookups, promoCode, ctaTerminalState,
+}) {
+  const { estimateIsPriceLocked, estimateSoldAsAnnualPrepay } = require('../services/estimate-proposal-billing');
+  const { documentSetupFeeFor, withoutDuplicateWaveGuardSetupRow, totalsProposalForDocument } = require('../services/estimate-document-setup-fee');
+  const effectiveBundle = bundleForSetupFeeProjection(
+    estimateData, proposalBilling, pricingBundle, estimateIsPriceLocked(estimate), closePrepayForMultiHour,
+  );
+  const setupFeeDisplay = documentSetupFeeFor({
+    estimate,
+    proposal: proposalForView,
+    bundle: effectiveBundle,
+    livePricing: proposalBilling ? proposalBilling.livePricing : null,
+    recurringMode,
+    prepaid: await estimateSoldAsAnnualPrepay(estimate),
+    pendingDeposit: whatYouPayLookups ? whatYouPayLookups.pendingDeposit : null,
+    promoCode,
+    terminalState: ctaTerminalState,
+  });
+  const displayProposal = withoutDuplicateWaveGuardSetupRow(proposalForView, {
+    estimate, estimateData, bundle: effectiveBundle, setupFeeDisplay,
+  });
+  const totalsProposal = totalsProposalForDocument(proposalForView, displayProposal);
+  return { setupFeeField: setupFeeDisplay ? { setupFeeDisplay } : {}, displayProposal, totalsProposal };
+}
+
 async function composeEstimateDataPayload(estimate, {
   adminDraftPreview = false,
   isPdfRenderPass = false,
@@ -33531,21 +33603,17 @@ async function composeEstimateDataPayload(estimate, {
     // document's rate-review line keys on it (codex #5434 r2 P1). Strict on
     // the headless document pass: the rendered PDF must carry the record or
     // fail the render (which then fails the pdfkit fallback too).
+    const { promoCode, promoCodeForSetup } = await loadPromoCodePair(estimate);
     const acceptanceRecord = await acceptanceRecordForEstimate(estimate, { strict: isPdfRenderPass });
     let proposalPublicView = null;
     if ((isPdfRenderPass && featureGates.isEnabled('estimateDocPdf'))
       || (commercialGlassEnabled && estimateDataForIntelligence?.proposal?.enabled === true)) {
       try {
         const { normalizeProposal, computeProposalTotals } = require('../services/estimate-proposal');
-        const {
-          proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, proposalRowTermsScope,
-          resolveProposalBillingContext,
-        } = require('../services/estimate-proposal-billing');
+        const { proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, proposalRowTermsScope, resolveProposalBillingContext } = require('../services/estimate-proposal-billing');
         const proposalBilling = await resolveProposalBillingContext(estimate);
-        const proposalForView = normalizeProposal(estimate, {
-          recurringMode: await proposalRecurringMode(estimate, proposalBilling),
-          livePricing: proposalBilling?.livePricing || null,
-        });
+        const proposalMode = await proposalRecurringMode(estimate, proposalBilling);
+        const proposalForView = normalizeProposal(estimate, { recurringMode: proposalMode, livePricing: proposalBilling?.livePricing || null });
         const proposalNoGuaranteeClaims = proposalMakesNoGuaranteeClaim(proposalForView, estimate.id);
         // Monthly average: the inputs the document needs to print
         // "$X a month" under each per-application line. Null (key absent)
@@ -33562,6 +33630,7 @@ async function composeEstimateDataPayload(estimate, {
             terminalState: ctaTerminalState,
           })
           : null;
+        const { setupFeeField, displayProposal, totalsProposal } = await resolveProposalSetupFeeProjection({ estimate, estimateData: estimateDataForIntelligence, proposalForView, proposalBilling, recurringMode: proposalMode, pricingBundle, closePrepayForMultiHour, whatYouPayLookups, promoCode: promoCodeForSetup, ctaTerminalState });
         proposalPublicView = {
           enabled: proposalForView.enabled === true,
           synthesized: proposalForView.synthesized === true,
@@ -33590,7 +33659,7 @@ async function composeEstimateDataPayload(estimate, {
           taxLabel: proposalForView.taxLabel,
           terms: proposalForView.terms,
           ...(proposalForView.validThrough ? { validThrough: proposalForView.validThrough } : {}),
-          buildings: (proposalForView.buildings || []).map((building) => ({
+          buildings: (displayProposal.buildings || []).map((building) => ({
             name: building.name,
             note: building.note,
             lineItems: (building.lineItems || []).map((item) => ({
@@ -33607,8 +33676,9 @@ async function composeEstimateDataPayload(estimate, {
               termsScope: proposalRowTermsScope(proposalForView, item, proposalNoGuaranteeClaims),
             })),
           })),
-          totals: computeProposalTotals(proposalForView),
+          totals: computeProposalTotals(totalsProposal),
           ...(monthlyAverage ? { monthlyAverage: monthlyAverage.inputs } : {}),
+          ...setupFeeField,
           // Structured agreement sections (slice 1A-i) — projected
           // field-by-field like everything above (the stored block is
           // admin-authored and may grow internal fields the token holder
@@ -33714,9 +33784,6 @@ async function composeEstimateDataPayload(estimate, {
     // Referral card (GATE_ESTIMATE_SUCCESS_REFERRAL): accepted estimates only;
     // include-when-present so every other response stays byte-identical.
     const successReferral = await estimateReferralCardFor(estimate);
-    // Promo code (GATE_ESTIMATE_PROMO_CODE): the field while the estimate can
-    // still be accepted, and the code already on it. Include-when-present.
-    const promoCode = await estimatePromoCodeViewFor(estimate);
 
     // Missing-contact prompt (owner ruling 2026-09-27): only meaningful
     // while the estimate can still be accepted — isEstimateAcceptActive
@@ -34150,7 +34217,7 @@ async function composeEstimateDataPayload(estimate, {
         licenseNumber: process.env.WAVES_FDACS_LICENSE || null,
         showOneTimeOption: !!estimate.show_one_time_option,
         isOneTimeOnly: defaultServiceMode === 'one_time',
-        defaultServiceMode,
+        defaultServiceMode, ...publicInitialServiceModeField(estimate, defaultServiceMode, estimateDataForIntelligence, pricingBundle),
         // C4 restart quote (codex GH #3671 r27 P2): the offer is FROZEN —
         // cadence, add-ons, bond, interior, and opt-out mutations all 409
         // restart_quote_frozen, and accept refuses a non-default selection —
@@ -35038,6 +35105,7 @@ module.exports.acceptPrepayAvailable = acceptPrepayAvailable;
 module.exports.isPestServiceName = isPestServiceName;
 module.exports.resolveAcceptOneTimeTotal = resolveAcceptOneTimeTotal;
 module.exports.oneTimeChoiceAmountForEstimate = oneTimeChoiceAmountForEstimate;
+module.exports.resolveSsrInitialServiceMode = resolveSsrInitialServiceMode;
 module.exports.acceptedOneTimeChoiceListForEstimate = acceptedOneTimeChoiceListForEstimate;
 module.exports.isAnnualPrepayEligibleServiceMix = isAnnualPrepayEligibleServiceMix;
 module.exports.annualPrepayEligibleForEstimateData = annualPrepayEligibleForEstimateData;
@@ -35053,6 +35121,15 @@ module.exports.isEstimateAcceptActive = isEstimateAcceptActive;
 module.exports.whatYouPayForData = whatYouPayForData;
 module.exports.whatYouPayAcceptLookups = whatYouPayAcceptLookups;
 module.exports.whatYouPayForEstimate = whatYouPayForEstimate;
+module.exports.whatYouPayPendingDeposit = whatYouPayPendingDeposit;
+module.exports.whatYouPayFirstBillIsPlain = whatYouPayFirstBillIsPlain;
+module.exports.whatYouPayServices = whatYouPayServices;
+module.exports.whatYouPayTierBillsPerApplication = whatYouPayTierBillsPerApplication;
+module.exports.sameDayVisitRowAmounts = sameDayVisitRowAmounts;
+module.exports.normalizePrefs = normalizePrefs;
+module.exports.estimateAcceptanceHolds = estimateAcceptanceHolds;
+module.exports.estimatePromoCodeViewFor = estimatePromoCodeViewFor;
+module.exports.closeAnnualPrepayOnBundle = closeAnnualPrepayOnBundle;
 module.exports.estimateMonthlyBillingLaneKnown = estimateMonthlyBillingLaneKnown;
 module.exports.isEstimateCustomerViewable = isEstimateCustomerViewable;
 module.exports.estimateClosedOnline = estimateClosedOnline;

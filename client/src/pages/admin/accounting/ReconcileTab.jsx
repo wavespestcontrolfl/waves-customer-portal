@@ -8,6 +8,11 @@ import {
   CardTitle,
   CardBody,
   Checkbox,
+  Dialog,
+  DialogHeader,
+  DialogTitle,
+  DialogBody,
+  DialogFooter,
   Input,
   Select,
   Table,
@@ -16,13 +21,22 @@ import {
   TR,
   TH,
   TD,
+  useConfirmDialog,
 } from "../../../components/ui";
 import { etDateString } from "../../../lib/timezone";
 import { getJson, postJson, patchJson, deleteJson, formatCents, parseDollarsToCents } from "./api";
+import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 
 const RECONCILABLE_SUB_TYPES = new Set([
   "checking", "savings", "stripe_clearing", "undeposited_funds", "credit_card", "loan_payable",
 ]);
+
+// The bank feed stamps its balance with a day or a full timestamp; the date box takes an Eastern day.
+function balanceDay(value, today) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value || "")) return value;
+  const stamp = new Date(value || "");
+  return Number.isNaN(stamp.getTime()) ? today : etDateString(stamp);
+}
 
 function PlaidBalanceBanner({ snapshot, onApply }) {
   if (!snapshot || snapshot.plaid_balance_cents === null) return null;
@@ -45,10 +59,80 @@ function PlaidBalanceBanner({ snapshot, onApply }) {
           </Badge>
         )}
       </div>
-      <Button type="button" size="sm" onClick={onApply}>
-        Use Plaid Balance
-      </Button>
+      {/* A partial feed leaves cards out, so it is not the statement balance. */}
+      {snapshot.partial_feed ? null : (
+        <Button type="button" size="sm" onClick={onApply}>
+          Use Plaid Balance
+        </Button>
+      )}
     </div>
+  );
+}
+
+// Owns the start form, so an error stays in the popup and the popup cannot close mid-request.
+function StartReconciliationDialog({ accounts, plaidSnapshots, today, onClose, onStarted }) {
+  const [accountId, setAccountId] = useState(accounts[0]?.id || "");
+  const [endDate, setEndDate] = useState(today);
+  const [endingBalance, setEndingBalance] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const plaid = plaidSnapshots.find((s) => s.account_id === accountId) || null;
+
+  const handleStart = async (e) => {
+    e.preventDefault();
+    const endingBalanceCents = parseDollarsToCents(endingBalance);
+    if (endingBalanceCents === null) {
+      setError("Enter a valid statement ending balance.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      onStarted(await postJson("/reconciliations", { accountId, statementEndDate: endDate, endingBalanceCents }));
+    } catch (err) {
+      setError(err.message || "Could not start reconciliation.");
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onClose={() => { if (!busy) onClose(); }} size="md" className="admin-shell-v2">
+      <form onSubmit={handleStart}>
+        <DialogHeader><DialogTitle>Start New Statement Reconciliation</DialogTitle></DialogHeader>
+        <DialogBody className="space-y-3">
+          {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
+          <div>
+            <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-acct">Account</label>
+            {/* A balance typed for one account is not the next account's balance. */}
+            <Select id="rec-acct" value={accountId} onChange={(e) => { setAccountId(e.target.value); setEndingBalance(""); }}>
+              {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+            </Select>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-date">Statement Ending Date</label>
+              <Input id="rec-date" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            </div>
+            <div>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-end">Statement Ending Balance ($)</label>
+              <Input id="rec-end" required inputMode="decimal" placeholder="0.00" value={endingBalance} onChange={(e) => setEndingBalance(e.target.value)} />
+            </div>
+          </div>
+          <PlaidBalanceBanner
+            snapshot={plaid}
+            onApply={() => {
+              setEndingBalance((plaid.plaid_balance_cents / 100).toFixed(2));
+              // The balance is as of the feed's last update, which is not always today.
+              setEndDate(balanceDay(plaid.balance_as_of, today));
+            }}
+          />
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" disabled={!accountId} loading={busy}>Start Reconciling</Button>
+        </DialogFooter>
+      </form>
+    </Dialog>
   );
 }
 
@@ -72,7 +156,7 @@ function WorkspaceActionBar({
       {workspace.reconciliation.status === "in_progress" ? (
         <>
           <Button
-            disabled={workspace.reconciliation.difference_cents !== 0}
+            disabled={workspace.reconciliation.difference_cents !== 0 || editingStmt}
             loading={busy}
             onClick={onFinish}
           >
@@ -91,14 +175,17 @@ function WorkspaceActionBar({
           <Button disabled={busy} onClick={onEdit}>
             Edit Statement
           </Button>
-          <Button variant="ghost" disabled={busy} onClick={onCancel}>
-            Cancel Session
-          </Button>
+          {/* Discarding deletes the session. A reopened statement would lose its finished record with it. */}
+          {workspace.reconciliation.reopened_at ? null : (
+            <Button variant="ghost" disabled={busy} onClick={onCancel}>
+              Cancel Session
+            </Button>
+          )}
         </>
       ) : (
         <Badge tone="strong">Reconciled</Badge>
       )}
-      <Button variant="ghost" onClick={onBack}>Back to List</Button>
+      <Button variant="ghost" disabled={busy} onClick={onBack}>Back to List</Button>
     </div>
   );
 }
@@ -113,11 +200,8 @@ export default function ReconcileTab({ onChanged }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-
-  // Start form
-  const [accountId, setAccountId] = useState("");
-  const [endDate, setEndDate] = useState(today);
-  const [endingBalance, setEndingBalance] = useState("");
+  const [starting, setStarting] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
 
   // Edit in-progress statement form
   const [editingStmt, setEditingStmt] = useState(false);
@@ -137,13 +221,12 @@ export default function ReconcileTab({ onChanged }) {
       setAccounts(reconcilable);
       setReconciliations(recRes.reconciliations || []);
       setPlaidSnapshots(Array.isArray(plaidRes?.accounts) ? plaidRes.accounts : []);
-      if (!accountId && reconcilable.length) setAccountId(reconcilable[0].id);
     } catch (err) {
       setError(err.message || "Could not load reconciliations.");
     } finally {
       setLoading(false);
     }
-  }, [accountId]);
+  }, []);
 
   useEffect(() => {
     loadList();
@@ -157,29 +240,6 @@ export default function ReconcileTab({ onChanged }) {
       setWorkspace(ws);
     } catch (err) {
       setError(err.message || "Could not open reconciliation.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleStart = async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
-    setSuccess("");
-    try {
-      const endingBalanceCents = parseDollarsToCents(endingBalance);
-      if (endingBalanceCents === null) throw new Error("Enter a valid statement ending balance.");
-      const ws = await postJson("/reconciliations", {
-        accountId,
-        statementEndDate: endDate,
-        endingBalanceCents,
-      });
-      setWorkspace(ws);
-      setEndingBalance("");
-      await loadList();
-    } catch (err) {
-      setError(err.message || "Could not start reconciliation.");
     } finally {
       setBusy(false);
     }
@@ -228,13 +288,9 @@ export default function ReconcileTab({ onChanged }) {
     }
   };
 
-  const selectedPlaid = plaidSnapshots.find((s) => s.account_id === accountId) || null;
-  const unclearedPlaidCount = workspace
-    ? (workspace.lines || []).filter((l) => !l.cleared && l.plaid_backed).length
-    : 0;
-  const unclearedCount = workspace
-    ? (workspace.lines || []).filter((l) => !l.cleared).length
-    : 0;
+  const uncleared = (workspace?.lines || []).filter((l) => !l.cleared);
+  const unclearedCount = uncleared.length;
+  const unclearedPlaidCount = uncleared.filter((l) => l.plaid_backed).length;
 
   const openEditStatement = () => {
     if (!workspace) return;
@@ -270,6 +326,12 @@ export default function ReconcileTab({ onChanged }) {
 
   const handleCancelSession = async () => {
     if (!workspace) return;
+    const sure = await confirm("Every line ticked in this session goes back to unticked.", {
+      title: "Discard this reconciliation session?",
+      confirmLabel: "Discard session",
+      cancelLabel: "Keep session",
+    });
+    if (!sure) return;
     setBusy(true);
     setError("");
     setSuccess("");
@@ -308,8 +370,9 @@ export default function ReconcileTab({ onChanged }) {
 
   return (
     <div className="space-y-4">
-      {error ? <ActionFeedback error>{error}</ActionFeedback> : null}
+      {error ? <ActionFeedback error onRetry={workspace ? undefined : loadList}>{error}</ActionFeedback> : null}
       {success ? <ActionFeedback>{success}</ActionFeedback> : null}
+      {confirmDialog}
 
       {workspace ? (
         <Card>
@@ -400,35 +463,20 @@ export default function ReconcileTab({ onChanged }) {
         </Card>
       ) : (
         <>
-          <Card>
-            <CardHeader><CardTitle>Start New Statement Reconciliation</CardTitle></CardHeader>
-            <CardBody>
-              <form onSubmit={handleStart} className="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap lg:items-end gap-3">
-                <div className="min-w-0 sm:col-span-2 lg:min-w-[240px] lg:flex-1">
-                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-acct">Account</label>
-                  <Select id="rec-acct" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
-                    {accounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
-                  </Select>
-                </div>
-                <div>
-                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-date">Statement Ending Date</label>
-                  <Input id="rec-date" type="date" required value={endDate} onChange={(e) => setEndDate(e.target.value)} />
-                </div>
-                <div>
-                  <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-end">Statement Ending Balance ($)</label>
-                  <Input id="rec-end" required placeholder="0.00" value={endingBalance} onChange={(e) => setEndingBalance(e.target.value)} />
-                </div>
-                <Button variant="primary" type="submit" loading={busy}>Start Reconciling</Button>
-              </form>
-              <PlaidBalanceBanner
-                snapshot={selectedPlaid}
-                onApply={() => {
-                  setEndingBalance((selectedPlaid.plaid_balance_cents / 100).toFixed(2));
-                  setEndDate(selectedPlaid.as_of || today);
-                }}
-              />
-            </CardBody>
-          </Card>
+          <div className="flex justify-end empty:hidden">
+            <MobileCreateAction variant="primary" disabled={busy || !accounts.length} onClick={() => { setError(""); setSuccess(""); setStarting(true); }}>
+              Start reconciliation
+            </MobileCreateAction>
+          </div>
+          {starting ? (
+            <StartReconciliationDialog
+              accounts={accounts}
+              plaidSnapshots={plaidSnapshots}
+              today={today}
+              onClose={() => setStarting(false)}
+              onStarted={(ws) => { setStarting(false); setWorkspace(ws); loadList(); }}
+            />
+          ) : null}
 
           <Card>
             <CardHeader>
@@ -464,7 +512,7 @@ export default function ReconcileTab({ onChanged }) {
                         <TD data-label="Ending balance" align="right" nums className="font-mono whitespace-nowrap">{formatCents(r.ending_balance_cents)}</TD>
                         <TD data-label="Difference" align="right" nums className="font-mono whitespace-nowrap">{formatCents(r.difference_cents)}</TD>
                         <TD align="right" className="whitespace-nowrap">
-                          <Button size="sm" onClick={() => openWorkspace(r.id)}>
+                          <Button size="sm" disabled={busy} onClick={() => openWorkspace(r.id)}>
                             {r.status === "in_progress" ? "Resume" : "View"}
                           </Button>
                         </TD>

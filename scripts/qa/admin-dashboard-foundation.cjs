@@ -18,7 +18,7 @@ const coreKpis = {
   billing: { collectionRate: 90, issuedCount: 10, collectedCount: 9, collected: 900, billed: 1000, autopayPct: 40, autopayCount: 70, customerBase: 173 },
   financial: { grossMarginWeighted: 55, grossMarginAvg: 52, revPerJob: 120, jobsDone: 4, rpmh: 118 },
   retention: { pct: 98, lost: 1 }, ar: { days: 12, open: 2660, overdueCount: 5 },
-  quality: { nps: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
+  quality: { ratedHighPct: null, csatAvg: null, csatResponses: 0 }, leaderboard: [], membershipsSold: 1,
 };
 
 function dashboardFixture(api, method = 'GET') {
@@ -34,6 +34,7 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/billing-health') return { summary: { total_billable: 173, autopay_active: 70, autopay_chargeable: 70, autopay_unchargeable: 0, autopay_paused: 0, no_payment_method: 0, failed_last_30_days: 0, in_retry_queue: 0, escalated_last_30_days: 0, expiring_cards_60_days: 0, charged_this_month: 10 } };
   if (api === '/admin/dashboard/alerts') return { alerts: [] };
   if (api === '/admin/dashboard/funnel') return { funnel: { sent: 5, viewed: 4, accepted: 2, declined: 1, pending: 2 }, rates: { view_rate: 80, close_rate: 40, decline_rate: 20 }, by_service: [] };
+  if (api === '/admin/dashboard/profit-by-zip') return { zips: [] };
   if (api === '/admin/dashboard/aging') return { aging: { current: 300, days_30: 150 }, invoice_count: 2, total_outstanding: 450, total_overdue: 150 };
   if (api === '/admin/dashboard/mrr-trend') return { trend: [], avg_growth_pct: 2 };
   if (api === '/admin/dashboard/service-mix') return { mix: [], total_services: 4 };

@@ -1042,6 +1042,11 @@ describe('triggerNotification bell outcome', () => {
     const toUser = PushService.sendToAdminUsers.mock.calls[0][1];
     expect(toUser('admin-1')).toMatchObject({ title: 'Voicemail — Test Caller', body: 'Test Caller - Asked about WDO Inspection - Callback: (941) 555-0100' });
     expect(toUser('tech-1')).toMatchObject({ title: 'Voicemail — Test Caller', body: 'Test Caller - Callback: (941) 555-0100' });
+    PushService.sendToAdminUsers.mockClear();
+    await triggerNotification('customer_voicemail_callback', { name: 'Test Caller', phone: '+19415550100', callLogId: 'c-1', customerId: 'cust-1' });
+    const known = PushService.sendToAdminUsers.mock.calls[0][1];
+    expect(known('admin-1').url).toBe('/admin/communications#tab=calls&call=c-1');
+    expect(known('tech-1').url).toBe('/admin/customers?customerId=cust-1');
     expect(NotificationService.notifyAdmin.mock.calls[0][2]).toBe('Test Caller - Asked about WDO Inspection - Callback: (941) 555-0100');
   });
 
@@ -1051,6 +1056,10 @@ describe('triggerNotification bell outcome', () => {
     const row = { id: 'n-1', title: 'Voicemail — Test Caller', body: 'Test Caller - Asked about WDO Inspection - Callback: (941) 555-0100', metadata: { triggerKey: 'customer_voicemail_callback', payload } };
     expect(technicianRowCopy(row)).toMatchObject({ body: 'Test Caller - Callback: (941) 555-0100', metadata: { payload: { name: 'Test Caller', phone: '+19415550100' } } });
     expect(technicianRowCopy(row).metadata.payload).not.toHaveProperty('service');
+    // A technician's Messages page has no Calls tab: a known caller's alert opens the customer page (owner 2026-12-21).
+    const known = { ...row, link: '/admin/communications#tab=calls&call=c-1', metadata: { ...row.metadata, payload: { ...payload, callLogId: 'c-1', customerId: 'cust 1' } } };
+    expect(technicianRowCopy(known).link).toBe('/admin/customers?customerId=cust%201');
+    expect(technicianRowCopy({ ...known, metadata: { ...known.metadata, payload: { ...payload, callLogId: 'c-1' } } }).link).toBe('/admin/communications#tab=calls&call=c-1');
     expect(technicianRowCopy({ ...row, metadata: { triggerKey: 'customer_voicemail_callback' } })).toMatchObject({ title: row.title, body: null });
     const other = { id: 'n-2', title: 'Text from Pat Example', body: 'Running late', metadata: '{"triggerKey":"sms_reply"}' };
     expect(technicianRowCopy(other)).toBe(other);

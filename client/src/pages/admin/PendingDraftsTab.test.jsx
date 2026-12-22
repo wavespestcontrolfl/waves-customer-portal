@@ -65,11 +65,11 @@ describe("PendingDraftsTab", () => {
   });
 
   it("lists pending drafts with lane chips and deep links", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     expect(await screen.findByText("Pat Customer")).toBeInTheDocument();
     expect(screen.getByText("2 pending drafts")).toBeInTheDocument();
-    expect(screen.getByText("Click follow-up")).toBeInTheDocument();
-    expect(screen.getByText("Reply draft")).toBeInTheDocument();
+    expect(screen.getByText("Click follow-up", { selector: ".ui-tag" })).toBeInTheDocument();
+    expect(screen.getByText("Reply draft", { selector: ".ui-tag" })).toBeInTheDocument();
     const links = screen.getAllByText("Open in Communications");
     // The deep link pins the recipient; the From arrives via the
     // composer's own draft fetch (server-config-resolved), never a URL
@@ -80,7 +80,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it.each([false, true])("unlocks drafts when a refresh supersedes Retry (failure=%s)", async (fails) => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     adminFetch.mockRejectedValueOnce(new Error("Temporary failure"));
     await act(async () => refresh.callback());
@@ -107,7 +107,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("locks every card while one mutation is in flight", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     let finish;
     adminFetch.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
@@ -125,7 +125,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("approve confirms, PUTs, and removes the card", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     adminFetch.mockResolvedValueOnce({ success: true });
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
@@ -137,7 +137,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("a declined confirm sends nothing", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -146,7 +146,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("does not send when a refresh replaces the draft during approval", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     fireEvent.click(screen.getAllByText("Approve & send")[0]);
     adminFetch.mockResolvedValueOnce({ drafts: [DRAFTS.drafts[1]], pendingCount: 1 });
@@ -157,7 +157,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("revise sends the edited text through /revise", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Sam Owner");
     fireEvent.click(screen.getAllByText("Revise")[1]);
     const textarea = screen.getByRole("textbox");
@@ -172,7 +172,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("a 409 (already actioned elsewhere) reloads the live queue", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     const conflict = Object.assign(new Error("Draft is no longer pending"), { status: 409 });
     adminFetch.mockRejectedValueOnce(conflict);
@@ -203,9 +203,9 @@ describe("PendingDraftsTab", () => {
       ],
       pendingCount: 2,
     });
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     expect(await screen.findByText("Lee Customer")).toBeInTheDocument();
-    expect(screen.getByText("Photo triage")).toBeInTheDocument();
+    expect(screen.getByText("Photo triage", { selector: ".ui-tag" })).toBeInTheDocument();
     // Only the photo-triage card links out — a stray flag on another
     // intent never renders a link.
     const links = screen.getAllByText("View assessment");
@@ -226,7 +226,7 @@ describe("PendingDraftsTab", () => {
       ],
       pendingCount: 2,
     });
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Gauged Customer");
     expect(screen.getAllByText("Revise")).toHaveLength(1);
     expect(screen.getAllByText("Approve & send")).toHaveLength(2);
@@ -234,12 +234,12 @@ describe("PendingDraftsTab", () => {
 
   it("empty queue renders the explainer", async () => {
     adminFetch.mockResolvedValue({ drafts: [], pendingCount: 0 });
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     expect(await screen.findByText("No pending drafts", { exact: false })).toBeInTheDocument();
   });
 
   it("a terminal 422 (campaign retired) also reloads the live queue", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     const ineligible = Object.assign(new Error("Campaign no longer eligible"), { status: 422 });
     adminFetch.mockRejectedValueOnce(ineligible);
@@ -252,9 +252,9 @@ describe("PendingDraftsTab", () => {
   });
 
   it("a vanished lane filter falls back to All instead of stranding an empty view", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
-    fireEvent.click(screen.getByText("Click follow-up 1")); // filter to Pat's lane
+    fireEvent.click(screen.getByRole("button", { name: /^Click follow-up/ })); // filter to Pat's lane
     expect(screen.queryByText("Sam Owner")).not.toBeInTheDocument();
     adminFetch.mockResolvedValueOnce({ success: true });
     fireEvent.click(screen.getByText("Reject")); // action the lane's last draft
@@ -265,7 +265,7 @@ describe("PendingDraftsTab", () => {
 
   it("pages older drafts with the server cursor and appends without duplicates", async () => {
     adminFetch.mockResolvedValue({ drafts: DRAFTS.drafts, pendingCount: 3, nextCursor: "d2" });
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     expect(screen.getByText("3 pending drafts")).toBeInTheDocument();
     expect(screen.getByText("(showing 2)")).toBeInTheDocument();
@@ -286,7 +286,7 @@ describe("PendingDraftsTab", () => {
   it("keeps an older page when an earlier background refresh resolves last", async () => {
     const firstPage = { drafts: DRAFTS.drafts, pendingCount: 3, nextCursor: "d2" };
     adminFetch.mockResolvedValueOnce(firstPage);
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
 
     let finishRefresh;
@@ -306,7 +306,7 @@ describe("PendingDraftsTab", () => {
 
   it("keeps loaded older drafts when a background refresh runs", async () => {
     adminFetch.mockResolvedValueOnce({ drafts: DRAFTS.drafts, pendingCount: 3, nextCursor: "d2" });
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
     const oldDraft = { ...DRAFTS.drafts[0], id: "d3", customerName: "Old Draft" };
     adminFetch.mockResolvedValueOnce({ drafts: [oldDraft], pendingCount: 3, nextCursor: null });
@@ -325,7 +325,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("does not poll while a draft revision is open and dirty", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
 
     fireEvent.click(screen.getAllByText("Revise")[0]);
@@ -338,7 +338,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("discards a pending refresh when revision editing starts", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
 
     let finishRefresh;
@@ -365,7 +365,7 @@ describe("PendingDraftsTab", () => {
   });
 
   it("resumes polling after a revised draft is sent and unmounted", async () => {
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Pat Customer");
 
     fireEvent.click(screen.getAllByText("Revise")[0]);
@@ -397,9 +397,37 @@ describe("PendingDraftsTab", () => {
       }],
       pendingCount: 1,
     });
-    render(<PendingDraftsTab embedded />);
+    render(<PendingDraftsTab />);
     await screen.findByText("Tony Hold");
     expect(screen.getAllByText(/Hold check-in/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText("Approve & send")).toBeInTheDocument();
+  });
+
+  it.each(["pat", "0100", "click follow", "clicking through"])("search finds a loaded draft by %s", async (query) => {
+    render(<PendingDraftsTab />);
+    await screen.findByText("Pat Customer");
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: query } });
+    expect(screen.getByText("Pat Customer")).toBeInTheDocument();
+    expect(screen.queryByText("Sam Owner")).not.toBeInTheDocument();
+    expect(adminFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says a search found nothing among the loaded drafts and keeps Load older drafts", async () => {
+    adminFetch.mockResolvedValue({ ...DRAFTS, pendingCount: 3, nextCursor: "d2" });
+    render(<PendingDraftsTab />);
+    await screen.findByText("Pat Customer");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nobody" } });
+    expect(screen.getByText("No loaded drafts match your search.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load older drafts" })).toBeEnabled();
+  });
+
+  it("search never hides a draft whose revision is being typed", async () => {
+    render(<PendingDraftsTab />);
+    await screen.findByText("Pat Customer");
+    fireEvent.click(screen.getAllByText("Revise")[0]);
+    fireEvent.change(screen.getByRole("textbox", { name: "Revised text" }), { target: { value: "Half-written" } });
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "sam" } });
+    expect(screen.getByRole("textbox", { name: "Revised text" })).toHaveValue("Half-written");
+    expect(screen.getByText("Sam Owner")).toBeInTheDocument();
   });
 });

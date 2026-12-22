@@ -162,7 +162,7 @@ function ApplicationLogTab({ token }) {
         <THead><TR>{["Date", "Product", "Active Ingredient", "EPA Reg #", "Rate", "Customer", "Tech", "Method"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
         <TBody>
           {data?.applications?.map((application) => <TR key={application.id}>
-            <TD className="whitespace-nowrap u-nums">{application.applicationDate}</TD>
+            <TD className="whitespace-nowrap u-nums">{fmtDay(application.applicationDate)}</TD>
             <TD className="font-medium text-zinc-900">{application.productName}</TD>
             <TD className="text-ink-secondary">{application.activeIngredient || "—"}</TD>
             <TD className="text-ink-secondary u-nums">{application.epaRegNumber || "—"}</TD>
@@ -206,14 +206,15 @@ function ProductLimitsTab({ token }) {
   // show another customer's limits as current.
   const lookupSeq = useRef(0);
   const { data: nitrogenData, loading: nitrogenLoading, error: nitrogenError, reload: reloadNitrogen } = useFetch(`${API}/nitrogen-status`, token);
-  const lookup = async () => {
-    if (!customerId) return;
+  // label: how a failure names the customer (the name when tapped in the list, the ID when typed).
+  const lookup = async (id = customerId, label = `customer ${id}`) => {
+    if (!id) return;
     const seq = ++lookupSeq.current;
     setLoading(true);
     setResult(null);
     setLookupError(null);
     try {
-      const response = await fetch(`${API}/product-limits?customer_id=${customerId}`, {
+      const response = await fetch(`${API}/product-limits?customer_id=${encodeURIComponent(id)}`, {
         headers: headers(token),
       });
       const body = await response.json().catch(() => ({}));
@@ -221,17 +222,24 @@ function ProductLimitsTab({ token }) {
       if (seq === lookupSeq.current) setResult(body);
     } catch (requestError) {
       console.error(requestError);
-      if (seq === lookupSeq.current) setLookupError(`Couldn't check limits for customer ${customerId} — ${requestError.message || "request failed"}`);
+      if (seq === lookupSeq.current) setLookupError(`Couldn't check limits for ${label} — ${requestError.message || "request failed"}`);
     }
     if (seq === lookupSeq.current) setLoading(false);
   };
-  return <div className="space-y-6">
+  // The result shows above the list, so a tap far down it brings the result into view.
+  const topRef = useRef(null);
+  const checkCustomer = (customer) => {
+    setCustomerId(customer.customerId);
+    lookup(customer.customerId, customer.customerName);
+    topRef.current?.scrollIntoView?.({ block: "start" });
+  };
+  return <div className="space-y-6" ref={topRef}>
     <Card><CardBody className="flex flex-col gap-3 sm:flex-row sm:items-end">
       <Field label="Customer ID" className="w-full max-w-md"><Input placeholder="Customer ID…" value={customerId} onChange={(event) => setCustomerId(event.target.value)} /></Field>
-      <Button onClick={lookup}>Check Limits</Button>
+      <Button onClick={() => lookup()}>Check Limits</Button>
     </CardBody></Card>
     {loading && <ActionFeedback>Checking…</ActionFeedback>}
-    {lookupError && <ErrorState onRetry={lookup}>{lookupError}</ErrorState>}
+    {lookupError && <ErrorState onRetry={() => lookup()}>{lookupError}</ErrorState>}
     {result?.limits && <Card>
       <CardHeader><CardTitle>{result.customerName}</CardTitle></CardHeader>
       <CardBody className="p-0"><Table layout="records">
@@ -254,11 +262,12 @@ function ProductLimitsTab({ token }) {
         {nitrogenError ? <ErrorState onRetry={reloadNitrogen}>Couldn't load nitrogen status — {nitrogenError}</ErrorState>
           : nitrogenLoading && !nitrogenData ? <ActionFeedback>Loading lawn customers…</ActionFeedback>
             : nitrogenData?.customers?.length ? <Table layout="records">
-          <THead><TR>{["Customer", "City", "County", "Lawn Type", "N Apps YTD", "Blackout"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
+          <THead><TR>{["Customer", "City", "Rules", "Lawn Type", "N Apps YTD", "Blackout"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
           <TBody>{nitrogenData.customers.map((customer) => <TR key={customer.customerId}>
-            <TD className="font-medium text-zinc-900">{customer.customerName}</TD>
+            <TD><button type="button" onClick={() => checkCustomer(customer)} aria-label={`Check limits for ${customer.customerName}`}
+              className="u-focus-ring min-h-11 text-left font-medium text-[color:var(--waves-ocean)] underline underline-offset-2">{customer.customerName}</button></TD>
             <TD data-label="City" className="text-ink-secondary">{customer.city}</TD>
-            <TD data-label="County" className="text-ink-secondary">{titleCaseCounty(customer.county)}</TD>
+            <TD data-label="Rules" className="text-ink-secondary">{(customer.jurisdictions || []).map(titleCaseCounty).join(", ") || "—"}</TD>
             <TD data-label="Lawn Type" className="text-ink-secondary">{customer.lawnType}</TD>
             <TD data-label="N Apps YTD" nums>{customer.nitrogenAppsYTD}</TD>
             <TD data-label="Blackout"><Badge tone={customer.blackoutActive ? "alert" : "neutral"}>{customer.blackoutActive ? "Active" : "Clear"}</Badge></TD>

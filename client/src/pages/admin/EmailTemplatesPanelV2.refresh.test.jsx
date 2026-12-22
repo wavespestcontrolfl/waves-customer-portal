@@ -2,7 +2,10 @@
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
+import { MemoryRouter } from "react-router-dom";
+import Panel from "./EmailTemplatesPanelV2";
+
+const EmailTemplatesPanelV2 = (props) => <MemoryRouter><Panel {...props} /></MemoryRouter>;
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
@@ -161,18 +164,23 @@ it("clears previous template settings and disables writes while switching templa
 
   render(<EmailTemplatesPanelV2 />);
   expect(await screen.findByDisplayValue("Subject A")).toBeInTheDocument();
+  const openTab = (name) => fireEvent.click(screen.getByRole("tab", { name }));
+  openTab("Settings");
   expect(screen.getByRole("button", { name: "Save settings" })).toBeEnabled();
 
   fireEvent.click(screen.getByText("Template B"));
 
   // Immediately after selecting B, A's settings and draft are cleared and write buttons are disabled.
   expect(screen.queryByDisplayValue("Subject A")).not.toBeInTheDocument();
+  openTab("Settings");
   expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
+  openTab("Preview");
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Send test" })).toBeDisabled();
 
   await act(async () => rejectB(new Error("Detail load failed")));
   expect(await screen.findByText(/Template load failed: Detail load failed/)).toBeInTheDocument();
+  openTab("Settings");
   expect(screen.queryByRole("button", { name: "Save settings" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
   expect(fetchMock.mock.calls.some(([u, o]) => String(u).includes("/tpl_b") && o?.method === "PUT")).toBe(false);
