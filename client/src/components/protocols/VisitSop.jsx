@@ -5,9 +5,11 @@ import React, { useEffect, useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
 import { ActionFeedback, Button, Field, Select, Textarea } from "../ui";
 import ServiceSopSheet from "./ServiceSopSheet";
+import SopPhotos from "./PestPhotos";
 import { useSopDownload } from "./sopDownload";
 
 const serviceName = (row) => row.serviceTypeDisplay || row.serviceType || row.service_type || "Service";
+const photoLine = (category = "") => category.replace(/_(care|control)$/, "");
 const stepsOf = (sop) => {
   const [safety, steps, ifNeeded, notes] = sop.labels.sections;
   return [[steps, sop.primaryLines], [ifNeeded, sop.secondaryLines], [safety, sop.safetyRules], [notes, sop.notes]].filter(([, lines]) => lines.length);
@@ -64,7 +66,7 @@ function VisitSopSheet({ visit, onClose }) {
   const sop = detail.data?.available ? detail.data : null;
   return <ServiceSopSheet inField service={sop?.service || { name: serviceName(visit) }} detail={detail} retry={() => setAttempt((n) => n + 1)}
     onClose={onClose} saving={saving} busy={saving} message={message} onDownload={() => download(sop.service.pdfUrl)}
-    after={sop && <StepReport sop={sop} visitId={visit.id} />} />;
+    after={sop && <><StepReport sop={sop} visitId={visit.id} /><SopPhotos line={photoLine(sop.service.category)} /></>} />;
 }
 
 /** One SOP button per service on the stop, named by its service when there are several. */

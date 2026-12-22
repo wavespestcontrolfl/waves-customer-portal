@@ -142,6 +142,14 @@ describe('legacy public service report Field PDF', () => {
     expect(rendered.some((text) => text.startsWith('Generated '))).toBe(true);
   });
 
+  test('prints only the first name when the customer has no last name', async () => {
+    const calls = captureText();
+    await renderToBuffer({ service: { ...SERVICE, last_name: null } });
+    const rendered = calls.map(({ str }) => String(str));
+    expect(rendered).toContain('Sample');
+    expect(rendered.some((text) => /null|undefined/.test(text))).toBe(false);
+  });
+
   test('paginates a long product table with continuation chrome, repeated headings, and every row', async () => {
     const calls = captureText();
     const addPage = jest.spyOn(PDFDocument.prototype, 'addPage');

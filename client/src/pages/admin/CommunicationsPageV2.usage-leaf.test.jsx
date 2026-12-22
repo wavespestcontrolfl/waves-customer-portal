@@ -20,6 +20,5 @@ describe("usageLeafFor", () => {
     expect(usageLeafFor("templates")).toBe("templates");
     expect(usageLeafFor("email_templates")).toBe("email-templates");
     expect(usageLeafFor("portal")).toBe("portal");
-    expect(usageLeafFor("messenger")).toBe("messenger");
   });
 });

@@ -6503,12 +6503,12 @@ export default function TaxPage() {
       <MoneyHeader
         title="Taxes"
         icon={Receipt}
-        right={
+        right={activeTab === "overview" && (
           <Button onClick={() => setActiveTab("exports")}>
             <Download size={16} strokeWidth={1.9} aria-hidden="true" />
             Export tax package
           </Button>
-        }
+        )}
       />
       <MoneySectionNav
         label="Taxes section"
@@ -6717,8 +6717,7 @@ export default function TaxPage() {
           />
         </div>
       )}
-      {activeTab === "rates" && <TaxRatesTab />}
-      {activeTab === "rates" && bankImportOn && <SharedBillsPanel />}
+      {activeTab === "rates" && <><TaxRatesTab />{bankImportOn && <SharedBillsPanel />}</>}
       {activeTab === "services" && <ServiceTaxabilityTab />}
       {activeTab === "exemptions" && <ExemptionsTab />}
       {activeTab === "equipment" && <EquipmentTab />}
