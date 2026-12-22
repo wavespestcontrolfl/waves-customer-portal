@@ -135,6 +135,14 @@ describe('"this visit" is the open one, also when its customer is named', () => 
     const result = await check("Make Jane Doe's price for this visit 80 dollars", price, 'jane-pest');
     expect(result.toolUse.input).toMatchObject({ customer_id: 'jane', new_price: 80, appointment_id: 'jane-pest' });
   });
+  test.each(['from 40 dollars to 80 dollars', 'from forty to eighty dollars'])('the old price said first does not make it every visit: %s', async (change) => {
+    const result = await check(`Change Jane Doe's price for this visit ${change}`, price, 'jane-pest');
+    expect(result.toolUse.input).toMatchObject({ new_price: 80, appointment_id: 'jane-pest' });
+  });
+  test('"from this visit on" still means every visit', async () => {
+    const result = await check("Change Jane Doe's price from this visit on to 80 dollars", price, 'jane-pest');
+    expect(result.toolUse.input.appointment_id).toBeUndefined();
+  });
   test('a move takes the open visit, not the next one', async () => {
     const result = await check("Move Jane Doe's visit, this one, to March 25th", move({ day: '2027-03-25', time: '' }), 'jane-pest-2');
     expect(result.toolUse.input).toMatchObject({ appointment_id: 'jane-pest-2', new_date: '2027-03-25' });

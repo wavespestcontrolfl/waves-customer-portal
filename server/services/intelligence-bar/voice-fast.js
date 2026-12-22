@@ -296,8 +296,9 @@ const BUILD = {
     const read = readPrice(fields, words, now);
     if (read.kind) return read;
     // "This visit" is one visit; a customer's name alone is every coming visit of that service.
-    // "Starting with this visit" is that visit and every later one: today's path, unless it is the next one anyway.
-    const onward = pointed && /\b(?:start|starting|starts|from|since|beginning|forward|on out|future|after|onward|onwards)\b/.test(norm(words));
+    // "Starting with this visit" is that visit and every later one: today's path, unless it is the next one anyway. "From 40
+    // dollars to 45" is the old price, not where it starts.
+    const onward = pointed && /\b(?:start|starting|starts|from(?! \d)|since|beginning|forward|on out|future|after|onward|onwards)\b/.test(norm(Words.fold(words)));
     if (onward && String(visits[0]?.id) !== String(screen.visitId)) return bar('price_from_a_later_visit');
     const { among, only } = pointed && !onward
       ? { among: visits.filter((v) => String(v.id) === String(screen.visitId)), only: screen.visitId } : { among: visits, only: null };

@@ -2,6 +2,8 @@
 'use strict';
 
 /**
+ * ib-voice-eval.js: READ-ONLY (no database, no real customer; --save writes one local file).
+ *
  * Tests the short path for spoken Intelligence Bar commands (services/intelligence-bar/voice-fast.js) on made-up
  * commands, at $0: the model runs through the Claude CLI on the Max plan (never the paid API; the key is removed from
  * its environment), with the same instructions, words and field list the server sends. Then the server's own checks run
