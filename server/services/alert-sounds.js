@@ -36,6 +36,7 @@ const ALERT_SOUNDS = Object.freeze({
   estimate_stuck: 'waves-lead.caf',
   call_phone_yes: 'waves-lead.caf',
   customer_email_received: 'waves-email.caf',
+  estimate_email_accepted: 'waves-email.caf',
   job_applicant_reply: 'waves-email.caf',
   sms_operational_followup: 'waves-reminder.caf',
   call_commitment_overdue: 'waves-reminder.caf',
