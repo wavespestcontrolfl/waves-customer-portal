@@ -1,0 +1,3 @@
+[
+  {"id":"52deb00868391a54afa49d1a","module":"shared admin","ui":{"file":"client/src/components/tech/VisitReviewCode.jsx","line":18,"handler":"VisitReviewCode"},"operation":{"method":"POST","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"Ju_0bwlRN74WtppZq4QoOIOLv0YJNKudiF95l1rTpQ0","exception":{"review":"The review code a finished visit shows by itself: one link read under /api/tech/visit-review-code.","reason":"It shows a code to the customer standing there and sends nothing; the Intelligence Bar has no screen to show it on."}}
+]

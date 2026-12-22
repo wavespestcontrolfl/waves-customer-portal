@@ -1291,6 +1291,8 @@ app.use('/api/tech/estimates', require('./routes/tech-estimates'));
 app.use('/api/tech/walkup-estimates', require('./routes/tech-walkup-estimates'));
 // Review link by text to a known customer (GATE_STAFF_REVIEW_TEXT, dark): every path answers 404 while the gate is off.
 app.use('/api/tech/review-text', require('./routes/tech-review-text'));
+// The review code a finished visit shows by itself. Makes a link, sends nothing.
+app.use('/api/tech/visit-review-code', require('./routes/tech-visit-review-code'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
 app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));

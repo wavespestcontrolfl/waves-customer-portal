@@ -29,6 +29,7 @@ import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
+import VisitReviewCode from './VisitReviewCode';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -411,7 +412,7 @@ function SpotFlagReviewLink({ response }) {
   );
 }
 
-export function SavedView({ service, summary, notice, response, onCompleted, children }) {
+export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
   return (
     <div className="tech-visit-body">
@@ -422,6 +423,7 @@ export function SavedView({ service, summary, notice, response, onCompleted, chi
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
+      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
