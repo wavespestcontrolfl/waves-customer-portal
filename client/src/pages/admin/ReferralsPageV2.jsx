@@ -1,12 +1,15 @@
 import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
+import { EMPTY_REFERRAL, QueueSection, SubmitAction, SubmitDialog } from "./referrals/ReferralQueue";
 import {
   Search,
   Gift,
   Settings,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
+import { UiSurface } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
 import useIsMobile from "../../hooks/useIsMobile";
 import useModalFocus from "../../hooks/useModalFocus";
@@ -1214,36 +1217,31 @@ export default function ReferralsPageV2() {
     flash("Copied");
   };
 
-  // Submit referral form state
-  const [refForm, setRefForm] = useState({
-    promoterId: "",
-    name: "",
-    phone: "",
-    email: "",
-    address: "",
-    notes: "",
-  });
+  // Submit referral dialog. The draft stays when it closes; a failure shows inside it.
+  const [refForm, setRefForm] = useState(EMPTY_REFERRAL);
+  const [submitOpen, setSubmitOpen] = useState(false);
+  const [submitError, setSubmitError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const closeSubmit = () => {
+    if (submitting) return;
+    setSubmitOpen(false);
+    setSubmitError("");
+  };
   const handleSubmitRef = async () => {
-    if (!refForm.name || !refForm.phone) return;
+    if (submitting || !refForm.name || !refForm.phone) return;
     setSubmitting(true);
+    setSubmitError("");
     try {
       await af("/admin/referrals/submit", {
         method: "POST",
         body: JSON.stringify(refForm),
       });
-      setRefForm({
-        promoterId: "",
-        name: "",
-        phone: "",
-        email: "",
-        address: "",
-        notes: "",
-      });
+      setRefForm(EMPTY_REFERRAL);
+      setSubmitOpen(false);
       flash("Referral submitted");
       load();
     } catch (e) {
-      flash("Error: " + e.message);
+      setSubmitError(e.message || "Could not submit this referral.");
     }
     setSubmitting(false);
   };
@@ -1265,8 +1263,8 @@ export default function ReferralsPageV2() {
     REFERRALS_TAB_GROUPS[0];
 
   return (
-    <div>
-      {" "}
+    <UiSurface className="mx-auto max-w-[1300px] pb-6 text-14 text-zinc-800">
+      <MobileActionScope>
       <AdminCommandHeader
         title="Referrals"
         icon={Gift}
@@ -1511,7 +1509,8 @@ export default function ReferralsPageV2() {
       )}
       {/* QUEUE */}
       {tab === "queue" && (
-        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+        <div className="space-y-4">
+          <SubmitAction onClick={() => setSubmitOpen(true)} />
           {loadErrors.inbound && (
             <ErrorRow what="inbound referrals needing confirmation" onRetry={load} />
           )}
@@ -1547,225 +1546,10 @@ export default function ReferralsPageV2() {
             </div>
           )}
           <ThankYouNotes flash={flash} />
-          {/* Submit form */}
-          <div
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 20,
-              border: `1px solid ${D.border}`,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 12,
-              }}
-            >
-              Submit Referral
-            </div>{" "}
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fill, minmax(160px, 1fr))",
-                gap: 8,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <input
-                placeholder="Friend's name *"
-                value={refForm.name}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, name: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-              <input
-                placeholder="Phone *"
-                value={refForm.phone}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, phone: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-              <input
-                placeholder="Email"
-                value={refForm.email}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, email: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-              <input
-                placeholder="Promoter ID"
-                value={refForm.promoterId}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, promoterId: e.target.value }))
-                }
-                style={inputSt}
-              />{" "}
-            </div>{" "}
-            <div style={{ display: "flex", gap: 8 }}>
-              {" "}
-              <input
-                placeholder="Address"
-                value={refForm.address}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, address: e.target.value }))
-                }
-                style={{ ...inputSt, flex: 1 }}
-              />{" "}
-              <input
-                placeholder="Notes"
-                value={refForm.notes}
-                onChange={(e) =>
-                  setRefForm((f) => ({ ...f, notes: e.target.value }))
-                }
-                style={{ ...inputSt, flex: 1 }}
-              />{" "}
-              <button
-                onClick={handleSubmitRef}
-                disabled={submitting}
-                style={btnPrimary}
-              >
-                {submitting ? "..." : "Submit"}
-              </button>{" "}
-            </div>{" "}
-          </div>
-          {/* Queue table */}
-          <div
-            style={{
-              background: D.card,
-              borderRadius: 14,
-              padding: 20,
-              border: `1px solid ${D.border}`,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                fontSize: 16,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 14,
-              }}
-            >
-              Referral Queue ({loadErrors.queue ? "--" : queue.length})
-            </div>
-            {loadErrors.queue ? (
-              <ErrorRow what="the referral queue" onRetry={load} />
-            ) : queue.length === 0 ? (
-              <div
-                style={{
-                  color: D.muted,
-                  padding: 20,
-                  textAlign: "center",
-                  fontSize: 14,
-                }}
-              >
-                No pending referrals
-              </div>
-            ) : (
-              <div className="ui-records-table" style={{ overflowX: "auto" }}>
-                {" "}
-                <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                  {" "}
-                  <thead>
-                    <tr>
-                      <th style={thSt}>Referral</th>
-                      <th style={thSt}>From</th>
-                      <th style={thSt}>Source</th>
-                      <th style={thSt}>Status</th>
-                      <th style={thR}>Actions</th>
-                    </tr>
-                  </thead>{" "}
-                  <tbody>
-                    {queue.map((r) => (
-                      <tr className={recordRow} style={rowStyle} key={r.id}>
-                        {" "}
-                        <td className={recordCell} style={tdSt}>
-                          {" "}
-                          <div style={{ fontWeight: 500 }}>
-                            {r.referee_name ||
-                              `${r.referral_first_name || ""} ${r.referral_last_name || ""}`.trim()}
-                          </div>{" "}
-                          <div style={{ fontSize: 14, color: D.muted }}>
-                            {r.referee_phone || r.referral_phone}{" "}
-                            {r.referee_email || r.referral_email
-                              ? `/ ${r.referee_email || r.referral_email}`
-                              : ""}
-                          </div>{" "}
-                        </td>{" "}
-                        <td className={recordCell} data-label="From" style={tdSt}>
-                          {r.promoter_first
-                            ? `${r.promoter_first} ${r.promoter_last}`
-                            : "--"}
-                        </td>{" "}
-                        <td className={recordCell} data-label="Source" style={{ ...tdSt, fontSize: 14 }}>
-                          {r.source || "portal"}
-                        </td>{" "}
-                        <td className={recordCell} data-label="Status" style={tdSt}>
-                          <Badge status={r.status} />
-                        </td>{" "}
-                        <td className={recordCell} style={tdR}>
-                          <div className="u-mobile-slider u-action-row flex gap-2 sm:gap-1 [justify-content:safe_flex-end]">
-                            {isAdmin && ["pending", "sms_failed"].includes(r.status) && (
-                              <button
-                                onClick={() =>
-                                  handleStatusChange(r.id, "contacted")
-                                }
-                                style={{ ...btnSmall(D.teal), ...touch(isMobile) }}
-                              >
-                                Contacted
-                              </button>
-                            )}
-                            {[
-                              "contacted",
-                              "estimated",
-                              "pending",
-                              "sms_failed",
-                            ].includes(r.status) && (
-                              <button
-                                onClick={() =>
-                                  setConvertModal({
-                                    id: r.id,
-                                    name:
-                                      r.referee_name || r.referral_first_name,
-                                    customerId: "",
-                                    tier: "",
-                                    monthlyValue: "",
-                                  })
-                                }
-                                style={{ ...btnSmall(D.green), ...touch(isMobile) }}
-                              >
-                                Convert
-                              </button>
-                            )}
-                            {isAdmin && !["signed_up", "credited", "rejected"].includes(
-                              r.status,
-                            ) && (
-                              <button
-                                onClick={() =>
-                                  handleStatusChange(r.id, "rejected")
-                                }
-                                style={{ ...btnQuiet, ...touch(isMobile) }}
-                              >
-                                Reject
-                              </button>
-                            )}
-                          </div>{" "}
-                        </td>{" "}
-                      </tr>
-                    ))}
-                  </tbody>{" "}
-                </table>{" "}
-              </div>
-            )}
-          </div>{" "}
+          <QueueSection queue={queue} failed={loadErrors.queue} isAdmin={isAdmin} onRetry={load} onStatus={handleStatusChange}
+            onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />
+          {submitOpen && <SubmitDialog form={refForm} onChange={(change) => setRefForm((f) => ({ ...f, ...change }))}
+            submitting={submitting} error={submitError} onSubmit={handleSubmitRef} onClose={closeSubmit} />}
         </div>
       )}
       {/* PROMOTERS */}
@@ -2785,6 +2569,7 @@ export default function ReferralsPageV2() {
         </div>,
         document.body,
       )}
-    </div>
+      </MobileActionScope>
+    </UiSurface>
   );
 }
