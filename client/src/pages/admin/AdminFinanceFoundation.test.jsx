@@ -762,7 +762,7 @@ describe("Taxes overview", () => {
     );
     overrides.set("GET /api/admin/tax/accounts-receivable", () =>
       response({
-        summary: { total: 840, count: 6, over90: 120 },
+        summary: { total: 840, count: 6, over_90: 120 },
         invoices: [],
       }),
     );
@@ -781,7 +781,7 @@ describe("Taxes overview", () => {
   it("opens A/R tab from the Customer invoices summary tile", async () => {
     overrides.set("GET /api/admin/tax/accounts-receivable", () =>
       response({
-        summary: { total: 840, count: 6, over90: 0 },
+        summary: { total: 840, count: 6, over_90: 0 },
         invoices: [],
       }),
     );
