@@ -109,7 +109,8 @@ describe('integration-activity (30-day counts & partial-failure handling)', () =
       { platforms_posted: [{ platform: 'youtube', status: 'published' }] },
     ];
     mockState.llmRows = [
-      { row_kind: 'call', provider: 'anthropic', count: '1420' },
+      { row_kind: 'call', provider: 'anthropic', count: '1400' },
+      { row_kind: 'session_turn', provider: 'anthropic', count: '20' },
       { row_kind: 'call', provider: 'openai', count: '510' },
       { row_kind: 'call', provider: 'gemini', count: '230' },
       { row_kind: 'call', provider: 'typesafe', count: '88' },
@@ -164,12 +165,13 @@ describe('integration-activity (30-day counts & partial-failure handling)', () =
     expect(out.stripe).toMatchObject({ available: true, count: 12, label: '12 payments (30d)' });
   });
 
-  test('falls back to chain rows in llm_dispatch_log when call ledger rows are absent', () => {
+  test('falls back to chain rows and still adds managed-agent session_turn rows when call rows are absent', () => {
     const map = _private.resolveLlmCounts([
       { row_kind: 'chain', provider: 'anthropic', count: '77' },
+      { row_kind: 'session_turn', provider: 'anthropic', count: '13' },
       { row_kind: 'chain', provider: 'cloudflare', count: '9' },
     ]);
-    expect(map.get('anthropic')).toBe(77);
+    expect(map.get('anthropic')).toBe(90);
     expect(map.get('cloudflare_workers_ai')).toBe(9);
   });
 });

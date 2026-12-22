@@ -84,15 +84,19 @@ function extractPublishedPlatforms(raw) {
 }
 
 function resolveLlmCounts(rows) {
-  const byKind = { call: new Map(), chain: new Map() };
+  const byKind = { call: new Map(), chain: new Map(), session_turn: new Map() };
   for (const row of rows || []) {
-    const kind = row.row_kind === 'call' ? 'call' : 'chain';
+    const kind = byKind[row.row_kind] ? row.row_kind : null;
     const provider = String(row.provider || '').trim().toLowerCase();
     const id = LLM_PROVIDER_TO_INTEGRATION[provider];
-    if (!id) continue;
+    if (!kind || !id) continue;
     byKind[kind].set(id, (byKind[kind].get(id) || 0) + countRow(row));
   }
-  return byKind.call.size > 0 ? byKind.call : byKind.chain;
+  const merged = new Map(byKind.call.size > 0 ? byKind.call : byKind.chain);
+  for (const [id, count] of byKind.session_turn.entries()) {
+    merged.set(id, (merged.get(id) || 0) + count);
+  }
+  return merged;
 }
 
 function buildTwilioActivity(smsRes, callRes) {
@@ -176,7 +180,7 @@ function readAiDataInfraAndMobile(sinceIso, sinceDate) {
     readSafe('llm_dispatch_log', async () => {
       const rows = await db('llm_dispatch_log')
         .where('created_at', '>=', sinceIso)
-        .whereIn('row_kind', ['call', 'chain'])
+        .whereIn('row_kind', ['call', 'session_turn', 'chain'])
         .whereNotNull('provider')
         .select('row_kind', 'provider')
         .count('* as count')
