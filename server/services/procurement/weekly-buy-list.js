@@ -769,8 +769,8 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
 }
 
 /**
- * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onOrder }) in the
- * product's stock unit (stock-outlook.js). A demand that does not convert to it is left out, never guessed.
+ * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
+ * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
  */
 async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
   const { groups, products } = await inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
@@ -779,7 +779,7 @@ async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDat
     for (const [id, { qty, unit }] of demand) {
       const product = products.get(id);
       const amount = product && convertInventoryQuantity(qty, unit, product.unit);
-      if (amount > 0) out.set(id, { demand: exact((out.get(id)?.demand || 0) + amount), onOrder: product.onOrder || 0 });
+      if (amount > 0) out.set(id, { demand: exact((out.get(id)?.demand || 0) + amount), onHand: product.onHand, onOrder: product.onOrder || 0 });
     }
   }
   return out;

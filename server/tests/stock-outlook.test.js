@@ -73,6 +73,18 @@ describe('the schedule bar', () => {
   });
 });
 
+test('a visit finishing while the snapshot is built: stock comes from the same read as the visits', async () => {
+  const booked = { ...spot, inventory_on_hand: 10, low_stock_threshold: 1 };
+  jest.resetModules();
+  jest.doMock('../services/procurement/weekly-buy-list', () => ({ readUpcomingDemand: async () => new Map([['spot', { demand: 6, onHand: 4, onOrder: 0 }]]) }));
+  jest.doMock('../services/procurement/reorder-limit-suggestions', () => ({ buildReorderLimitSuggestions: async () => ({ products: [] }) }));
+  jest.doMock('../services/inventory-order-sizes', () => ({ ...jest.requireActual('../services/inventory-order-sizes'), loadVerifiedPackSizes: async () => ({}) }));
+  const catalog = { where: () => catalog, orderBy: () => catalog, select: async () => [booked] };
+  const outlook = require('../services/procurement/stock-outlook');
+  const built = await outlook.buildStockOutlook({ knex: () => catalog });
+  expect(outlook.lowReason(built.get('spot'), 4, 'oz')).toBe('upcoming');
+});
+
 describe('the shared snapshot', () => {
   const flush = () => new Promise((resolve) => { setImmediate(resolve); });
   const reader = (build) => {

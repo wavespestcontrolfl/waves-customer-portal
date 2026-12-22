@@ -40,12 +40,13 @@ function containerLevel(product, packSize, everyday) {
   return everyday || bag ? size.amountPerUnit : size.amountPerUnit * SPOT_FRACTION;
 }
 
-function outlookEntry({ product, packSize, everyday, demand, onOrder, useLimit }) {
+// `onHand` is the count read together with `demand`: a visit finishing between two reads would leave its stock in and its need out.
+function outlookEntry({ product, packSize, everyday, demand, onHand, onOrder, useLimit }) {
   const held = numberOrNull(product.low_stock_threshold) ?? containerLevel(product, packSize, everyday);
   const limits = [held, numberOrNull(useLimit)].filter((n) => n != null);
   return {
     unit: normalizeInventoryUnit(product.inventory_unit),
-    onHand: numberOrNull(product.inventory_on_hand),
+    onHand: numberOrNull(onHand === undefined ? product.inventory_on_hand : onHand),
     onOrder: onOrder || 0,
     need: demand || 0,
     lowAt: limits.length ? Math.max(...limits) : null,
@@ -78,8 +79,8 @@ async function buildStockOutlook({ knex = db, now = new Date() } = {}) {
   const useLimits = new Map(limits.products.map((row) => [String(row.productId), row.suggestedThreshold]));
   return new Map(products.map((product) => {
     const id = String(product.id);
-    const { demand, onOrder } = upcoming.get(id) || {};
-    return [id, outlookEntry({ product, packSize: packSizes[product.id] || null, everyday: everyday.has(id), demand, onOrder, useLimit: useLimits.get(id) })];
+    const { demand, onHand, onOrder } = upcoming.get(id) || {};
+    return [id, outlookEntry({ product, packSize: packSizes[product.id] || null, everyday: everyday.has(id), demand, onHand, onOrder, useLimit: useLimits.get(id) })];
   }));
 }
 
