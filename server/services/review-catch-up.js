@@ -9,7 +9,6 @@ const db = require('../models/db');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { toE164 } = require('../utils/phone');
 const { dateOnly } = require('./visit-groups');
-const { getServiceContactSmsRecipient } = require('./customer-contact');
 const { ASK_TOUCH_SQL } = require('./review-outreach-templates');
 
 const SERVED_WITHIN_DAYS = 180;
@@ -33,21 +32,21 @@ function candidates() {
     .whereNotExists(customerRows('review_requests').whereRaw('(review_requests.sms_sent_at IS NOT NULL OR review_requests.sent_at IS NOT NULL OR review_requests.redirected_at IS NOT NULL'
       + " OR review_requests.status = 'sending' OR (review_requests.status = 'pending' AND review_requests.scheduled_for IS NOT NULL))")
       .whereRaw(ASK_TOUCH_SQL))
-    .whereNotExists(customerRows('review_sequences').whereIn('review_sequences.status', ['active', 'deferred', 'redeeming']))
+    .whereNotExists(customerRows('review_sequences').where((plan) => plan.whereIn('review_sequences.status', ['active', 'deferred', 'redeeming'])
+      .orWhere({ 'review_sequences.status': 'stopped', 'review_sequences.stop_reason': require('./visit-completion-summary').PARKED_REVIEW_REASON })))
     .whereNotExists(customerRows('notification_prefs')
       .whereRaw("(notification_prefs.review_request IS FALSE OR notification_prefs.sms_enabled IS FALSE OR notification_prefs.review_request_channel = 'email')"))
     .distinctOn('customers.id')
     .orderBy(['customers.id', { column: 'visit.scheduled_date', order: 'desc' }])
-    .select('customers.*', 'visit.service_type', 'visit.scheduled_date');
+    .select('customers.*', 'visit.id as visit_id', 'visit.service_type', 'visit.scheduled_date');
 }
 
-// The number the text would really go to (customer-contact.js), without the ones that said STOP.
+// The number the text would really go to, by the sender's own rule, without the ones that said STOP.
 async function reachable(rows) {
-  const held = await require('./recipient-optin').optinHeldPhoneKeys(rows.map((row) => row.id));
-  const phoneOf = new Map(rows.map((row) => [row.id, toE164(getServiceContactSmsRecipient(row, { heldPhoneKeys: held.get(String(row.id)) || null }).phone)]));
-  const stopped = new Set(await db('messaging_suppression').whereIn('phone', [...new Set(phoneOf.values())].filter(Boolean))
-    .where({ active: true }).pluck('phone'));
-  return rows.filter((row) => phoneOf.get(row.id) && !stopped.has(phoneOf.get(row.id)));
+  const { resolveServiceContactSmsRecipient } = require('./recipient-optin');
+  const phones = await Promise.all(rows.map(async (row) => toE164((await resolveServiceContactSmsRecipient(row)).phone)));
+  const stopped = new Set(await db('messaging_suppression').whereIn('phone', phones.filter(Boolean)).where({ active: true }).pluck('phone'));
+  return rows.filter((_row, index) => phones[index] && !stopped.has(phones[index]));
 }
 
 // An ask can also be a text someone typed by hand, which leaves no review_requests row. Stops one past the list's length.
@@ -55,7 +54,7 @@ async function neverAsked(rows) {
   const { lastManualAskAt } = require('./review-ask-history');
   const kept = [];
   for (let i = 0; i < rows.length && kept.length <= LIST_LIMIT; i += HISTORY_CHUNK) {
-    const chunk = rows.slice(i, i + HISTORY_CHUNK);
+    const chunk = await reachable(rows.slice(i, i + HISTORY_CHUNK));
     const asked = await Promise.all(chunk.map((row) => lastManualAskAt(row.id, { since: new Date(0) })));
     kept.push(...chunk.filter((_row, index) => !asked[index]));
   }
@@ -63,12 +62,13 @@ async function neverAsked(rows) {
 }
 
 async function reviewCatchUpList() {
-  const never = await neverAsked(await reachable(await db.from(candidates().as('list')).orderBy('scheduled_date', 'desc').orderBy('id')));
+  const never = await neverAsked(await db.from(candidates().as('list')).orderBy('scheduled_date', 'desc').orderBy('id'));
   return {
     days: SERVED_WITHIN_DAYS,
     more: never.length > LIST_LIMIT,
     customers: never.slice(0, LIST_LIMIT).map((row) => ({
       customerId: row.id,
+      visitId: row.visit_id, // the text is about this visit and names its technician
       name: `${row.first_name || ''} ${row.last_name || ''}`.trim(),
       city: row.city || null,
       service: row.service_type || null,

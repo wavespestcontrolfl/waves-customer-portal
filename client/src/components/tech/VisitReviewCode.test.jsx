@@ -8,6 +8,7 @@ const mockFetch = vi.fn();
 vi.mock('../../utils/admin-fetch', async (real) => ({ ...await real(), adminFetch: (...args) => mockFetch(...args) }));
 vi.mock('qrcode', () => ({ default: { toDataURL: async () => 'data:image/png;base64,MOCKQR' } }));
 import { SavedView } from './FastCompleteParts';
+import { SentVisitCode } from './VisitReviewCode';
 
 let code; let texting;
 beforeEach(() => {
@@ -55,4 +56,22 @@ it('texting switched on: Text the link, and back to the code', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent('no mobile number');
   fireEvent.click(screen.getByRole('button', { name: 'Show the code' }));
   expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
+});
+
+it('after a one-tap finish the home screen offers the code; one tap shows it, Dismiss clears it', async () => {
+  const onClose = vi.fn();
+  render(<SentVisitCode visit={{ id: 'visit-1', customerName: 'Pat Rivera' }} onClose={onClose} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Show Pat Rivera the review code' }));
+  expect(await screen.findByRole('img', { name: NAME })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('img', { name: NAME })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+  expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it.each([['no visit', null, 'https://example.test/r/abc'], ['no code', { id: 'visit-1' }, null]])('the home screen stays as it was: %s', async (_label, visit, url) => {
+  code = { url };
+  const { container } = render(<SentVisitCode visit={visit} onClose={() => {}} />);
+  await settle();
+  expect(container).toBeEmptyDOMElement();
 });

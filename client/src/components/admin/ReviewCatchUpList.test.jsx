@@ -13,8 +13,8 @@ const sends = () => mockFetch.mock.calls.filter(([path]) => path.endsWith('/send
 beforeEach(() => {
   on = true;
   customers = [
-    { customerId: 'c1', name: 'Morgan Price', city: 'Ellenton', service: 'Pest Control', visitedOn: '2026-12-18' },
-    { customerId: 'c2', name: 'Riley Stone', city: 'Palmetto', service: 'Lawn Care', visitedOn: '2026-12-09' },
+    { customerId: 'c1', visitId: 'v1', name: 'Morgan Price', city: 'Ellenton', service: 'Pest Control', visitedOn: '2026-12-18' },
+    { customerId: 'c2', visitId: 'v2', name: 'Riley Stone', city: 'Palmetto', service: 'Lawn Care', visitedOn: '2026-12-09' },
   ];
   mockFetch.mockReset().mockImplementation(async (path) => {
     if (path === '/admin/reviews/catch-up') return { days: 180, customers };
@@ -33,7 +33,7 @@ it('one tap opens one text, nothing goes until Send, and a sent customer leaves 
   fireEvent.click(send);
   fireEvent.click(await screen.findByRole('button', { name: 'Done' }));
   await waitFor(() => expect(screen.queryByText('Morgan Price')).not.toBeInTheDocument());
-  expect(JSON.parse(sends()[0][1].body)).toMatchObject({ customerId: 'c1' });
+  expect(JSON.parse(sends()[0][1].body)).toMatchObject({ visitId: 'v1' });
   expect(screen.getByText('Riley Stone')).toBeInTheDocument();
 });
 

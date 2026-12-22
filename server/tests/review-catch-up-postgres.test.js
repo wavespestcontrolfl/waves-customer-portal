@@ -42,10 +42,10 @@ postgres('never asked for a review', () => {
   it('lists each customer once, newest visit first, without a phone or email', async () => {
     const older = await customer({}, 170);
     const newer = await customer({}, 40);
-    await add('scheduled_services', { customer_id: newer, scheduled_date: day(-3), status: 'completed', service_type: 'Lawn Care' });
+    const lawn = await add('scheduled_services', { customer_id: newer, scheduled_date: day(-3), status: 'completed', service_type: 'Lawn Care' });
     const rows = await listed();
     expect(rows.map((row) => row.customerId)).toEqual([newer, older]);
-    expect(rows[0]).toEqual({ customerId: newer, name: 'Sample Person 2', city: 'Parrish', service: 'Lawn Care', visitedOn: day(-3) });
+    expect(rows[0]).toEqual({ customerId: newer, visitId: lawn, name: 'Sample Person 2', city: 'Parrish', service: 'Lawn Care', visitedOn: day(-3) });
   });
 
   it('a code that was only shown keeps the customer on the list, and a declined visit is not their last service', async () => {
@@ -83,6 +83,7 @@ postgres('never asked for a review', () => {
     ['only a visit left unfinished', async () => notDone(await customer(), 'incomplete')],
     ['asked in a text typed by hand', async () => trx('sms_log').insert({ customer_id: await customer(), direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550201', status: 'delivered', twilio_sid: `SM${randomUUID().replace(/-/g, '')}`, message_type: 'manual', message_body: 'Could you leave us a Google review? https://g.page/r/sample/review' })],
     ['a review plan running', async () => trx('review_sequences').insert({ customer_id: await customer(), status: 'active', current_step: 0, touches_sent: 0, plan: '[]', started_by: 'post_service', started_at: new Date(), next_run_at: new Date() })],
+    ['a review plan parked until its report arrives', async () => trx('review_sequences').insert({ customer_id: await customer(), status: 'stopped', stop_reason: 'visit_summary_bounced', current_step: 0, touches_sent: 0, plan: '[]', started_by: 'post_service', started_at: new Date() })],
     ['review texts off', async () => trx('notification_prefs').insert({ customer_id: await customer(), review_request: false }).onConflict('customer_id').merge()],
     ['all texts off', async () => trx('notification_prefs').insert({ customer_id: await customer(), sms_enabled: false }).onConflict('customer_id').merge()],
   ])('leaves out: %s', async (_label, arrange) => {

@@ -48,7 +48,7 @@ export default function ReviewCatchUpList() {
       )}
       <Sheet open={Boolean(picked)} onClose={close} ariaLabel="Text review link">
         <SheetHeader><h2 className="m-0 text-18 font-semibold">Text review link</h2><Button variant="ghost" onClick={close}>Close</Button></SheetHeader>
-        <SheetBody>{picked && <ReviewTextCompose customerId={picked.customerId} onDone={close} />}</SheetBody>
+        <SheetBody>{picked && <ReviewTextCompose visitId={picked.visitId} onDone={close} />}</SheetBody>
       </Sheet>
     </div>
   );

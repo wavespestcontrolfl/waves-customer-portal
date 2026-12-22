@@ -67,6 +67,7 @@ import FastCompleteLawnReserviceSheet from '../../components/tech/FastCompleteLa
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
+import { SentVisitCode } from '../../components/tech/VisitReviewCode';
 import { useDrivewaySheetBridge } from './sameDrivewayFlow';
 import {
   fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed,
@@ -1201,7 +1202,8 @@ export default function TechHomePage({ section = 'today' }) {
     fetchSchedule,
   });
   const backgroundHoldsStrip = (
-    <BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
+    <><BackgroundHoldStrip holds={drivewayBridge.holds} onOpenService={drivewayBridge.reopenHeldService} onCancelHold={drivewayBridge.cancelHold} cancellingId={drivewayBridge.cancellingId} />
+      <SentVisitCode visit={drivewayBridge.sentVisit} onClose={drivewayBridge.clearSentVisit} /></>
   );
   const { rescanIfUnread } = saved;
   const handleProjectQuickAction = useCallback(() => {

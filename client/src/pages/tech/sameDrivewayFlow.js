@@ -177,6 +177,7 @@ export function useBackgroundStagedHolds({ request, onCommitted, stops = [], ope
       void request(`/admin/dispatch/${hold.serviceId}/stage-complete/status?stageId=${encodeURIComponent(hold.stageId)}`)
         .then((res) => {
           if (res?.staged?.status === 'committed') {
+            onCommittedRef.current?.(hold.serviceId);
             return clearSettledBackgroundAttempt(hold.serviceId, operatorId, res.staged.idempotencyKey || hold.idempotencyKey);
           }
           return null;
@@ -337,9 +338,13 @@ function buildDrivewayFields({ serviceRow, progress, customerHomeByStopRef, trac
   };
 }
 
+const visitRowOf = (stops, id) => (Array.isArray(stops) ? stops : []).flatMap((stop) => stop?.services || [])
+  .find((row) => String(row?.id) === String(id)) || { id };
+
 export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
+  const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out, for its review code
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
-    request, stops, operatorId, onCommitted: () => fetchSchedule({ background: true }),
+    request, stops, operatorId, onCommitted: (id) => { fetchSchedule({ background: true }); setSentVisit(visitRowOf(stops, id)); },
   });
   const customerHomeByStopRef = useRef(new Map());
   const acknowledgedStopsRef = useRef(new Set());
@@ -391,6 +396,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
 
   return {
+    sentVisit, clearSentVisit: () => setSentVisit(null),
     holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {
