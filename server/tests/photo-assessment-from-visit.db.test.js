@@ -240,19 +240,14 @@ describeDb('a photo assessment from a Waves Assessment visit (PostgreSQL)', () =
     });
 
     test('says whether the technician is on site, and lists what this visit already built so nothing is paid for twice', async () => {
-      const arrived = new Date(Date.now() - 60 * 60 * 1000);
-      const { customer, visit, photos } = await addVisitWithPhotos(1, { status: 'on_site', arrived_at: arrived });
+      const { customer, visit, photos } = await addVisitWithPhotos(1, { status: 'on_site' });
       const read = async () => { const { on_site: onSite, built } = (await visitPhotos(visit.id)).body; return { onSite, built }; };
       expect(await read()).toEqual({ onSite: true, built: [] });
 
-      // Not this visit's: an earlier visit's build, one staff uploaded, one at another home.
-      const other = { mode: 'prospect', status: 'analyzed', customer_id: customer.id, report_contract: '{}' };
-      const at = (line1) => JSON.stringify({ line1, city: 'Bradenton', state: 'FL', zip: '34205' });
-      await mockPg('lawn_diagnostics').insert([
-        { ...other, source: 'visit', address_snapshot: at('123 Synthetic Ave'), created_at: new Date(arrived - 1000) },
-        { ...other, source: 'admin', address_snapshot: at('123 Synthetic Ave') },
-        { ...other, source: 'visit', address_snapshot: at('99 Other Road') },
-      ]);
+      // Not this visit's: a later assessment visit to the same home, and one staff uploaded.
+      const later = await addVisit(customer, { status: 'on_site' });
+      expect((await build('lawn', later.id, ids([await addStagedPhoto(later)]))).status).toBe(201);
+      await mockPg('lawn_diagnostics').insert({ mode: 'prospect', status: 'analyzed', source: 'admin', customer_id: customer.id, report_contract: '{}' });
       expect((await read()).built).toEqual([]);
 
       const built = await build('lawn', visit.id, ids(photos));

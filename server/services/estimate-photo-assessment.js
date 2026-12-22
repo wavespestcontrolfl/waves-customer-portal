@@ -57,7 +57,6 @@ const configFor = (type) => require('./photo-assessment-create').configFor(type)
 const releaseRefusal = (config, row) => require('./photo-assessment-create').releaseRefusal(config, row, 'put this assessment on an estimate');
 // The types with a customer report page, and how the Send window names each.
 const TYPE_LABELS = { lawn: 'Lawn assessment', pest: 'Pest identification' };
-const RECENT = 10;
 
 const streetLine = (address) => (address?.line1
   ? [address.line1, address.city, address.state, address.zip].filter(Boolean).join(', ')
@@ -163,11 +162,12 @@ function offerLabel(type, assessment, report) {
   return `${TYPE_LABELS[type]}, ${formatETDateWithYear(etDateString(new Date(assessment.created_at)))}${found ? `: ${found}` : ''}`;
 }
 
-async function recentAssessments(type, customerId, knex) {
+// Every assessment of the customer's that may be released: one at another home never hides one at this home.
+async function releasableAssessments(type, customerId, knex) {
   const config = configFor(type);
   const rows = await config.scope(knex(config.table).where({ customer_id: customerId }))
-    .orderBy('created_at', 'desc').limit(RECENT).select('id', 'customer_id', 'address_snapshot', 'created_at');
-  return rows.map((assessment) => ({ type, assessment }));
+    .select('id', 'customer_id', 'address_snapshot', 'created_at', 'status', 'source', 'claimed_at');
+  return rows.filter((assessment) => !releaseRefusal(config, assessment)).map((assessment) => ({ type, assessment }));
 }
 
 /**
@@ -179,7 +179,7 @@ async function sendPreviewOffer(estimate, { knex = db } = {}) {
   if (!enabled() || !estimate?.customer_id) return {};
   try {
     if (require('./estimate-walkthrough-photos').isRegulatedEstimate(estimate)) return {};
-    const lists = await Promise.all(Object.keys(TYPE_LABELS).map((type) => recentAssessments(type, estimate.customer_id, knex)));
+    const lists = await Promise.all(Object.keys(TYPE_LABELS).map((type) => releasableAssessments(type, estimate.customer_id, knex)));
     const newest = lists.flat().sort((a, b) => timeMs(b.assessment.created_at) - timeMs(a.assessment.created_at));
     for (const { type, assessment } of newest) {
       const report = await offeredReport(type, assessment, estimate, knex);

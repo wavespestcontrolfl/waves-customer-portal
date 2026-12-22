@@ -539,6 +539,14 @@ describeDb('photo assessment on an estimate (PostgreSQL)', () => {
       expect(await offerOn(estimate.id)).toBeUndefined();
     });
 
+    test('however many archived ones came after it, the ready one is still offered', async () => {
+      const customerId = await addCustomer();
+      const estimate = await addDraft(customerId);
+      const ready = await addLawn(customerId, { address_snapshot: JSON.stringify(HOME), created_at: new Date(Date.now() - 60000) });
+      for (let i = 0; i < 11; i += 1) await addLawn(customerId, { address_snapshot: JSON.stringify(HOME), status: 'archived' });
+      expect((await offerOn(estimate.id)).id).toBe(ready.id);
+    });
+
     test('offers nothing from another customer or another home, or while it is unclear which of two homes it was', async () => {
       const customerId = await addCustomer();
       const estimate = await addDraft(customerId);
