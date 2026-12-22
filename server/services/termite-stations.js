@@ -1037,18 +1037,11 @@ async function stationMapPdfSignature(service, knex) {
     const checkPart = checkCount
       ? `c${checkCount}x${Number.isFinite(checkStamp) ? checkStamp : 0}`
       : '';
-    // DRIFT INPUTS: the printed cx/cy are resolved through
-    // resolveZoneRowsImageDrift against the CURRENT map center and zoom
-    // (report-data.js:2761-2765), so a re-geocode or a zoom change can move
-    // or drop pins with no station or check write at all. Hash the inputs the
-    // coordinates are derived from, not just the rows.
-    // Same row report-data resolves the zoom from: property_geometries,
-    // newest version first.
-    const geom = await knex('property_geometries')
-      .where({ customer_id: customerId })
-      .orderBy('version', 'desc')
-      .first('zoom', 'version')
-      .catch(() => null);
+    // DRIFT INPUT: the printed cx/cy are resolved through
+    // resolveZoneRowsImageDrift against the CURRENT map center, so a
+    // re-geocode can move or drop pins with no station or check write at
+    // all. Hash the center the coordinates are derived from, not just the
+    // rows. The zoom is a constant (20): property_geometries stores none.
     // Resolve coordinates HERE, with the report's OWN precedence expression.
     // Two reasons this can't come from the caller's row or from customers
     // directly: (1) the paths that compose this key load different column
@@ -1075,8 +1068,7 @@ async function stationMapPdfSignature(service, knex) {
     // shifts a pin measurably (and can push an edge pin out of frame), so
     // rounding here would leave a visibly stale PDF looking current.
     const centerPart = lat != null && lng != null ? `g${lat},${lng}` : '';
-    const zoomPart = geom ? `z${geom.zoom ?? 20}v${geom.version ?? 0}` : '';
-    return `-sm${count}x${Number.isFinite(stamp) ? stamp : 0}${checkPart}${centerPart}${zoomPart}${stationMapSatelliteSignaturePart()}`;
+    return `-sm${count}x${Number.isFinite(stamp) ? stamp : 0}${checkPart}${centerPart}${stationMapSatelliteSignaturePart()}`;
   } catch {
     return '';
   }

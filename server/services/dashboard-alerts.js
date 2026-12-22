@@ -180,7 +180,7 @@ function oldestTimestamp(rows) {
 }
 
 // Portal inbox open asks (owner 2026-11-28, Track 5): reuse portal-inbox.js's
-// exported openChatScope / openRequestScope so handled portal chats (marked Done)
+// exported openChatScope / portalRequestScope so handled portal chats (marked Done)
 // and staff-created source='admin' service requests are excluded, and both link
 // straight to /admin/communications#tab=portal with an oldestCreatedAt SLA anchor.
 async function collectPortalEscalationsAlert(alerts, failures) {
@@ -203,9 +203,9 @@ async function collectPortalEscalationsAlert(alerts, failures) {
 }
 
 async function collectServiceRequestsAlert(alerts, failures) {
-  const { openRequestScope } = require('./portal-inbox');
+  const { portalRequestScope } = require('./portal-inbox');
   try {
-    const openReqs = (await openRequestScope(db('service_requests as r')).select('r.id', 'r.created_at')) || [];
+    const openReqs = (await portalRequestScope(db('service_requests as r')).select('r.id', 'r.created_at')) || [];
     if (openReqs.length > 0) {
       alerts.push({
         id: 'service_requests_new',
