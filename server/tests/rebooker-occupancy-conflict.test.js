@@ -58,6 +58,7 @@ const { parseETDateTime, addETDays, etDateString } = require('../utils/datetime-
 const dayOffset = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
 const BASE = dayOffset(10);
 const TARGET = dayOffset(12);
+const { warningDate } = require('../services/scheduling/route-warning-detail');
 
 // An UPDATE result that resolves to the row count like knex AND answers
 // `.returning([...])` with the committed row (the reschedule writer reads the
@@ -203,7 +204,7 @@ describe('reschedule — shared occupancy conflict gate', () => {
       'svc-1', TARGET, { start: '09:00', end: '11:00' }, 'admin', 'admin', { overlapAdvisory: true },
     );
     expect(result.success).toBe(true);
-    expect(result.warnings).toEqual([expect.stringContaining(TARGET)]);
+    expect(result.warnings).toEqual([expect.stringContaining(warningDate(TARGET))]);
     expect(trxScheduled.update).toHaveBeenCalled();
   });
 
@@ -1452,7 +1453,7 @@ describe('rescheduleSeries — shared occupancy conflict gate + lock order', () 
     );
     expect(result.success).toBe(true);
     if (actor === 'staff') {
-      expect(result.warnings).toEqual([expect.stringMatching(/overlaps another appointment/), expect.stringMatching(/overlaps another appointment/)]);
+      expect(result.warnings).toEqual([expect.stringMatching(/Overlaps another appointment/), expect.stringMatching(/Overlaps another appointment/)]);
     } else {
       expect(findConflictingVisits).toHaveBeenCalledTimes(1);
       expect(sibUpdate.update).toHaveBeenCalledWith(expect.objectContaining({
