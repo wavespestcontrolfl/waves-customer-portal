@@ -1983,7 +1983,11 @@ email that linked the draft — is the customer's) still reaches the idempotent
 replay. No message is sent on the refusal: the refusal retires the open
 abandoned-booking recovery intents carrying that HMAC-verified draft id (only the id — neither the typed nor the stored contact ever widens it), and
 `/api/booking/capture-intent` writes such a handoff's row already suppressed
-(and retires any staged for the draft). Every accepted capture-intent request
+(and retires any staged for the draft). A one-time or estimate-originated booking
+link still stages no row; when its body carries a valid HMAC pair
+(`pricing_estimate_id`, `estimate_token`), the quote tool text still waiting for
+that estimate (`quote_wizard_texts`) is marked `checkout_started` and never goes.
+The typed phone never selects a row there. Every accepted capture-intent request
 answers one constant `200 {"ok": true}` — no `skipped`, `created`/`updated` or
 `intent_id` fields — whatever was staged, skipped, suppressed or errored (the
 clients are fire-and-forget and read no body), so it is no probe for whether a

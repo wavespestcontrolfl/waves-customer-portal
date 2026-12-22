@@ -17,6 +17,7 @@ const { createHash } = require('crypto');
 const { ADDRESS_UNVERIFIED_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const { toE164 } = require('../utils/phone');
 const { KEY_PREFIX: FIRST_VISIT_KEY_PREFIX } = require('./estimate-first-visit-request');
+const { establishedContactLinkedDraft } = require('./booking-contact-linked-handoff');
 const { wizardDraftSelfServeBookable } = require('./booking-pay-at-visit');
 const { callVetoesForNumber, deliveredTexts } = require('./messaging/auto-text-holds');
 const { recipientStillCurrent } = require('./lead-auto-reply');
@@ -50,7 +51,8 @@ async function leadStop(conn, leadId, phoneDigits) {
 async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
   if (!estimate || estimate.archived_at || estimate.accepted_at || estimate.declined_at || !estimate.address_ok
     || !openStatuses.includes(estimate.status) || digitsOf(estimate.customer_phone) !== phoneDigits) return 'quote_closed';
-  if (estimate.status === 'draft' && !wizardDraftSelfServeBookable(estimate)) return 'not_bookable';
+  // Booking refuses a draft linked to an established customer (booking-contact-linked-handoff.js).
+  if (estimate.status === 'draft' && (!wizardDraftSelfServeBookable(estimate) || await establishedContactLinkedDraft(conn, estimate.id))) return 'not_bookable';
   if (estimate.staff_at) return 'staff_contact';
   const lead = await leadStop(conn, leadId, phoneDigits);
   if (lead) return lead;
@@ -64,7 +66,7 @@ async function linkStop(conn, estimate, { leadId, phoneDigits, openStatuses }) {
  */
 async function quoteTextStop(conn, { estimateId, leadId, phoneDigits, openStatuses }) {
   const estimate = await conn('estimates').where({ id: estimateId })
-    .first('source', 'service_interest', 'estimate_data', 'customer_id', 'customer_phone', 'customer_email', 'status',
+    .first('id', 'source', 'service_interest', 'estimate_data', 'customer_id', 'customer_phone', 'customer_email', 'status',
       'archived_at', 'accepted_at', 'declined_at', 'created_at', 'estimate_group_id', conn.raw(`(${ADDRESS_UNVERIFIED_ABSENT_SQL}) AS address_ok`),
       // A logged follow-up, or staff delivered the quote (admin-estimates.js), an email-only resend included.
       conn.raw("COALESCE(last_follow_up_at::text, estimate_data #>> '{deliveryState,lastDeliveredAt}') AS staff_at"));

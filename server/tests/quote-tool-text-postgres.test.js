@@ -234,9 +234,12 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(sent).toHaveLength(0);
   });
 
+  // What the booking page sends from this quote's one-time link.
+  const oneTimeBooking = () => ({ new_customer: { phone }, pricing_estimate_id: quoteId, estimate_token: mintEstimateHandoffToken(quoteId) });
+
   test('they started to book a one-time visit: no text, then or later', async () => {
     await priceShown();
-    await bookingStarted({ phone: digits });
+    await bookingStarted(oneTimeBooking());
     expect(await run()).toEqual({});
     await priceShown();
     expect(await run(30)).toEqual({});
@@ -249,17 +252,21 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     expect(sent).toHaveLength(0);
   });
 
-  test('they book a one-time visit with another phone: only the signed link of the quote stops its text', async () => {
+  test('someone else types this phone on the booking page: only the signed link of the quote stops its text', async () => {
     await priceShown();
-    await bookingStarted({ phone: '9415550199', pricing_estimate_id: quoteId, estimate_token: 'made-up' });
+    await bookingStarted({ new_customer: { phone } });
+    await bookingStarted({ new_customer: { phone }, pricing_estimate_id: quoteId, estimate_token: 'made-up' });
+    const other = await estimate({ customer_phone: '+19415550199' });
+    await bookingStarted({ new_customer: { phone }, pricing_estimate_id: other, estimate_token: mintEstimateHandoffToken(other) });
     expect((await row()).outcome).toBeNull();
-    await bookingStarted({ phone: '9415550199', pricing_estimate_id: quoteId, estimate_token: mintEstimateHandoffToken(quoteId) });
+    // …and it does so whatever phone is typed.
+    await bookingStarted({ ...oneTimeBooking(), new_customer: { phone: '9415550199' } });
     expect(await row()).toMatchObject({ outcome: 'checkout_started' });
   });
 
   test('they started to book a one-time visit while the text was on its way out: the last check stops it', async () => {
     await priceShown();
-    beforeProvider = () => bookingStarted({ phone });
+    beforeProvider = () => bookingStarted(oneTimeBooking());
     expect(await run()).toEqual({ checkout_started: 1 });
     // …and it stays stopped when the same quote is priced again.
     beforeProvider = async () => {};
@@ -458,6 +465,7 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
   const draftQuote = (data = bookable) => trx('estimates').where({ id: quoteId }).update({ status: 'draft', estimate_data: JSON.stringify(data) });
 
   test('a booking link goes only while the draft can still be booked online', async () => {
+    await trx('customers').where({ id: customerId }).update({ pipeline_stage: 'new_lead' });
     await draftQuote();
     await priceShown({ published: false });
     expect(await run()).toEqual({ sent: 1 });
@@ -465,6 +473,14 @@ postgres('the quote tool text, ten minutes later (live Postgres)', () => {
     await trx('quote_wizard_texts').where({ phone_digits: digits }).del();
     await priceShown({ published: false });
     await draftQuote({ ...bookable, quoteRequired: true });
+    expect(await run()).toEqual({ not_bookable: 1 });
+    expect(sent).toHaveLength(1);
+
+    // Linked to an established customer: booking refuses that link.
+    await trx('quote_wizard_texts').where({ phone_digits: digits }).del();
+    await draftQuote();
+    await trx('customers').where({ id: customerId }).update({ pipeline_stage: 'active_customer' });
+    await priceShown({ published: false });
     expect(await run()).toEqual({ not_bookable: 1 });
     expect(sent).toHaveLength(1);
   });

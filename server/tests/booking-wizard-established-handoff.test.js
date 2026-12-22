@@ -357,11 +357,11 @@ describe('recovery intents after a refused / established handoff (P1)', () => {
       expect(expected).not.toMatch(/skipped|intent_id|created|updated|contact_linked/);
     });
 
-    test.each(['quote-wizard-onetime', 'estimate-accept'])('%s: no recovery row, but the waiting quote text of that phone stops; same response', async (source) => {
+    test.each(['quote-wizard-onetime', 'estimate-accept'])('%s: no recovery row, but the waiting text of the quote behind the signed link stops; same response', async (source) => {
       ops.length = 0;
       expect(await call({ ...base(), source })).toEqual({ ok: true, __status: 200 });
       expect(ops.filter((o) => o.table === 'booking_intents')).toEqual([]);
-      expect(ops).toContainEqual({ table: 'quote_wizard_texts', op: 'where', args: [{ phone_digits: '9415550101' }] });
+      expect(ops).toContainEqual({ table: 'quote_wizard_texts', op: 'where', args: [{ estimate_id: 'pe-victim' }] });
       expect(ops).toContainEqual({ table: 'quote_wizard_texts', op: 'update', args: [{ outcome: 'checkout_started', decided_at: expect.any(Date) }] });
       // A lookup that fails never reaches the visitor.
       db.mockImplementationOnce(() => { throw new Error('down'); });

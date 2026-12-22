@@ -81,15 +81,13 @@ async function dropWaiting(to, conn = db) {
 }
 
 // They started to book a one-time visit: the booking page keeps no record of that
-// itself (booking.js /capture-intent, whose body this takes). This quote's text never goes. Never throws.
-async function bookingStarted({ new_customer: contact, phone, pricing_estimate_id: estimateId, estimate_token: estimateToken }) {
+// itself (booking.js /capture-intent, whose body this takes). This quote's text never
+// goes. Only the quote's own signed link counts, never a phone anyone can type. Never throws.
+async function bookingStarted({ pricing_estimate_id: estimateId, estimate_token: estimateToken }) {
   try {
+    if (!require('../utils/estimate-handoff-token').verifyEstimateHandoffToken(estimateId, estimateToken)) return;
     // Also a row on its way out: the last check sees it is no longer 'sending'.
-    // Their quote's text too when they book with another phone (its signed link proves the quote).
-    const { verifyEstimateHandoffToken } = require('../utils/estimate-handoff-token');
-    const theirs = (q) => (verifyEstimateHandoffToken(estimateId, estimateToken) ? q.orWhere({ estimate_id: estimateId }) : q);
-    await db(TEXTS).where((q) => theirs(q.where({ phone_digits: last10(contact?.phone || phone) })))
-      .where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' }))
+    await db(TEXTS).where({ estimate_id: estimateId }).where((q) => q.whereNull('outcome').orWhere({ outcome: 'sending' }))
       .update({ outcome: 'checkout_started', decided_at: new Date() });
   } catch (err) {
     logger.warn(`[quote-tool-text] booking start not recorded: ${err.code || err.name || 'error'}`);
@@ -200,10 +198,10 @@ async function settleOne({ phone_digits: phoneDigits }, now, since) {
   if (!row) return 'waiting';
   const tooLate = now.getTime() - new Date(row.due_at).getTime() > TOO_LATE_MS;
   const settled = tooLate ? { outcome: 'too_late' } : await sendClaimed(row);
-  // Surely not sent, and a quote run ended meanwhile: that run's time counts, so it waits again.
-  const superseded = !['sent', 'sending'].includes(settled.outcome) && await ranAgain(db, row);
-  await db(TEXTS).where({ phone_digits: phoneDigits, estimate_id: row.estimate_id, outcome: 'sending' })
-    .update(superseded ? { outcome: null, decided_at: null } : settled);
+  const mine = () => db(TEXTS).where({ phone_digits: phoneDigits, estimate_id: row.estimate_id, outcome: 'sending' });
+  if (['sent', 'sending'].includes(settled.outcome)) await mine().update(settled);
+  // Surely not sent. A quote run that ended meanwhile moved the time: that one counts, so it waits again.
+  else if (!await mine().where({ due_at: row.due_at }).update(settled)) await mine().update({ outcome: null, decided_at: null });
   return settled.outcome;
 }
 
