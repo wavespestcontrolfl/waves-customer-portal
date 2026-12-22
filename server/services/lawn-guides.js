@@ -14,15 +14,19 @@ const GUIDES = [
 ];
 const GUIDE_PATHS = GUIDES.map((guide) => guide.path);
 
+// A dial number is only right on the spreader and at the walking width it was set for, so a row that differs from the sheet says so.
+const ownSpreader = (row, sheet) => (row.spreaderModel !== sheet.spreaderModel || row.swathFt !== sheet.swathFt
+  ? `Only for the ${row.spreaderModel}. Walk ${row.swathFt} ft apart.` : null);
+
 function spreaderNumbers() {
   const sheet = spreaderCatalog();
   return {
     heading: `Dial numbers: ${sheet.spreaderModel || sheet.spreader}`,
     rows: sheet.rows.map((row) => ({
       label: row.productMatch, value: row.settingLabel, detail: `${row.lbPer1000} lb per 1,000 sq ft`,
-      basis: row.basisLabel,
+      basis: row.basisLabel, cautions: [ownSpreader(row, sheet), row.note].filter(Boolean),
     })),
-    notes: [sheet.firstUseRule, sheet.handheldRule].filter(Boolean),
+    notes: [`Walk ${sheet.swathFt} ft apart unless a row says otherwise.`, sheet.firstUseRule, sheet.handheldRule].filter(Boolean),
   };
 }
 
@@ -39,7 +43,7 @@ async function sprayerNumbers() {
     .select('s.name', 'c.carrier_gal_per_1000', 'c.calibration_status', 'c.expires_at');
   return {
     heading: 'Water per 1,000 sq ft',
-    rows: rows.map((row) => ({ label: row.name, value: `${Number(row.carrier_gal_per_1000)} gal`, detail: null, basis: sprayerBasis(row, now) })),
+    rows: rows.map((row) => ({ label: row.name, value: `${Number(row.carrier_gal_per_1000)} gal`, detail: null, basis: sprayerBasis(row, now), cautions: [] })),
     notes: [],
   };
 }

@@ -10,6 +10,7 @@ function GuideNumbers({ numbers }) {
     {numbers.rows.map((row, i) => <div key={i} style={{ borderTop: "1px solid var(--tf-line)", paddingTop: 8 }}>
       <div>{row.label}</div>
       <div><strong>{row.value}</strong>{row.detail ? ` for ${row.detail}` : ""} <span className="tf-tag">{row.basis}</span></div>
+      {row.cautions.map((text) => <div key={text}>{text}</div>)}
     </div>)}
     {numbers.notes.map((note) => <p key={note} className="tf-muted" style={{ margin: 0 }}>{note}</p>)}
   </section>;

@@ -647,14 +647,14 @@ describe('TechFieldReferencePage', () => {
 
   it('a lawn visit link opens on the guides, with live numbers marked tested or not and no invented steps', async () => {
     const guide = { id: 'using-the-spreader', title: 'Using the spreader', category: 'Lawn', content: null, photos: [], numbers: { heading: 'Dial numbers', notes: ['Weigh test first.'], rows: [
-      { label: 'Fixture fertilizer', value: '#12', detail: '4.5 lb per 1,000 sq ft', basis: 'Field tested' }, { label: 'Fixture granules', value: '#9', detail: '3 lb per 1,000 sq ft', basis: 'Math estimate' }] } };
+      { label: 'Fixture fertilizer', value: '#12', detail: '4.5 lb per 1,000 sq ft', basis: 'Field tested', cautions: [] }, { label: 'Fixture granules', value: '#9', detail: '3 lb per 1,000 sq ft', basis: 'Math estimate', cautions: ['Only for the Fixture spreader. Walk 7 ft apart.'] }] } };
     fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, guides: [guide] }));
     renderPage('/admin/today/reference?section=articles&visit=stop-1');
     fireEvent.click(await screen.findByRole('button', { name: /Using the spreader/ }));
     expect(screen.getByRole('heading', { name: 'Guides' })).toBeInTheDocument();
     expect(screen.getByText(/not written yet/)).toBeInTheDocument();
     expect(screen.getByText('Fixture fertilizer').parentElement).toHaveTextContent('#12 for 4.5 lb per 1,000 sq ft Field tested');
-    expect(screen.getByText('Fixture granules').parentElement).toHaveTextContent('Math estimate');
+    expect(screen.getByText('Fixture granules').parentElement).toHaveTextContent('Math estimateOnly for the Fixture spreader. Walk 7 ft apart.');
     expect(screen.queryByText('Area Add-On Treatments')).not.toBeInTheDocument();
   });
 });

@@ -278,6 +278,11 @@ describe('GET /api/tech/knowledge/reference', () => {
       const [spreader, spray] = (await read()).guides;
       expect(spreader.content).toBeNull();
       expect(spreader.numbers.rows.map((row) => [row.label, row.value, row.basis])).toEqual(spreaderCatalog().rows.map((row) => [row.productMatch, row.settingLabel, row.basisLabel]));
+      // A setting for another spreader or walking width says so, and no caution on the sheet is left out.
+      const sheet = spreaderCatalog();
+      sheet.rows.forEach((row, i) => { if (row.note) expect(spreader.numbers.rows[i].cautions).toContain(row.note); });
+      expect(spreader.numbers.rows.find((row) => /Grubout/.test(row.label)).cautions[0]).toBe('Only for the LESCO 705698 (7 ft swath). Walk 7 ft apart.');
+      expect(spreader.numbers.rows[0].cautions).toEqual([]);
       expect(spray.numbers.rows.map((row) => [row.value, row.basis])).toEqual([['2 gal', 'Field tested'], ['1.5 gal', 'Test out of date'], ['4 gal', 'Estimate']]);
       state.knowledge_base[0].visible_to_techs = true;
       expect((await read()).guides[0].content).toBe('Draft steps');
