@@ -241,6 +241,11 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   const [markTarget, setMarkTarget] = useState(null);
   const fileInputRef = useRef(null);
 
+  const applyFreshPhotos = useCallback((data) => {
+    setPhotos(data.photos || []);
+    setVisitSnapshot(data.visit || null);
+    setVisitReadReady(true);
+  }, []);
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
     setLoading(true);
@@ -248,11 +253,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
     try {
       ensureCurrentDeviceIdentity(deviceIdentity.staffId);
       const data = await getServicePhotos(serviceId, deviceIdentity.token);
-      if (sequence === loadSequence.current) {
-        setPhotos(data.photos || []);
-        setVisitSnapshot(data.visit || null);
-        setVisitReadReady(true);
-      }
+      if (sequence === loadSequence.current) applyFreshPhotos(data);
     } catch (err) {
       if (sequence === loadSequence.current) {
         setVisitReadReady(false);
@@ -260,7 +261,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
       }
     }
     if (sequence === loadSequence.current) setLoading(false);
-  }, [deviceIdentity.staffId, deviceIdentity.token, serviceId]);
+  }, [applyFreshPhotos, deviceIdentity.staffId, deviceIdentity.token, serviceId]);
 
   useEffect(() => {
     setVisitReadReady(false);
@@ -268,11 +269,6 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   }, [serviceId]);
   useEffect(() => { void load(); return () => { loadSequence.current += 1; }; }, [load]);
 
-  const applyFreshPhotos = useCallback((data) => {
-    setPhotos(data.photos || []);
-    setVisitSnapshot(data.visit || null);
-    setVisitReadReady(true);
-  }, []);
   const uploadSucceeded = useCallback((data) => {
     setStatusMsg(data.photo?.staged
       ? 'Photo saved — it will attach when the visit is completed'

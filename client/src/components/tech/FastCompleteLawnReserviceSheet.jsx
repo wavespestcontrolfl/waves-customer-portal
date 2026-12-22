@@ -569,9 +569,8 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   // row, so picking it again never revives an old per-row choice.
   const toggleIssue = (label) => {
     if (form.issues.has(label)) {
-      for (const row of products.rows) {
-        if ((row.targets || []).includes(label)) products.updateRow(row.productId, { targets: row.targets.filter((item) => item !== label) });
-      }
+      const targeting = products.rows.filter((row) => row.targets?.includes(label));
+      targeting.forEach((row) => products.updateRow(row.productId, { targets: row.targets.filter((item) => item !== label) }));
     }
     setField('issues', toggleInSet(form.issues, label));
   };

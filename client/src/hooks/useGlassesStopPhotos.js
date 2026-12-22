@@ -20,7 +20,7 @@ export function activeGlassesVisit(stop) {
 
 /**
  * Tells the app which visit a glasses press belongs to, from start to finish.
- * A route that is loading or failed to load clears nothing.
+ * A route that is loading or failed to load clears nothing. Returns the stop it was given.
  */
 export function useGlassesActiveStop(stop, { loading, error }) {
   const ready = !loading && !error;
@@ -35,6 +35,7 @@ export function useGlassesActiveStop(stop, { loading, error }) {
     const off = onReturnToApp(send);
     return () => { alive = false; off(); };
   }, [ready, stopId, stopLabel]);
+  return stop;
 }
 
 /** Uploads saved presses on app open, on return and after each press. Answers how many still wait on the phone. */

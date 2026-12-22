@@ -910,9 +910,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const iracRows = active.some((row) => flagsOf(row.product).needsIracFrac);
   const nutriRootRows = active.filter((row) => flagsOf(row.product).nutriRoot);
   const nutriRootSoilTestEligible = nutriRootRows.some((row) => flagsOf(row.product).nutriRootSoilTestEligible);
-  const suggested = previewCurrent && CONDITION_OPTIONS.includes(photos.preview.result?.suggestedCondition)
-    ? photos.preview.result.suggestedCondition
-    : '';
+  const suggested = (previewCurrent && CONDITION_OPTIONS.find((option) => option === photos.preview.result?.suggestedCondition)) || '';
 
   return (
     <div className="tech-visit-form-area">

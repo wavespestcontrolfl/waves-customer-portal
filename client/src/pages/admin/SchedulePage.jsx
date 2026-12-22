@@ -13356,6 +13356,11 @@ export function CompletionPanel({
   // captions attach to the photo entries. Not draft-persisted — photos
   // themselves aren't, and a summary without its photos would be stale.
   const [typedPhotoSummary, setTypedPhotoSummary] = useState("");
+  const addPhotoSummaryToNotes = () => {
+    const summary = typedPhotoSummary.trim();
+    if (!summary) return;
+    setNotes((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${summary}` : summary));
+  };
   const [photoAnalyzing, setPhotoAnalyzing] = useState(false);
   const [photoAiError, setPhotoAiError] = useState("");
   // Mirror of servicePhotos for the post-await staleness check — reading
@@ -20701,11 +20706,7 @@ export function CompletionPanel({
                     summary={typedPhotoSummary}
                     summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary — review, then add to notes if useful"}
                     onSummary={setTypedPhotoSummary}
-                    onAddSummaryToNotes={isTypedFindings ? null : () => {
-                      const summary = typedPhotoSummary.trim();
-                      if (!summary) return;
-                      setNotes((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${summary}` : summary));
-                    }}
+                    onAddSummaryToNotes={isTypedFindings ? null : addPhotoSummaryToNotes}
                   />
                 </>
               )}
@@ -23162,11 +23163,7 @@ export function CompletionPanel({
                 summary={typedPhotoSummary}
                 summaryLabel={isTypedFindings ? "Photo summary (appears on the customer report)" : "Photo summary — review, then add to notes if useful"}
                 onSummary={setTypedPhotoSummary}
-                onAddSummaryToNotes={isTypedFindings ? null : () => {
-                  const summary = typedPhotoSummary.trim();
-                  if (!summary) return;
-                  setNotes((prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${summary}` : summary));
-                }}
+                onAddSummaryToNotes={isTypedFindings ? null : addPhotoSummaryToNotes}
               />
             </>
           )}
