@@ -172,8 +172,8 @@ describe('probeSlotOverlap (unconditional advisory probe)', () => {
   });
 
   test('slotOverlapWarning names the date (date-only, no customer data)', () => {
-    expect(slotOverlapWarning('2099-01-15T10:00')).toMatch(/on 2099-01-15/);
-    expect(slotOverlapWarning(null)).toMatch(/overlaps another appointment/);
+    expect(slotOverlapWarning('2099-01-15T10:00')).toBe('Overlaps another appointment on Jan 15, 2099.');
+    expect(slotOverlapWarning(null)).toBe('Overlaps another appointment.');
   });
 });
 

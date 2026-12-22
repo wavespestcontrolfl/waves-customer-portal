@@ -934,13 +934,13 @@ function describeUnverified({ date, target, own, cause }) {
       text = `${mine} is booked with another service at the same stop, so its route cannot be checked.`;
       break;
     case 'target_under_way':
-      text = `${mine} is already under way, so the rest of the day cannot be checked.`;
+      text = `${mine} is under way, so the route was not checked.`;
       break;
     case 'under_way': {
       const rows = cause.rows || [];
       text = rows.length === 1
-        ? `${label(rows[0])} is under way and its live position is not available, so the rest of the day cannot be checked.`
-        : `${rows.slice(0, 3).map(row => label(row)).join(' and ')} are all under way, so the rest of the day cannot be checked.`;
+        ? `${label(rows[0])} is under way with no live position, so the route was not checked.`
+        : `${rows.slice(0, 3).map(row => label(row)).join(' and ')} are under way, so the route was not checked.`;
       break;
     }
     case 'completed_no_time':
@@ -952,7 +952,7 @@ function describeUnverified({ date, target, own, cause }) {
     default:
       return null;
   }
-  return { warning: `Route on ${date}: ${text}`, diagnostics: { cause: cause.code } };
+  return { warning: `Route on ${warningDetail.warningDate(date)}: ${text}`, diagnostics: { cause: cause.code } };
 }
 
 /** Late stops, in words, for the orders the check tried. `candidates` are the orders tried for the
@@ -1003,7 +1003,7 @@ function describeLateness({ date, candidates, baselines, simulate, target, own, 
     ...(Number.isFinite(dayEndMin) && !simulate(best.order, [], { reportLate: true }) ? [warningDetail.dayEndSentence(dayEndMin)] : []),
   ];
   const ids = [...kinds.fresh, ...kinds.mine, ...kinds.old].map(stop => (idOf(stop) === '__candidate__' ? 'new' : idOf(stop)));
-  return sentences.length ? { warning: `Route on ${date}: ${sentences.join(' ')}`, lateStopIds: ids } : null;
+  return sentences.length ? { warning: `Route on ${warningDetail.warningDate(date)}: ${sentences.join(' ')}`, lateStopIds: ids } : null;
 }
 
 /** The tightest later stop, for an `arrival_margin` answer: the order that leaves the most room. */
@@ -1025,7 +1025,7 @@ function describeTightness({ date, candidates, simulate, target, own, rangeForSt
     if (tight && (!best || tight.left > best.left)) best = tight;
   }
   if (!best) return null;
-  return { warning: `Route on ${date}: ${warningDetail.tightSentence(label(best.row, best.number), best.arrivalMin, Math.max(0, best.left))} Choose another window.`,
+  return { warning: `Route on ${warningDetail.warningDate(date)}: ${warningDetail.tightSentence(label(best.row, best.number), best.arrivalMin, Math.max(0, best.left))} Choose another window.`,
     lateStopIds: [String(best.row.id)] };
 }
 
