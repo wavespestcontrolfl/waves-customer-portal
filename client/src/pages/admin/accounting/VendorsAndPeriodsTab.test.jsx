@@ -247,7 +247,7 @@ describe("VendorsAndPeriodsTab", () => {
     let finish;
     const { sent } = serve({ writes: [() => new Promise((resolve) => { finish = resolve; })] });
     render(<VendorsAndPeriodsTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Add Vendor" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add vendor" }));
     const popup = await screen.findByRole("dialog");
     fireEvent.change(within(popup).getByLabelText("Display name"), { target: { value: "Sample Fumigation Co" } });
     fireEvent.click(within(popup).getByRole("button", { name: "Save vendor" }));

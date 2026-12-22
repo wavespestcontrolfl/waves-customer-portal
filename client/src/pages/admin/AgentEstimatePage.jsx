@@ -151,10 +151,13 @@ function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange
       />
       <div className="max-h-64 divide-y divide-zinc-100 overflow-y-auto rounded-sm border border-zinc-200">
         {loading && <div className="p-4 text-ui-body text-zinc-500">Loading leads…</div>}
-        {!loading && leads.length === 0 && (
+        {!loading && !leads && (
+          <div role="alert" className="p-4 text-ui-body text-alert-fg">Leads could not be loaded. Change the search to try again.</div>
+        )}
+        {!loading && leads?.length === 0 && (
           <div className="p-4 text-ui-body text-zinc-500">No open leads match this search.</div>
         )}
-        {!loading && leads.map((lead) => {
+        {!loading && leads?.map((lead) => {
           const selected = String(lead.id) === String(selectedId);
           return (
             <Button variant="ghost"
@@ -616,7 +619,7 @@ export default function AgentEstimatePage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedLeadId = searchParams.get("leadId") || "";
   const [leadSearch, setLeadSearch] = useState("");
-  const [leadOptions, setLeadOptions] = useState([]);
+  const [leadOptions, setLeadOptions] = useState([]); // null = the search failed
   const [leadSearchLoading, setLeadSearchLoading] = useState(false);
   const [context, setContext] = useState(null);
   const [contextLoading, setContextLoading] = useState(false);
@@ -742,7 +745,7 @@ export default function AgentEstimatePage() {
         const data = await adminFetch(`/admin/leads?${qs.toString()}`);
         if (leadSearchRequestRef.current === requestId) setLeadOptions(data.leads || []);
       } catch {
-        if (leadSearchRequestRef.current === requestId) setLeadOptions([]);
+        if (leadSearchRequestRef.current === requestId) setLeadOptions(null);
       } finally {
         if (leadSearchRequestRef.current === requestId) setLeadSearchLoading(false);
       }

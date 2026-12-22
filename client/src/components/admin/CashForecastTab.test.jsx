@@ -361,6 +361,8 @@ describe("Cash forecast tab", () => {
     const end = within(week).getByText("$8,000");
     expect(end).toHaveAttribute("data-label", "End, booked only");
     expect(end).toHaveClass("forecast-week-end");
+    // The closed line shows that one balance without its label, so the card head names it.
+    expect(screen.getByText("End, booked only", { selector: ".forecast-weeks-caption" })).toBeInTheDocument();
     fireEvent.click(within(week).getByRole("button", { name: "Nov 9" }));
     expect(week).toHaveAttribute("data-expanded", "true");
   });

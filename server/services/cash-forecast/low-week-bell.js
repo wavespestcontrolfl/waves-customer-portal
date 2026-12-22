@@ -2,7 +2,7 @@
 
 // Cash forecast: one standing bell for a low week (owner 2026-11-04 D4 A: "One bell when a week ahead ends
 // below your floor on the expected line. It closes itself when no week is below the floor. ... It rings when
-// a low week first appears, not every day.").
+// a low week first appears, not every day."). The planned hire counts (owner 2026-12-22, "yes bell").
 //
 // Same shape as services/unbilled-visits-list.js (docs/admin-notifications.md section 1): ONE needs-you bell
 // row, refreshed every day, rings again only when a WEEK joins the low list (or the list comes back after it
@@ -31,21 +31,28 @@ const DONE_WHEN = 'no_low_week';
 // A week's start day (YYYY-MM-DD) as the bell names it: "Dec 14".
 const weekWords = (day) => shortDateET(new Date(`${day}T12:00:00Z`));
 
-// The weeks ahead whose end on the expected line is below the floor, earliest first.
+// The weeks ahead that end below the floor on the expected line with the planned hire counted (owner 2026-12-22
+// "yes bell"), earliest first. The hire only takes money out, so a week low without it is low with it; hireOnly
+// marks a week that is low only because of it.
 function lowWeeks(forecast, floorUsd) {
-  return forecast.weeks.filter((w) => w.end_expected !== null && w.end_expected < floorUsd).map((w) => w.week_start);
+  return forecast.weeks
+    .filter((w) => w.end_expected_with_hire !== null && w.end_expected_with_hire < floorUsd)
+    .map((w) => ({ week: w.week_start, hireOnly: w.end_expected >= floorUsd }));
 }
+
+const HIRE_ONLY = ':hire';
 
 // The bell for a non-empty list (pure): the composeAdminAlert spec, the detail text and the ring stamps.
 function composeLowWeeks(weeks) {
   const count = weeks.length;
-  const first = weekWords(weeks[0]);
+  const first = weekWords(weeks[0].week);
+  const line = `your floor on the expected line${weeks.some((w) => w.hireOnly) ? ' with the planned hire' : ''}`;
   const why = count === 1
-    ? `The week of ${first} ends below your floor on the expected line.`
-    : `${count} weeks ahead end below your floor on the expected line, the first the week of ${first}.`;
+    ? `The week of ${first} ends below ${line}.`
+    : `${count} weeks ahead end below ${line}, the first the week of ${first}.`;
   const detail = [
-    `${count === 1 ? 'One week' : `${count} weeks`} of the next 13 end${count === 1 ? 's' : ''} below your floor on the expected line:`,
-    ...weeks.map((w) => `Week of ${weekWords(w)}`),
+    `${count === 1 ? 'One week' : `${count} weeks`} of the next 13 end${count === 1 ? 's' : ''} below ${line}:`,
+    ...weeks.map((w) => `Week of ${weekWords(w.week)}${w.hireOnly ? ' (only with the planned hire)' : ''}`),
     'Open Banking → Cash forecast for the amounts and each week\'s lines.',
   ].join('\n');
   const spec = {
@@ -58,14 +65,14 @@ function composeLowWeeks(weeks) {
     doneWhen: DONE_WHEN,
     who: 'person',
   };
-  return { spec, detail, itemKeys: [...weeks], count };
+  return { spec, detail, itemKeys: weeks.map((w) => `${w.week}${w.hireOnly ? HIRE_ONLY : ''}`), count };
 }
 
-// A refresh rings only when a week joins the low list.
+// A refresh rings only when a week joins the low list, or one that was low only with the hire is now low without it.
 function ringOnNewWeek(itemKeys) {
   return (_existing, existingMeta) => {
     const prior = new Set(Array.isArray(existingMeta?.itemKeys) ? existingMeta.itemKeys.map(String) : []);
-    return itemKeys.some((key) => !prior.has(key));
+    return itemKeys.some((key) => !prior.has(key) && !prior.has(key.replace(HIRE_ONLY, '')));
   };
 }
 

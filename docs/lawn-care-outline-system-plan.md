@@ -226,7 +226,7 @@ Internal protocol points that should drive logic but not dominate customer copy:
 - soil-test branching for phosphorus and potassium
 - chinch IPM threshold
 - FRAC rotation for disease history
-- SpeedZone weather-gated at 85 F
+- no SpeedZone on any St. Augustine (owner 2026-12-22)
 - August drive-by scout
 - December wellness touchpoint
 - March and October thatch measurements

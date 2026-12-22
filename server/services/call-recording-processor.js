@@ -13,7 +13,7 @@
 const crypto = require('crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { heardAboutFromCallReferral } = require('./heard-about');
+const { STAFF_EDITED_HEARD_ABOUT_SQL, heardAboutFillIfEmpty, heardAboutFromCallReferral } = require('./heard-about');
 const { applyAssignable, isAssignable, assertAssignableTechnician } = require('./technician-eligibility');
 const MODELS = require('../config/models');
 const twilio = require('twilio');
@@ -6762,6 +6762,14 @@ const STAMPED_LEAD_RESTORE_FIELDS = [
   'is_qualified', 'status', 'next_follow_up_at', 'customer_id',
 ];
 
+// Puts a field back only while it still holds this call's value. An answer staff
+// ever picked is theirs, even when it is the same answer this call wrote.
+function stampedLeadRestoreSql(f) {
+  const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
+  const guard = f === 'heard_about' ? ` AND NOT ${STAFF_EDITED_HEARD_ABOUT_SQL}` : '';
+  return `${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast}${guard} THEN ?${cast} ELSE ${f} END`;
+}
+
 // Key-sorted deep copy so two JSON values that are structurally equal
 // serialize to the SAME string. The prior side of a ledger snapshot comes
 // back through PostgreSQL's JSONB (which re-keys objects), while the
@@ -6819,11 +6827,12 @@ const FILL_ONLY_LEAD_FIELDS = ['phone', 'first_name', 'last_name', 'email', 'add
 
 function dropFilledLeadColumns(leadUpdates, lockedLead) {
   if (!lockedLead || !leadUpdates) return leadUpdates;
-  const stillEmpty = (v) => v === null || v === undefined || v === '';
+  // heard_about '' = staff cleared it, and it stays cleared (heard-about.js).
+  const stillEmpty = (v, f) => v === null || v === undefined || (v === '' && f !== 'heard_about');
   let out = leadUpdates;
   for (const f of FILL_ONLY_LEAD_FIELDS) {
     if (!Object.prototype.hasOwnProperty.call(out, f)) continue;
-    if (stillEmpty(lockedLead[f])) continue;
+    if (stillEmpty(lockedLead[f], f)) continue;
     if (out === leadUpdates) out = { ...leadUpdates };
     delete out[f];
   }
@@ -7341,8 +7350,7 @@ async function clearStampAndRestoreLead(call, procToken, callSid, existingTrx = 
       for (const f of STAMPED_LEAD_RESTORE_FIELDS) {
         if (!Object.prototype.hasOwnProperty.call(writtenState, f)) continue;
         if (ownedByLater.has(f)) continue;
-        const cast = STAMPED_LEAD_FIELD_CASTS[f] || '';
-        frags.push(`${f} = CASE WHEN ${f} IS NOT DISTINCT FROM ?${cast} THEN ?${cast} ELSE ${f} END`);
+        frags.push(stampedLeadRestoreSql(f));
         binds.push(writtenState[f] ?? null, (Object.prototype.hasOwnProperty.call(priorState, f) ? priorState[f] : null) ?? null);
       }
       if (frags.length) {
@@ -19059,7 +19067,8 @@ const CallRecordingProcessor = {
             if (composedLeadAddress && isEmpty(current?.address)) leadUpdates.address = composedLeadAddress;
             if (extracted.city && isEmpty(current?.city)) leadUpdates.city = extracted.city;
             if (extracted.zip && isEmpty(current?.zip)) leadUpdates.zip = extracted.zip;
-            if (callHeardAbout && isEmpty(current?.heard_about)) leadUpdates.heard_about = callHeardAbout;
+            // Offered always; each write below keeps an answer, or a cleared box, the lead has.
+            if (callHeardAbout) leadUpdates.heard_about = callHeardAbout;
             // Multi-service calls: matched_service is single-slot, so append the
             // requested families it doesn't cover ("pest and lawn" must not
             // price as pest-only). Fill-if-empty semantics unchanged.
@@ -19834,7 +19843,7 @@ const CallRecordingProcessor = {
                 currentStampedLeadId = String(leadId);
               }
             } else {
-              enriched = await enrichmentWrite.update(leadUpdates);
+              enriched = await enrichmentWrite.update({ ...leadUpdates, ...heardAboutFillIfEmpty(db, { heardAbout: callHeardAbout }) });
             }
             // A same-call row is excluded from the remint below because a
             // claim between lookup and write usually means an admin linked
@@ -27998,6 +28007,7 @@ CallRecordingProcessor._test = {
   phoneReuseStillValidOnLockedRow,
   shouldStampCallLeadLinkage,
   snapshotStampedLeadStates,
+  stampedLeadRestoreSql,
   resolveCallAdditionalProperties,
   resolveCallQuoteSignals,
   shouldTriggerEstimatorForCall,

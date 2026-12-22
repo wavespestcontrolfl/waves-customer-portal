@@ -43,3 +43,8 @@ export function scheduleDayUrl(date) {
 export function appointmentUrl(id, scheduledDate) {
   return `${scheduleDayUrl(String(scheduledDate).slice(0, 10))}&appointment=${encodeURIComponent(id)}`;
 }
+
+// Opens the visit's own finish form on its scheduled day.
+export function finishVisitUrl(id, scheduledDate) {
+  return `${scheduleDayUrl(String(scheduledDate).slice(0, 10))}&completeService=${encodeURIComponent(id)}&completeSheet=1`;
+}
