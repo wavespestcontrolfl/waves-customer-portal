@@ -94,9 +94,6 @@ const limitSubject = (limit) => limit.productName
 // "0.6250" and "fl_oz/gal" read "0.625 fl oz/gal".
 export const plainAmount = (value, unit) => `${plainNumber(value)} ${String(unit || "").replace(/_/g, " ")}`.trim();
 const limitAmount = (limit) => (limit.limitValue == null ? "—" : plainAmount(limit.limitValue, limit.limitUnit));
-// Only hard_block is a genuine alert: every other severity is amber.
-const severityTone = (severity) => (!severity ? "neutral" : severity === "hard_block" ? "alert" : "warn");
-
 function LimitTable({ limits }) {
   return <Table layout="records">
     <THead><TR>{["Product", "Rule", "Limit", "Used", "Status", "Severity", "Description"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
@@ -106,7 +103,8 @@ function LimitTable({ limits }) {
       <TD data-label="Limit" nums>{limitAmount(limit)}</TD>
       <TD data-label="Used" nums>{plainNumber(limit.currentUsage)}</TD>
       <TD data-label="Status"><StatusBadge status={limit.status} /></TD>
-      <TD data-label="Severity"><Badge tone={severityTone(limit.severity)}>{plainWords(limit.severity)}</Badge></TD>
+      {/* Severity is the kind of rule, not where this lawn stands: plain words, so Status is the row's one coloured tag. */}
+      <TD data-label="Severity">{plainWords(limit.severity) || "—"}</TD>
       <TD data-label="Description" className="text-ink-secondary">{limit.description}</TD>
     </TR>)}</TBody>
   </Table>;

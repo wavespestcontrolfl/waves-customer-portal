@@ -611,9 +611,9 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     // The row names its product, rule and unit; the two rules that need no look sit in the folded part.
     expect(screen.getByText('Yearly applications')).toBeInTheDocument();
     expect(screen.getByText('2 applications')).toBeInTheDocument();
-    // Status and severity chips read as words, not as the stored value.
+    // Status and severity read as words, not as the stored value. Status is the row's one coloured tag: severity is plain text in its cell.
     expect(screen.getAllByText('Warning')).not.toHaveLength(0);
-    expect(screen.getAllByText('Hard block')).not.toHaveLength(0);
+    expect(screen.getByText('Hard block')).toHaveAttribute('data-label', 'Severity');
     expect(screen.queryByText('warning')).not.toBeInTheDocument();
     expect(screen.queryByText('hard block')).not.toBeInTheDocument();
     const folded = screen.getByText('Other rules (2)').closest('details');
