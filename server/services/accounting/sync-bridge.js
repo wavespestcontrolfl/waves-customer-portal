@@ -2774,18 +2774,21 @@ async function syncManualRefunds(conn, from, to, ctx) {
 
 // ── 5. Stripe Processing Fees & Payouts (UTC Calendar Day per ARRIVAL_DAY_SQL) ─
 
+const STRIPE_OWN_CHARGE_TYPES = ['stripe_fee', 'contribution'];
+
 async function syncStripeFees(conn, from, to, ctx) {
   if (!(await conn.schema.hasTable('stripe_payout_transactions'))) return;
   const rows = await conn('stripe_payout_transactions as spt')
     .leftJoin('payments as lp', 'lp.id', 'spt.payment_id')
     .leftJoin('customers as c', conn.raw('c.id = COALESCE(spt.customer_id, lp.customer_id)'))
-    .where('spt.fee', '<>', 0)
+    .where((q) => q.where('spt.fee', '<>', 0)
+      .orWhereIn('spt.type', [...STRIPE_OWN_CHARGE_TYPES, 'refund', 'payment_refund']))
     .whereRaw(
       "DATE(spt.created_at_stripe AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date",
       [from, to],
     )
     .select(
-      'spt.id', 'spt.stripe_txn_id', 'spt.fee', 'spt.description',
+      'spt.id', 'spt.stripe_txn_id', 'spt.fee', 'spt.amount', 'spt.type', 'spt.description',
       'spt.customer_id', 'spt.invoice_id', 'spt.created_at_stripe',
       'lp.customer_id as payment_customer_id',
       'c.first_name', 'c.last_name', 'c.email', 'c.phone',
@@ -2793,16 +2796,23 @@ async function syncStripeFees(conn, from, to, ctx) {
 
   for (const row of rows) {
     const customerId = row.customer_id || row.payment_customer_id || null;
-    if (isTestCustomerRow({ ...row, customer_id: customerId })) continue;
     const feeDate = timestampToEtDate(row.created_at_stripe);
-    const feeCents = dollarsToCents(row.fee);
+    const txnKey = row.stripe_txn_id || row.id;
+    if (feeDate && isTestCustomerRow({ ...row, customer_id: customerId })) {
+      await postOrPreview(rules.buildOwnerTestChargeEntry({
+        txnId: txnKey, day: feeDate, amountCents: dollarsToCents(row.amount), feeCents: dollarsToCents(row.fee) || 0,
+      }), ctx, 'stripe_fees');
+      continue;
+    }
+    // Stripe's own charges (monthly fees, Climate) carry the cost in `amount`, not `fee`.
+    const feeCents = STRIPE_OWN_CHARGE_TYPES.includes(row.type) ? -dollarsToCents(row.amount) : dollarsToCents(row.fee);
     if (!feeDate || !feeCents) continue;
 
-    const txnKey = row.stripe_txn_id || row.id;
     await postOrPreview(rules.buildStripeFeeEntry({
       txnId: txnKey,
       feeDate,
       feeCents,
+      expenseCode: row.type === 'contribution' ? SYSTEM_CODES.OPEX_ADVERTISING : undefined,
       customerId,
       invoiceId: row.invoice_id || null,
       reference: txnKey,
@@ -3085,6 +3095,8 @@ function decideExpenseVendorAction({ expVendorName, existingVendorId, matchedAct
   return { action: 'keep', vendorId: existingVendorId };
 }
 
+const LOAN_PAYMENT_NOTE_RE = /\[Shared bill:[^\]]*\bloan\b/i;
+
 function buildExpenseSplits(exp, mapped, matchedVendor, amountCents) {
   const resolvedAccountId = mapped?.id || matchedVendor?.default_account_id || null;
   const resolvedCode = resolvedAccountId ? null : SYSTEM_CODES.OPEX_UNCATEGORIZED;
@@ -3103,7 +3115,11 @@ function buildExpenseSplits(exp, mapped, matchedVendor, amountCents) {
       });
     }
     if (personalCents > 0) {
-      splits.push({ accountCode: SYSTEM_CODES.OWNER_DRAWS, amountCents: personalCents, memo: 'Shared bill personal share' });
+      // The share of a loan payment that is not interest pays down the loan; it is not a draw.
+      const isLoanPayment = mapped?.code === SYSTEM_CODES.OPEX_INTEREST_OTHER && LOAN_PAYMENT_NOTE_RE.test(String(exp.notes || ''));
+      splits.push(isLoanPayment
+        ? { accountCode: SYSTEM_CODES.LOANS_PAYABLE, amountCents: personalCents, memo: 'Loan principal' }
+        : { accountCode: SYSTEM_CODES.OWNER_DRAWS, amountCents: personalCents, memo: 'Shared bill personal share' });
     }
     return splits;
   }
@@ -3252,7 +3268,7 @@ async function syncSingleExpenseRow(exp, mapped, matchedVendor, matchedBankTxn, 
     })
     : null;
 
-  const adjDate = latestAdjustmentDate(entryDate, [exp.updated_at, matchedBankTxn?.matched_at, matchedBankTxn?.updated_at]);
+  const adjDate = ctx.correctionDay(entryDate, [exp.updated_at, matchedBankTxn?.matched_at, matchedBankTxn?.updated_at]);
 
   const reconcile = async (trx) => {
     const { bookedByCode, totalEntryCount } = await loadBookedExpenseState(trx, exp.id);
@@ -3337,6 +3353,14 @@ async function reconcileRemovedOrExcludedExpenses(conn, from, to, ctx) {
   }
 }
 
+const EXPENSE_BOOKED_SQL = `EXISTS (SELECT 1 FROM gl_journal_entries ge WHERE ge.source_type = 'expense'
+  AND ge.source_id = e.id::text AND ge.status = 'posted' AND ge.reversed_by_entry_id IS NULL)`;
+// Entered long after the purchase: never posted, however old, back to the opening balance.
+const LATE_EXPENSE_SQL = `(e.expense_date < ?::date
+  AND e.expense_date > (SELECT MAX(ob.entry_date) FROM gl_journal_entries ob
+    WHERE ob.source_type = 'opening_balance' AND ob.status = 'posted' AND ob.reversed_by_entry_id IS NULL)
+  AND NOT EXISTS (SELECT 1 FROM gl_journal_entries ge WHERE ge.source_type = 'expense' AND ge.source_id = e.id::text))`;
+
 async function syncExpenses(conn, from, to, ctx, plaidGlLookup = null, bankCapsArg = null) {
   if (!(await conn.schema.hasTable('expenses'))) return;
   const [glAccounts, vendorLookup, bankCaps] = await Promise.all([
@@ -3352,16 +3376,11 @@ async function syncExpenses(conn, from, to, ctx, plaidGlLookup = null, bankCapsA
     .leftJoin('expense_categories as c', 'c.id', 'e.category_id')
     .where((q) => {
       q.whereBetween('e.expense_date', [from, to])
+        .orWhereRaw(LATE_EXPENSE_SQL, [from])
         .orWhere((edited) => {
           edited.whereRaw("DATE(e.updated_at AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to])
             .where((booked) => {
-              booked.whereExists(function alreadyBooked() {
-                this.select(conn.raw('1'))
-                  .from('gl_journal_entries as ge')
-                  .where({ 'ge.source_type': 'expense', 'ge.status': 'posted' })
-                  .whereNull('ge.reversed_by_entry_id')
-                  .whereRaw('ge.source_id = e.id::text');
-              });
+              booked.whereRaw(EXPENSE_BOOKED_SQL);
               if (bankCaps.hasBankTxns) {
                 booked.orWhere((bf) => {
                   bf.whereExists(function bookedAsBankFlow() {
@@ -3383,13 +3402,7 @@ async function syncExpenses(conn, from, to, ctx, plaidGlLookup = null, bankCapsA
               .from('bank_transactions as bt')
               .whereRaw('bt.matched_expense_id = e.id')
               .whereRaw("DATE(COALESCE(bt.matched_at, bt.updated_at) AT TIME ZONE 'America/New_York') BETWEEN ?::date AND ?::date", [from, to]);
-          }).whereExists(function alreadyBooked() {
-            this.select(conn.raw('1'))
-              .from('gl_journal_entries as ge')
-              .where({ 'ge.source_type': 'expense', 'ge.status': 'posted' })
-              .whereNull('ge.reversed_by_entry_id')
-              .whereRaw('ge.source_id = e.id::text');
-          });
+          }).whereRaw(EXPENSE_BOOKED_SQL);
         });
       }
     })
@@ -3496,7 +3509,7 @@ async function syncSingleMerchantRefundRow(row, mapped, matchedVendor, matchedEx
   const detail = [row.vendor_name, row.description || row.exp_description].filter(Boolean).join(' — ');
   const memo = `Merchant refund — ${detail || row.exp_id}`.slice(0, 500);
   const keyBase = `expense-refund:bt:${row.id}`;
-  const adjDate = latestAdjustmentDate(entryDate, [row.exp_updated_at, row.matched_at, row.updated_at]);
+  const adjDate = ctx.correctionDay(entryDate, [row.exp_updated_at, row.matched_at, row.updated_at]);
   const buildDesired = (idempotencyKey, entryDateOverride = null) => rules.buildExpenseRefundEntry({
     sourceType: 'expense_refund',
     sourceId: row.id,
@@ -4307,7 +4320,7 @@ function resolveBankFlowDates(txnDate, bt, ctx, minOpenDate = null) {
     ? openOrToday(expDay && !lockedMonths.has(expDay.slice(0, 7)) ? expDay : baseDate, lockedMonths, today)
     : baseDate;
   const rawAdj = bt.exp_updated_at || bt.updated_at
-    ? latestAdjustmentDate(entryDate, [bt.exp_updated_at, bt.updated_at])
+    ? ctx.correctionDay(entryDate, [bt.exp_updated_at, bt.updated_at])
     : null;
   return {
     entryDate,
@@ -4427,7 +4440,7 @@ async function reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bank
     const entryDay = dateCellText(row.entry_date);
     const fallbackRevDate = today >= entryDay && today <= to ? today : (to >= entryDay ? to : entryDay);
     const rawRevDate = (row.bt_updated_at || row.exp_updated_at)
-      ? latestAdjustmentDate(entryDay, [row.bt_updated_at, row.exp_updated_at])
+      ? ctx.correctionDay(entryDay, [row.bt_updated_at, row.exp_updated_at])
       : fallbackRevDate;
     const revDate = openOrToday(rawRevDate, ctx.caches?.lockedMonths, today);
     await reverseOrPreview(row, revDate, 'Bank flow removed or reclassified', ctx, 'bank_flows');
@@ -4514,7 +4527,13 @@ async function syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps) {
   await reconcileRemovedBankFlows(conn, from, to, ctx, cardAccounts, bankCaps);
 }
 
-async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = false, actorId = null, requestMeta = {}, conn = db } = {}) {
+/**
+ * `only` limits the run to the named buckets. `restate` dates corrections on the source
+ * document's own day instead of the day it was edited, for months reopened to be redone.
+ */
+async function syncSubledgersToGl({
+  fromDate = null, toDate = null, dryRun = false, actorId = null, requestMeta = {}, conn = db, only, restate,
+} = {}) {
   const today = etDateString(new Date());
   const from = assertValidDate(fromDate || `${today.slice(0, 4)}-01-01`, 'fromDate');
   const to = assertValidDate(toDate || today, 'toDate');
@@ -4555,22 +4574,35 @@ async function syncSubledgersToGl({ fromDate = null, toDate = null, dryRun = fal
     bank_flows: makeBucket({ adjusted: 0, would_adjust: 0, reversed: 0, would_reverse: 0 }),
   };
 
-  const ctx = { dryRun: Boolean(dryRun), actorId, requestMeta, stats, conn, caches };
-  await syncCustomerCredits(conn, from, to, ctx);
-  await syncInvoices(conn, from, to, ctx);
-  await syncCompletedAnnualPrepayVisits(conn, from, to, ctx);
-  await syncEstimateDeposits(conn, from, to, ctx);
-  await syncPayments(conn, from, to, ctx);
-  await syncStripeInvoiceGapPayments(conn, from, to, ctx);
-  await syncStripeRefundsAndOutflows(conn, from, to, ctx);
-  await syncManualRefunds(conn, from, to, ctx);
-  await syncStripeFees(conn, from, to, ctx);
-  await syncStripePayouts(conn, from, to, ctx);
-  await syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps, { isTestCustomerRow, resolveBankTxnGlAccount, postOrPreview, loadBankFlowCutovers });
-  await syncExpenses(conn, from, to, ctx, plaidGlLookup, bankCaps);
-  await syncPayrollRuns(conn, from, to, ctx);
-  await syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCaps);
-  await syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps);
+  const ctx = {
+    dryRun: Boolean(dryRun), actorId, requestMeta, stats, conn, caches, correctionDay: restate ? (day) => day : latestAdjustmentDate,
+  };
+  const steps = {
+    customer_credits: () => syncCustomerCredits(conn, from, to, ctx),
+    invoices: async () => {
+      await syncInvoices(conn, from, to, ctx);
+      await syncCompletedAnnualPrepayVisits(conn, from, to, ctx);
+    },
+    deposits: () => syncEstimateDeposits(conn, from, to, ctx),
+    payments: async () => {
+      await syncPayments(conn, from, to, ctx);
+      await syncStripeInvoiceGapPayments(conn, from, to, ctx);
+    },
+    refunds: async () => {
+      await syncStripeRefundsAndOutflows(conn, from, to, ctx);
+      await syncManualRefunds(conn, from, to, ctx);
+    },
+    stripe_fees: () => syncStripeFees(conn, from, to, ctx),
+    stripe_payouts: () => syncStripePayouts(conn, from, to, ctx),
+    check_deposits: () => syncCheckDepositTransfers(conn, from, to, ctx, plaidGlLookup, bankCaps, { isTestCustomerRow, resolveBankTxnGlAccount, postOrPreview, loadBankFlowCutovers }),
+    expenses: () => syncExpenses(conn, from, to, ctx, plaidGlLookup, bankCaps),
+    payroll_runs: () => syncPayrollRuns(conn, from, to, ctx),
+    payroll_settlements: () => syncPayrollSettlements(conn, from, to, ctx, plaidGlLookup, bankCaps),
+    bank_flows: () => syncBankFlows(conn, from, to, ctx, plaidGlLookup, bankCaps),
+  };
+  for (const [bucket, step] of Object.entries(steps)) {
+    if (!only || only.includes(bucket)) await step();
+  }
 
   return stats;
 }
