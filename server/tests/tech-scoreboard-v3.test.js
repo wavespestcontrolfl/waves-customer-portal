@@ -216,7 +216,7 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
     expect(ok).toEqual({ sent: true, reason: null, notificationId: 'notif-1' });
     expect(pushNotifications.sendToAdminUser).toHaveBeenCalledWith(
       TECH_ID,
-      expect.objectContaining({ title: 'Thursday route pace recap', url: '/admin/timetracking?tab=scoreboard', priority: 'low', ephemeral: true }),
+      expect.objectContaining({ title: 'Thursday route pace recap', url: '/admin/dispatch?tab=scoreboard', priority: 'low', ephemeral: true }),
       expect.objectContaining({ beforeHandoff: expect.any(Function) }),
     );
     const { beforeHandoff } = pushNotifications.sendToAdminUser.mock.calls[0][2];
