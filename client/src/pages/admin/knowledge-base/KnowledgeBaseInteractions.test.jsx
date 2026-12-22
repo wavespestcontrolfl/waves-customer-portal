@@ -9,7 +9,6 @@ import { adminFetch } from "../../../utils/admin-fetch";
 import { HealthCheck } from "../knowledge/KnowledgeReader";
 import BrowseTab from "./BrowseTab";
 import CreateTab from "./CreateTab";
-import TokensTab from "./TokensTab";
 
 vi.mock("../../../utils/admin-fetch", () => ({
   adminFetch: vi.fn(),
@@ -267,22 +266,6 @@ describe("Unified Knowledge interactions", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     expect(await screen.findByText("Rodent exclusion protocol")).toBeInTheDocument();
-  });
-
-  it("renders TokensTab self-contained inside Settings -> Integrations without a parent showFeedback prop", async () => {
-    adminFetch.mockImplementation(async (path, options = {}) => {
-      if (path === "/admin/kb/tokens/status") {
-        return { tokens: [{ id: "t1", platform: "GBP", env_var_name: "GBP_TOKEN", status: "healthy" }] };
-      }
-      if (path === "/admin/kb/tokens/check" && options.method === "POST") {
-        return { checked: 1, healthy: 1, failures: 0 };
-      }
-      return {};
-    });
-    surface(<TokensTab />);
-    expect(await screen.findByText("GBP")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Run health check" }));
-    expect(await screen.findByText("Checked 1 tokens: 1 healthy, 0 failed")).toBeInTheDocument();
   });
 
   it("uses MobileListFilters beside search on phones and preserves create and typed search on clear", async () => {

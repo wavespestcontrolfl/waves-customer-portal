@@ -2,10 +2,6 @@ import { useRef, useState } from "react";
 import {
   ActionFeedback,
   Button,
-  Card,
-  CardBody,
-  CardHeader,
-  CardTitle,
   Field,
   Input,
   Select,
@@ -14,7 +10,8 @@ import {
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES } from "./config";
 
-export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile, embedded = false }) {
+// The New article form. Its one caller, the Knowledge page, shows it inside a popup.
+export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile }) {
   const [title, setTitle] = useState("");
   const [category, setCategory] = useState("general");
   const [content, setContent] = useState("");
@@ -61,7 +58,7 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile,
     }
   };
 
-  const formBody = (
+  return (
     <>
       <fieldset disabled={saving} className="m-0 min-w-0 space-y-4 border-0 p-0">
         <Field label="Title" required error={!title.trim() && error === "Title is required." ? error : undefined}>
@@ -141,18 +138,5 @@ export default function CreateTab({ showFeedback, onCreated, onCancel, isMobile,
         </Button>
       </div>
     </>
-  );
-
-  if (embedded) return formBody;
-
-  return (
-    <div className="max-w-[720px]">
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-18">New knowledge base entry</CardTitle>
-        </CardHeader>
-        <CardBody>{formBody}</CardBody>
-      </Card>
-    </div>
   );
 }
