@@ -171,6 +171,31 @@ describe('buildMonthlyClosePacket & runMonthlyClosePacket', () => {
     expect(bankWhereRawCalls.some((sql) => sql.includes('income'))).toBe(true);
   });
 
+  test("today's bank balance is not held against a month whose bank account the month check covers", async () => {
+    mockUnreviewedCount = 0;
+    const live = {
+      as_of: '2026-12-01',
+      accounts: [
+        { code: '1010', name: 'Capital One Operating Checking', plaid_balance_cents: 1697403, drift_cents: 2500, partial_feed: false },
+        { code: '1020', name: 'Mercury Payroll Checking', plaid_balance_cents: 10000, drift_cents: 700, partial_feed: false },
+      ],
+      unavailable: [],
+    };
+    const covered = { code: '1010', name: 'Capital One Operating Checking', bank_rows: 0, bank_cents: 0, ledger_lines: 0, ledger_cents: 0 };
+    mockGetPlaidSnapshots.mockResolvedValueOnce(live);
+    mockGetLedgerGaps.mockResolvedValueOnce({ accounts: [covered], unposted_expenses: 0, stripe_gap_cents: 0 });
+    const quiet = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
+    expect(quiet.exceptions).toEqual(['Mercury Payroll Checking (1020) differs from live Plaid balance by $7.00']);
+
+    mockGetPlaidSnapshots.mockResolvedValueOnce(live);
+    mockGetLedgerGaps.mockResolvedValueOnce({ accounts: [{ ...covered, bank_rows: 1, bank_cents: -2500 }], unposted_expenses: 0, stripe_gap_cents: 0 });
+    const missing = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
+    expect(missing.exceptions).toEqual([
+      'Capital One Operating Checking (1010): 1 bank row not in the Ledger, $25.00',
+      'Mercury Payroll Checking (1020) differs from live Plaid balance by $7.00',
+    ]);
+  });
+
   test('money still with Stripe is not an exception while Stripe agrees, but a check that could not run is', async () => {
     mockUnreviewedCount = 0;
     const agreed = await buildMonthlyClosePacket({ now: new Date('2026-12-01T12:22:00Z') });
