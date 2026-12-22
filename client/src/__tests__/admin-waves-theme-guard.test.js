@@ -17,6 +17,7 @@ const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
   'pages/admin/EmailTemplateList.jsx',
+  'pages/admin/EmailTemplateEditor.jsx',
   'pages/admin/SmsTemplateEditor.jsx',
   'pages/admin/SmsTemplateList.jsx',
   'pages/admin/SmsTemplateVariants.jsx',
@@ -94,6 +95,10 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/PPCDashboardPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
+  'pages/admin/tax/Form1099Tab.jsx',
+  'pages/admin/tax/LedgerInboxTab.jsx',
+  'pages/admin/tax/ReturnTab.jsx',
+  'pages/admin/tax/SalesTaxTab.jsx',
   'pages/admin/service-library/CatalogList.jsx',
   'pages/admin/service-library/CatalogTab.jsx',
   'pages/admin/service-library/DiscountList.jsx',
