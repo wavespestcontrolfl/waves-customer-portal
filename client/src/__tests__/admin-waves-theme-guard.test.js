@@ -108,6 +108,8 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/service-library/CatalogTab.jsx',
   'pages/admin/service-library/DiscountList.jsx',
   'pages/admin/service-library/SaveActions.jsx',
+  'pages/admin/compliance/CertificateRecords.jsx',
+  'pages/admin/compliance/complianceShared.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');
