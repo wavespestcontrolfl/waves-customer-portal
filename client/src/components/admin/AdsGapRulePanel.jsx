@@ -142,27 +142,16 @@ function CampaignHold({ campaign, onChanged, releaseOnly = false }) {
           </Field>
         )}
         <div role="group" aria-label="Hold actions" className="u-mobile-slider flex flex-wrap [gap:8px]">
-        {!releaseOnly && (
-          <>
-            <Button
-              disabled={busy || !until}
-              onClick={() => setPending({ mode: "base", until })}
-            >
-              Keep ads on until this date
+          {!releaseOnly && [["base", "on"], ["stop", "off"]].map(([mode, word]) => (
+            <Button key={mode} disabled={busy || !until} onClick={() => setPending({ mode, until })}>
+              {`Keep ads ${word} until this date`}
             </Button>
-            <Button
-              disabled={busy || !until}
-              onClick={() => setPending({ mode: "stop", until })}
-            >
-              Keep ads off until this date
+          ))}
+          {campaign.hold && (
+            <Button variant="ghost" disabled={busy} onClick={clearHold}>
+              Back to automatic
             </Button>
-          </>
-        )}
-        {campaign.hold && (
-          <Button variant="ghost" disabled={busy} onClick={clearHold}>
-            Back to automatic
-          </Button>
-        )}
+          )}
         </div>
       </div>
       {pending && (
