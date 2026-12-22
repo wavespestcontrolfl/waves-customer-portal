@@ -1,10 +1,13 @@
 // admin-ui-standard: v1
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useInRouterContext, useNavigate } from 'react-router-dom';
 import QRCode from 'qrcode';
-import { Button } from '../ui';
+import { Share2 } from 'lucide-react';
+import { Button, Tab, TabList, TabPanel, Tabs } from '../ui';
+import { shareDocumentLink } from '../DocumentActionBar';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { getAdminAuthToken } from '../../lib/adminAuth';
+import { currentReviewCodeUrl } from '../../lib/reviewCode';
 import TechWalkupHandPhoneFlow from './TechWalkupHandPhoneFlow';
 import './tech-field.css';
 
@@ -12,8 +15,10 @@ export const WALKUP_PAGE_URL = 'https://www.wavespestcontrol.com/walkup/';
 const QR_NAVY = '#1b2c5b'; // --waves-navy in light mode; the code never changes with the theme
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const BTN_CLASS = 'flex-1 !h-12 !min-h-[48px] !rounded-[10px] text-14 font-semibold';
+const TAB_CLASS = 'flex-1 min-h-[48px] !bg-transparent !border-0 !border-b-[3px] border-solid border-transparent aria-selected:!border-[var(--waves-ocean)]';
 const GOLD_BTN_CLASS =
-  'w-full min-h-[48px] text-14 font-semibold !bg-[var(--waves-gold)] !border-[var(--waves-gold-border)] !text-[var(--waves-gold-ink)]';
+  `${BTN_CLASS} !bg-[var(--waves-gold)] !border-[var(--waves-gold-border)] !text-[var(--waves-gold-ink)]`;
 
 export function buildWalkupQrUrl(techId) {
   const params = new URLSearchParams({
@@ -35,26 +40,56 @@ function RouterNavigateBridge({ navRef }) {
   return null;
 }
 
-function useWalkupQrData(open, url) {
+// One code with its Share button. The customer reads this screen: no credit, pay or staff words on it.
+function CodePanel({ label, getUrl, shareTitle, children }) {
+  const [url, setUrl] = useState('');
   const [qrSrc, setQrSrc] = useState('');
-  const [qrFailed, setQrFailed] = useState(false);
-  const [walkupSetup, setWalkupSetup] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [shareNote, setShareNote] = useState('');
 
   useEffect(() => {
-    if (!open) return undefined;
     let cancelled = false;
-    setQrFailed(false);
-    // Navy on white in light and dark mode, a 4-module white border, and 4x pixels so it stays sharp on a phone.
-    QRCode.toDataURL(url, {
-      errorCorrectionLevel: 'M',
-      margin: 4,
-      width: 1040,
-      color: { dark: QR_NAVY, light: '#ffffff' },
-    })
-      .then((dataUrl) => { if (!cancelled) setQrSrc(dataUrl); })
-      .catch(() => { if (!cancelled) { setQrSrc(''); setQrFailed(true); } });
+    Promise.resolve()
+      .then(getUrl)
+      .then(async (link) => {
+        // Navy on white in light and dark mode, a 4-module white border, and 4x pixels so it stays sharp on a phone.
+        const src = await QRCode.toDataURL(link, {
+          errorCorrectionLevel: 'M', margin: 4, width: 1040, color: { dark: QR_NAVY, light: '#ffffff' },
+        });
+        if (!cancelled) { setUrl(link); setQrSrc(src); }
+      })
+      .catch(() => { if (!cancelled) setFailed(true); });
     return () => { cancelled = true; };
-  }, [open, url]);
+  }, [getUrl]);
+
+  const share = async () => {
+    setShareNote('');
+    const result = await shareDocumentLink({ url, title: shareTitle });
+    if (result === 'copied') setShareNote('Link copied.');
+    if (result === 'none') setShareNote('The link could not be shared. Show the code instead.');
+  };
+
+  return (
+    <div className="space-y-3 pt-3">
+      <div className="tf-qr-card rounded-[14px] !p-1">
+        {qrSrc ? <img src={qrSrc} alt={`QR code: ${label}`} width={320} height={320} className="tf-qr-img !max-w-[min(100%,42dvh)]" /> : null}
+        {!qrSrc && !failed && <p role="status" className="tf-qr-error py-36">Making the code…</p>}
+        {failed && <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>}
+      </div>
+      <p className="text-16 font-semibold text-[var(--text-primary)] text-center m-0">{label}</p>
+      {shareNote && <p role="status" className="text-14 text-center m-0">{shareNote}</p>}
+      <div className="flex gap-2">
+        {children}
+        <Button type="button" variant="secondary" className={`${BTN_CLASS} gap-2`} disabled={!qrSrc} onClick={share}>
+          <Share2 size={18} aria-hidden />Share
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function useWalkupSetup(open) {
+  const [walkupSetup, setWalkupSetup] = useState(null);
 
   useEffect(() => {
     if (!open || typeof fetch !== 'function') return undefined;
@@ -70,43 +105,44 @@ function useWalkupQrData(open, url) {
     return () => { cancelled = true; };
   }, [open]);
 
-  return { qrSrc, qrFailed, walkupSetup };
+  return walkupSetup;
 }
 
-function QrDrawerCard({ qrSrc, qrFailed, canHandPhone, copied, copyFailed, onClose, onHandPhone, onCopy }) {
+function CodesCard({ quoteUrl, canHandPhone, onClose, onHandPhone }) {
+  const [tab, setTab] = useState('quote');
+  const getQuoteUrl = useCallback(() => quoteUrl, [quoteUrl]);
   return (
     <div
-      className="tf-drawer-backdrop admin-shell-v2"
+      className="tf-drawer-backdrop admin-shell-v2 md:!items-center"
       role="dialog"
       aria-modal="true"
-      aria-label="Quote"
+      aria-label="Show a code"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="tf-drawer mb-[84px] md:mb-0 rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
+      <div className="tf-drawer mb-[84px] max-md:!max-h-[calc(100%-84px)] md:mb-0 md:!max-w-[440px] rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
         <div className="tf-drawer-head border-b border-[var(--border-subtle)]">
-          <strong className="text-16 font-semibold text-[var(--text-primary)]">Quote</strong>
-          <Button type="button" variant="ghost" className="min-h-[44px]" onClick={onClose}>
+          <strong className="text-16 font-semibold text-[var(--text-primary)]">Show a code</strong>
+          <Button type="button" variant="ghost" className="min-h-[44px] -mr-3" onClick={onClose}>
             Close
           </Button>
         </div>
-        <div className="tf-drawer-body space-y-3">
-          <div className="tf-qr-card rounded-[14px]">
-            {qrSrc ? (
-              <img src={qrSrc} alt="QR code for walk-up quote form" width={260} height={260} className="tf-qr-img" />
-            ) : null}
-            {qrFailed && <p role="alert" className="tf-qr-error">The code did not load. Close this and open it again.</p>}
-          </div>
-          {copyFailed && <p role="alert" className="text-14 text-center m-0">The link did not copy. Show the code instead.</p>}
-          <div className={canHandPhone ? 'grid grid-cols-2 gap-2' : 'flex'}>
-            {canHandPhone && (
-              <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onHandPhone}>
-                Hand phone to customer
-              </Button>
-            )}
-            <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onCopy}>
-              {copied ? 'Copied' : 'Copy link'}
-            </Button>
-          </div>
+        <div className="tf-drawer-body">
+          <Tabs value={tab} onValueChange={setTab}>
+            <TabList aria-label="Codes">
+              <Tab value="quote" className={TAB_CLASS}>Quote</Tab>
+              <Tab value="review" className={TAB_CLASS}>Review</Tab>
+            </TabList>
+            <TabPanel value="quote">
+              <CodePanel label="Scan for a quote" getUrl={getQuoteUrl} shareTitle="Get a quote from Waves Pest Control">
+                {canHandPhone && (
+                  <Button type="button" variant="primary" className={GOLD_BTN_CLASS} onClick={onHandPhone}>Fill in here</Button>
+                )}
+              </CodePanel>
+            </TabPanel>
+            <TabPanel value="review">
+              <CodePanel label="Scan to leave a Google review" getUrl={currentReviewCodeUrl} shareTitle="Leave Waves Pest Control a Google review" />
+            </TabPanel>
+          </Tabs>
         </div>
       </div>
     </div>
@@ -116,15 +152,13 @@ function QrDrawerCard({ qrSrc, qrFailed, canHandPhone, copied, copyFailed, onClo
 export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null }) {
   const inRouter = useInRouterContext();
   const navRef = useRef(null);
-  const copyTimerRef = useRef(null);
-  const [copied, setCopied] = useState(false);
-  const [copyFailed, setCopyFailed] = useState(false);
   const [handPhoneOpen, setHandPhoneOpen] = useState(false);
 
   const rawId = typeof staffProfile?.id === 'string' ? staffProfile.id.trim() : '';
   const hasValidTechId = TECH_UUID_RE.test(rawId);
-  const url = buildWalkupQrUrl(hasValidTechId ? rawId : null);
-  const { qrSrc, qrFailed, walkupSetup } = useWalkupQrData(open, url);
+  // Only a technician's code names someone. An admin's code credits nobody (owner 2026-12-21).
+  const quoteUrl = buildWalkupQrUrl(staffProfile?.role === 'technician' ? rawId : null);
+  const walkupSetup = useWalkupSetup(open);
 
   useLockBodyScroll(open && !handPhoneOpen);
 
@@ -135,35 +169,15 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, handPhoneOpen, onClose]);
 
-  useEffect(() => () => {
-    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-  }, []);
-
-  const handleCopy = async () => {
-    setCopyFailed(false);
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopyFailed(true);
-    }
-  };
-
   return (
     <>
       {inRouter && <RouterNavigateBridge navRef={navRef} />}
       {open && !handPhoneOpen && (
-        <QrDrawerCard
-          qrSrc={qrSrc}
-          qrFailed={qrFailed}
-          copyFailed={copyFailed}
+        <CodesCard
+          quoteUrl={quoteUrl}
           canHandPhone={walkupSetup?.enabled === true}
-          copied={copied}
           onClose={onClose}
           onHandPhone={() => setHandPhoneOpen(true)}
-          onCopy={handleCopy}
         />
       )}
       <TechWalkupHandPhoneFlow

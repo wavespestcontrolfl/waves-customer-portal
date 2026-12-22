@@ -1188,6 +1188,32 @@ export default function ReviewVelocityEngine() {
   );
 }
 
+// Review asks nobody sends: the QR on digital business cards (/l, kind 'card'), and the /rv codes on printed cards,
+// badges and the staff app. Each tile shows only once there is something to count.
+function scanKpis(analytics) {
+  const { cardScans, reviewCodeScans: codes } = analytics || {};
+  const kpis = [];
+  if (cardScans?.cards > 0) {
+    kpis.push({
+      label: "Card QR Scans",
+      value: cardScans.windowScans ?? 0,
+      desc: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
+    });
+  }
+  if (codes) {
+    const list = (rows) => rows.filter(([, scans]) => scans).map((row) => row.join(" ")).join(", ");
+    const offices = list(codes.offices.map((office) => [office.name, office.scans]));
+    // A badge scan is already in its office's count.
+    const badges = list(codes.badges.map(({ tech, scans }) => [`${tech[0].toUpperCase()}${tech.slice(1)}`, scans]));
+    kpis.push({
+      label: "Review Code Scans",
+      value: codes.scans,
+      desc: [`in last ${codes.days}d`, offices, badges && `from badges: ${badges}`].filter(Boolean).join(" · "),
+    });
+  }
+  return kpis;
+}
+
 // ══════════════════════════════════════════════════════════════
 // DASHBOARD
 // ══════════════════════════════════════════════════════════════
@@ -1234,18 +1260,8 @@ function Dashboard({
         ? `${f.reviewed ?? 0} of ${f.sent ?? 0} asks converted`
         : "asks converted",
     },
+    ...scanKpis(analytics),
   ];
-  // Digital business cards carry a passive review QR (/l kind='card');
-  // scans land here so card-driven asks are visible next to the active funnel.
-  const cardScans = analytics?.cardScans;
-  if (cardScans && cardScans.cards > 0) {
-    kpis.push({
-      label: "Card QR Scans",
-      value: cardScans.windowScans ?? 0,
-      desc: `from ${cardScans.cards} digital cards (${cardScans.days ?? 90}d) · ${cardScans.scans} all-time`,
-    });
-  }
-
   // Conversion funnel stages + channel split for the reporting strip.
   const funnelStages = [
     {

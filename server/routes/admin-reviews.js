@@ -1097,9 +1097,14 @@ router.get('/outreach-analytics', requireAdmin, async (req, res, next) => {
       };
     } catch { /* short-code tables may not exist in older envs */ }
 
+    const reviewCodeScans = await require('../services/review-code-scans').reviewCodeScans(days).catch((err) => {
+      logger.warn(`[admin-reviews] review code scans failed: ${err.message}`);
+      return null;
+    });
+
     // Tell the client whether automated cadences are live so it can hide the
     // Start-Cadence affordance when the gate is off (one-off sends still work).
-    res.json({ ...analytics, cardScans, reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs') });
+    res.json({ ...analytics, cardScans, reviewCodeScans, reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs') });
   } catch (err) { next(err); }
 });
 

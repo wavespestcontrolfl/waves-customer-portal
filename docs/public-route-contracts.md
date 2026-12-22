@@ -7309,6 +7309,11 @@ a null `ip_hash` and a null `user_agent`. `short_codes.click_count` gives the
 office mix. (The app-wide access log writes its usual line for the request, as
 for every route; it carries no location header and no redirect target.) Bot
 user agents are filtered in the route and not counted; a missing row is a silent no-op.
+**Office named by the staff app `GET /rv?office=<id>`** (owner 2026-12-21, review code in the
+admin app): one of the four office ids sends the scan to that office and counts it there, in
+place of the location headers. The staff phone picks the nearest office itself, so its position
+is never sent. Any other value, or a repeated one, is ignored. The target is still only a
+`googleReviewUrl` from `config/locations.js`.
 **Tech badge link `GET /rv/<tech>`** (owner 2026-11-25, tech review badge, e.g. `/rv/adam`):
 the SAME 302, headers, limiter, office pick and target as `/rv`, plus one more
 fire-and-forget count on the reserved code `review-tech-<slug>`, under the same bot
