@@ -94,6 +94,7 @@ import CompletionPricingCard from "../../components/schedule/CompletionPricingCa
 import PromiseCheck, { currentMark, promiseMarksPayload, promiseMarksSignature } from "../../components/schedule/PromiseCheck";
 import BlogPostPicker from "../../components/schedule/BlogPostPicker";
 import NoteBoxPhotos from "../../components/schedule/NoteBoxPhotos";
+import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
@@ -20710,6 +20711,7 @@ export function CompletionPanel({
               )}
               </div>
             </Field></details>
+            <VisitPhotoReview visit={service} completed={Boolean(completionResult)} locked={generating} />
             {/* Post-AI-draft structured selections — the tagged lines no
                 longer ride in the report text, so the pills are the deselect
                 handle (tap × to remove an item before completing). */}
@@ -23170,6 +23172,7 @@ export function CompletionPanel({
           )}
           </div>
           </details>
+          <VisitPhotoReview visit={service} completed={Boolean(completionResult)} locked={generating} />
           {/* Post-AI-draft structured selections — the tagged lines no longer
               ride in the report text, so the pills are the deselect handle
               (click × to remove an item before completing). */}

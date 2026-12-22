@@ -1,0 +1,93 @@
+import { useEffect, useState } from 'react';
+import { checkGlassesCapability, setGlassesActiveStop, subscribeGlassesEvents } from '../native/wavesAdminGlasses';
+import { onStopPhotosChanged, readStopPhotoFile, uploadStopPhotos } from '../lib/glasses-stop-photos';
+
+function onReturnToApp(run) {
+  const visible = () => { if (document.visibilityState !== 'hidden') run(); };
+  document.addEventListener('visibilitychange', visible);
+  window.addEventListener('online', visible);
+  return () => {
+    document.removeEventListener('visibilitychange', visible);
+    window.removeEventListener('online', visible);
+  };
+}
+
+/** The member of the current stop that is on site, or null. */
+export function activeGlassesVisit(stop) {
+  const onSite = (stop?.services || []).filter((service) => service.status === 'on_site');
+  return onSite.find((service) => service.id === stop.primary?.id) || onSite[0] || null;
+}
+
+/**
+ * Tells the app which visit a glasses press belongs to, from start to finish.
+ * A route that is loading or failed to load clears nothing.
+ */
+export function useGlassesActiveStop(stop, { loading, error }) {
+  const ready = !loading && !error;
+  const visit = activeGlassesVisit(stop);
+  const stopId = visit ? String(visit.id) : null;
+  const stopLabel = visit?.customerName || null;
+  useEffect(() => {
+    if (!ready) return undefined;
+    let alive = true;
+    const send = async () => { if ((await checkGlassesCapability()) && alive) await setGlassesActiveStop({ stopId, stopLabel }); };
+    send();
+    const off = onReturnToApp(send);
+    return () => { alive = false; off(); };
+  }, [ready, stopId, stopLabel]);
+}
+
+/** Uploads saved presses on app open, on return and after each press. Answers how many still wait on the phone. */
+export function useStopPhotoUploads(available) {
+  const [waiting, setWaiting] = useState(0);
+  useEffect(() => {
+    if (!available) return undefined;
+    let alive = true;
+    const run = async () => {
+      if (document.visibilityState === 'hidden') return;
+      const left = await uploadStopPhotos();
+      if (alive) setWaiting(left.length);
+    };
+    run();
+    const offReturn = onReturnToApp(run);
+    const offPress = subscribeGlassesEvents((ev) => { if (ev.event === 'stopPhoto' && ev.status === 'ok') run(); });
+    return () => { alive = false; offReturn(); offPress(); };
+  }, [available]);
+  return waiting;
+}
+
+/** This visit's photos that are still on the phone, with a preview: [{ item, file, url }]. */
+export function useStopPhotosOnPhone(serviceId) {
+  const [photos, setPhotos] = useState([]);
+  const [version, setVersion] = useState(0);
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    checkGlassesCapability().then((ok) => { if (alive) setAvailable(ok); });
+    return () => { alive = false; };
+  }, []);
+  useEffect(() => {
+    if (!available) return undefined;
+    let alive = true;
+    let urls = [];
+    (async () => {
+      const mine = (await uploadStopPhotos()).filter((item) => String(item.stopId) === String(serviceId));
+      const next = [];
+      for (const item of mine) {
+        const file = await readStopPhotoFile(item);
+        if (!alive) return;
+        if (file) { const url = URL.createObjectURL(file); urls.push(url); next.push({ item, file, url }); }
+      }
+      if (alive) setPhotos(next);
+    })();
+    return () => { alive = false; urls.forEach((url) => URL.revokeObjectURL(url)); urls = []; };
+  }, [available, serviceId, version]);
+  useEffect(() => {
+    if (!available) return undefined;
+    const reload = () => setVersion((n) => n + 1);
+    const offPress = subscribeGlassesEvents((ev) => { if (ev.event === 'stopPhoto' && ev.status === 'ok') reload(); });
+    const offUpload = onStopPhotosChanged(serviceId, reload);
+    return () => { offPress(); offUpload(); };
+  }, [available, serviceId]);
+  return { photos, reload: () => setVersion((n) => n + 1) };
+}

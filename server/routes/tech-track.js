@@ -989,6 +989,7 @@ router.post('/:id/photos', (req, res, next) => {
       actor: { techRole: req.techRole, technicianId: req.technicianId },
       expectedVisit: req.body.expectedVisit,
       expectedServiceRecordId: req.body.expectedServiceRecordId,
+      openVisitOnly: req.body.openVisitOnly === 'true',
       buffer: req.file.buffer,
       originalName: req.file.originalname,
       mimeType: req.file.mimetype,

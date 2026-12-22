@@ -7,6 +7,7 @@ import {
   checkGlassesCapability, clearGlassesLastSeen, captureGlassesPhoto, getGlassesStatus,
   pairGlasses, setGlassesInCase, speakOnGlasses, startGlassesClip, stopGlassesClip, subscribeGlassesEvents,
 } from '../../native/wavesAdminGlasses';
+import { useStopPhotoUploads } from '../../hooks/useGlassesStopPhotos';
 
 const formatBatteryLabel = (s) => (!s?.connected ? 'Pair' : (typeof s.batteryPercent === 'number' ? `${s.batteryPercent}%` : 'Ready'));
 
@@ -65,6 +66,7 @@ function useGlassesController({ forceVisible, initialStatus, onCaptureReady }) {
       if (!alive) return;
       if (ev.event === 'deviceState') setStatus((prev) => ({ ...(prev || {}), ...ev }));
       if (ev.event === 'healthAlert') setNotice({ severity: ev.severity || 'warn', text: ev.body || ev.title });
+      if (ev.event === 'stopPhoto') setNotice(ev.status === 'ok' ? { severity: 'info', text: 'Photo saved.' } : { severity: 'warn', text: ev.message || 'No photo was saved.' });
       if (ev.event === 'clipFinished') {
         setBusy('');
         setStatus((prev) => ({ ...(prev || {}), recordingClip: false }));
@@ -158,7 +160,7 @@ function TruckCaseRow({ status, busy, onToggle }) {
   );
 }
 
-function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture, runAction }) {
+function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture, waitingPhotos, runAction }) {
   const isRecording = Boolean(status?.recordingClip);
   const noticeClass = notice && (notice.severity === 'critical' || notice.severity === 'warn')
     ? 'border-red-200 bg-red-50 text-red-800'
@@ -205,6 +207,11 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
       {!canCapture && (
         <p className="mt-2 text-12 text-zinc-600">To save a photo: open the visit, tap Photos, then Take with glasses.</p>
       )}
+      {waitingPhotos > 0 && (
+        <p role="status" className="mt-2 text-12 text-zinc-900">
+          {waitingPhotos === 1 ? '1 glasses photo is' : `${waitingPhotos} glasses photos are`} still on this phone. Open the visit and tap Photos to see {waitingPhotos === 1 ? 'it' : 'them'}.
+        </p>
+      )}
       <TruckCaseRow status={status} busy={busy} onToggle={(next) => runAction('Truck Case', () => setGlassesInCase(next))} />
       <LastSeenRow pin={status?.lastSeenPin} onClear={() => runAction('Clear Pin', clearGlassesLastSeen)} />
     </div>
@@ -215,6 +222,7 @@ export default function GlassesStatusPill({
   forceVisible = false, initialStatus = null, activeStopId = null, onCaptureReady = null,
 }) {
   const { available, status, busy, notice, refresh, runAction } = useGlassesController({ forceVisible, initialStatus, onCaptureReady });
+  const waitingPhotos = useStopPhotoUploads(available && !forceVisible);
   const [open, setOpen] = useState(false);
   const rootRef = useRef(null);
 
@@ -251,7 +259,7 @@ export default function GlassesStatusPill({
       {open && (
         <GlassesControlPopover
           status={status} busy={busy} notice={notice} activeStopId={activeStopId}
-          canCapture={typeof onCaptureReady === 'function'} runAction={runAction}
+          canCapture={typeof onCaptureReady === 'function'} waitingPhotos={waitingPhotos} runAction={runAction}
         />
       )}
     </div>

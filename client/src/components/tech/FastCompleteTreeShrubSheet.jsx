@@ -57,6 +57,7 @@ import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
+import VisitPhotoReview from './VisitPhotoReview';
 import { clearGuidedPhotoQueue, removeGuidedSlot, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import GuidedPhotoCapture from './GuidedPhotoCapture';
 import { defaultApplicationMethodForLine } from '../../lib/product-rate-prefill';
@@ -927,6 +928,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
+          <VisitPhotoReview visit={service} locked={locked} />
           <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} />
           <LandscapeConditionSlot show={phase1} condition={form.condition} suggested={suggested} locked={locked} onSelect={(label) => setField('condition', label)} />
           {ctx.watchList && ctx.watchList.length > 0 && (

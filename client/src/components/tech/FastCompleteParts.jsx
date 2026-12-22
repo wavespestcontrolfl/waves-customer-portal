@@ -17,6 +17,7 @@ import { isMlUnit } from '../../lib/measure-units';
 import { normalizeApplicationMethod } from '../../lib/product-rate-prefill';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
+import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
 import NoteDictationAssist from './NoteDictationAssist';
@@ -72,10 +73,13 @@ export function withFreshStock(product, fresh) {
 // The photo manager opens over the sheet. While it is up the sheet is inert
 // and hidden from assistive tech, the way the photo manager treats its own
 // marks dialog; `version` moves on each close so the count is read again.
-export function usePhotoManager() {
+export function usePhotoManager(service) {
+  const serviceId = service?.id;
   const [state, setState] = useState({ isOpen: false, version: 0 });
   const open = useCallback(() => setState((prev) => ({ ...prev, isOpen: true })), []);
   const close = useCallback(() => setState((prev) => ({ isOpen: false, version: prev.version + 1 })), []);
+  // A glasses photo that joins the visit while the sheet is open is read again too.
+  useEffect(() => onStopPhotosChanged(serviceId, () => setState((prev) => ({ ...prev, version: prev.version + 1 }))), [serviceId]);
   return { ...state, open, close, hiddenProps: state.isOpen ? { 'aria-hidden': true, inert: '' } : {} };
 }
 

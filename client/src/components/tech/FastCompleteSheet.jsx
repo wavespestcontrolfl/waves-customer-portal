@@ -759,7 +759,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
     base, request, serviceId: service?.id, operatorId, confirmable: reportFlow, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: fastCompleteServiceLineFor(service), stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
-  const photoManager = usePhotoManager();
+  const photoManager = usePhotoManager(service);
   // Another dialog a sheet opens over itself (the report flow's spray
   // tracer), the way the photo manager opens: the sheet goes inert under it.
   const [sheetOverlay, setSheetOverlay] = useState(null);
