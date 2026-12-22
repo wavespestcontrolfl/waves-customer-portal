@@ -38,10 +38,14 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/communications/agent-draft` | admin-communications |
 | POST | `/api/admin/communications/ai-draft` | admin-communications |
 | GET | `/api/admin/communications/blocked-numbers` | admin-communications |
+| POST | `/api/admin/communications/customer-link` | admin-communications |
 | GET | `/api/admin/communications/link-library` | admin-communications |
 | GET | `/api/admin/communications/log` | admin-communications |
 | POST | `/api/admin/communications/messages/read` | admin-communications |
+| POST | `/api/admin/communications/moving-link` | admin-communications |
 | POST | `/api/admin/communications/name-check` | admin-communications |
+| POST | `/api/admin/communications/reschedule-link` | admin-communications |
+| POST | `/api/admin/communications/reservice-link` | admin-communications |
 | POST | `/api/admin/communications/rewrite-sms` | admin-communications |
 | POST | `/api/admin/communications/send-howto` | admin-communications |
 | POST | `/api/admin/communications/send-prep` | admin-communications |
@@ -317,9 +321,6 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/stripe/terminal/handoff` | stripe-terminal |
 | GET | `/api/tech/answers` | tech-answers |
 | GET | `/api/tech/answers/:kind` | tech-answers |
-| GET | `/api/tech/office-chat` | tech-office-chat |
-| POST | `/api/tech/office-chat` | tech-office-chat |
-| POST | `/api/tech/office-chat/:id/got-it` | tech-office-chat |
 | POST | `/api/tech/dictation` | tech-dictation |
 | GET | `/api/tech/dictation/availability` | tech-dictation |
 | POST | `/api/tech/dictation/outcome` | tech-dictation |
@@ -351,6 +352,9 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/notifications/:id/read` | tech-notifications |
 | POST | `/api/tech/notifications/dismiss-batch` | tech-notifications |
 | GET | `/api/tech/notifications/schedule-changes` | tech-notifications |
+| GET | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat` | tech-office-chat |
+| POST | `/api/tech/office-chat/:id/got-it` | tech-office-chat |
 | GET | `/api/tech/payroll/checks` | tech-payroll |
 | GET | `/api/tech/payroll/checks/:id/stub` | tech-payroll |
 | POST | `/api/tech/pest-id` | tech-pest-id |
