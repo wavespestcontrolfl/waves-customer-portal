@@ -303,10 +303,10 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
       }),
     });
 
-    expect(await screen.findByText(/Balanced \(Assets = Liabilities \+ Equity\)/)).toBeTruthy();
+    expect(await screen.findByText(/Balanced: assets = liabilities \+ equity/)).toBeTruthy();
     expect(screen.getByText(/Capital One Operating Checking/)).toBeTruthy();
     expect(screen.getByText(/Security Deposit \(Warehouse\)/)).toBeTruthy();
-    expect(screen.getByText(/Total Other Assets/)).toBeTruthy();
+    expect(screen.getByText(/Total other assets/)).toBeTruthy();
   });
 
   it("keeps sections and statements in the address so Back returns to them", async () => {
@@ -364,9 +364,9 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     });
 
     render(<BrowserRouter><AccountingPage /></BrowserRouter>);
-    expect(await screen.findByText(/Monthly Close Packet — 2026-11/)).toBeTruthy();
+    expect(await screen.findByText(/Monthly close packet, November 2026/)).toBeTruthy();
     expect(await screen.findByText(/Florida sales tax payable shows a negative ending balance/)).toBeTruthy();
-    expect(screen.getByText(/FL DR-15 Ending Sales Tax Payable/)).toBeTruthy();
+    expect(screen.getByText(/Ending Florida sales tax payable/)).toBeTruthy();
 
     // Moving around keeps the linked month in the address, so a refresh or a shared link opens the same month.
     fireEvent.click(screen.getByRole("button", { name: "Trial balance" }));
@@ -375,7 +375,7 @@ describe("AccountingPage (QuickBooks-style General Ledger UI)", () => {
     await waitFor(() => expect(window.location.search).toBe("?tab=journal&month=2026-11"));
     fireEvent.click(screen.getByRole("button", { name: "Statements" }));
     fireEvent.click(await screen.findByRole("button", { name: "Close packet" }));
-    expect(await screen.findByText(/Monthly Close Packet — 2026-11/)).toBeTruthy();
+    expect(await screen.findByText(/Monthly close packet, November 2026/)).toBeTruthy();
   });
 
   it("auto-fills live Plaid balances and supports Auto-Clear Plaid Lines on the Reconcile tab", async () => {
