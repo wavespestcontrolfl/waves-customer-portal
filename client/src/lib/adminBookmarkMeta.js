@@ -98,6 +98,14 @@ export function isAdminPath(pathname) {
   return path === "/admin" || path.startsWith("/admin/");
 }
 
+const STANDALONE_ADMIN_PATH = /^\/admin\/(login|change-password|two-step|forgot-password|reset-password|report-preview)(\/|$)/;
+
+// Staff pages inside the admin frame (AdminLayoutV2). Sign-in, password,
+// two-step and report preview are /admin paths that stand alone.
+export function isAdminShellPath(pathname) {
+  return isAdminPath(pathname) && !STANDALONE_ADMIN_PATH.test(routerPath(pathname));
+}
+
 function getMeta(name) {
   return (
     document.querySelector(`meta[name="${name}"]`)?.getAttribute("content") ??
