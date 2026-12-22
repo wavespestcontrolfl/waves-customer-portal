@@ -89,7 +89,9 @@ async function main() {
         await page.getByRole('checkbox', { name: 'Pest Control', exact: true }).check();
         await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).fill('Retain this unsaved note.');
         const sections = page.getByRole('navigation', { name: 'Estimate sections', exact: true });
-        await sections.getByRole('button', { name: 'Customer & property', exact: true }).focus();
+        // Below 640 px the section buttons show their short names.
+        const sectionName = (short, rest) => (device === 'mobile' ? short : `${short}${rest}`);
+        await sections.getByRole('button', { name: sectionName('Customer', ' & property'), exact: true }).focus();
         if (device === 'desktop') {
           await page.keyboard.press('Tab');
           assert.equal(await sections.getByRole('button', { name: 'Services', exact: true }).evaluate((node) => node === document.activeElement), true);
@@ -101,7 +103,7 @@ async function main() {
         }
         await page.keyboard.press('Enter');
         assert.equal(await page.locator('#estimate-services').evaluate((node) => node === document.activeElement), true);
-        await sections.getByRole('button', { name: 'Pricing & terms', exact: true }).click();
+        await sections.getByRole('button', { name: sectionName('Pricing', ' & terms'), exact: true }).click();
         assert.equal(await page.getByRole('textbox', { name: 'Customer-visible notes', exact: true }).inputValue(), 'Retain this unsaved note.');
         await screenshot('services', page.locator('#estimate-services'));
         await screenshot('pricing', page.locator('#estimate-pricing'));
@@ -212,6 +214,14 @@ async function main() {
         await page.getByRole('checkbox', { name: 'Lawn Care', exact: true }).check();
         for (const [width, height] of [[390, 844], [700, 900], [820, 1180], [1024, 768], [1440, 1000], [844, 390]]) {
           await page.setViewportSize({ width, height });
+          // The admin shell swaps its sidebar for the phone bar in a render after
+          // the resize event. Let that render land, then give a squeezed mid-swap
+          // layout up to 3 s to clear. An overflow that stays still fails below.
+          await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+          await page.waitForFunction(() => {
+            const builder = document.querySelector('.estimate-builder');
+            return document.documentElement.scrollWidth <= innerWidth && builder.scrollWidth <= builder.clientWidth;
+          }, null, { timeout: 3000 }).catch(() => {});
           const geometry = await page.locator('.estimate-builder').evaluate((builder) => {
             const visible = (node) => node.getBoundingClientRect().height > 0 && !node.closest('details:not([open])');
             const buttons = [...builder.querySelectorAll('button')].filter(visible);
@@ -281,18 +291,26 @@ async function main() {
           'GET /api/admin/discounts',
           'GET /api/admin/triage',
           'GET /api/admin/leads/lead-example-a',
+          'GET /api/tech/dictation/availability',
           'GET /api/admin/pricing-config/lawn_pricing_v2',
+          'GET /api/admin/pricing-config/mosquito_misting_pricing',
+          'GET /api/admin/pricing-config/onetime_boracare',
           'GET /api/admin/pricing-config/onetime_flea',
+          'GET /api/admin/pricing-config/palm_pricing',
           'GET /api/admin/pricing-config/rodent_bait_brackets',
+          'GET /api/admin/pricing-config/rodent_dead_animal_removal',
           'GET /api/admin/pricing-config/rodent_setup_fee',
           'GET /api/admin/pricing-config/rodent_waveguard',
+          'GET /api/admin/pricing-config/termite_annual_plan',
           'GET /api/admin/pricing-config/termite_rental',
           `GET /api/admin/customers/${source.customerId}/properties`,
           `GET /api/admin/estimates/customer-spend/${source.customerId}`,
           `GET /api/admin/estimates/${source.id}/edit-source`,
           `GET /api/admin/estimates/${source.id}/group`,
+          `GET /api/admin/estimates/${source.id}/walkthrough-photos`,
           'GET /api/admin/estimates/estimate-example-created/edit-source',
           'GET /api/admin/estimates/estimate-example-created/group',
+          'GET /api/admin/estimates/estimate-example-created/walkthrough-photos',
           'GET /api/admin/estimates/estimate-example-created/send-preview',
         ]);
         assert.deepEqual(state.reads.filter(({ method, endpoint }) => !allowedReads.has(`${method} ${endpoint}`)), []);
