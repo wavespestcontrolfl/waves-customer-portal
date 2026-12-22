@@ -283,6 +283,9 @@ describe('a known customer\'s text to an office line (GATE_CUSTOMER_TEXT_TO_VISI
     }
     expect(relayCustomerTextToVisitTech).not.toHaveBeenCalled();
     expect(require('../services/tech-line').notifyTechLineText).toHaveBeenCalledTimes(1);
+    expect(require('../services/tech-line').notifyTechLineText).toHaveBeenCalledWith(expect.objectContaining({ messageSid: expect.any(String) }));
+    expect(require('../services/notification-triggers').triggerNotification)
+      .toHaveBeenCalledWith('sms_reply', expect.anything(), expect.objectContaining({ quietTechnicians: true }));
   });
 
   test('gate on: a relay failure is logged and the webhook still answers 200', async () => {

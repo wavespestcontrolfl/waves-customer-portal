@@ -983,27 +983,33 @@ describe('triggerNotification bell outcome', () => {
 
   // Owner 2026-12-21: a customer text rings a technician only for a visit today or tomorrow. The office always hears it.
   test('a customer text rings a technician with a visit soon, on the tag the visit relay uses', async () => {
-    const soon = jest.spyOn(require('../services/technician-visit-scope'), 'technicianHearsCustomerAlert');
+    const scope = require('../services/technician-visit-scope');
+    const route = jest.spyOn(scope, 'technicianServicesCustomer').mockResolvedValue(true);
+    const soon = jest.spyOn(scope, 'technicianHasVisitSoon');
     const privacy = jest.spyOn(require('../config/feature-gates'), 'techLoginPrivacyLive').mockReturnValue(true);
     try {
       db.mockImplementation((table) => tableMock(table === 'technicians'
         ? [{ id: 'admin-1', role: 'admin' }, { id: 'tech-1', role: 'technician' }] : []));
       const PushService = require('../services/push-notifications');
-      const ring = async (visitSoon) => {
-        soon.mockImplementationOnce(visitSoon);
-        NotificationService.notifyAdmin.mockResolvedValueOnce({ id: 'thread-row' });
+      const ring = async (visitSoon, opts = {}) => {
+        soon.mockReset().mockImplementation(visitSoon);
+        NotificationService.notifyAdmin.mockClear().mockResolvedValueOnce({ id: 'thread-row' });
         PushService.sendToAdminUsers.mockClear();
-        await triggerNotification('sms_reply', { threadId: 'cust-1', twilioSid: 'SM-3', message: 'Gate is open' }, { dedupeKey: 'sms-thread:cust-1' });
+        await triggerNotification('sms_reply', { threadId: 'cust-1', twilioSid: 'SM-3', message: 'Gate is open' }, { dedupeKey: 'sms-thread:cust-1', ...opts });
         return PushService.sendToAdminUsers.mock.calls[0];
       };
       const [ids, build] = await ring(async () => true);
-      expect(soon).toHaveBeenLastCalledWith('sms_reply', { techRole: 'technician', technicianId: 'tech-1' }, 'cust-1');
+      expect(soon).toHaveBeenLastCalledWith('tech-1', 'cust-1');
       expect(ids).toEqual(['admin-1', 'tech-1']);
       expect([build('admin-1').tag, build('tech-1').tag]).toEqual(['waves-sms_reply-SM-3', 'waves-sms_reply-SM-3']);
       expect((await ring(async () => false))[0]).toEqual(['admin-1']);
       // A failed lookup drops the technician only; the office still hears it.
       expect((await ring(async () => { throw new Error('lookup down'); }))[0]).toEqual(['admin-1']);
+      // A text to the technician's own line: tech-line.js sends that banner. The list row still lands.
+      expect((await ring(async () => true, { quietTechnicians: true }))[0]).toEqual(['admin-1']);
+      expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
     } finally {
+      route.mockRestore();
       soon.mockRestore();
       privacy.mockRestore();
     }

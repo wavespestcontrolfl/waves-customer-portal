@@ -91,7 +91,7 @@ describe('notifyTechLineText', () => {
     db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted }) : chain({ first: HOLDER })));
     const ok = await techLine.notifyTechLineText({
       lineNumber: LINE, from: '+19415550199', body: 'Gate code is 4412, dog is friendly',
-      customer: { id: 'c1', first_name: 'Maria', last_name: 'Ruiz' }, mediaCount: 0,
+      customer: { id: 'c1', first_name: 'Maria', last_name: 'Ruiz' }, mediaCount: 0, messageSid: 'SM-1',
     });
     expect(ok).toBe(true);
     expect(inserted).toHaveLength(1);
@@ -102,8 +102,17 @@ describe('notifyTechLineText', () => {
       customer_name: 'Maria Ruiz', body: 'Gate code is 4412, dog is friendly', media_count: 0,
     });
     expect(PushService.sendToAdminUser).toHaveBeenCalledWith('tech-1', expect.objectContaining({
-      title: 'Text from Maria Ruiz', body: 'Gate code is 4412, dog is friendly', url: '/tech', tag: 'tech-line-19415550199',
+      title: 'Text from Maria Ruiz', body: 'Gate code is 4412, dog is friendly', url: '/tech', tag: 'waves-sms_reply-SM-1',
     }));
+  });
+
+  // The service worker replaces a banner with the same tag without a sound.
+  test('two texts from one sender are two banners', async () => {
+    db.mockImplementation((table) => (table === 'tech_notifications' ? chain({ inserted: [] }) : chain({ first: HOLDER })));
+    for (const messageSid of ['SM-1', 'SM-2']) {
+      await techLine.notifyTechLineText({ lineNumber: LINE, from: '+19415550199', body: 'hello', messageSid });
+    }
+    expect(PushService.sendToAdminUser.mock.calls.map(([, push]) => push.tag)).toEqual(['waves-sms_reply-SM-1', 'waves-sms_reply-SM-2']);
   });
 
   test('unknown sender shows a formatted number; photos-only text names the media', async () => {

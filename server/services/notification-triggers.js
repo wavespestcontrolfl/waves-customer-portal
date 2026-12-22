@@ -1802,7 +1802,26 @@ async function resolvePushCallAction(bellRowId, keptBellSid, payload) {
   });
 }
 
-async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
+// Whose phone rings, out of everyone the shared list row is for. A customer TEXT rings a technician only for a visit today or
+// tomorrow (owner 2026-12-21); a text about a later visit still shows in the technician's list. quietTechnicians: the
+// caller sends the technician its own banner (a text to the technician's own line, tech-line.js).
+async function phonesThatRing(triggerKey, users, customerId, quietTechnicians) {
+  if (quietTechnicians) return users.filter((u) => u.role !== 'technician');
+  if (triggerKey !== 'sms_reply' || !require('../config/feature-gates').techLoginPrivacyLive?.()) return users;
+  const { technicianHasVisitSoon } = require('./technician-visit-scope');
+  const rings = await Promise.all(users.map(async (u) => {
+    if (u.role !== 'technician') return true;
+    try {
+      return await technicianHasVisitSoon(u.id, customerId);
+    } catch (e) {
+      logger.warn(`[notification-triggers] visit lookup failed for '${triggerKey}', that technician's phone stays quiet: ${e.message}`);
+      return false;
+    }
+  }));
+  return users.filter((u, i) => rings[i]);
+}
+
+async function triggerNotification(triggerKey, payload = {}, { beforePush = null, beforeHandoff = null, relayFailureCall = null, onBell = null, dedupeKey = null, refreshOnDedupe = false, bumpOnRefresh = false, refreshPayload = null, shouldContinue = null, deliveredSubscriptionIds = null, pushOnly = false, adminOnly = false, quietTechnicians, bellAuthorized = false, onlyUserIds = null, pushOnDedupe = false, feed } = {}) {
   try {
     const trigger = TRIGGER_REGISTRY[triggerKey];
     if (!trigger) {
@@ -1872,17 +1891,18 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
         activeAdmins = activeAdmins.filter((u) => wanted.has(String(u.id)));
       }
       // GATE_TECH_LOGIN_PRIVACY: a technician login gets a customer's alert only
-      // for a customer on its own route (technicianHearsCustomerAlert). An event with no customer is the office's
+      // for a customer on its own route (technicianServicesCustomer, the rule the
+      // Communications routes use). An event with no customer is the office's
       // (owner 2026-11-04; the bell's scopeAdminFeedToRole rule): no technician.
       const scopeCid = demoCid || payload?.scopeCustomerId;
       if (require('../config/feature-gates').techLoginPrivacyLive?.() && !scopeCid) {
         activeAdmins = activeAdmins.filter((u) => u.role !== 'technician');
       } else if (require('../config/feature-gates').techLoginPrivacyLive?.() && activeAdmins.some((u) => u.role === 'technician')) {
-        const { technicianHearsCustomerAlert } = require('./technician-visit-scope');
+        const { technicianServicesCustomer } = require('./technician-visit-scope');
         const own = await Promise.all(activeAdmins.map(async (u) => {
           if (u.role !== 'technician') return true;
           try {
-            return await technicianHearsCustomerAlert(triggerKey, { techRole: 'technician', technicianId: u.id }, scopeCid);
+            return await technicianServicesCustomer({ techRole: 'technician', technicianId: u.id }, scopeCid);
           } catch (e) {
             logger.warn(`[notification-triggers] technician customer scope failed for '${triggerKey}' — skipping that technician (fail closed): ${e.message}`);
             return false;
@@ -1905,7 +1925,7 @@ async function triggerNotification(triggerKey, payload = {}, { beforePush = null
     const prefsByUser = new Map(prefs.map((p) => [p.admin_user_id, p]));
     // No row = the trigger's default (on, or off for quietByDefault triggers).
     const anyBellEnabled = bellWanted(trigger, activeAdmins, prefs);
-    const pushEnabledIds = activeAdmins
+    const pushEnabledIds = (await phonesThatRing(triggerKey, activeAdmins, demoCid, quietTechnicians))
       .filter((u) => (prefsByUser.get(u.id) || defaultPreference(trigger)).push_enabled !== false)
       .map((u) => u.id);
     let bellWritten = false;

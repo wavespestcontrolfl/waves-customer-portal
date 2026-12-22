@@ -177,6 +177,21 @@ test('a known customer sending a loud emoji reaction on a paid-ad line rings sms
   expect(sendCustomerMessage).not.toHaveBeenCalled();
 });
 
+test('a loud reaction on a technician line: that technician hears it once, from tech-line.js', async () => {
+  mockState.customer = { id: 'cust-line-1', first_name: 'Casey', last_name: 'Sample', phone: sender };
+  const ownBanner = jest.spyOn(require('../services/tech-line'), 'notifyTechLineText').mockResolvedValue(true);
+  const lines = jest.spyOn(require('../config/feature-gates'), 'gateEnvValue').mockImplementation((key) => key === 'GATE_TECH_LINES');
+  try {
+    const sid = await receive('Questioned \u201cDoes 9am work?\u201d', numbers.fieldTech[0].number);
+    expect(smsReplyRings()).toHaveLength(1);
+    expect(smsReplyRings()[0][2]).toMatchObject({ quietTechnicians: true });
+    expect(ownBanner).toHaveBeenCalledWith(expect.objectContaining({ messageSid: sid }));
+  } finally {
+    lines.mockRestore();
+    ownBanner.mockRestore();
+  }
+});
+
 test('the toll-free AI assistant line stays silent even for a known customer', async () => {
   mockState.customer = { id: 'cust-ai-1', first_name: 'Jordan', last_name: 'Sample', phone: sender };
   await receive('Checking on tomorrow', numbers.tollFree.number);

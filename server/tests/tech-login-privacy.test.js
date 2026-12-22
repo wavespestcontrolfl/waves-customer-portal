@@ -20,16 +20,12 @@ jest.mock('../services/push-notifications', () => ({
 jest.mock('../services/admin-unread', () => ({
   getUnreadCountForAdmin: jest.fn(async () => ({ count: 0, at: Date.now() })),
 }));
-jest.mock('../services/technician-visit-scope', () => {
-  const technicianServicesCustomer = jest.fn();
-  return {
-    ...jest.requireActual('../services/technician-visit-scope'),
-    technicianServicesCustomer,
-    // For a text the real one also needs a visit today or tomorrow: tech-alerts-postgres.test.js, on real rows.
-    technicianHearsCustomerAlert: (_triggerKey, req, customerId) => technicianServicesCustomer(req, customerId),
-    technicianCustomerIdsSubquery: jest.fn(() => 'own-customers-subquery'),
-  };
-});
+jest.mock('../services/technician-visit-scope', () => ({
+  ...jest.requireActual('../services/technician-visit-scope'),
+  technicianServicesCustomer: jest.fn(),
+  technicianHasVisitSoon: jest.fn(async () => true),
+  technicianCustomerIdsSubquery: jest.fn(() => 'own-customers-subquery'),
+}));
 
 const fs = require('fs');
 const path = require('path');
@@ -78,6 +74,19 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     await triggerNotification('sms_reply', ownText);
     expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
+  });
+
+  test('gate on: a text about a later visit stays in the technician\'s list and leaves that phone quiet', async () => {
+    process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
+    scope.technicianHasVisitSoon.mockResolvedValueOnce(false);
+    // The admin switched this bell off, so the shared list row is there only for the technician.
+    db.mockImplementation((table) => tableMock({
+      technicians: STAFF,
+      notification_preferences: [{ admin_user_id: 'admin-1', trigger_key: 'sms_reply', bell_enabled: false, push_enabled: true }],
+    }[table] || []));
+    await triggerNotification('sms_reply', ownText);
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+    expect(pushedIds()).toEqual([['admin-1']]);
   });
 
   test('gate on: another technician\'s customer reaches the admin only', async () => {

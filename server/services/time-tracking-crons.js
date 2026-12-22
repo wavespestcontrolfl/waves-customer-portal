@@ -94,8 +94,9 @@ async function remindToClockOut(shift, hoursIn) {
 
 // Technicians at work with no shift today (owner 2026-12-21): a stop of theirs has been under way for 10 minutes, or their
 // shift start on one of their own work days passed 10 to 70 minutes ago (a ride-along day has no stop of its own).
-// Employees only: the test login has no hire date. A day on the time-off list is not a work day.
-function techniciansNotClockedIn(now) {
+// Employees only: the test login has no hire date. A day on the time-off list, a day the office marked them out (Dispatch)
+// and a day the company is closed are not work days.
+function techniciansNotClockedIn(now, closedToday) {
   const today = etDateString(now);
   const { hour, minute, dayOfWeek } = etParts(now);
   const sinceStart = '(? - EXTRACT(HOUR FROM t.shift_start) * 60 - EXTRACT(MINUTE FROM t.shift_start))';
@@ -105,9 +106,10 @@ function techniciansNotClockedIn(now) {
     .whereRaw(`NOT EXISTS (SELECT 1 FROM time_entries WHERE technician_id = t.id AND entry_type = 'shift' AND ${STAFF_WORK_DATE_SQL} = ?)`, [today])
     .whereRaw(`(EXISTS (SELECT 1 FROM scheduled_services s WHERE s.technician_id = t.id AND s.scheduled_date = ?
         AND s.status IN ('en_route', 'on_site') AND COALESCE(s.en_route_at, s.arrived_at) <= ?)
-      OR (? = ANY(t.work_days) AND ${sinceStart} BETWEEN ? AND ?
-        AND NOT EXISTS (SELECT 1 FROM payroll_time_off o WHERE o.technician_id = t.id AND o.work_date = ?)))`,
-    [today, new Date(now.getTime() - CLOCK_IN_GRACE_MIN * 60000), dayOfWeek, hour * 60 + minute, CLOCK_IN_GRACE_MIN, CLOCK_IN_GRACE_MIN + 60, today])
+      OR (? = ANY(t.work_days) AND NOT ?::boolean AND ${sinceStart} BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM payroll_time_off o WHERE o.technician_id = t.id AND o.work_date = ?)
+        AND NOT EXISTS (SELECT 1 FROM technician_absences a WHERE a.technician_id = t.id AND a.absence_date = ? AND a.cleared_at IS NULL)))`,
+    [today, new Date(now.getTime() - CLOCK_IN_GRACE_MIN * 60000), dayOfWeek, closedToday, hour * 60 + minute, CLOCK_IN_GRACE_MIN, CLOCK_IN_GRACE_MIN + 60, today, today])
     .select('t.id');
 }
 
@@ -129,11 +131,12 @@ function truckStartsToday(now) {
     .select('t.id', 's.event_at', 's.applied_action');
 }
 
-// A clock card goes by itself when it stops being true: the reminder once a shift starts, both once the day is over.
+// A clock card goes by itself when it stops being true: the reminder once a shift starts, both once their day (the end of
+// the key) is over.
 function clearOldClockCards(now, day) {
   return db('tech_notifications as n').where('n.type', CLOCK_CARD_TYPE).whereNull('n.dismissed_at')
-    .whereRaw(`(n.dedupe_key NOT LIKE ? OR (n.dedupe_key LIKE 'tech_clock_in:%' AND EXISTS (
-      SELECT 1 FROM time_entries WHERE technician_id = n.technician_id AND entry_type = 'shift' AND ${STAFF_WORK_DATE_SQL} = ?)))`, [`%:${day}`, day])
+    .whereRaw(`(RIGHT(n.dedupe_key, 10) < ? OR (n.dedupe_key LIKE 'tech_clock_in:%' AND EXISTS (
+      SELECT 1 FROM time_entries WHERE technician_id = n.technician_id AND entry_type = 'shift' AND ${STAFF_WORK_DATE_SQL} = ?)))`, [day, day])
     .update({ dismissed_at: now });
 }
 
@@ -153,7 +156,8 @@ async function sendClockNotices(now = new Date()) {
       expiresAt,
     });
   }
-  for (const tech of await techniciansNotClockedIn(now)) {
+  const closedToday = await require('./scheduling/blackout-dates').isBlackoutDate(day);
+  for (const tech of await techniciansNotClockedIn(now, closedToday)) {
     if (await truckWillStartShift(tech.id, now)) continue;
     await sendStaffNotice({ id: tech.id }, {
       type: CLOCK_CARD_TYPE,

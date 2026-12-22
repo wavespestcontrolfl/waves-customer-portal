@@ -23,7 +23,7 @@ const PushService = require('../services/push-notifications');
 const { ACTIVE_WRITE_GENERATION } = require('../constants/staff-time');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { sendClockNotices } = require('../services/time-tracking-crons');
-const { technicianHearsCustomerAlert } = require('../services/technician-visit-scope');
+const { technicianHasVisitSoon, technicianServicesCustomer } = require('../services/technician-visit-scope');
 
 // A Tuesday far in the past, so no other suite shares the day.
 const DAY = '2019-04-02';
@@ -61,7 +61,7 @@ describeDb('technician alerts on PostgreSQL', () => {
   beforeEach(() => { jest.clearAllMocks(); process.env.GATE_TRUCK_CLOCK_IN = 'start'; });
   afterAll(async () => {
     if (truckMode === undefined) delete process.env.GATE_TRUCK_CLOCK_IN; else process.env.GATE_TRUCK_CLOCK_IN = truckMode;
-    for (const table of ['tech_notifications', 'truck_clock_in_shadow', 'payroll_time_off', 'time_entries', 'scheduled_services']) {
+    for (const table of ['tech_notifications', 'truck_clock_in_shadow', 'payroll_time_off', 'technician_absences', 'time_entries', 'scheduled_services']) {
       await db(table).whereIn('technician_id', techIds).del();
     }
     await db('technicians').whereIn('id', techIds).del();
@@ -96,14 +96,31 @@ describeDb('technician alerts on PostgreSQL', () => {
     expect(await cards(id)).toEqual([]);
   });
 
-  test('no reminder: a shift that day, or a day off', async () => {
-    const [clockedIn, off] = [await makeTech(), await makeTech()];
+  test('no reminder: a shift that day, a day off, or marked out in Dispatch; marked back in, it rings', async () => {
+    const [clockedIn, off, out, back] = [await makeTech(), await makeTech(), await makeTech(), await makeTech()];
     await db('time_entries').insert({
       technician_id: clockedIn, entry_type: 'shift', status: 'active', clock_in: at('08:01'), source: 'app', staff_write_generation: ACTIVE_WRITE_GENERATION,
     });
     await db('payroll_time_off').insert({ technician_id: off, work_date: DAY, kind: 'unpaid', minutes: 480 });
+    await db('technician_absences').insert([
+      { technician_id: out, absence_date: DAY, reason: 'sick' },
+      { technician_id: back, absence_date: DAY, reason: 'sick', cleared_at: at('07:30') },
+    ]);
     await sendClockNotices(at('08:15'));
-    expect(await Promise.all([clockedIn, off].map(cards))).toEqual([[], []]);
+    const sent = await Promise.all([clockedIn, off, out, back].map(async (id) => (await cards(id)).length));
+    expect(sent).toEqual([0, 0, 0, 1]);
+  });
+
+  test('a day the company is closed: no reminder for the start of the day, one for a stop under way', async () => {
+    const [home, working] = [await makeTech(), await makeTech()];
+    await visit(working, 'on_site', at('07:50'), at('08:00'));
+    await db('schedule_blackout_dates').insert({ date: DAY, reason: 'QA fixture' });
+    try {
+      await sendClockNotices(at('08:15'));
+    } finally {
+      await db('schedule_blackout_dates').where({ date: DAY, reason: 'QA fixture' }).del();
+    }
+    expect((await Promise.all([home, working].map(cards))).map((c) => c.length)).toEqual([0, 1]);
   });
 
   test('a truck that starts the shift: quiet before the first stop, a reminder after 10 minutes there or on a day with no stop', async () => {
@@ -149,6 +166,11 @@ describeDb('technician alerts on PostgreSQL', () => {
   test('a card that stopped being true goes by itself: the reminder once the shift starts, the truck start the next day', async () => {
     const [late, driver, waiting] = [await makeTech(), await makeTech({ work_days: null }), await makeTech()];
     const open = (id) => db('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at').then((rows) => rows.map((r) => r.payload.headline));
+    // Only cards of an EARLIER day go: this run in 2019 must not close another suite's cards in a shared database.
+    const later = await makeTech({ work_days: null });
+    await db('tech_notifications').insert({
+      technician_id: later, type: 'tech_clock_notice', dedupe_key: `tech_clock_in:${later}:2026-12-22`, message: 'QA', payload: { headline: 'A later day' },
+    });
     await truck(driver, { applied_at: at('07:44'), applied_action: 'clocked_in' });
     await sendClockNotices(at('08:15'));
     await db('time_entries').insert({
@@ -157,7 +179,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     await sendClockNotices(at('08:17'));
     expect(await Promise.all([late, driver, waiting].map(open))).toEqual([[], ['The truck clocked you in at 7:42 AM'], ['You are not clocked in']]);
     await sendClockNotices(parseETDateTime('2019-04-03T06:00'));
-    expect(await Promise.all([late, driver, waiting].map(open))).toEqual([[], [], []]);
+    expect(await Promise.all([late, driver, waiting, later].map(open))).toEqual([[], [], [], ['A later day']]);
   });
 
   test.each([
@@ -175,9 +197,9 @@ describeDb('technician alerts on PostgreSQL', () => {
     await db('scheduled_services').insert({
       id: randomUUID(), technician_id: technicianId, customer_id: customerId, scheduled_date: etDateString(addETDays(now, days)), service_type: 'Fixture Pest', status,
     });
-    expect(await technicianHearsCustomerAlert('sms_reply', { techRole: 'technician', technicianId }, customerId, now)).toBe(rings);
-    expect(await technicianHearsCustomerAlert('sms_reply', { techRole: 'technician', technicianId: other }, customerId, now)).toBe(false);
-    // Every other customer alert keeps the wider route rule: any visit that is not cancelled.
-    expect(await technicianHearsCustomerAlert('customer_missed_call', { techRole: 'technician', technicianId }, customerId, now)).toBe(status !== 'cancelled');
+    expect(await technicianHasVisitSoon(technicianId, customerId, now)).toBe(rings);
+    expect(await technicianHasVisitSoon(other, customerId, now)).toBe(false);
+    // The list row and every other customer alert keep the wider route rule: any visit that is not cancelled.
+    expect(await technicianServicesCustomer({ techRole: 'technician', technicianId }, customerId)).toBe(status !== 'cancelled');
   });
 });
