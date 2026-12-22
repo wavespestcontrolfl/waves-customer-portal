@@ -1,0 +1,57 @@
+'use strict';
+
+/**
+ * Spoken requests that wait until the evening (owner 2026-12-21, GATE_IB_VOICE_WAITING, off).
+ *
+ * A confirmation card still ends after its own 10 minutes (pending-actions.js). What waits is the REQUEST: until 9 PM
+ * Eastern on the day it was said, its undecided card can be asked for again (/show-again), each time a new preview of
+ * the records as they are now. Nothing here writes, confirms or keeps a card alive.
+ */
+const db = require('../../models/db');
+const { gateEnvValue } = require('../../config/feature-gates');
+const { etParts, etDateString, startOfETDay } = require('../../utils/datetime-et');
+const PendingActions = require('./pending-actions');
+
+const WAITS_UNTIL_HOUR = 21;
+const MAX_ROWS = 20;
+const MAX_WORDS = 140;
+
+const live = () => gateEnvValue('GATE_IB_VOICE_WAITING') && gateEnvValue('GATE_IB_PLATFORM');
+
+function stillWaiting(task, now = new Date()) {
+  return task?.request?.dictation_used === true && etParts(now).hour < WAITS_UNTIL_HOUR
+    && etDateString(new Date(task.created_at)) === etDateString(now);
+}
+
+/** The spoken request a card belongs to while it waits, or null: then every earlier card rule applies unchanged. */
+async function requestFor(row, actorId, now = new Date()) {
+  if (!live() || !row?.task_id) return null;
+  const task = await db('ib_tasks').where({ id: row.task_id, actor_id: String(actorId) }).where('expires_at', '>', db.fn.now()).first();
+  return stillWaiting(task, now) ? task : null;
+}
+
+/** A model round that is running can still propose this step itself. */
+const isRunning = (task) => task.state === 'running' && new Date(task.lease_expires_at).getTime() >= Date.now();
+
+function words(prompt) {
+  const said = String(prompt || '').replace(/\s+/g, ' ').trim();
+  return said.length > MAX_WORDS ? `${said.slice(0, MAX_WORDS - 1).trimEnd()}…` : said;
+}
+
+/** Today's spoken requests of this person with a card nobody confirmed or cancelled, newest first. */
+async function list(actorId, now = new Date()) {
+  if (!live() || etParts(now).hour >= WAITS_UNTIL_HOUR) return [];
+  const rows = await db('ib_pending_actions as card').join('ib_tasks as task', 'task.id', 'card.task_id')
+    .where({ 'card.requested_by': String(actorId), 'task.actor_id': String(actorId), 'card.status': 'pending' })
+    .where('task.created_at', '>=', startOfETDay(now)).whereRaw("task.request->>'dictation_used' = 'true'")
+    .orderBy('task.created_at', 'desc').orderBy('card.created_at', 'desc').limit(MAX_ROWS)
+    .select('card.*', 'task.created_at as said_at', db.raw("task.request->>'prompt' as said"));
+  return PendingActions.taskSteps(rows).map((row) => ({
+    id: row.id, taskId: row.task_id, said: words(row.said), saidAt: row.said_at, tool: row.tool_name,
+    label: row.contract?.action_label || null,
+    expiresInMs: Math.max(0, new Date(row.expires_at).getTime() - Date.now()),
+    row,
+  }));
+}
+
+module.exports = { live, stillWaiting, requestFor, isRunning, list, WAITS_UNTIL_HOUR };
