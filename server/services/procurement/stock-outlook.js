@@ -11,7 +11,8 @@
  *                    container of an everyday pest liquid (the house mix), a quarter container of anything else.
  *
  * The 7-day read plans every booked lawn visit, too heavy for each schedule card, so one snapshot serves a process
- * for an hour and is rebuilt behind the reader. Stock itself is never cached: callers compare their own live count.
+ * for an hour and is rebuilt behind the reader, sooner when stock or an order changed for any reason but a finished
+ * visit (stockChangeMark). Stock itself is never cached: callers compare their own live count.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -82,15 +83,35 @@ async function buildStockOutlook({ knex = db, now = new Date() } = {}) {
   }));
 }
 
-let held = { outlook: null, startedAt: 0, running: false };
+/**
+ * Changes when a correction, a loss, a transfer, a receipt or an order is recorded. A finished visit's use does not count:
+ * the snapshot already holds its demand. The counts are there because a slow write can commit behind a newer time.
+ */
+async function stockChangeMark(knex = db) {
+  const latest = (table, column) => knex(table).first(knex.raw('count(*) as n'), knex.raw(`max(${column})::text as at`));
+  const rows = await Promise.all([
+    latest('product_inventory_movements', 'created_at').whereNot('movement_type', 'usage'),
+    latest('product_restock_requests', 'updated_at'),
+    latest('vendor_orders', 'updated_at'),
+  ]);
+  return rows.map((row) => `${row.n}@${row.at}`).join('|');
+}
+
+let held = { outlook: null, startedAt: 0, running: false, mark: null };
 
 /**
- * The last snapshot, at once (null until the first one lands; the schedule asks again every minute). One older than an
- * hour is rebuilt in the background. A failed rebuild keeps the last snapshot and waits out the hour like a good one.
+ * The last snapshot, without waiting for a rebuild (null until the first one lands; the schedule asks again every minute).
+ * One that is an hour old, or older than the last stock change, is rebuilt in the background. A failed rebuild keeps the
+ * last snapshot and is tried again at the next change or hour. The mark is read before the build, so a change made during
+ * it starts another.
  */
-function currentStockOutlook({ build = buildStockOutlook, nowMs = Date.now() } = {}) {
-  if (!held.running && nowMs - held.startedAt >= MAX_AGE_MS) {
-    held = { ...held, running: true, startedAt: nowMs };
+async function currentStockOutlook({ build = buildStockOutlook, readMark = stockChangeMark, nowMs = Date.now() } = {}) {
+  const mark = await readMark().catch((err) => {
+    logger.warn(`[stock-outlook] change check failed: ${err.message}`);
+    return held.mark;
+  });
+  if (!held.running && (mark !== held.mark || nowMs - held.startedAt >= MAX_AGE_MS)) {
+    held = { ...held, running: true, startedAt: nowMs, mark };
     Promise.resolve().then(() => build())
       .then((outlook) => { held.outlook = outlook; })
       .catch((err) => logger.warn(`[stock-outlook] not refreshed: ${err.message}`))
@@ -99,4 +120,4 @@ function currentStockOutlook({ build = buildStockOutlook, nowMs = Date.now() } =
   return held.outlook;
 }
 
-module.exports = { LOOKAHEAD_DAYS, containerLevel, outlookEntry, lowReason, buildStockOutlook, currentStockOutlook };
+module.exports = { LOOKAHEAD_DAYS, containerLevel, outlookEntry, lowReason, buildStockOutlook, stockChangeMark, currentStockOutlook };

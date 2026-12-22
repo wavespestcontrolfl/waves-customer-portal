@@ -4,7 +4,7 @@ const { randomUUID } = require('crypto');
 const knex = require('knex');
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
-const { buildStockOutlook, lowReason } = require('../services/procurement/stock-outlook');
+const { buildStockOutlook, lowReason, stockChangeMark } = require('../services/procurement/stock-outlook');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
@@ -45,5 +45,16 @@ jest.setTimeout(60000);
     const after = await buildStockOutlook({ knex: trx });
     expect(after.get(cross).onOrder).toBe(1);
     expect(lowReason(after.get(cross), 0.03, 'gal')).toBe('level');
+
+    // A finished visit's use leaves the mark alone; a correction and an order change each move it.
+    const move = (type) => trx('product_inventory_movements').insert({ id: randomUUID(), product_id: cross, movement_type: type, quantity: -1, unit: 'gal' });
+    const start = await stockChangeMark(trx);
+    await move('usage');
+    expect(await stockChangeMark(trx)).toBe(start);
+    await move('correction');
+    const corrected = await stockChangeMark(trx);
+    expect(corrected).not.toBe(start);
+    await trx('product_restock_requests').where({ product_id: cross }).update({ status: 'cancelled', updated_at: new Date(Date.now() + 1000) });
+    expect(await stockChangeMark(trx)).not.toBe(corrected);
   });
 });

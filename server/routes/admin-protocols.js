@@ -2258,7 +2258,7 @@ router.get('/job-card/readiness', async (req, res, next) => {
     const raw = req.query.serviceIds;
     const ids = typeof raw === 'string' ? raw.split(',') : [];
     if (!ids.length || ids.length > 6 || ids.some(id => !UUID_RE.test(id))) return res.status(400).json({ error: 'Provide 1 to 6 serviceIds' });
-    const stockOutlook = currentStockOutlook();
+    const stockOutlook = await currentStockOutlook();
     const visits = await Promise.all([...new Set(ids)].map(async serviceId => {
       const unavailable = { serviceId, checkedAt: null, issues: [{ kind: 'readiness', status: 'unknown', label: 'Check unavailable' }] };
       if (!(await techOwnsVisit(req, serviceId))) return unavailable;
@@ -2281,7 +2281,7 @@ router.get('/job-card/:serviceId', async (req, res, next) => {
     const selectedConditionalProductIds = selectedConditionalIds(req.query.selectedConditionalProductIds);
     if (!selectedConditionalProductIds) return res.status(400).json({ error: 'Invalid selectedConditionalProductIds' });
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
-    const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: currentStockOutlook() });
+    const card = await jobCard.buildJobCard(req.params.serviceId, { includePricing: viewerSeesPricing(req), selectedConditionalProductIds, stockOutlook: await currentStockOutlook() });
     if (!card) return res.status(404).json({ error: 'Service not found' });
     if (!(await techOwnsVisit(req, req.params.serviceId))) return res.status(404).json({ error: 'Service not found' });
     res.json(card);

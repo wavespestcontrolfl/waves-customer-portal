@@ -13,7 +13,7 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 // db is only touched by the technician ownership check: the chain resolves
 // fn.ownedRow (a row = the tech owns the visit; null = not theirs).
 const mockOutlook = new Map();
-jest.mock('../services/procurement/stock-outlook', () => ({ currentStockOutlook: () => mockOutlook }));
+jest.mock('../services/procurement/stock-outlook', () => ({ currentStockOutlook: async () => mockOutlook }));
 jest.mock('../models/db', () => {
   const chain = {};
   for (const m of ['whereNotIn', 'whereILike', 'orWhereILike', 'orWhereNull', 'orderBy', 'limit']) chain[m] = () => chain;

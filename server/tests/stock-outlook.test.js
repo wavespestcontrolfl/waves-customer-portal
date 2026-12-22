@@ -75,20 +75,39 @@ describe('the schedule bar', () => {
 
 describe('the shared snapshot', () => {
   const flush = () => new Promise((resolve) => { setImmediate(resolve); });
-  test('one build serves every reader for an hour, and a failed rebuild keeps the last snapshot', async () => {
+  const reader = (build) => {
     jest.resetModules();
     const { currentStockOutlook } = require('../services/procurement/stock-outlook');
+    return (minutes, readMark = async () => 'same') => currentStockOutlook({ build, readMark, nowMs: 1e12 + minutes * 60000 });
+  };
+  test('one build serves every reader for an hour, and a failed rebuild keeps the last snapshot', async () => {
     const first = new Map();
     const build = jest.fn().mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('down'));
-    const at = (minutes) => currentStockOutlook({ build, nowMs: 1e12 + minutes * 60000 });
-    expect(at(0)).toBeNull();
-    at(0);
+    const at = reader(build);
+    expect(await Promise.all([at(0), at(0)])).toEqual([null, null]);
     await flush();
-    expect(at(59)).toBe(first);
+    expect(await at(59)).toBe(first);
     expect(build).toHaveBeenCalledTimes(1);
-    at(61);
+    await at(61);
     await flush();
-    expect(at(62)).toBe(first);
+    expect(await at(62)).toBe(first);
     expect(build).toHaveBeenCalledTimes(2);
+  });
+  test('a stock change rebuilds at once, one made during a build starts another, and a failed check waits for the hour', async () => {
+    let finish;
+    const build = jest.fn().mockResolvedValueOnce(new Map()).mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; })).mockResolvedValue(new Map());
+    const at = reader(build);
+    await at(0);
+    await flush();
+    await at(1, async () => 'corrected');
+    await at(2, async () => 'corrected again');
+    expect(build).toHaveBeenCalledTimes(2);
+    finish(new Map());
+    await flush();
+    await at(3, async () => 'corrected again');
+    await flush();
+    expect(build).toHaveBeenCalledTimes(3);
+    await at(4, async () => { throw new Error('down'); });
+    expect(build).toHaveBeenCalledTimes(3);
   });
 });
