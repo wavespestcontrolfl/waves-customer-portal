@@ -556,7 +556,7 @@ async function geometry(page, state, surface) {
     if (!root) throw Error("Surface missing");
     const visible = (n) =>
       n.getClientRects().length > 0 && !n.closest("[hidden],[inert]");
-    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav,.money-nav,.money-subnav,.u-scroll-strip");
+    const inScrollable = (n) => !!n.closest(".ui-table,.ui-workspace-nav,.money-nav,.money-subnav,.u-scroll-strip,.u-mobile-slider");
     const controls = [
       ...root.querySelectorAll(
         'button,input:not([type="checkbox"]):not([type="file"]),select,textarea,a',
@@ -782,15 +782,21 @@ async function views(page, server, state, report, device) {
     console.log(`${device}: ${key}`);
   }
   for (const [group, label, key] of [
-    ["Assets", "+ Add equipment", "equipment"],
-    ["Expenses", "+ Add expense", "expense"],
+    ["Assets", "Add equipment", "equipment"],
+    ["Expenses", "Add expense", "expense"],
   ]) {
     await taxSection(page, group);
-    await page.getByRole("button", { name: label, exact: true }).click();
+    await addButton(page, label).click();
     await widths(page, state, `Add ${key}`);
     await shot(page, report, `${device}-add-${key}`);
   }
 }
+// On a phone an add button sits above the tabs and has no plus sign.
+const addButton = (page, label) =>
+  page.getByRole("button", { name: new RegExp(`^(\\+ )?${label}$`) });
+// The page asks before some writes and shows some results in a dialog.
+const press = (page, name) =>
+  page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
 async function retryWrite(page, state, key, submit, verify) {
   const before = state.requests.filter((r) => r.key === key).length;
   state.failures.add(key);
@@ -898,7 +904,7 @@ async function workflows(page, server, state, report, device) {
   for (const [group, label, key, fields] of [
     [
       "Expenses",
-      "+ Add expense",
+      "Add expense",
       "expenses",
       {
         "Description *": "Synthetic expense",
@@ -908,13 +914,13 @@ async function workflows(page, server, state, report, device) {
     ],
     [
       "Assets",
-      "+ Add equipment",
+      "Add equipment",
       "equipment",
-      { "Name *": "Synthetic asset", "Cost *": "2500" },
+      { "Name *": "Synthetic asset", "Purchase date *": "2099-01-01", "Cost *": "2500" },
     ],
   ]) {
     await taxSection(page, group);
-    await page.getByRole("button", { name: label, exact: true }).click();
+    await addButton(page, label).click();
     for (const [name, value] of Object.entries(fields))
       await page.getByLabel(name, { exact: true }).fill(value);
     await retryWrite(
@@ -952,20 +958,27 @@ async function workflows(page, server, state, report, device) {
     page,
     state,
     "POST /api/admin/tax/mileage/bulk-classify",
-    () => page.getByRole("button", { name: /Mark business/i }).click(),
+    async () => {
+      await page.getByRole("button", { name: /Mark business/i }).click();
+      await press(page, "Classify trips");
+    },
     async () =>
       assert.equal(
         await page.getByLabel("Select trip", { exact: true }).isChecked(),
         true,
       ),
   );
+  await press(page, "OK"); // the result of a finished classify
   await taxSection(page, "Reports", "Filings");
   await retryWrite(
     page,
     state,
     "PUT /api/admin/tax/filings/filing-example",
-    () =>
-      page.getByLabel("Filing status", { exact: true }).selectOption("paid"),
+    // Paid asks for the amount, then for a confirmation number.
+    async () => {
+      await page.getByLabel("Filing status", { exact: true }).selectOption("paid");
+      for (const name of ["Continue", "Mark paid"]) await press(page, name);
+    },
   );
   await taxSection(page, "Expenses", "Import");
   await page
