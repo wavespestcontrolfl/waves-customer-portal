@@ -162,17 +162,24 @@ describe('a stop with no route number', () => {
     const email = compose({ projectedLateDays: await lateDays([stop('Seven', '07:00', null), stop('One', '13:00', 1), stop('Two', '14:00', 2)]) });
     expect(email.issues).toEqual([{
       severity: 'medium',
-      text: 'Tue Dec 22 (Adam): the 7 AM stop for Sample Seven (Bradenton) has no place in the route order, so the list shows it last.',
+      text: 'Tue Dec 22 (Adam): the 7 AM stop for Sample Seven (Bradenton) has no place in the route order, so some lists show it last.',
     }]);
     expect(email.text).not.toContain('Projected late days');
   });
 
   test('two services at one house are one issue, and other late stops stay in the late figure', async () => {
     const stops = [
-      stop('Seven', '07:00', null), stop('Seven-b', '07:00', null, { customer_id: 'c-Seven', customer_name: 'Sample Seven' }),
+      stop('Nine', '09:00', null), stop('Nine-b', '09:00', null, { customer_id: 'c-Nine', customer_name: 'Sample Nine' }),
       stop('One', '13:00', 1), stop('Late', '08:00', 2),
     ];
     const email = compose({ projectedLateDays: await lateDays(stops) });
+    expect(email.issueCount).toBe(1);
+    expect(email.text).toMatch(/Projected late days \(1\): Tue Dec 22 \(Adam Sample: 1 stop late, up to \d+m\)\./);
+  });
+
+  test('a stop that is late in clock order too keeps its delay in the late figure', async () => {
+    const days = await lateDays([stop('Long', '08:00', 1, { estimated_duration_minutes: 240 }), stop('Nine', '09:00', null)]);
+    const email = compose({ projectedLateDays: days });
     expect(email.issueCount).toBe(1);
     expect(email.text).toMatch(/Projected late days \(1\): Tue Dec 22 \(Adam Sample: 1 stop late, up to \d+m\)\./);
   });

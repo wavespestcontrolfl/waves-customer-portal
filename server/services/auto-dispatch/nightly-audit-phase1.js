@@ -503,11 +503,18 @@ function groupMultiStopDays(scheduledStops, todayEt) {
   return [...byTechDate.values()].filter((d) => d.stops.length >= 2);
 }
 
-/** Late only because the stop has no route number on a numbered day: every list sorts such a stop last. */
-function splitUnnumberedLate(dayStops, late) {
+/**
+ * Late stops with no route number on a numbered day. The projection drives such a stop last, so its delay counts only
+ * when it is still late with the day in the board's own order (effectiveDayOrder).
+ */
+function splitUnnumberedLate(dayStops, late, projectLate) {
   if (!dayStops.some((s) => s.route_order != null)) return { late, unnumbered: [] };
   const byId = new Map(dayStops.map((s) => [String(s.id), s]));
   const unnumberedIds = new Set(late.map((x) => String(x.id)).filter((id) => byId.get(id)?.route_order == null));
+  if (!unnumberedIds.size) return { late, unnumbered: [] };
+  const { effectiveDayOrder } = require('../route-reorder-window-fit');
+  const reordered = effectiveDayOrder(dayStops).map((s, i) => ({ ...s, route_order: i + 1 }));
+  const stillLate = projectLate(reordered).filter((x) => unnumberedIds.has(String(x.id)));
   const unnumbered = new Map();
   for (const id of unnumberedIds) {
     const s = byId.get(id);
@@ -515,13 +522,13 @@ function splitUnnumberedLate(dayStops, late) {
       customer: s.customer_name || 'Unknown customer', city: s.customer_city || null, windowStart: s.window_start,
     });
   }
-  return { late: late.filter((x) => !unnumberedIds.has(String(x.id))), unnumbered: [...unnumbered.values()] };
+  return { late: [...late.filter((x) => !unnumberedIds.has(String(x.id))), ...stillLate], unnumbered: [...unnumbered.values()] };
 }
 
 function buildUnnumberedStopIssues(projectedLateDays = [], formatTime = String) {
   return (projectedLateDays || []).flatMap((d) => (d.unnumberedStops || []).map((s) => ({
     severity: 'medium',
-    text: `${fmtShortDate(d.date)} (${String(d.tech).split(' ')[0]}): the ${formatTime(s.windowStart)} stop for ${s.customer}${s.city ? ` (${s.city})` : ''} has no place in the route order, so the list shows it last.`,
+    text: `${fmtShortDate(d.date)} (${String(d.tech).split(' ')[0]}): the ${formatTime(s.windowStart)} stop for ${s.customer}${s.city ? ` (${s.city})` : ''} has no place in the route order, so some lists show it last.`,
   })));
 }
 
@@ -543,9 +550,10 @@ async function computeProjectedLateDays(conn, scheduledStops = [], todayEt = nul
     for (const day of multiStopDays) {
       const origin = homeFromMap(techHomes, day.techId);
       const blockedIntervals = blocksForTechDate(blocks, day.techId, day.date).map(toSimBlock);
-      const allLate = findProjectedLateStops(day.stops, { origin, departureMin, blockedIntervals, role: day.role });
+      const projectLate = (stops) => findProjectedLateStops(stops, { origin, departureMin, blockedIntervals, role: day.role });
+      const allLate = projectLate(day.stops);
       if (!allLate.length) continue;
-      const { late, unnumbered } = splitUnnumberedLate(day.stops, allLate);
+      const { late, unnumbered } = splitUnnumberedLate(day.stops, allLate, projectLate);
       out.push({
         date: day.date,
         techId: day.techId,
