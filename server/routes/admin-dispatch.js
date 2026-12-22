@@ -5088,8 +5088,11 @@ router.get('/:serviceId/reschedule-options', async (req, res, next) => {
 // Mirrors the tech route GET /api/tech/services/:id/rain-out-options
 // but WITHOUT the tech-assignment check: any dispatcher may rain-out a
 // stop on a tech's behalf. Shared engine: services/rain-out.js.
-router.get('/:serviceId/rain-out-options', async (req, res, next) => {
-  try {
+// The handler is a named function so the Intelligence Bar's quick_move card runs this same code in process
+// (quickMoveReply below); the route only adds the error hand-off.
+router.get('/:serviceId/rain-out-options', (req, res, next) => rainOutOptions(req, res).catch(next));
+async function rainOutOptions(req, res) {
+  {
     const svc = await db('scheduled_services')
       .where({ id: req.params.serviceId })
       .first('id', 'scheduled_date', 'is_recurring');
@@ -5140,8 +5143,8 @@ router.get('/:serviceId/rain-out-options', async (req, res, next) => {
       return res.json({ ...options, days: [], sameDayOnly: true });
     }
     return res.json(options);
-  } catch (err) { next(err); }
-});
+  }
+}
 
 // POST /api/admin/dispatch/:serviceId/rain-out/sms-preview
 // body: { reasonCode, message, target: { date, window } }
@@ -5872,8 +5875,10 @@ router.post('/:serviceId/tree-shrub/assess-preview', async (req, res) => {
 // Dispatch-side moved-first rain-out. Route scope uses the job's OWN
 // assigned technician (not the acting dispatcher) so "rest of route"
 // means that tech's remaining stops. Shared engine: services/rain-out.js.
-router.post('/:serviceId/rain-out', async (req, res, next) => {
-  try {
+// Named for the same reason as rainOutOptions: the Intelligence Bar's quick_move Confirm runs this handler once.
+router.post('/:serviceId/rain-out', (req, res, next) => rainOutCommit(req, res).catch(next));
+async function rainOutCommit(req, res) {
+  {
     const svc = await db('scheduled_services')
       .where({ id: req.params.serviceId })
       .first('id', 'technician_id', 'scheduled_date', 'is_recurring');
@@ -6028,8 +6033,23 @@ router.post('/:serviceId/rain-out', async (req, res, next) => {
       `scope=${scope === 'route' ? 'route' : 'job'} moved=${result.movedCount} failed=${result.failedCount}`
     );
     return res.json(result);
-  } catch (err) { next(err); }
-});
+  }
+}
+
+// The Quick Move handlers above, run in process for the Intelligence Bar (quick-move-tools.js) as the office:
+// { status, json } exactly as the route would answer. `handler` is 'options' or 'commit'. A thrown error
+// propagates to the caller (the route would hand it to the error middleware).
+async function quickMoveReply(handler, { serviceId, query = {}, body = {}, actorTechnicianId = null }) {
+  const run = { options: rainOutOptions, commit: rainOutCommit }[handler];
+  if (!run) throw new Error(`unknown Quick Move handler: ${handler}`);
+  const reply = { status: 200, json: undefined };
+  const res = {
+    status(code) { reply.status = code; return res; },
+    json(payload) { reply.json = payload; return res; },
+  };
+  await run({ params: { serviceId }, query, body, techRole: 'admin', technicianId: actorTechnicianId }, res);
+  return reply;
+}
 
 // POST /api/admin/dispatch/:serviceId/customer-pick
 // body: { reasonCode }
@@ -8719,6 +8739,7 @@ module.exports.normalizeHHMM = normalizeHHMM;
 module.exports.rescheduleReminderTime = rescheduleReminderTime;
 module.exports.planVisitMoveForStaff = planVisitMoveForStaff;
 module.exports.runPlannedVisitMove = runPlannedVisitMove;
+module.exports.quickMoveReply = quickMoveReply;
 module.exports._test = {
   pastRescheduleDateError,
   technicianPestRatingAllowedForService,

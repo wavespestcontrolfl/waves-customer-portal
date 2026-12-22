@@ -332,12 +332,14 @@ const ACTION_LABELS = {
   accept_estimate: 'Mark an estimate accepted (starts the plan)',
   reprice_future_visits: 'Change the price of upcoming visits',
   book_plan_visits: 'Book a plan\'s visits',
+  quick_move: 'Quick Move a visit',
 };
 
 // reprice_future_visits' card lines come from its own preview (one line per
 // visit, old -> new), never the generic one-line-per-preview-key dump.
 CURATED_PREVIEW_TOOL_NAMES.add('reprice_future_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('book_plan_visits');
+CURATED_PREVIEW_TOOL_NAMES.add('quick_move');
 
 // A preview whose combined-payment disclosure cancels a PaymentIntent in
 // Stripe: the DB merge may still be undoable, but that cancellation is
@@ -938,6 +940,11 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   if (toolName === 'book_plan_visits' && preview?.preview === true && Array.isArray(preview?.visits)) {
     for (const line of require('./book-plan-visits-tools').cardLines(preview)) push(line.kind, line.text);
   }
+  // quick_move: who, the old and new slot, the technician, each overlap, the later plan visits, and the text with its
+  // words or "No text to the customer" (quick-move-tools.js cardLines).
+  if (toolName === 'quick_move' && preview?.preview === true && preview?.quick_move === true) {
+    for (const line of require('./quick-move-tools').cardLines(preview)) push(line.kind, line.text);
+  }
   // repair_closeout: one effect per planned step (server-owned labels), plus
   // the open items the confirm will NOT touch — never a flattened dump of
   // the plan object.
@@ -1293,6 +1300,8 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
       || (toolName === 'accept_estimate' && preview?.notifies_customer === true)
       // The first visit's booking confirmation, unless the card says no texts (its own comms lines say which).
       || (toolName === 'book_plan_visits' && preview?.notifies_customer === true)
+      // A Quick Move texts only when the operator asked (the card quotes the text).
+      || (toolName === 'quick_move' && preview?.notifies_customer === true)
       || tierUpgradeEmail
       || cancelCustomerNotice !== 'none' || cancelTextGoesOut);
   // "Will" only for tools whose whole point is the send; the conditional
@@ -1305,6 +1314,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
     if (toolName === 'remove_saved_payment_method') contactLabel = String(preview?.customer_emails?.summary || contactLabel);
     if (toolName === 'accept_estimate') contactLabel = 'Customer will be emailed (see the Message lines)';
     if (toolName === 'book_plan_visits') contactLabel = 'Customer will get the first visit\'s booking confirmation (see the Message lines)';
+    if (toolName === 'quick_move') contactLabel = 'Customer will be texted that the visit moved (see the Message lines)';
     if (toolName === 'cancel_appointment' && cancelCustomerNotice !== 'none') {
       // Evidence-independent wording (Codex round-3 P1, fixing a round-3
       // push finding: the FIRST draft of this line asserted precise,
