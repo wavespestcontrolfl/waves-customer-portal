@@ -24,9 +24,13 @@ const STOP = {
 };
 
 let now;
+let techTexts;
+const makeCode = vi.fn();
+vi.mock('../../hooks/useLinkLibrary', () => ({ default: (open) => ({ techLinkTextsEnabled: open && techTexts }) }));
+vi.mock('../../lib/quickLinkCodes', async (real) => ({ ...await real(), visitLinkForCode: (...a) => makeCode(...a) }));
 
 function renderMenu(props = {}) {
-  const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onLinkCode: vi.fn(async () => 'example.test/l/code1'), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
+  const handlers = { onMessage: vi.fn(), onQuickLink: vi.fn(), onReschedule: vi.fn(), onCancel: vi.fn(), onClose: vi.fn() };
   const parentClick = vi.fn();
   const menu = (more = {}) => (
     <MemoryRouter>
@@ -57,6 +61,8 @@ function rowNames() {
 }
 
 beforeEach(() => {
+  techTexts = false;
+  makeCode.mockReset().mockResolvedValue('example.test/l/code1');
   now = 1_000_000;
   vi.spyOn(Date, 'now').mockImplementation(() => now);
   localStorage.setItem('waves_admin_token', 'test-token');
@@ -126,17 +132,18 @@ describe('QuickActionMenu Quick links', () => {
     expect(screen.queryByRole('button', { name: /^Text/ })).not.toBeInTheDocument();
     tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
     expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
-    expect(h.onLinkCode).toHaveBeenCalledTimes(1);
-    expect(h.onLinkCode).toHaveBeenCalledWith(STOP, 'pay_balance');
+    expect(makeCode).toHaveBeenCalledTimes(1);
+    expect(makeCode).toHaveBeenCalledWith(STOP, 'pay_balance');
     expect(h.onQuickLink).not.toHaveBeenCalled();
   });
 
   it('a technician with texting on: the row texts the link, Code still shows it', () => {
-    const h = renderMenu({ office: false, linkTexts: true });
+    techTexts = true;
+    const h = renderMenu({ office: false });
     now += MENU_SETTLE_MS;
     tap(screen.getByRole('button', { name: 'Text Pay balance link' }));
     expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'pay_balance', undefined);
-    expect(h.onLinkCode).not.toHaveBeenCalled();
+    expect(makeCode).not.toHaveBeenCalled();
   });
 
   it('the code screen shows the customer nothing about the visit, and Back returns to the menu', async () => {
@@ -144,15 +151,17 @@ describe('QuickActionMenu Quick links', () => {
     now += MENU_SETTLE_MS;
     tap(screen.getByRole('button', { name: 'Code Review request' }));
     await screen.findByRole('img', { name: 'QR code: Leave a Google review' });
-    expect(rowNames()).toEqual(['Back']);
-    expect(screen.queryByText(/Avery|Palm Ave/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    const code = screen.getByRole('dialog', { name: 'Code to scan' });
+    expect(within(code).getAllByRole('button').map((el) => el.textContent)).toEqual(['Back']);
+    expect(code).toHaveTextContent("BackLeave a Google reviewScan with your phone's camera");
+    fireEvent.click(within(code).getByRole('button', { name: 'Back' }));
+    expect(screen.queryByRole('dialog', { name: 'Code to scan' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Text Pay balance link' })).toBeInTheDocument();
   });
 
   it('a code that cannot be made says why and can be tried again', async () => {
-    const onLinkCode = vi.fn().mockRejectedValueOnce(new Error('Nothing is owed.')).mockResolvedValue('example.test/pay/1');
-    renderMenu({ onLinkCode });
+    makeCode.mockRejectedValueOnce(new Error('Nothing is owed.'));
+    renderMenu();
     now += MENU_SETTLE_MS;
     tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing is owed.');

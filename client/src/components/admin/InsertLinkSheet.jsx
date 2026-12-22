@@ -111,7 +111,8 @@ const hasCode = (link) => !link.noCode && Boolean(link.dynamic || link.url) && !
 
 const opensForm = (link) => Boolean(link.pestType || link.steps || link.sendForm);
 
-function EmergencyRow({ onOpen }) {
+function EmergencyRow({ shown, onOpen }) {
+  if (!shown) return null;
   return (
     <div className="flex items-center justify-between gap-3 px-5 pb-3 border-b border-zinc-200">
       <span className="text-ui-body font-medium text-zinc-900">Emergency numbers</span>
@@ -184,17 +185,20 @@ function SheetScreen({ onBack, disabled = false, children }) {
   );
 }
 
+// The sheet's own list, with no screen over it.
+const LIST = {};
+
 export default function InsertLinkSheet({
   open,
   onClose,
   links,
-  loading = false,
-  error = null,
+  loading,
+  error,
   onRetry,
   busyKey = null,
   onPick,
-  onCode = null,
-  emergency = null,
+  onCode,
+  emergency,
   groupCaptions = {},
   recipientSearch = "",
   prepChannel = "both",
@@ -205,13 +209,13 @@ export default function InsertLinkSheet({
   const [prepGuide, setPrepGuide] = useState(null);
   const [prepSending, setPrepSending] = useState(false);
   // The code or emergency screen shown over the list: { className, content }.
-  const [screen, setScreen] = useState(null);
+  const [screen, setScreen] = useState(LIST);
   const searchRef = useRef(null);
 
   // Fresh search each open — a stale filter from the last insert is never
   // what the operator wants for the next one.
   useEffect(() => {
-    setScreen(null);
+    setScreen(LIST);
     if (open && !prepGuide) {
       setQuery("");
       setActiveCategory("all");
@@ -220,7 +224,7 @@ export default function InsertLinkSheet({
 
   // The list remounts after Back; focus only after its input exists.
   useEffect(() => {
-    if (!open || prepGuide || screen) return undefined;
+    if (!open || prepGuide || screen !== LIST) return undefined;
     const t = setTimeout(() => searchRef.current?.focus({ preventScroll: true }), 60);
     return () => clearTimeout(t);
   }, [open, prepGuide, screen]);
@@ -230,6 +234,7 @@ export default function InsertLinkSheet({
     [links, query, activeCategory],
   );
   const hasQuery = Boolean(query.trim());
+  const Row = onCode ? ActionRow : PickRow;
   const pickRow = (link) => (opensForm(link) ? setPrepGuide(link) : onPick(link));
   // Full width: the customer looks at the code, so it covers the inbox behind it.
   const showCode = (link) => setScreen({
@@ -247,7 +252,7 @@ export default function InsertLinkSheet({
   };
 
   return (
-    <Sheet open={open} onClose={close} width="sm" ariaLabel="Quick Links" layer={layer} className={screen?.className} keepMounted={!!prepGuide}>
+    <Sheet open={open} onClose={close} width="sm" ariaLabel="Quick Links" layer={layer} className={screen.className} keepMounted={!!prepGuide}>
       <SheetHeader>
         <span className="text-14 font-medium text-zinc-900">Quick Links</span>
         <Button
@@ -266,8 +271,8 @@ export default function InsertLinkSheet({
             initialChannel={prepChannel} onSendingChange={setPrepSending}
             onInsertSteps={() => { setPrepGuide(null); onPick(prepGuide); }} />
         </SheetScreen>
-      ) : screen ? (
-        <SheetScreen onBack={() => setScreen(null)}>{screen.content}</SheetScreen>
+      ) : screen !== LIST ? (
+        <SheetScreen onBack={() => setScreen(LIST)}>{screen.content}</SheetScreen>
       ) : <>
       <div className="px-5 pt-3 pb-2 border-b border-hairline border-zinc-200 shrink-0">
         <SearchInput
@@ -290,7 +295,7 @@ export default function InsertLinkSheet({
         </div>
       </div>
       <SheetBody className="p-0">
-        {emergency && <EmergencyRow onOpen={showEmergency} />}
+        <EmergencyRow shown={emergency} onOpen={showEmergency} />
         {/* Groups render from whatever links the parent passed — the
             customer rows are local config, so a library fetch that is still
             loading (or failed) must never take the reschedule/re-service
@@ -305,9 +310,7 @@ export default function InsertLinkSheet({
                   {groupCaptions[key]}
                 </div>
               )}
-              {rows.map((link) => (onCode
-                ? <ActionRow key={link.key} link={link} busyKey={busyKey} onText={pickRow} onCode={showCode} />
-                : <PickRow key={link.key} link={link} busyKey={busyKey} onText={pickRow} />))}
+              {rows.map((link) => <Row key={link.key} link={link} busyKey={busyKey} onText={pickRow} onCode={showCode} />)}
             </div>
           ))}
         {loading && (

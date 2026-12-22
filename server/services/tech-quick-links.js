@@ -3,7 +3,8 @@
  *
  * - Only for a customer on their own current/recent route (technician-visit-scope.js), named by id. The link builders
  *   widen a customer to the whole account, so the account is cut back to that same route here.
- * - use 'code' (show the link as a QR code) is live. use 'text' (put it in a message) needs GATE_TECH_QUICK_LINK_TEXTS.
+ * - use 'code' (show the link as a QR code) is live. Anything else is a link for a text and needs
+ *   GATE_TECH_QUICK_LINK_TEXTS.
  * - Pages that show prices stay with the office: balance due is the only money a technician sees (owner 2026-11-04).
  *   The card request page shows the visit or plan price, so it is one of them.
  * - Showing a code never sends anything and never marks a review request as sent.
@@ -24,7 +25,7 @@ async function technicianLinkRefusal(req, kind) {
   if (!isTechnicianRequest(req)) return null;
   const { customerId, use, channel } = req.body || {};
   if (OFFICE_ONLY_LINK_KINDS.includes(kind)) return refusal(403, 'The office sends this link, because its page shows prices.');
-  if (use !== 'code' && !(use === 'text' && textsLive())) {
+  if (use !== 'code' && !textsLive()) {
     return refusal(403, 'Texting customer links is not turned on for technicians yet. Show the code instead.');
   }
   // channel 'email' and 'both' send an email: the office's button, never a link.
@@ -45,7 +46,7 @@ function answerQuickLink(req, res, kind) {
     if (technician) {
       require('./audit-log').recordAuditEvent({
         actor_type: 'technician', actor_id: req.technicianId, action: 'tech_quick_link.made',
-        resource_type: 'customer', resource_id: customerId, metadata: { kind, use },
+        resource_type: 'customer', resource_id: customerId, metadata: { kind, use: use === 'code' ? 'code' : 'text' },
       }).catch(() => {});
     }
     return json(use === 'code' ? { kind, url: body.url } : body);

@@ -81,6 +81,14 @@ async function technicianCustomerGuard(req, res, customerId) {
   return true;
 }
 
+// The same for a text, which may carry a customer's personal link only while technicians may text those.
+async function technicianTextGuard(req, res, customerId, text) {
+  if (!(await technicianCustomerGuard(req, res, customerId))) return false;
+  const error = await technicianTextLinkRefusal(req, text);
+  if (error) res.status(403).json({ error, code: 'TECHNICIAN_SCOPE' });
+  return !error;
+}
+
 // Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
 // read billing, invoice, payment, autopay, dunning, or card-credential SMS in
 // Communications -> Log. SQL filters before pagination/search; JS provides
@@ -699,9 +707,7 @@ async function sendSmsHandler(req, res, next) {
       }
       trustedCustomerId = customer.id;
     }
-    if (!(await technicianCustomerGuard(req, res, trustedCustomerId))) return undefined;
-    const linkRefusal = await technicianTextLinkRefusal(req, { body: cleanBody, reviewRequestId, agentDecisionId, agentDraft });
-    if (linkRefusal) return res.status(403).json({ error: linkRefusal, code: 'TECHNICIAN_SCOPE' });
+    if (!(await technicianTextGuard(req, res, trustedCustomerId, { body: cleanBody, reviewRequestId, agentDecisionId, agentDraft }))) return undefined;
     // Texting an applicant from the composer stays on the recruiting rail
     // (Codex r7 P0): owner-only, typed job_owner_reply, handoff evidence on
     // the application — never a 'manual' customer text that would hand the

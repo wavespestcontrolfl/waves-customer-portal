@@ -8,7 +8,9 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { callViaBridge } from '../admin/CallBridgeLink';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
 import LinkCode from '../admin/LinkCode';
-import { codeTitle } from '../../lib/quickLinkCodes';
+import { Sheet, SheetBody } from '../ui/Sheet';
+import useLinkLibrary from '../../hooks/useLinkLibrary';
+import { codeTitle, visitLinkForCode } from '../../lib/quickLinkCodes';
 import InlineTechPicker from './InlineTechPicker';
 import { stopSubtitle } from './timeWindow';
 import { cancelPermissionsFor, canRescheduleVisit } from './visitActions';
@@ -20,7 +22,7 @@ export const MENU_SETTLE_MS = 350;
 const rowClass = 'flex items-center gap-3 w-full min-h-12 text-left px-3 py-2 text-14 font-medium text-[color:var(--waves-ocean)] border-0 no-underline rounded-[10px] hover:bg-surface-hover aria-expanded:bg-[var(--waves-ice)] u-focus-ring';
 const iconProps = { size: 18, strokeWidth: 1.8, className: 'shrink-0', 'aria-hidden': true };
 // Quick links make a link for this visit's customer: Text opens the message sheet with it in the draft
-// (useStopQuickLinks), Code shows it for the customer to scan. A technician has Text only while linkTexts is on.
+// (useStopQuickLinks), Code shows it for the customer to scan. A technician has Text only once the server says it is on.
 const REVIEW_REQUEST = 'review_request';
 const QUICK_LINKS = [
   { kind: 'pay_balance', label: 'Pay balance link' },
@@ -32,12 +34,15 @@ const pendingLabel = (kind, label) => (kind === REVIEW_REQUEST ? 'Getting review
 
 // Review requests send by SMS only (owner ruling 2026-12-21): tapping Review request mints the personal link
 // straight into the message draft with no Email/Both sub-chooser.
-function QuickLinksGroup({ service, href, settled, linkTexts, onQuickLink, onCode, linkPending, linkError, linkNotice, onAllLinks }) {
+function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPending, linkError, linkNotice, onAllLinks }) {
+  const [code, setCode] = useState(null);
+  const { techLinkTextsEnabled } = useLinkLibrary(!office);
+  const linkTexts = office || techLinkTextsEnabled;
   return (
     <div role="group" aria-labelledby="stop-menu-quick-links" className="rounded-[14px] bg-[var(--surface-primary)] p-3">
       <div id="stop-menu-quick-links" className="pb-1 pl-1 text-14 font-semibold">Quick links</div>
       {QUICK_LINKS.map(({ kind, label }) => {
-        const showCode = (event) => { if (settled(event)) onCode({ kind, label }); };
+        const showCode = (event) => { if (settled(event)) setCode({ key: kind, name: label }); };
         const text = (event) => { if (settled(event)) onQuickLink(service, kind, kind === REVIEW_REQUEST ? 'sms' : undefined); };
         return (
           <div key={kind} className="flex items-center gap-2 pl-1 py-1">
@@ -57,6 +62,13 @@ function QuickLinksGroup({ service, href, settled, linkTexts, onQuickLink, onCod
       </Link>
       {linkNotice && <div role="status" className="px-3 py-2 text-14 text-ink-primary">{linkNotice}</div>}
       {linkError && <div role="alert" className="px-3 py-2 text-14 text-alert-fg">{linkError}</div>}
+      {/* The customer looks at this screen, so it covers the menu and the schedule. */}
+      <Sheet open={Boolean(code)} onClose={() => setCode(null)} layer={10000} className="!max-w-none" ariaLabel="Code to scan">
+        <SheetBody>
+          <Button variant="ghost" className="mb-4" onClick={() => setCode(null)}>Back</Button>
+          {code && <LinkCode name={codeTitle(code)} getUrl={() => visitLinkForCode(service, code.key)} />}
+        </SheetBody>
+      </Sheet>
     </div>
   );
 }
@@ -112,16 +124,14 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
 // The phone stop menu is open while service is set. A technician's
 // day actions carry no technician list, so the page offers them no reassignment.
 // Review email, reassignment and en route each require a separate choice. The page closes the menu after a link is made.
-export default function QuickActionMenu({ service, office, dayActions, onMessage, onQuickLink, linkTexts = office, onLinkCode, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
+export default function QuickActionMenu({ service, office, dayActions, onMessage, onQuickLink, linkPending, linkError, linkNotice, onReschedule, onCancel, onClose }) {
   const openedAt = useRef(0);
   const pressStartedAt = useRef(0);
   const dialogRef = useModalFocus(Boolean(service), onClose);
   useLockBodyScroll(Boolean(service));
-  const [code, setCode] = useState(null);
   useEffect(() => {
     openedAt.current = Date.now();
     pressStartedAt.current = 0;
-    setCode(null);
   }, [service]);
   if (!service) return null;
 
@@ -165,13 +175,6 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
         className="admin-shell-v2 fixed bottom-0 inset-x-0 mx-auto w-full max-w-xl max-h-[85dvh] overflow-y-auto overscroll-contain rounded-t-[14px] bg-[var(--surface-page)] text-[color:var(--text-primary)] px-4 pt-3 space-y-3 z-[9999] [overflow-wrap:anywhere]"
         style={{ paddingBottom: 'max(16px, env(safe-area-inset-bottom))' }}
       >
-        {code ? (
-          // The customer looks at this screen: the code, and nothing else about the visit.
-          <div className="min-h-[80dvh] flex flex-col gap-6">
-            <Button variant="ghost" className="self-start" onClick={() => setCode(null)}>Back</Button>
-            <LinkCode name={codeTitle({ key: code.kind, name: code.label })} getUrl={() => onLinkCode(service, code.kind)} />
-          </div>
-        ) : <>
         <header>
           <div aria-hidden="true" className="mx-auto mb-3 w-10 h-1 rounded-full bg-[var(--border-strong)]" />
           <div className="text-18 font-semibold">{name || 'Appointment'}</div>
@@ -198,12 +201,10 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
           rowAction={rowAction} settled={settled} settledSince={settledSince} />
         {allLinksHref && (
           <QuickLinksGroup
-            service={service}
+            service={service} office={office}
             href={allLinksHref}
             settled={settled}
-            linkTexts={linkTexts}
             onQuickLink={onQuickLink}
-            onCode={setCode}
             linkPending={linkPending}
             linkError={linkError}
             linkNotice={linkNotice}
@@ -223,7 +224,6 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
           )}
           <Button variant="ghost" className="flex-auto" onClick={onClose}>Close</Button>
         </div>
-        </>}
       </UiSurface>
     </div>,
     document.body,

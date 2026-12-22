@@ -1644,8 +1644,6 @@ export function SmsTab({
   const routeNeedsResponse = new URLSearchParams(location.search).get("needsResponse") === "true";
   const staff = smsOutletContext?.user || {};
   const smsIsAdminRole = staff.role === "admin";
-  // A technician's link request says it is for a text; the server allows that only while the switch is on.
-  const linkTextUse = smsIsAdminRole ? {} : { use: "text" };
   // Deferred sends are office-only: the server replays a queued text later with
   // no re-check of the sender's route, so a technician login only sends now.
   const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
@@ -2910,7 +2908,6 @@ export function SmsTab({
         body: JSON.stringify({
           phone: requestRecipient,
           customerId: requestCustomerId || undefined,
-          ...linkTextUse,
         }),
       });
       if (rescheduleContextChanged()) return;
@@ -3042,7 +3039,6 @@ export function SmsTab({
         body: JSON.stringify({
           phone: requestRecipient,
           customerId: requestCustomerId || undefined,
-          ...linkTextUse,
         }),
       });
       if (reserviceContextChanged()) return;
@@ -3158,7 +3154,6 @@ export function SmsTab({
         body: JSON.stringify({
           phone: requestRecipient,
           customerId: requestCustomerId || undefined,
-          ...linkTextUse,
         }),
       });
       if (movingContextChanged()) return;
@@ -3371,13 +3366,13 @@ export function SmsTab({
       const resolvedChannel = kind === "review_request" ? "sms" : channel;
       const d = await adminFetch("/admin/communications/customer-link", {
         method: "POST",
-        body: JSON.stringify({ ...buildCustomerLinkRequestBody({
+        body: JSON.stringify(buildCustomerLinkRequestBody({
           phone: requestRecipient,
           customerId: requestCustomerId,
           kind,
           channel: resolvedChannel,
           extra,
-        }), ...linkTextUse }),
+        })),
       });
       if (contextChanged()) {
         // The mint landed after the operator moved on — just drop it. The
@@ -3470,8 +3465,7 @@ export function SmsTab({
         receiptLinks: receiptLinksEnabled, consultationLinks: consultationLinksEnabled }),
       ...referralPartners,
       ...STATIC_BOOKING_LINKS,
-      ...HOW_TO_GUIDE_LINKS,
-      ...labelLinks,
+      ...HOW_TO_GUIDE_LINKS, ...labelLinks,
       ...(libraryLinks || []),
     ],
     [libraryLinks, labelLinks, referralPartners, smsIsAdminRole, toNumber, selectedCustomerId, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled],
@@ -4568,8 +4562,7 @@ export function SmsTab({
           }
           onPick={handleInsertSheetPick}
           onCode={({ key }) => customerLinkForCode({ key, phone: toNumber.trim(), customerId: selectedCustomerId })}
-          emergency={{ reporterId: staff.id }}
-          groupCaptions={LINK_SHEET_GROUP_CAPTIONS}
+          emergency={{ reporterId: staff.id }} groupCaptions={LINK_SHEET_GROUP_CAPTIONS}
         />
         {sendResult && (
           <div

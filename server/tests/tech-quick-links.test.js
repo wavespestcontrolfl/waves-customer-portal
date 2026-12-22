@@ -157,7 +157,7 @@ describe('the texting switch', () => {
 
   test('on: the technician gets the line to text', async () => {
     process.env[GATE] = 'true';
-    const res = await mint('review_request', { use: 'text' });
+    const res = await mint('review_request', { use: undefined });
     expect(res.status).toBe(200);
     expect(res.body.line).toBe('Link: review');
   });

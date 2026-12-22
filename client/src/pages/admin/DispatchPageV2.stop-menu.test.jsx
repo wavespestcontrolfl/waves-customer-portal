@@ -289,12 +289,12 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     const asked = [];
     answerLinks(async (body) => { asked.push(body); return { kind: body.kind, url: 'example.test/l/pay1' }; });
     fireEvent.click(within(menu).getByRole('button', { name: 'Code Pay balance link' }));
-    expect(await within(menu).findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
     expect(asked).toEqual([{ phone: STOP.customerPhone, customerId: STOP.customerId, use: 'code', kind: 'pay_balance', serviceId: 'svc-1' }]);
     expect(writes()).toEqual(['POST /admin/communications/customer-link']);
   });
 
-  it('technician with texting on: Text asks for a link to text and puts it in the draft', async () => {
+  it('technician with texting on: Text makes the link and puts it in the draft', async () => {
     const base = adminFetch.getMockImplementation();
     adminFetch.mockImplementation(async (url, init) => (url === '/admin/communications/link-library' ? { links: [], techLinkTextsEnabled: true } : base(url, init)));
     const asked = [];
@@ -302,7 +302,8 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     renderDispatch('technician');
     fireEvent.click(await within(await openMenu()).findByRole('button', { name: 'Text Pay balance link' }));
     await screen.findByRole('dialog', sheetName);
-    expect(asked[0]).toMatchObject({ kind: 'pay_balance', use: 'text' });
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ kind: 'pay_balance', customerId: STOP.customerId });
     expect(writes()).toEqual(['POST /admin/communications/customer-link']);
   });
 

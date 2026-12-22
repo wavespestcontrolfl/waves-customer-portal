@@ -82,8 +82,6 @@ import MobileDispatchList, { formatWindow, sortByWindow } from "../../components
 import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
-import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { visitLinkForCode } from "../../lib/quickLinkCodes";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
@@ -842,9 +840,7 @@ export default function DispatchPageV2({
     setStopMenuService(null);
     setMessageTarget(target);
   }, []);
-  const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage, !isAdminRole);
-  // Whether a technician may text customer links; until this answers, the menu offers the codes only.
-  const { techLinkTextsEnabled } = useLinkLibrary(Boolean(stopMenuService) && !isAdminRole);
+  const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
   const closeStopMenu = useCallback(() => {
     resetQuickLinks();
     setStopMenuService(null);
@@ -2979,8 +2975,6 @@ export default function DispatchPageV2({
         office={isAdminRole}
         onMessage={openCustomerMessages}
         onQuickLink={(svc, kind, channel) => mintQuickLink(buildScheduleMessageTarget(svc, isAdminRole), svc.id, kind, channel)}
-        linkTexts={isAdminRole || techLinkTextsEnabled}
-        onLinkCode={visitLinkForCode}
         linkPending={linkPending}
         linkError={linkError}
         linkNotice={linkNotice}
