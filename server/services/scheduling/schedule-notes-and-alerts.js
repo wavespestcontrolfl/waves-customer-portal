@@ -140,15 +140,16 @@ async function loadBatchedWeekPrefInputs(conn, allServices, isTech) {
   const [primaryRows, homeRows, overrideRows, lastBatch] = await Promise.all([
     conn('property_preferences').whereIn('customer_id', customerIds).select('*').catch(onSourceError),
     // Always read: how many homes there are decides whether an old call note may show (call-notes-by-house).
-    conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch(onSourceError),
+    conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch((err) => { onSourceError(err); return null; }),
     (hasProps || isTech) ? conn('property_preference_overrides').whereIn('customer_id', customerIds).select('customer_id', 'property_id', 'overrides', 'updated_at').catch(onSourceError) : Promise.resolve([]),
     loadBatchLastServices(conn, allServices).catch(() => ({ customersWithCompletedRecord: new Set() })),
   ]);
   const withoutRecord = customerIds.filter((id) => !lastBatch.customersWithCompletedRecord.has(String(id)));
   const extraCompleted = withoutRecord.length ? await loadBatchHasCompletedVisit(conn, withoutRecord).catch(() => new Set()) : new Set();
   return {
-    primaryByCustomer: new Map(primaryRows.map((r) => [String(r.customer_id), PropertyPrefsStore.hydrateJsonFields(r)])),
-    homesByCustomer: indexHomeRows(homeRows),
+    // Homes unreadable: an old call note could be about any of them, so it is left out.
+    primaryByCustomer: new Map(primaryRows.map((r) => [String(r.customer_id), prefsForVisit(PropertyPrefsStore.hydrateJsonFields(r), homeRows ? 0 : Infinity)])),
+    homesByCustomer: indexHomeRows(homeRows || []),
     ...indexOverrideRows(overrideRows),
     completedCustomers: new Set([...lastBatch.customersWithCompletedRecord, ...extraCompleted]),
   };
