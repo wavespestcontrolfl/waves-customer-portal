@@ -5590,7 +5590,16 @@ row is still a lead (`pipeline_stage` new_lead, contacted, estimate_sent,
 estimate_viewed, follow_up or lost), an open `lead_intake_status`
 (`awaiting_service`, `awaiting_address`) is kept instead of cleared, and
 one Leads admin alert rings (`ringRepeatFormAlert`; none inside the
-5-minute duplicate window). Any other row is unchanged by that rule, and nothing is
+5-minute duplicate window). Scanned Quote QR code (owner 2026-12-21, `/api/leads`
+and `/api/webhooks/lead`): when `walkup_tech_id` is a technician's code and the submitter is
+not new (a customer or open lead on that phone or email, a customer at that
+address, an ad click, or a failed check), one more Leads admin alert asks the
+office who gets the sales credit (`ringWalkupScanReview`,
+`server/services/walkup-scan-credit.js`). It is a separate decision, so it rings
+beside the repeat-form alert and inside the 5-minute window, at most once a day
+per customer and technician, and not when that technician was credited for the
+same customer in the last day. It never changes the response and sends nothing
+to the submitter. Any other row is unchanged by that rule, and nothing is
 sent to the submitter. Current or past customer
 (`GATE_CURRENT_CUSTOMER_QUOTE_TEXT`, dark; owner 2026-11-02 "text and bell"): a
 row in `active_customer`, `won`, `at_risk`, `churned`, `past_customer` or
