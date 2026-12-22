@@ -1,0 +1,122 @@
+'use strict';
+
+/**
+ * Three old problems no email showed (owner 2026-12-21, "one list"): AutoPay never tried a bill, a caller agreed to a
+ * visit that is not booked, and merged code that is not live. Read-only, $0, no AI. The code check makes two GitHub
+ * reads with the token the portal already has. A source that cannot be read throws didNotReport(), never "OK".
+ */
+const { etDateString } = require('../utils/datetime-et');
+const { autopayActivePredicate } = require('./autopay-eligibility');
+const { githubGet, repoPath } = require('./intelligence-bar/github-ops-tools');
+const { num, usd, plural, hashIds, didNotReport } = require('./morning-ops-audit-list-checks');
+
+const HOUR_MS = 3600 * 1000;
+const BOOKING_WAIT_HOURS = 24;
+// A normal deploy takes minutes, and none runs from 3:50 to 4:20 AM.
+const DEPLOY_WAIT_HOURS = 3;
+// The files Railway watches: a change to anything else is not deployed, so it is not waiting.
+const DEPLOYED_FILE = /^((server|client|shared|packages|assets|video|scripts|docs\/seo)\/|docs\/gate-index\.md$|package(-lock)?\.json$|\.nvmrc$|deploy\/portal\.Dockerfile$)/;
+const GITHUB_MAX_FILES = 300;
+
+// AutoPay should have charged this bill and nothing ever tried. `sql` takes two bindings (a day and the AutoPay day).
+// Left out, because AutoPay is not meant to charge them: a yearly prepay, a bill for a visit still ahead, and a bill
+// made before the customer saved a card or bank account.
+function neverTriedAutopay(alias, nowDate) {
+  const active = autopayActivePredicate(nowDate);
+  return {
+    sql: `(${alias}.annual_prepay_term_id IS NULL
+      AND COALESCE(${alias}.service_date, ${alias}.due_date) < ?::date
+      AND EXISTS (
+        SELECT 1 FROM payment_methods saved
+        WHERE saved.customer_id = ${alias}.customer_id AND saved.autopay_enabled = true
+          AND saved.created_at <= ${alias}.created_at
+      )
+      AND NOT EXISTS (SELECT 1 FROM stripe_invoice_charge_attempts a WHERE a.invoice_id = ${alias}.id)
+      AND NOT EXISTS (
+        SELECT 1 FROM payments p
+        WHERE p.customer_id = ${alias}.customer_id
+          AND ${alias}.id::text IN (p.metadata->>'invoice_id', p.metadata->>'waves_invoice_id')
+      )
+      AND EXISTS (SELECT 1 FROM customers c WHERE c.id = ${alias}.customer_id AND ${active.sql}))`,
+    bindings: [etDateString(nowDate), active.binding],
+  };
+}
+
+async function checkAutopayNeverTried(conn, nowDate) {
+  const never = neverTriedAutopay('i', nowDate);
+  const res = await conn.raw(`
+    SELECT i.id, GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0)::numeric AS open_total
+    FROM invoices i
+    WHERE i.archived_at IS NULL
+      AND i.status IN ('sent', 'viewed', 'overdue')
+      AND GREATEST(i.total - COALESCE(i.credit_applied, 0) - COALESCE(i.amount_paid, 0), 0) > 0
+      AND i.due_date < ?::date - INTERVAL '7 days'
+      AND ${never.sql}
+  `, [etDateString(nowDate), ...never.bindings]);
+  const rows = res?.rows || [];
+  if (!rows.length) return { items: [] };
+  const total = rows.reduce((sum, r) => sum + num(r.open_total), 0);
+  return {
+    items: [{
+      key: `autopay-never-tried:${hashIds(rows.map((r) => r.id))}`,
+      bucket: 'office',
+      title: `AutoPay is on but never tried ${plural(rows.length, 'late bill')} (${usd(total)})`,
+      detail: 'Over 7 days late, with a working card or bank account saved',
+      dollarImpact: total,
+      urgent48h: false,
+      link: '/admin/invoices',
+    }],
+  };
+}
+
+// call-booking-miss-watchdog.js rings these alerts and closes each one when the visit is booked or ruled out.
+async function checkAgreedNotBooked(conn, nowDate) {
+  const rows = await conn('notifications')
+    .where({ recipient_type: 'admin' })
+    .whereNull('done_at')
+    .whereRaw("metadata->>'dedupeKey' LIKE 'call-booking-miss%'")
+    .where('created_at', '<', new Date(nowDate.getTime() - BOOKING_WAIT_HOURS * HOUR_MS))
+    .select(conn.raw("COALESCE(metadata->>'call_log_id', id::text) AS call_id"));
+  const calls = [...new Set(rows.map((r) => r.call_id))];
+  if (!calls.length) return { items: [] };
+  return {
+    items: [{
+      key: `agreed-not-booked:${hashIds(calls)}`,
+      bucket: 'office',
+      title: `${plural(calls.length, 'caller')} agreed to a visit that is not booked`,
+      detail: `Waiting over ${BOOKING_WAIT_HOURS} hours. Open the Schedule alert, then book it or close it`,
+      dollarImpact: 0,
+      urgent48h: true,
+      link: '/admin/dashboard?bell=open',
+    }],
+  };
+}
+
+async function readWaitingCode(running, before, get) {
+  const [newest] = await get(`/repos/${repoPath()}/commits`, { sha: 'main', until: before.toISOString(), per_page: 1 });
+  if (!newest?.sha) throw didNotReport();
+  const diff = await get(`/repos/${repoPath()}/compare/${running}...${newest.sha}`);
+  if (!Number.isInteger(diff?.ahead_by) || !Array.isArray(diff.files)) throw didNotReport();
+  return { sha: newest.sha, count: diff.ahead_by, files: diff.files.map((f) => f.filename) };
+}
+
+async function checkCodeNotLive(nowDate, { running = process.env.RAILWAY_GIT_COMMIT_SHA, get = githubGet } = {}) {
+  if (!running) throw didNotReport();
+  const before = new Date(nowDate.getTime() - DEPLOY_WAIT_HOURS * HOUR_MS);
+  const waiting = await readWaitingCode(running, before, get).catch(() => { throw didNotReport(); });
+  const deploys = waiting.files.length >= GITHUB_MAX_FILES || waiting.files.some((f) => DEPLOYED_FILE.test(f));
+  if (!waiting.count || !deploys) return { items: [] };
+  return {
+    items: [{
+      key: `code-not-live:${waiting.sha.slice(0, 10)}`,
+      bucket: 'adam',
+      title: `${plural(waiting.count, 'finished code change is', 'finished code changes are')} not live`,
+      detail: `Merged over ${DEPLOY_WAIT_HOURS} hours ago. Tell Claude: the last deploy did not go through`,
+      dollarImpact: 0,
+      urgent48h: true,
+      link: '/admin/dashboard',
+    }],
+  };
+}
+
+module.exports = { neverTriedAutopay, checkAutopayNeverTried, checkAgreedNotBooked, checkCodeNotLive };

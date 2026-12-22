@@ -8,6 +8,7 @@ const { randomUUID } = require('node:crypto');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { checkDeclinedCards, checkReviewWaits } = require('../services/morning-ops-audit-list-checks');
+const { checkAutopayNeverTried, checkAgreedNotBooked } = require('../services/morning-ops-audit-gap-checks');
 const { _private: { checkYesterdayCloseout } } = require('../services/morning-ops-audit-checks');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
@@ -31,6 +32,7 @@ postgres('morning email checks on real tables', () => {
     await trx('invoices').update({ archived_at: NOW });
     await trx('payments').where({ status: 'failed' }).update({ retry_count: 0 });
     await trx('google_reviews').update({ dismissed: true });
+    await trx('notifications').whereNull('done_at').update({ done_at: NOW });
     customerId = randomUUID();
     await trx('customers').insert({
       id: customerId, first_name: 'Synthetic', last_name: 'Bill', phone: '+12025550123',
@@ -93,6 +95,81 @@ postgres('morning email checks on real tables', () => {
     const [replacement] = await payment({ retry_count: 0, status: 'paid' });
     await trx('payments').where({ id }).update({ superseded_by_payment_id: replacement.id });
     expect((await checkDeclinedCards(trx)).items).toEqual([]);
+  });
+
+  describe('a late bill AutoPay never tried', () => {
+    const neverTried = async () => (await checkAutopayNeverTried(trx, NOW)).items;
+    const saveMethod = (extra) => trx('payment_methods').insert({
+      customer_id: customerId, processor: 'stripe', stripe_payment_method_id: 'pm_synthetic', method_type: 'card',
+      exp_month: '12', exp_year: '2099', is_default: true, autopay_enabled: true, created_at: daysAgo(60), ...extra,
+    });
+    const autopayOn = () => trx('customers').where({ id: customerId }).update({ autopay_enabled: true });
+
+    test('is listed once, in its own line', async () => {
+      await autopayOn();
+      await saveMethod();
+      await invoice({ total: 70 });
+      await invoice({ total: 90, daysLate: 6 });
+      await invoice({ total: 40, attempts: ['succeeded'] });
+      expect(await neverTried()).toEqual([expect.objectContaining({
+        title: 'AutoPay is on but never tried 1 late bill ($70)', dollarImpact: 70, bucket: 'office',
+      })]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 40 });
+    });
+
+    test.each([
+      ['AutoPay is off', { customer: { autopay_enabled: false } }],
+      ['AutoPay is paused', { customer: { autopay_enabled: true, autopay_paused_until: '2099-01-01' } }],
+      ['the only card has expired', { method: { exp_year: '2020' } }],
+      ['the card was saved after the bill', { method: { created_at: new Date(Date.now() + 60000) } }],
+      ['the visit is still ahead', { bill: { service_date: '2099-01-01' } }],
+    ])('stays in the late line when %s', async (_label, { customer, method, bill }) => {
+      await autopayOn();
+      if (customer) await trx('customers').where({ id: customerId }).update(customer);
+      await saveMethod(method);
+      const id = await invoice({ total: 70 });
+      if (bill) await trx('invoices').where({ id }).update(bill);
+      expect(await neverTried()).toEqual([]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
+    });
+
+    test('a yearly prepay bill stays in the late line', async () => {
+      await autopayOn();
+      await saveMethod();
+      const id = await invoice({ total: 70 });
+      const termId = randomUUID();
+      await trx('annual_prepay_terms').insert({ id: termId, customer_id: customerId, term_start: '2026-01-01', term_end: '2027-01-01' });
+      await trx('invoices').where({ id }).update({ annual_prepay_term_id: termId });
+      expect(await neverTried()).toEqual([]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
+    });
+
+    test('a payment recorded for the bill counts as a try', async () => {
+      await autopayOn();
+      await saveMethod();
+      const id = await invoice({ total: 70 });
+      await trx('payments').insert({
+        customer_id: customerId, amount: 70, status: 'failed', payment_date: etDateString(NOW), description: 'Synthetic',
+        metadata: JSON.stringify({ invoice_id: id }),
+      });
+      expect(await neverTried()).toEqual([]);
+      expect(await lateBills()).toMatchObject({ dollarImpact: 70 });
+    });
+  });
+
+  test('an agreed visit with no booking is listed after 24 hours, once per call, until its alert closes', async () => {
+    const alert = (call, extra = {}) => trx('notifications').insert({
+      recipient_type: 'admin', category: 'schedule', title: 'Synthetic', created_at: daysAgo(2),
+      metadata: JSON.stringify({ dedupeKey: `call-booking-miss:${call}`, call_log_id: call }), ...extra,
+    });
+    await alert('call-a');
+    await alert('call-a');
+    await alert('call-b', { done_at: NOW });
+    await alert('call-c', { created_at: new Date(NOW.getTime() - 23 * 3600000) });
+    await alert('call-d', { metadata: JSON.stringify({ dedupeKey: 'something-else' }) });
+    expect((await checkAgreedNotBooked(trx, NOW)).items).toEqual([expect.objectContaining({
+      title: '1 caller agreed to a visit that is not booked', bucket: 'office', urgent48h: true,
+    })]);
   });
 
   test('a review counts after 7 days with no real reply; a saved draft is not a reply', async () => {
