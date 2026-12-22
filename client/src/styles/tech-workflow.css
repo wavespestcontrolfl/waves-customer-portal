@@ -379,7 +379,7 @@
 /* An added product's editor, under the product grid. */
 .tech-product-editor { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; padding: 14px; border: 1px solid var(--tech-focus); border-radius: var(--tech-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-product-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
-.tech-product-editor-name { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.3; overflow-wrap: anywhere; }
+.tech-product-editor-name { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .tech-product-editor-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
 .tech-product-editor-amount { display: flex; gap: 8px; }
 .ui-control.tech-visit-control.tech-product-amount-input { flex-shrink: 0; width: 120px; min-height: 56px; background: var(--tech-bg); font-size: 22px; font-weight: 500; text-align: right; }
@@ -471,6 +471,14 @@
 .tech-report-photo { min-width: 0; border: 0.5px solid var(--tech-border); border-radius: 6px; overflow: hidden; background: var(--tech-card); }
 .tech-report-photo img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
 .tech-report-photo-caption { display: block; padding: 4px 6px; color: var(--tech-muted); font-size: 14px; line-height: 1.3; overflow-wrap: anywhere; }
+/* Send assessment on the Complete assessment sheet's saved view: the visit's photos as pick tiles. A picked tile
+   carries a ring drawn over its photo; one left out is dimmed. */
+.tech-assess-send { margin: 16px 0 0; padding-top: 12px; border-top: 1px solid var(--tech-border); }
+.tech-assess-photos { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 8px 0; padding: 0; list-style: none; }
+.ui-action.tech-visit-action.tech-assess-photo { position: relative; display: block; width: 100%; height: auto; min-height: 0; aspect-ratio: 1; padding: 0; overflow: hidden; text-transform: none; letter-spacing: 0; }
+.ui-action.tech-visit-action.tech-assess-photo[aria-pressed='false'] { opacity: 0.5; }
+.tech-assess-photo[aria-pressed='true']::after { content: ''; position: absolute; inset: 0; border: 3px solid var(--tech-accent); border-radius: inherit; pointer-events: none; }
+.tech-assess-photo img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .tech-visit-promise { border-top: 0.5px solid var(--tech-border); padding-top: 10px; margin-top: 4px; }
 .tech-visit-promise-text { margin: 0; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
 .tech-report-sources { margin: 4px 0 0; padding-left: 20px; color: var(--tech-text); font-size: 14px; }
@@ -980,3 +988,45 @@
   cursor: pointer;
 }
 .tech-estimate-arrow:disabled { opacity: .45; cursor: default; }
+
+/* The top of a complete sheet and its product list (owner 2026-12-21): one fact per line, read at arm's length. Pest or
+   product on the left, place or amount on the right. */
+.tech-brief { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin: 0 0 16px; }
+/* The full form has its own palette (--cp-*). */
+.waves-complete-panel :is(.tech-brief, .tech-brief-warning) {
+  --tech-card: var(--cp-card, #ffffff);
+  --tech-border: var(--cp-border, #e7e5e4);
+  --tech-text: var(--cp-text, #1c1917);
+  --tech-muted: var(--cp-muted, #57534e);
+  --tech-section-color: var(--cp-muted, #57534e);
+  --tech-focus: var(--cp-accent, #1c1917);
+  --tech-card-radius: var(--cp-card-radius, 6px);
+  --tech-warn-bg: var(--cp-warn-bg, #fef3c7);
+  --tech-warn-line: var(--cp-warn, #fcd34d);
+  --tech-warn-text: var(--cp-warn, #854d0e);
+}
+.tech-brief-list { margin: 0; padding: 0; overflow: hidden; border: 1px solid var(--tech-border); border-radius: var(--tech-card-radius); background: var(--tech-card); color: var(--tech-text); list-style: none; }
+.tech-brief-list > li + li { border-top: 1px solid var(--tech-border); }
+.tech-brief-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; box-sizing: border-box; width: 100%; min-height: 48px; padding: 10px 14px; font-size: 16px; line-height: 1.35; overflow-wrap: anywhere; }
+.tech-brief-row > strong { min-width: 0; font-weight: 600; }
+.tech-brief-row > .tech-brief-value { flex-shrink: 0; max-width: 50%; text-align: right; }
+.tech-brief-value::first-letter { text-transform: uppercase; }
+.tech-brief-source { color: var(--tech-muted); font-size: 14px; }
+.tech-brief-row.tech-brief-source { min-height: 40px; justify-content: flex-start; }
+button.tech-brief-row { border: 0; background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
+button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outline-offset: -2px; }
+.tech-brief-message { justify-content: flex-start; }
+.tech-brief-message[aria-expanded='true'] { flex-direction: column; align-items: flex-start; gap: 4px; }
+.tech-brief-message > .tech-brief-source { flex-shrink: 0; }
+.tech-brief-words { min-width: 0; }
+.tech-brief-words.is-cut { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tech-brief-more { font-weight: 600; }
+.tech-brief-warning { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--tech-warn-line); border-radius: var(--tech-card-radius); background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 16px; font-weight: 600; line-height: 1.35; }
+.tech-product-search--inline + :is(.tech-brief-list, .tech-visit-wide) { margin-top: 8px; }
+.tech-product-lines { margin-top: 8px; }
+/* A suggested product is waiting for a tap, not crossed off. */
+.tech-product-lines--suggested .ui-action.tech-visit-product--off { text-decoration: none; opacity: 1; }
+.tech-product-lines--suggested .tech-visit-product--off .tech-visit-product-amount { color: var(--tech-muted); font-weight: 400; }
+.ui-action.tech-visit-action.tech-visit-product-tile:where(.tech-product-lines *) { flex-flow: row wrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 14px; gap: 4px 12px; }
+.tech-product-lines .tech-visit-product-name { flex: 1 1 55%; font-size: 16px; font-weight: 600; }
+.tech-product-lines .tech-visit-product-amount { font-size: 16px; font-weight: 600; white-space: normal; text-align: left; }

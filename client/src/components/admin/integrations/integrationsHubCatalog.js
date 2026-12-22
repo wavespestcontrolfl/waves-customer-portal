@@ -10,6 +10,8 @@ export const INTEGRATION_CATEGORIES = [
   { key: "social", label: "Social" },
   { key: "ai", label: "AI" },
   { key: "data", label: "Data" },
+  { key: "infra", label: "Infra" },
+  { key: "mobile", label: "Mobile" },
   { key: "fleet", label: "Fleet" },
 ];
 
@@ -29,23 +31,49 @@ const CURATED_ORDER = [
   "google_business_profile",
   "twilio",
   "sendgrid",
+  "gmail",
+  "google_smtp",
+  "google_postmaster",
   "stripe",
+  "plaid",
+  "google_ads",
+  "google_lsa",
   "meta_ads",
   "facebook",
   "instagram",
   "linkedin",
+  "youtube",
   "anthropic",
   "openai",
   "gemini",
+  "perplexity",
   "typesafe",
   "cloudflare_workers_ai",
   "google_apis",
+  "google_search_console",
   "dataforseo",
+  "open_meteo",
+  "indexnow",
+  "sam_gov",
   "github",
+  "railway",
+  "aws_s3",
+  "sentry",
+  "cloudflare_turnstile",
+  "cloudflare_browser",
+  "growthbook",
+  "posthog",
+  "google_staff_signin",
+  "apns",
+  "apple_wallet",
+  "fcm",
+  "web_push",
+  "app_store_connect",
+  "google_play",
   "bouncie",
 ];
 
-const STEP1_META = {
+const HUB_META = {
   google_business_profile: {
     name: "Google Business Profile",
     category: "social",
@@ -69,7 +97,17 @@ const STEP1_META = {
     logo: "/integrations/sendgrid.png",
     description: "Service emails and the Pest Insider newsletter.",
     tags: ["Service email", "Newsletter"],
-    usedBy: ["Newsletter", "Invoices"],
+    usedBy: ["Newsletter", "Invoices", "Email templates"],
+  },
+  gmail: {
+    name: "Gmail",
+    category: "messaging",
+    logo: "/integrations/gmail.svg",
+    description: "Shared admin inbox sync and replies.",
+    tags: ["Inbox", "Replies"],
+    usedBy: ["Email"],
+    signin: "gmail",
+    connectionLabel: "Waves shared inbox",
   },
   stripe: {
     name: "Stripe",
@@ -78,6 +116,33 @@ const STEP1_META = {
     description: "Card payments, invoices and Tap to Pay.",
     tags: ["Cards", "Invoices", "Tap to Pay"],
     usedBy: ["Invoices", "Recovery"],
+  },
+  plaid: {
+    name: "Bank feed",
+    category: "payments",
+    logo: "/integrations/plaid.png",
+    description: "Read-only bank and card sync via Plaid.",
+    tags: ["Bank sync"],
+    usedBy: ["Banking", "Taxes"],
+    externalRoute: { to: "/admin/tax?tab=bankimport", label: "Open Banking" },
+    connectionHint: "Bank sign-in stays on the Banking screen so Plaid can resume after bank login.",
+  },
+  google_ads: {
+    name: "Google Ads",
+    category: "ads",
+    logo: "/integrations/google-ads.svg",
+    description: "Search campaigns, spend sync and conversions.",
+    tags: ["Campaigns", "Conversions"],
+    usedBy: ["PPC"],
+  },
+  google_lsa: {
+    name: "Local Services Ads",
+    category: "ads",
+    logo: "/integrations/google-ads.svg",
+    description: "Local Services lead sync (last sync status only).",
+    tags: ["Last sync only"],
+    usedBy: ["PPC"],
+    syncOnly: true,
   },
   meta_ads: {
     name: "Meta Ads",
@@ -111,6 +176,14 @@ const STEP1_META = {
     tags: ["Posts"],
     usedBy: ["Social"],
     signin: "linkedin",
+  },
+  youtube: {
+    name: "YouTube",
+    category: "social",
+    logo: "/integrations/youtube.svg",
+    description: "Field clip Shorts uploads and channel stats.",
+    tags: ["Shorts", "Channel stats"],
+    usedBy: ["Social"],
   },
   anthropic: {
     name: "Claude (Anthropic)",
@@ -160,6 +233,14 @@ const STEP1_META = {
     tags: ["Maps", "Address search"],
     usedBy: ["Schedule", "Quotes", "Reviews"],
   },
+  google_search_console: {
+    name: "Search Console",
+    category: "data",
+    logo: "/integrations/google-search-console.svg",
+    description: "Organic search clicks, queries and sitemap health.",
+    tags: ["Clicks", "Queries"],
+    usedBy: ["SEO"],
+  },
   dataforseo: {
     name: "DataForSEO",
     category: "data",
@@ -183,6 +264,170 @@ const STEP1_META = {
     description: "Truck GPS and mileage.",
     tags: ["GPS", "Mileage"],
     usedBy: ["Dispatch", "Mileage"],
+    signin: "bouncie",
+    connectionLabel: "Bouncie fleet OAuth",
+  },
+  railway: {
+    name: "Railway",
+    category: "infra",
+    logo: "/integrations/railway.png",
+    description: "Hosting and live feature switch control.",
+    tags: ["Hosting", "Feature switches"],
+    usedBy: ["Settings", "Ask"],
+  },
+  aws_s3: {
+    name: "AWS S3",
+    category: "infra",
+    logo: "/integrations/aws.png",
+    description: "Service photos, clips and assessment media.",
+    tags: ["Photos", "Video clips"],
+    usedBy: ["Reports", "Quotes", "Field"],
+  },
+  sentry: {
+    name: "Sentry",
+    category: "infra",
+    logo: "/integrations/sentry.ico",
+    description: "Live portal error tracking.",
+    tags: ["Error logs"],
+    usedBy: ["Monitoring", "Ask"],
+  },
+  growthbook: {
+    name: "GrowthBook",
+    category: "infra",
+    logo: "/integrations/growthbook.png",
+    description: "A/B tests and experiment flags.",
+    tags: ["Experiments"],
+    usedBy: ["Quotes", "Website"],
+  },
+  posthog: {
+    name: "PostHog",
+    category: "infra",
+    logo: "/integrations/posthog.svg",
+    description: "Funnel analytics and portal usage.",
+    tags: ["Analytics"],
+    usedBy: ["Funnel", "Dashboard"],
+  },
+  cloudflare_turnstile: {
+    name: "Cloudflare Turnstile",
+    category: "infra",
+    logo: "/integrations/cloudflare.svg",
+    description: "Spam protection on public quote and newsletter forms.",
+    tags: ["Anti-bot"],
+    usedBy: ["Quotes", "Newsletter"],
+  },
+  cloudflare_browser: {
+    name: "Cloudflare PDF",
+    category: "infra",
+    logo: "/integrations/cloudflare.svg",
+    description: "PDF generation for service reports and estimates.",
+    tags: ["PDF reports"],
+    usedBy: ["Reports", "Estimates"],
+  },
+  google_staff_signin: {
+    name: "Google Staff Sign-In",
+    category: "infra",
+    logo: "/integrations/google.svg",
+    description: "Google login for Waves office and field staff.",
+    tags: ["Staff login"],
+    usedBy: ["Admin login"],
+  },
+  apns: {
+    name: "Apple Push (APNS)",
+    category: "mobile",
+    logo: "/integrations/apple.svg",
+    description: "iOS push alerts and visit Live Activities.",
+    tags: ["iOS push", "Live Activity"],
+    usedBy: ["iOS app", "Dispatch"],
+  },
+  apple_wallet: {
+    name: "Apple Wallet Pass",
+    category: "mobile",
+    logo: "/integrations/apple.svg",
+    description: "Customer Apple Wallet cards and yearly cert expiry.",
+    tags: ["Wallet pass"],
+    usedBy: ["Customer portal"],
+  },
+  fcm: {
+    name: "Firebase Push (FCM)",
+    category: "mobile",
+    logo: "/integrations/firebase.png",
+    description: "Android push alerts for staff and customers.",
+    tags: ["Android push"],
+    usedBy: ["Android app"],
+  },
+  web_push: {
+    name: "Web Push (VAPID)",
+    category: "mobile",
+    logo: "/integrations/web-push.png",
+    description: "Browser push notifications for staff alerts.",
+    tags: ["Browser push"],
+    usedBy: ["Alerts", "Dispatch"],
+  },
+  app_store_connect: {
+    name: "App Store Connect",
+    category: "mobile",
+    logo: "/integrations/apple.svg",
+    description: "iOS app releases and App Store review status.",
+    tags: ["iOS releases"],
+    usedBy: ["Ask", "Mobile releases"],
+  },
+  google_play: {
+    name: "Google Play Console",
+    category: "mobile",
+    logo: "/integrations/google-play.png",
+    description: "Android app releases and Play track status.",
+    tags: ["Android releases"],
+    usedBy: ["Ask", "Mobile releases"],
+  },
+  google_postmaster: {
+    name: "Google Postmaster",
+    category: "messaging",
+    logo: "/integrations/gmail.svg",
+    description: "Daily email domain reputation and spam-rate checks.",
+    tags: ["Deliverability"],
+    usedBy: ["Email", "Alerts"],
+  },
+  google_smtp: {
+    name: "Google SMTP",
+    category: "messaging",
+    logo: "/integrations/gmail.svg",
+    description: "Invoice, statement and approval email delivery.",
+    tags: ["Invoices", "Approvals"],
+    usedBy: ["Billing", "Content"],
+  },
+  open_meteo: {
+    name: "Open-Meteo",
+    category: "data",
+    logo: "/integrations/open-meteo.ico",
+    description: "Rain dispatch, lawn weather and pest forecasts.",
+    tags: ["Weather", "Rain check"],
+    usedBy: ["Auto-dispatch", "Lawn"],
+  },
+  indexnow: {
+    name: "IndexNow",
+    category: "data",
+    logo: "/integrations/indexnow.png",
+    description: "Instant Bing and search engine ping after publishing.",
+    tags: ["Indexing"],
+    usedBy: ["Blog", "SEO"],
+  },
+  sam_gov: {
+    name: "SAM.gov",
+    category: "data",
+    logo: "/integrations/sam-gov.ico",
+    description: "Daily federal contract lead poll for Bid Desk (last sync only).",
+    tags: ["Last sync only"],
+    usedBy: ["Bid Desk"],
+    syncOnly: true,
+  },
+  perplexity: {
+    name: "Perplexity",
+    category: "ai",
+    logo: "/integrations/perplexity.svg",
+    description: "AI search mention tracking (last run only; no paid ping).",
+    tags: ["Last run only"],
+    usedBy: ["SEO"],
+    syncOnly: true,
   },
 };
 
@@ -200,6 +445,8 @@ function inferCategoryKey(rawCategory) {
   if (lower.includes("advert") || lower === "ads") return "ads";
   if (lower.includes("social") || lower.includes("listing")) return "social";
   if (lower.includes("ai")) return "ai";
+  if (lower.includes("infra")) return "infra";
+  if (lower.includes("mobile") || lower.includes("push")) return "mobile";
   if (lower.includes("fleet")) return "fleet";
   return "data";
 }
@@ -208,7 +455,7 @@ export function normalizeStatus(rawStatus) {
   if (rawStatus === "connected" || rawStatus === "healthy") {
     return { state: "connected", tone: "accent", label: "Connected" };
   }
-  if (rawStatus === "expiring-soon" || rawStatus === "expiring") {
+  if (rawStatus === "expiring-soon" || rawStatus === "expiring_soon" || rawStatus === "expiring") {
     return { state: "expiring", tone: "warn", label: "Expiring soon" };
   }
   if (rawStatus === "expired" || rawStatus === "error" || rawStatus === "degraded" || rawStatus === "missing") {
@@ -220,15 +467,17 @@ export function normalizeStatus(rawStatus) {
   return { state: "not_set_up", tone: "neutral", label: "Not set up" };
 }
 
-export function formatRelativeCheck(iso) {
-  if (!iso) return "Never checked";
+export function formatRelativeCheck(iso, checkMode = "probe") {
+  const isSync = checkMode === "sync";
+  if (!iso) return isSync ? "No sync yet" : "Never checked";
   const ms = new Date(iso).getTime();
-  if (!Number.isFinite(ms)) return "Never checked";
+  if (!Number.isFinite(ms)) return isSync ? "No sync yet" : "Never checked";
+  const prefix = isSync ? "Last synced" : "Checked";
   const diff = Math.max(0, Date.now() - ms);
-  if (diff < 60_000) return `Checked ${Math.round(diff / 1000)}s ago`;
-  if (diff < 3_600_000) return `Checked ${Math.round(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `Checked ${Math.round(diff / 3_600_000)}h ago`;
-  return `Checked ${Math.round(diff / 86_400_000)}d ago`;
+  if (diff < 60_000) return `${prefix} ${Math.round(diff / 1000)}s ago`;
+  if (diff < 3_600_000) return `${prefix} ${Math.round(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${prefix} ${Math.round(diff / 3_600_000)}h ago`;
+  return `${prefix} ${Math.round(diff / 86_400_000)}d ago`;
 }
 
 function latestTimestamp(list) {
@@ -254,7 +503,7 @@ function dedupeEnv(envLists) {
 }
 
 function buildMetaGroupItem(metaEntries) {
-  const meta = STEP1_META.meta_ads;
+  const meta = HUB_META.meta_ads;
   const parts = metaEntries.map((entry) => {
     const norm = normalizeStatus(entry.health?.status);
     return {
@@ -357,23 +606,27 @@ function resolveGbpStatus(item, parts) {
   if (total === 0) return item;
   const connectedCount = parts.filter((p) => p.state === "connected").length;
   const anyAttention = parts.some((p) => p.state === "needs_attention");
-  const allConnected = connectedCount === total && !anyAttention;
 
-  if (allConnected && item.state === "connected") {
-    return { ...item, state: "connected", badgeTone: "accent", badgeLabel: `${connectedCount} of ${total} offices`, problemMessage: "" };
+  if (connectedCount === total && !anyAttention) {
+    if (item.state === "connected") {
+      return { ...item, state: "connected", badgeTone: "accent", badgeLabel: `${connectedCount} of ${total} offices`, problemMessage: "" };
+    }
+    if (item.state === "expiring") {
+      return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: item.problemMessage };
+    }
   }
-  if (allConnected && item.state === "expiring") {
-    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: item.problemMessage };
-  }
+  const errDetail = parts.find((p) => p.detail)?.detail || item.problemMessage;
   if (anyAttention || connectedCount > 0 || item.state === "needs_attention") {
-    const errDetail = parts.find((p) => p.detail)?.detail;
     return {
       ...item,
       state: "needs_attention",
       badgeTone: "alert",
       badgeLabel: "Needs attention",
-      problemMessage: errDetail || item.problemMessage || `${connectedCount} of ${total} offices connected.`,
+      problemMessage: errDetail || `${connectedCount} of ${total} offices connected.`,
     };
+  }
+  if (item.state === "expiring" || parts.some((p) => p.state === "expiring")) {
+    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: errDetail };
   }
   return { ...item, state: "not_set_up", badgeTone: "neutral", badgeLabel: "Not set up", problemMessage: "" };
 }
@@ -496,7 +749,7 @@ function problemTextFor(state, reason) {
 }
 
 function resolveItemMeta(integration, gates) {
-  const curated = STEP1_META[integration.id];
+  const curated = HUB_META[integration.id];
   if (curated) {
     return {
       name: curated.name,
@@ -506,6 +759,10 @@ function resolveItemMeta(integration, gates) {
       tags: curated.tags,
       usedBy: curated.usedBy,
       signin: curated.signin || null,
+      connectionLabel: curated.connectionLabel || null,
+      externalRoute: curated.externalRoute || null,
+      connectionHint: curated.connectionHint || null,
+      syncOnly: Boolean(curated.syncOnly),
     };
   }
   return {
@@ -516,14 +773,50 @@ function resolveItemMeta(integration, gates) {
     tags: gates.map((g) => g.label),
     usedBy: [],
     signin: null,
+    connectionLabel: null,
+    externalRoute: null,
+    connectionHint: null,
+    syncOnly: false,
   };
+}
+
+function buildDirectOAuthParts(meta, norm, integration) {
+  if (meta.signin !== "gmail" && meta.signin !== "bouncie") return [];
+  const missingClientEnv = meta.signin === "gmail"
+    ? (integration.env || []).some((e) => e.required && !e.present)
+    : (integration.env || []).some((e) => e.key === "BOUNCIE_CLIENT_ID" && !e.present);
+  return [{
+    id: `${integration.id}-oauth`,
+    label: meta.connectionLabel || meta.name,
+    state: norm.state,
+    tone: norm.tone,
+    statusLabel: norm.label,
+    detail: integration.health?.reason || "",
+    canConnect: !missingClientEnv,
+    connected: norm.state === "connected",
+  }];
+}
+
+function resolveBadgeLabel(integration, norm) {
+  if (integration.id === "plaid" && norm.state === "connected" && integration.health?.totalChecks > 0) {
+    const n = integration.health.connectedChecks;
+    return `${n} ${n === 1 ? "bank" : "banks"} active`;
+  }
+  return norm.label;
+}
+
+function resolveItemParts(integration, meta, norm) {
+  const childParts = (integration.health?.children || []).map(mapHealthChild);
+  return childParts.length > 0 ? childParts : buildDirectOAuthParts(meta, norm, integration);
 }
 
 function buildSingleItem(integration, overrides) {
   const gates = integration.gates || [];
   const meta = resolveItemMeta(integration, gates);
-  const norm = normalizeStatus(integration.health?.status);
-  const lastCheckedAt = integration.health?.lastCheckedAt || null;
+  const health = integration.health || {};
+  const norm = normalizeStatus(health.status);
+  const lastCheckedAt = health.lastCheckedAt || null;
+  const checkMode = health.checkMode || (meta.syncOnly ? "sync" : "probe");
 
   const base = {
     id: integration.id,
@@ -531,12 +824,14 @@ function buildSingleItem(integration, overrides) {
     categoryLabel: CATEGORY_LABELS[meta.category],
     state: norm.state,
     badgeTone: norm.tone,
-    badgeLabel: norm.label,
-    healthReason: integration.health?.reason || "",
-    problemMessage: problemTextFor(norm.state, integration.health?.reason),
+    badgeLabel: resolveBadgeLabel(integration, norm),
+    healthReason: health.reason || "",
+    problemMessage: problemTextFor(norm.state, health.reason),
     lastCheckedAt,
-    footerText: formatRelativeCheck(lastCheckedAt),
-    parts: (integration.health?.children || []).map(mapHealthChild),
+    checkMode,
+    expiryLabel: health.expiresAt ? formatETDate(health.expiresAt) : "",
+    footerText: formatRelativeCheck(lastCheckedAt, checkMode),
+    parts: resolveItemParts(integration, meta, norm),
     gates,
     env: integration.env || [],
     loadError: null,
@@ -580,7 +875,7 @@ function collectCoveredPlatforms(integrations) {
 }
 
 function fallbackTokenMeta(platform, key) {
-  const curated = STEP1_META[key];
+  const curated = HUB_META[key];
   if (curated) {
     return { name: curated.name, category: curated.category, logo: curated.logo, description: curated.description, tags: curated.tags, usedBy: curated.usedBy };
   }
@@ -624,7 +919,7 @@ function applyTokenExpiryHint(item, tokenByPlatform) {
   if (!token) return item;
   const expiryLabel = token.expires_at ? formatETDate(token.expires_at) : (item.expiryLabel || "");
   const lastCheckedAt = item.lastCheckedAt || token.last_verified_at || null;
-  if (token.status === "expiring-soon" && item.state !== "needs_attention") {
+  if (normalizeStatus(token.status).state === "expiring" && item.state !== "needs_attention") {
     const msg = token.last_error || (expiryLabel ? `Token expires ${expiryLabel}.` : "Token is expiring soon.");
     const parts = (item.parts || []).map((part) => (
       part.state === "needs_attention"

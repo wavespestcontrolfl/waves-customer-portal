@@ -3712,3 +3712,24 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The tab was a card per lane with a sentence on each (about 53 phone screens for 180 lanes), which the owner called messy with all the text.
 **Retained** The `/admin/agents/models` read, the chips, the picker, the migration set, the pending bar and the review dialog with its warnings. The Unchecked chip, the pending bar count and the review dialog still name every unchecked lane before a change.
 **Revisit if** the owner wants the unchecked state shown on every row, or areas folded shut by default.
+
+## 2026-12-21 — Agents: the old Overview page and two retired panels are removed
+
+**Decision** Overview is the Control center for every login. It shows Loading until the hub's first read answers and Retry when that read fails. `AgentOpsPage`, `AgentQueueTab` and `DataHygienePage` are deleted with their tests. On Runs, a run with one step shows no step count.
+**Why** The old Overview drew for an instant on every load and sent a wasted read. Its switch was retired on 2026-12-01 (#9024), so no login could stay on it. The Queue and Hygiene panels were retired to the Mac terminal on 2026-12-01 and had no importer. This supersedes the 2026-09-05 note that a dark gate keeps `AgentOpsPage`.
+**Retained** The hub read, the area strip, every tab's URL, the retired-tab fallback to Overview, and the server routes behind the removed pages.
+**Revisit if** the owner wants the old task list for leads and reviews back on a screen.
+
+## 2026-12-21 — Schedule day cards: tags leave the name line
+
+**Decision** On the phone day list, En route, On site and Done lead the card, across from the arrival window. Tier, Closeout owed, Paid report not sent and Prepaid sit at the right of the rain line. On the blue next-visit card those tags are white. A visit that is under way, owes its closeout or has no technician now uses the same rounded card and top-right time as the rest of the day; before, it fell back to the square week row.
+**Why** Prepaid shared the name line and pushed the time out of its corner, so times did not line up from card to card. On the blue card the dark tag text could not be read. The owner picked this over one tag line under the name.
+**Retained** Tag words, tones and the live ring, each card's buttons, the folded finished visit, and the week list.
+**Revisit if** the owner wants the name first on a visit in progress, or the week list to match.
+
+## 2026-12-21 — Complete service sheets read at a glance
+
+**Decision** The top of every complete sheet lists what the customer reported, one pest per line with the place on the right, then their texts and emails, one line each, opened in full with a tap (`CustomerMessages`). The call button says `Call`. The Products section always shows its search; picking a product opens it on the amount. Products are one per line with the amount on the right, and a yearly Taurus limit is a highlighted `Skip Taurus` line. Suggested products are no longer struck through.
+**Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
+**Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
+**Revisit if** the messages push the visit note too far down on a phone.

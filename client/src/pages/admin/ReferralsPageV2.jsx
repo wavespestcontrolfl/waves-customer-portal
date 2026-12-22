@@ -1712,7 +1712,7 @@ export default function ReferralsPageV2() {
                           <Badge status={r.status} />
                         </td>{" "}
                         <td className={recordCell} style={tdR}>
-                          <div className="u-mobile-slider flex gap-2 sm:gap-1 [justify-content:safe_flex-end]">
+                          <div className="u-mobile-slider u-action-row flex gap-2 sm:gap-1 [justify-content:safe_flex-end]">
                             {isAdmin && ["pending", "sms_failed"].includes(r.status) && (
                               <button
                                 onClick={() =>

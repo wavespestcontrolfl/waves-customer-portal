@@ -323,22 +323,6 @@ router.put('/:id', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST / — create new template
-router.post('/', requireAdmin, async (req, res, next) => {
-  try {
-    const { template_key, name, category, body, description, variables, is_internal } = req.body;
-    if (!template_key || !name || !body) return res.status(400).json({ error: 'template_key, name, and body required' });
-    const validation = validateTemplateBody(body, variables || [], template_key);
-    if (validation) return res.status(400).json(validation);
-    const [template] = await db('sms_templates').insert({
-      template_key, name, category: category || 'custom', body,
-      description, variables: variables ? JSON.stringify(variables) : null,
-      is_internal: is_internal || false,
-    }).returning('*');
-    res.status(201).json(decorateTemplate(template));
-  } catch (err) { next(err); }
-});
-
 // DELETE /:id — delete template
 router.delete('/:id', requireAdmin, async (req, res, next) => {
   try {
@@ -350,21 +334,6 @@ router.delete('/:id', requireAdmin, async (req, res, next) => {
     await db('sms_templates').where({ id: req.params.id }).del();
     res.json({ success: true });
   } catch (err) { next(err); }
-});
-
-// POST /preview — preview a template with sample data
-router.post('/preview', async (req, res) => {
-  try {
-    const { templateId, sampleData } = req.body;
-    const template = await db('sms_templates').where({ id: templateId }).first();
-    if (!template) return res.status(404).json({ error: 'Template not found' });
-    let preview = template.body;
-    const previewVars = dedupeBrandInServiceVars(template.body, formatSmsTemplateVars(sampleData || {}));
-    for (const [key, val] of Object.entries(previewVars)) {
-      preview = preview.replace(new RegExp(`\\{${key}\\}`, 'g'), val);
-    }
-    res.json({ preview, originalLength: template.body.length, previewLength: preview.length });
-  } catch (err) { res.status(500).json({ error: err.message }); }
 });
 
 // GET /:templateKey/variants — lightweight SMS creative variants for lifecycle flows.

@@ -381,7 +381,7 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
       <div className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-14">
         <div className="text-zinc-900" data-testid="moving-status">{moveStatusText(moves[0])}</div>
         {movePauseText(moves[0]) && <div className="text-14 text-ink-secondary mt-1" data-testid="moving-pause">{movePauseText(moves[0])}</div>}
-        <div className="flex gap-2 mt-2 u-mobile-slider">
+        <div className="flex gap-2 mt-2 u-mobile-slider u-action-row">
           <Button variant="primary" className="shrink-0" onClick={emailLink} disabled={!!busy}>
             {busy === "email" ? "Sending" : "Email link"}
           </Button>

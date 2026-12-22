@@ -18,9 +18,9 @@ import { wordsMatcher } from "./laneSearch";
 // ?area&window&status, which also gives the status counts for the scope and
 // the basis the numbers rest on (which recorders are on, whether a prior
 // window exists). The window, status and area live in the URL (hubParams), so
-// a deep link reproduces the view. Rendered when the hub probe reports the
-// ledger phase. Read-only: nothing here acts on a lane. A lane card is a
-// compact summary; tapping it opens LaneDetailSheet with the rest.
+// a deep link reproduces the view. Rendered once the hub probe has answered
+// with the product areas. Read-only: nothing here acts on a lane. A lane card
+// is a compact summary; tapping it opens LaneDetailSheet with the rest.
 
 const STATUS_RANK = { attention: 0, active: 1, idle: 2 };
 const rank = (lane) => STATUS_RANK[lane.status] ?? STATUS_RANK.idle;

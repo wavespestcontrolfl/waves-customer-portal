@@ -10,7 +10,7 @@ export function defaultDesktopOpen() {
 }
 
 export function CallLogFilterBars({
-  callFilter, setCallFilter, total, answered, voicemail, missed, callsError,
+  callFilter, setCallFilter, total, answered, missed, callsError,
 }) {
   const emptyOnError = callsError && total === 0;
   const value = (n) => (emptyOnError ? "—" : n);
@@ -18,7 +18,6 @@ export function CallLogFilterBars({
   const pills = [
     { key: "all", label: "All", count: value(total) },
     { key: "missed", label: "Missed", count: value(missed) },
-    { key: "voicemail", label: "Voicemail", count: value(voicemail) },
     { key: "answered", label: "Answered", count: value(answered) },
   ];
   return (

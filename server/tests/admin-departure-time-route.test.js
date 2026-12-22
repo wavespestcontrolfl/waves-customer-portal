@@ -98,10 +98,15 @@ describe('PUT /departure-time', () => {
     process.env[GATE] = 'true';
     const { res } = await run('put', { departureTime: '07:00' });
     expect(res.body).toEqual({ success: true, departureTime: '07:00', inUse: true });
-    expect(mockState.inserts).toHaveLength(1);
+    expect(mockState.inserts).toHaveLength(2);
     expect(mockState.inserts[0].table).toBe('system_settings');
     expect(mockState.inserts[0].row).toMatchObject({
       key: 'schedule_departure_time', value: '"07:00"', category: 'scheduling',
+    });
+    expect(mockState.inserts[1].table).toBe('audit_log');
+    expect(mockState.inserts[1].row).toMatchObject({
+      action: 'scheduling.departure_time.update',
+      resource_type: 'system_setting',
     });
     expect(mockState.merges[0]).toEqual({ value: '"07:00"', updated_at: 'NOW' });
   });

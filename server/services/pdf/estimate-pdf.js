@@ -26,7 +26,7 @@ const { formatDisplayDate } = require('../../utils/date-only');
 const { normalizeProposal, computeProposalTotals, annualizedAmount } = require('../estimate-proposal');
 const { formatUnitPrice, formatQuantity } = require('../../../shared/proposal-bid.cjs');
 const {
-  commercialTermLines, proposalCallbackTermsEligible, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, resolveProposalBillingContext,
+  commercialTermLines, proposalCallbackTermsEligible, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, resolveProposalBillingContext,
 } = require('../estimate-proposal-billing');
 const { RATE_REVIEW_TERMS_LINE } = require('../../../shared/estimate-copy-claims.cjs');
 const { beforeYouBookForEstimate, estimateIsOpen, trimByRank } = require('../estimate-before-you-book');
@@ -579,12 +579,17 @@ function acceptanceBlock(ctx, acceptance, y) {
  *   per-application work: a caller that cannot establish the lane must never
  *   have a billing cadence invented for it.
  */
+function recurringModeForPdfBilling(billing) {
+  if (billing && billing.recurringMode) return billing.recurringMode;
+  return billing && billing.billsPerApplication === true ? 'per_application' : 'legacy';
+}
+
 function generateEstimateProposalPDF(estimate, res, billing = {}) {
   // recurringMode is set ONLY here — the PDF is a rendering surface, so these
   // lines can never round-trip through the Commercial Proposal editor's save
   // (see normalizeProposal). Anything but a confirmed per-application lane
   // (monthly member, annual prepay, unknown) keeps the legacy rendering.
-  const recurringMode = billing?.billsPerApplication === true ? 'per_application' : 'legacy';
+  const recurringMode = recurringModeForPdfBilling(billing);
   const proposal = normalizeProposal(estimate, { recurringMode, livePricing: billing?.livePricing || null });
   const totals = computeProposalTotals(proposal);
 
@@ -676,7 +681,8 @@ function streamToBuffer(streamFn) {
 // already resolved it.
 async function buildEstimateProposalPDFBuffer(estimate, billing = null) {
   const resolved = billing || await resolveProposalBillingContext(estimate);
-  return streamToBuffer((sink) => generateEstimateProposalPDF(estimate, sink, resolved));
+  const recurringMode = await proposalRecurringMode(estimate, resolved);
+  return streamToBuffer((sink) => generateEstimateProposalPDF(estimate, sink, { ...resolved, recurringMode }));
 }
 
 // SendGrid / EmailTemplateLibrary attachment shape (base64 content).

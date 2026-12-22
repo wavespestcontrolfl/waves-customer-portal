@@ -1608,6 +1608,40 @@ function queueFirstSeriesWelcomeAfterCommit(conn, term, { candidate, rootId, cre
   return send();
 }
 
+// A visit booked one-time that the plan adopted as its first visit carries no plan marks, and the office's cancel-series
+// and extend-series tools refuse such a plan. Once the visit is FINISHED and the plan has a live marked child, it takes
+// the child's marks. Never an upcoming one: is_recurring decides whether membership dues cover a priced visit
+// (billing-lane.js membershipDuesCoverVisit), so a mark could change its bill once the prepaid stamp is cleared
+// (refund, void). The mover does not need the mark (rebooker.js planRootFor). In a savepoint and best effort: this can
+// run inside the payment's transaction, and a failed statement there would undo the paid plan's visits.
+async function markFinishedPlanRoot(conn, term, rootId, { existingRows, cols }) {
+  const root = existingRows.find((row) => String(row.id) === String(rootId));
+  if (!cols.recurring_pattern || root?.status !== 'completed' || isRecurringVisitRow(root)) return;
+  try {
+    await conn.transaction(async (sp) => {
+      const child = await sp('scheduled_services')
+        .where({ recurring_parent_id: root.id, customer_id: term.customer_id, is_recurring: true })
+        .whereNotNull('recurring_pattern')
+        .whereNotIn('status', [...PREPAID_UPDATE_EXCLUDED_STATUSES])
+        .orderBy('scheduled_date', 'asc')
+        .first('recurring_pattern', 'recurring_interval_days');
+      if (!child) return;
+      await sp('scheduled_services')
+        .where({ id: root.id, status: 'completed' })
+        .whereRaw('is_recurring IS NOT TRUE AND is_callback IS NOT TRUE')
+        .whereNull('recurring_pattern')
+        .whereNull('recurring_parent_id')
+        .update({
+          is_recurring: true,
+          recurring_pattern: child.recurring_pattern,
+          recurring_interval_days: child.recurring_interval_days,
+        });
+    });
+  } catch (err) {
+    logger.warn(`[annual-prepay] term ${term.id}: first visit ${root.id} not marked as the plan's start (${err.message}); the next term refresh retries`);
+  }
+}
+
 async function ensureCoverageRowsForTerm(term, conn = db, {
   today = etDateString(), nowHHMM = etNowHHMM(), seedNotBefore = null, gapFillOnly = false,
 } = {}) {
@@ -2523,11 +2557,9 @@ async function ensureCoverageRowsForTerm(term, conn = db, {
       createdParentId = created.id;
     }
   }
-  await queueFirstSeriesWelcomeAfterCommit(conn, term, {
-    candidate: welcomeCandidate,
-    rootId: createdParentId,
-    createdRows,
-  });
+  await queueFirstSeriesWelcomeAfterCommit(conn, term, { candidate: welcomeCandidate, rootId: createdParentId, createdRows });
+  // After the welcome decision above: that one reads is_recurring to tell a new plan from an old one.
+  await markFinishedPlanRoot(conn, term, createdParentId, { existingRows, cols });
 
   // Persist the anchor the seeder ACTUALLY used whenever it differs from what
   // the term fields imply. Every later render of the paid invoice / pay page

@@ -1,7 +1,7 @@
 /**
  * Dashboard "By service line" card (GET /api/admin/dashboard/service-lines).
  *
- * Four numbers per service line for the selected dashboard period:
+ * Three numbers per service line for the selected dashboard period:
  *   1. close rate   - RESOLVED-ONLY denominator, same rule as the client's
  *                     PipelineAnalytics + estimate-winloss.js: won = accepted or
  *                     booked another way (booked_other_way is the latter's count),
@@ -12,11 +12,13 @@
  *                     NOT period-bound.
  *   3. ret90        - first-90-day retention of customers who converted in
  *                     [from - 180d, to - 90d] (every member has had 90 days).
- *   4. cac          - leads in the window by service interest, allocated ad
- *                     spend (ad_service_attribution.ad_cost, linked by lead_id)
- *                     per converted lead.
  *
- * Read-only. Each of the four queries is wrapped in its own try/catch so one
+ * The cost to win a customer is not split by line. It has one formula, all paid
+ * marketing in the last 90 days over the customers it won, shown on the scorecard
+ * (dashboard plan step 2, owner 2026-12-20). Ad spend tied to single leads covers
+ * too little of that spend to divide by line.
+ *
+ * Read-only. Each query is wrapped in its own try/catch so one
  * failing query returns that field as null plus a caveat, never a 500
  * (the /retention-cohort pattern). The math is split into pure functions so
  * the test can call it without Express.
@@ -26,12 +28,11 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { CUSTOMER_STAGES, CONVERSION_DATE_SQL } = require('./customer-stages');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
-const { PROSPECT_SCOPE_SQL } = require('./lead-statuses');
-const { inferEstimateServiceLines, serviceKeysFromText, SERVICE_LINE_LABELS } = require('./estimate-service-lines');
+const { inferEstimateServiceLines, SERVICE_LINE_LABELS } = require('./estimate-service-lines');
 // Canonical win/loss helpers (estimate-winloss.js owns the fallback chains and
 // the excluded-disposition rule; this card must never carry its own copy).
 const { sentAnchorMs, resolutionDateMs, effectiveDisposition, excludedFromRatesRow, isBookedOtherWayRow } = require('./estimate-winloss');
-const { formatETDateWithYear, parseETDateTime } = require('../utils/datetime-et');
+const { parseETDateTime } = require('../utils/datetime-et');
 
 const DAY_MS = 86400000;
 const RESOLVED_STATUSES = ['accepted', 'declined', 'expired'];
@@ -44,7 +45,6 @@ const BASE_CAVEATS = [
   'An estimate or customer with several service lines counts once in EACH of its lines, so rows add up to more than the totals.',
   'Close rate = (accepted + booked another way) / (accepted + booked another way + declined or expired) resolved in the period; open offers and dead rows are left out.',
   'Open >7d is the live backlog today (sent or viewed over 7 days ago), not limited to the period.',
-  'Cost per new customer = allocated ad spend over every lead in the period (including spam, duplicates and cancels) / distinct customers won from real prospects; organic and referral leads carry no spend.',
 ];
 
 function labelFor(key) {
@@ -57,13 +57,6 @@ function estimateLineKeys(row) {
   let lines = [];
   try { lines = inferEstimateServiceLines(row) || []; } catch { lines = []; }
   const keys = [...new Set(lines.map((l) => l && l.key).filter(Boolean))];
-  return keys.length ? keys : [UNKNOWN_KEY];
-}
-
-// Every line the lead's interest names ("pest control and lawn care" → both),
-// so a multi-line lead lands in each CAC row, like estimates and customers do.
-function leadLineKeys(serviceInterest) {
-  const keys = [...new Set(serviceKeysFromText(serviceInterest))];
   return keys.length ? keys : [UNKNOWN_KEY];
 }
 
@@ -173,46 +166,15 @@ function buildRetention(customers, linesByCustomer) {
   return byLine;
 }
 
-// ── 4: cost per new customer ─────────────────────────────────────────────
-// converted = DISTINCT customers acquired: a lead counts only when it is won
-// or converted AND carries a customer_id, and two won leads for the same
-// customer (an add-on sold to an existing account) count once.
-// Spend is tallied over EVERY attributable lead (the allocator spreads
-// platform spend across all of a channel's leads, so spam/duplicate/cancel
-// shares must stay in true CAC); `leads` and `converted` count only real
-// prospects (is_prospect = the lead-statuses prospect scope).
-function buildCac(leads) {
-  const byLine = new Map();
-  const seen = new Map(); // line key -> Set(customer_id)
-  for (const l of leads) {
-    const prospect = l.is_prospect == null ? true : (l.is_prospect === true || l.is_prospect === 't');
-    const won = l.status === 'won' || !!l.converted_at;
-    for (const k of leadLineKeys(l.service_interest)) {
-      if (!byLine.has(k)) { byLine.set(k, { leads: 0, converted: 0, spend: 0 }); seen.set(k, new Set()); }
-      const cell = byLine.get(k);
-      cell.spend += Number(l.ad_cost) || 0;
-      if (!prospect) continue;
-      cell.leads += 1;
-      if (won && l.customer_id && !seen.get(k).has(l.customer_id)) {
-        seen.get(k).add(l.customer_id);
-        cell.converted += 1;
-      }
-    }
-  }
-  return byLine;
-}
-
 // ── assembly ─────────────────────────────────────────────────────────────
 // Each input is a Map or null (query failed -> that field null).
-function assembleLines({ close, retention, cac }) {
+function assembleLines({ close, retention }) {
   const keys = new Set(ALWAYS_KEYS);
-  for (const m of [close, retention, cac]) if (m) for (const k of m.keys()) keys.add(k);
+  for (const m of [close, retention]) if (m) for (const k of m.keys()) keys.add(k);
   const lines = [];
   for (const key of keys) {
     const c = close ? (close.get(key) || { sent: 0, accepted: 0, booked: 0, lost: 0, open: 0, aging7: 0 }) : null;
     const r = retention ? (retention.get(key) || { cohort: 0, retained: 0 }) : null;
-    const a = cac ? (cac.get(key) || { leads: 0, converted: 0, spend: 0 }) : null;
-    const spend = a ? Math.round(a.spend * 100) / 100 : 0;
     lines.push({
       key,
       label: labelFor(key),
@@ -225,18 +187,10 @@ function assembleLines({ close, retention, cac }) {
       close_rate: c ? pct1(c.accepted, c.accepted + c.lost) : null,
       aging7: c ? c.aging7 : null,
       ret90: r ? { cohort: r.cohort, retained: r.retained, rate: pct1(r.retained, r.cohort) } : null,
-      cac: a
-        ? {
-          leads: a.leads,
-          converted: a.converted,
-          spend,
-          value: a.converted > 0 ? Math.round((a.spend / a.converted) * 100) / 100 : null,
-        }
-        : null,
     });
   }
   const isEmpty = (l) => !(l.sent || l.accepted || l.lost || l.open || l.aging7
-    || (l.ret90 && l.ret90.cohort) || (l.cac && l.cac.leads));
+    || (l.ret90 && l.ret90.cohort));
   return lines
     .filter((l) => ALWAYS_KEYS.includes(l.key) || !isEmpty(l))
     .sort((x, y) => (y.sent || 0) - (x.sent || 0) || x.label.localeCompare(y.label));
@@ -348,27 +302,7 @@ async function fetchRetentionInputs(win) {
   return { customers, linesByCustomer };
 }
 
-async function fetchLeadRows(win) {
-  const fromTs = `${win.from}T00:00:00`;
-  const toTs = `${addDaysStr(win.to, 1)}T00:00:00`;
-  // Every attributable lead (spend side); the prospect scope rides along as a
-  // flag so only real prospects count in the lead/conversion denominators.
-  const qb = db('leads')
-    .whereNull('deleted_at')
-    .whereRaw(`first_contact_at >= ${ET_TS}`, [fromTs])
-    .whereRaw(`first_contact_at < ${ET_TS}`, [toTs])
-    .modify(excludeInternalLeadNames);
-  return qb.select(
-    'id', 'service_interest', 'status', 'converted_at', 'customer_id',
-    db.raw(`(${PROSPECT_SCOPE_SQL}) as is_prospect`),
-    db.raw('(SELECT COALESCE(SUM(asa.ad_cost), 0) FROM ad_service_attribution asa WHERE asa.lead_id = leads.id) as ad_cost'),
-  );
-}
-
-// win = the plain dashboard period (close rate, retention); adWin = the same
-// period floored at the attribution fresh start (cost per customer only —
-// estimate outcomes and retention are not attribution data).
-async function computeServiceLines(win, { now = new Date(), adWin = win } = {}) {
+async function computeServiceLines(win, { now = new Date() } = {}) {
   const nowMs = now.getTime();
   const winMs = {
     fromMs: parseETDateTime(`${win.from}T00:00`).getTime(),
@@ -385,24 +319,21 @@ async function computeServiceLines(win, { now = new Date(), adWin = win } = {}) 
     }
   };
 
-  const [close, retention, cac] = await Promise.all([
+  const [close, retention] = await Promise.all([
     guard('Close rate and open estimates', async () => buildCloseStats(await fetchEstimateRows(win, nowMs), winMs, nowMs)),
     guard('90-day retention', async () => {
       const { customers, linesByCustomer } = await fetchRetentionInputs(win);
       return buildRetention(customers, linesByCustomer);
     }),
-    guard('Cost per new customer', async () => buildCac(await fetchLeadRows(adWin))),
   ]);
 
-  if (adWin.from !== win.from) caveats.push(`Cost per new customer uses lead data since ${formatETDateWithYear(adWin.from)}; the other columns use the full period.`);
-  return { period: win, adPeriod: adWin, lines: assembleLines({ close, retention, cac }), caveats };
+  return { period: win, lines: assembleLines({ close, retention }), caveats };
 }
 
 module.exports = {
   computeServiceLines,
   buildCloseStats,
   buildRetention,
-  buildCac,
   assembleLines,
   isRetained90,
   exitDateStr,

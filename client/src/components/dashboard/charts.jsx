@@ -9,9 +9,6 @@ import {
   CartesianGrid,
   Line,
   LineChart,
-  PolarAngleAxis,
-  RadialBar,
-  RadialBarChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -425,72 +422,6 @@ export function RevenueByCity({ cities = [] }) {
         <BarRow as="li" key={c.city} label={c.city} value={`${fmtMoneyCompact(c.revenue)} · ${c.jobs} jobs`} share={(c.revenue / top) * 100} />
       ))}
     </ul>
-  );
-}
-
-// ─── Today's completion gauge (radial) ────────────────────────────
-
-export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cancelled = 0, noShow = 0, skipped = 0 }) {
-  const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
-  const data = [{ name: 'Completed', value: pct, fill: CHART_SUCCESS }];
-  return (
-    <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-2">
-      <div role="img" aria-label={total === 0 ? "No visits scheduled today" : `${pct}% of today's visits completed`} style={{ height: 180 }}>
-        <ResponsiveContainer
-          width="100%"
-          height="100%"
-          minWidth={0}
-          initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-        >
-          <RadialBarChart
-            innerRadius="68%"
-            outerRadius="100%"
-            data={data}
-            startAngle={90}
-            endAngle={-270}
-          >
-            <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
-            <RadialBar
-              dataKey="value"
-              background={{ fill: CHART_GRID }}
-              cornerRadius={2}
-              isAnimationActive={false}
-            />
-            <text
-              x="50%" y="50%"
-              textAnchor="middle"
-              dominantBaseline="middle"
-              fill={CHART_INK}
-              style={{ fontSize: 28, fontWeight: 500 }}
-            >
-              {total === 0 ? '—' : `${pct}%`}
-            </text>
-          </RadialBarChart>
-        </ResponsiveContainer>
-      </div>
-      <ul className="space-y-2 text-ui-caption">
-        <Row label="Completed" value={completed} fill={CHART_SUCCESS} />
-        <Row label="Remaining" value={remaining} fill={CHART_PRIMARY} />
-        {skipped > 0 ? <Row label="Skipped" value={skipped} fill={CHART_PRIOR} dim /> : null}
-        {noShow > 0 ? <Row label="No-show" value={noShow} fill={CHART_PRIOR} dim /> : null}
-        {/* The rows above add up to this one. Cancelled visits are off the day, so they sit below it. */}
-        <li className="pt-2 mt-2 flex items-baseline justify-between">
-          <span className="ui-label text-ink-secondary">Scheduled today</span>
-          <span className="u-nums font-medium">{total}</span>
-        </li>
-        {cancelled > 0 ? <Row label="Cancelled" value={cancelled} fill={CHART_PRIOR} dim /> : null}
-      </ul>
-    </div>
-  );
-}
-
-function Row({ label, value, fill, dim }) {
-  return (
-    <li className="flex items-center gap-2 min-w-0">
-      <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: fill }} />
-      <span className={cn('truncate', dim && 'text-ink-tertiary')}>{label}</span>
-      <span className="ml-auto u-nums">{value}</span>
-    </li>
   );
 }
 

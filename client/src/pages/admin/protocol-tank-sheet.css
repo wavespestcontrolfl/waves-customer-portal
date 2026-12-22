@@ -19,6 +19,13 @@
     border-radius: 10px;
   }
 
+  /* A phone tap lands on the label and SDS links; the printed sheet keeps them inline. */
+  .protocol-tank-document .protocol-tank-meta a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
   /* Keep the on-screen tank reference dark-legible without touching .protocol-print-sheet or @media print. */
   html.admin-app[data-admin-theme="dark"] .protocol-tank-document {
     background: var(--surface-primary, #181b1f);

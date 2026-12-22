@@ -4,19 +4,19 @@ import { confirmLeaveIfGuarded } from "../../../lib/navigation-guard";
 
 export const NEW = "new";
 
-// The open service lives in the URL (?service=<id>, or ?service=new), so the phone's own Back
-// returns to the list and a link can open a service.
+// The open service lives in the URL (?service=<id>, or ?service=new; a discount in ?discount=), so
+// the phone's own Back returns to the list and a link can open a service.
 //
 // The screen follows the URL, with one exception: a record with unsaved edits leaves only after
 // the question. When the phone's Back is pressed the browser has already moved, and React Router
 // shows the new URL before a listener can stop it (a browser runs the window's listeners in the
 // order they were added). So the record stays on screen until the answer, and on Cancel the URL
 // goes back to it. The page holds one of these, for its header and for its catalog.
-export default function useOpenService() {
+export default function useOpenService(param = "service") {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const linked = params.get("service");
+  const linked = params.get(param);
   const [openId, setOpenId] = useState(linked);
   // The open record's place in the browser's history.
   const place = useRef();
@@ -24,8 +24,8 @@ export default function useOpenService() {
   const own = useRef(false);
   const go = (id, options) => {
     const next = new URLSearchParams(params);
-    if (id) next.set("service", id);
-    else next.delete("service");
+    if (id) next.set(param, id);
+    else next.delete(param);
     setParams(next, options);
   };
   useEffect(() => {

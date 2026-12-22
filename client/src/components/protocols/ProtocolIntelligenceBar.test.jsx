@@ -4,6 +4,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import ProtocolIntelligenceBar from "./ProtocolIntelligenceBar";
+import { matchingProducts, productSearch } from "./fieldProductSearch";
 
 import { adminFetch } from "../../lib/adminFetch";
 
@@ -133,4 +134,56 @@ it("leaves short names as suggestions and distinguishes the archived registratio
   expect(screen.getByText(archived.documentNote)).toBeVisible();
   expect(screen.getByRole("link", { name: "Archived label" })).toHaveAttribute("href", archived.labelUrl);
   expect(screen.queryByText("Reviewed passage")).toBeNull();
+});
+
+it("keeps use restrictions when choosing a partial product and switching between Label and Mix rate", async () => {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  for (const question of ["Training rate for mites", "Training on trees for ants", "Training rate for 5 gallons",
+    "Training rate with sprinkler on turf", "Training rate for ants not on turf"]) {
+    ask(question);
+    fireEvent.click(screen.getByRole("button", { name: /Training A/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mix rate" }));
+    expect(await screen.findByText(/No reviewed match/)).toBeVisible();
+    expect(screen.queryByText("Reviewed passage")).toBeNull();
+    expect(screen.queryByText("Other use")).toBeNull();
+  }
+  ask("Training rate for ants on turf with backpack");
+  fireEvent.click(screen.getByRole("button", { name: /Training A/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Mix rate" }));
+  expect(await screen.findByText("Reviewed passage")).toBeVisible();
+  expect(screen.queryByText("Other use")).toBeNull();
+});
+
+it("requires an explicit use for broad lookups and clears the opened rate on switches", async () => {
+  render(<ProtocolIntelligenceBar searchParams={new URLSearchParams()} />);
+  await screen.findByText("Monthly service");
+  ask("Training A mix rate");
+  const first = await screen.findByRole("button", { name: /Turf.*Ants.*Backpack/ });
+  expect(screen.queryByText("Reviewed passage")).toBeNull();
+  expect(screen.queryByText("Other use")).toBeNull();
+  fireEvent.click(first);
+  expect(first).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("Source limit")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: /Trees.*Fire ants/ }));
+  expect(screen.getByText("Other use")).toBeVisible();
+  expect(screen.queryByText("Source limit")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Label" }));
+  fireEvent.click(screen.getByRole("button", { name: "Mix rate" }));
+  expect(screen.queryByText("Other use")).toBeNull();
+});
+
+it("keeps a compound site and method intact while matching individual listed pests", () => {
+  const item = { product: "Training A", searchAlias: "Demo", epa: "100-1",
+    directions: [{ useSite: "Florida, exterior wall", targets: "Ants, mites", method: "Spray, equipment limits apply" }] };
+  for (const prefix of ["Demo", "EPA 100-1", "Train"]) {
+    const match = rest => {
+      const [choice] = productSearch([item], prefix + " rate " + rest);
+      return matchingProducts([item], choice.choiceQuestion)[0].directions;
+    };
+    expect(match("in Florida")).toHaveLength(0);
+    expect(match("with spray")).toHaveLength(0);
+    expect(match("for fleas")).toHaveLength(0);
+    expect(match("for mites on Florida, exterior wall")).toEqual(item.directions);
+  }
 });

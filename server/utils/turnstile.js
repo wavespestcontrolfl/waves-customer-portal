@@ -204,4 +204,4 @@ async function verifyTurnstileToken(token, remoteip, hostname) {
   return verifyOneSecret(secret, trimmedToken, remoteip, hostname);
 }
 
-module.exports = { verifyTurnstileToken };
+module.exports = { verifyTurnstileToken, parseWidgetSecrets };

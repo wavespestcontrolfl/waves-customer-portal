@@ -34,7 +34,7 @@ function QuickLinksGroup({ service, href, settled, onQuickLink, linkPending, lin
   return (
     <div role="group" aria-labelledby="stop-menu-quick-links" className="rounded-[14px] bg-[var(--surface-primary)] p-3">
       <div id="stop-menu-quick-links" className="pb-1 pl-1 text-14 font-semibold">Quick links</div>
-      <div className="u-mobile-slider flex md:flex-wrap gap-2 p-1">
+      <div className="u-mobile-slider u-action-row flex md:flex-wrap gap-2 p-1">
         {QUICK_LINKS.map(({ kind, label }) => (
           <Button
             key={kind}

@@ -86,7 +86,7 @@ export function DriveOffGuardModal({ guard, busy = false, error = '', onCloseSer
           </div>
         )}
         {error && <div className="tf-alert tf-error" role="alert">{error}</div>}
-        <div className="tf-actions" style={{ flexDirection: 'column' }}>
+        <div className="tf-actions tf-actions-stack">
           <button type="button" className="tf-button tf-primary" disabled={busy} onClick={() => onCloseService?.(openSvc)}>Close {openName} now</button>
           <button type="button" className="tf-button" disabled={busy} onClick={() => (showReason ? onNotDoneAlert?.(openSvc, reason.trim()) : setShowReason(true))}>
             {showReason ? 'Confirm — tell office (no customer text)' : 'Not done today — tell office'}

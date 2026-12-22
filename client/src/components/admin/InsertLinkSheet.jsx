@@ -1,9 +1,10 @@
+// admin-ui-standard: v1
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, SheetHeader, SheetBody } from '../ui/Sheet';
 import { cn } from '../ui/cn';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
+import { SearchInput } from '../ui/SearchInput';
 import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideForm';
 
 // The composers' Quick Links picker: one searchable sheet over links, prep
@@ -175,37 +176,19 @@ export default function InsertLinkSheet({
         </SheetBody>
       ) : <>
       <div className="px-5 pt-3 pb-2 border-b border-hairline border-zinc-200 shrink-0">
-        <div className="relative">
-          <svg
-            width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <line x1="21" y1="21" x2="16.5" y2="16.5" />
-          </svg>
-          <Input
-            ref={searchRef}
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoComplete="off"
-            aria-label="Search links"
-            className={cn(
-              "w-full h-11 bg-white border-hairline border-zinc-300 rounded-sm",
-              "text-16 text-zinc-900 pl-9 pr-3",
-              "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
-            )}
-          />
-        </div>
-        <div className="flex gap-1.5 overflow-x-auto py-2.5 [scrollbar-width:none]">
+        <SearchInput
+          ref={searchRef}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          autoComplete="off"
+          aria-label="Search links"
+        />
+        <div className="u-scroll-strip -mx-1 flex gap-2 px-1 py-2.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           {[["all", "All"], ...LINK_GROUP_ORDER].map(([key, label]) => (
             <Button
               key={key}
-              variant={activeCategory === key ? "primary" : "secondary"}
               aria-pressed={activeCategory === key}
               onClick={() => setActiveCategory(key)}
-              className="shrink-0 rounded-full"
             >
               {label}
             </Button>

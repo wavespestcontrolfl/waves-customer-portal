@@ -1,9 +1,10 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { formatETDateOnly } from "../../lib/timezone";
 import { Button } from "../ui";
 
-const linkClass = "block w-fit font-medium text-zinc-900 underline u-focus-ring";
+const linkClass = "flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring";
 
 // The disclosures mount this reader only when opened. Each endpoint returns
 // record-linked visits and the invoices attached to those specific visits.
@@ -48,7 +49,7 @@ export function LeadVisitDisclosure({ id, read }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="mt-2 text-14" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="w-fit cursor-pointer rounded-sm font-medium text-zinc-900 u-focus-ring">Linked visits and invoices</summary>
+      <summary className="w-fit cursor-pointer rounded-sm py-3 font-medium leading-5 text-zinc-900 u-focus-ring sm:py-0">Linked visits and invoices</summary>
       {open && <div className="mt-2"><SourceVisitLinks kind="lead" id={id} read={read} /></div>}
     </details>
   );

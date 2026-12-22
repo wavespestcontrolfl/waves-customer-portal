@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { Button } from "../ui";
 
@@ -23,7 +24,7 @@ function WarningStrip({ hasUnpaidBill, hasOpenStop }) {
   return (
     <div
       role="alert"
-      className="mb-2 rounded-sm border border-red-300 bg-red-50 px-2.5 py-1.5 text-ui-caption text-red-700"
+      className="mb-2 rounded-sm border border-alert-fg/30 bg-alert-bg px-2.5 py-1.5 text-ui-caption text-alert-fg"
     >
       <strong>Check before sending:</strong> {parts.join(" · ")}
     </div>
@@ -32,22 +33,19 @@ function WarningStrip({ hasUnpaidBill, hasOpenStop }) {
 
 function TemplateChipRow({ templates, templateId, busy, onPick }) {
   return (
-    <div className="mb-2 flex md:flex-wrap gap-1.5 u-mobile-slider" role="group" aria-label="Praise reply templates">
+    <div className="u-scroll-strip -m-1 mb-2 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Praise reply templates">
       {templates.map((tpl) => {
         const selected = tpl.id === templateId;
         return (
-          <button
+          <Button
             key={tpl.id}
-            type="button"
+            size="sm"
             disabled={busy}
             aria-pressed={selected}
             onClick={() => onPick(tpl)}
-            className={selected
-              ? "rounded-sm border border-zinc-900 bg-zinc-900 px-2 py-1 text-ui-caption font-medium text-white"
-              : "rounded-sm border border-zinc-300 bg-white px-2 py-1 text-ui-caption text-zinc-800 hover:bg-zinc-50"}
           >
             {tpl.label}
-          </button>
+          </Button>
         );
       })}
     </div>
@@ -103,14 +101,14 @@ function PraiseCardItem({ card, onDone }) {
       />
       <div className="mt-1 flex flex-wrap items-center justify-between gap-2 text-ui-caption text-ink-tertiary">
         <span>Tracked review link is server-locked and added automatically.</span>
-        <span className={remaining < 0 ? "font-medium text-red-700" : ""}>{`${String(body || "").length}/${MAX_EDITABLE_CHARS} chars (1 SMS)`}</span>
+        <span className={remaining < 0 ? "font-medium text-alert-fg" : ""}>{`${String(body || "").length}/${MAX_EDITABLE_CHARS} chars (1 SMS)`}</span>
       </div>
-      {error && <p role="alert" className="mt-1.5 text-ui-caption text-red-700">{error}</p>}
-      <div className="mt-2.5 flex items-center gap-2">
+      {error && <p role="alert" className="mt-1.5 text-ui-caption text-alert-fg">{error}</p>}
+      <div className="mt-2.5 grid grid-cols-2 gap-2 sm:flex sm:items-center">
         <Button type="button" size="sm" variant="primary" disabled={busy || remaining < 0} onClick={() => runAction(`/admin/reviews/praise-cards/${encodedId}/approve`, { templateId, body }, "sent", "Could not send review text.")}>
           {busy ? "Sending..." : "Approve & send"}
         </Button>
-        <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => runAction(`/admin/reviews/praise-cards/${encodedId}/dismiss`, {}, "dismissed", "Could not dismiss card.")}>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => runAction(`/admin/reviews/praise-cards/${encodedId}/dismiss`, {}, "dismissed", "Could not dismiss card.")}>
           Dismiss
         </Button>
       </div>

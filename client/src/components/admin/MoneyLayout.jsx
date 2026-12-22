@@ -1,6 +1,5 @@
 import React, { useContext } from "react";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
-import { Info } from "lucide-react";
 import AdminSectionNav from "./AdminSectionNav";
 import { cn } from "../ui";
 import "./moneyLayout.css";
@@ -108,14 +107,5 @@ export function MoneySectionCard({ title, right, className, children }) {
       </div>
       {children}
     </section>
-  );
-}
-
-export function MoneyHelpNote({ children, className }) {
-  return (
-    <p className={cn("money-help", className)}>
-      <Info size={16} strokeWidth={1.8} aria-hidden="true" />
-      <span>{children}</span>
-    </p>
   );
 }

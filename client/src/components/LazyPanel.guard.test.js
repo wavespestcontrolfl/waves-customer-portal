@@ -38,15 +38,20 @@ test('App.jsx calls React.lazy only inside lazyWithRetry', () => {
 
 // The page-use watcher notes each use for the whole page load, so it starts
 // before React mounts, as the preload handler does: a use before a part's
-// code fails must count. Each is a top-level statement of main.jsx.
-test('main.jsx installs the page-use watcher and the preload handler before React mounts', () => {
+// code fails must count. The history guard's popstate listener must come
+// before React Router's, which the router adds when it mounts
+// (lib/navigation-guard.js). Each is a top-level statement of main.jsx.
+test('main.jsx installs the page-use watcher, the preload handler and the history guard before React mounts', () => {
   const main = fs.readFileSync(path.join(SRC, 'main.jsx'), 'utf8');
   const mount = main.search(/^ReactDOM\.createRoot\(/m);
   const watcher = main.search(/^watchPageUse\(\);$/m);
   const handler = main.search(/^window\.addEventListener\('vite:preloadError'/m);
+  const history = main.search(/^installHistoryGuard\(\);$/m);
   expect(mount).toBeGreaterThan(-1);
   expect(watcher).toBeGreaterThan(-1);
   expect(handler).toBeGreaterThan(-1);
+  expect(history).toBeGreaterThan(-1);
   expect(watcher).toBeLessThan(mount);
   expect(handler).toBeLessThan(mount);
+  expect(history).toBeLessThan(mount);
 });

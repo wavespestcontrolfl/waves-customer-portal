@@ -532,6 +532,19 @@ function serviceRecencyAdjustment(daysSinceLastService, cadenceGapDays) {
 // ---------------------------------------------------------------------------
 // Churn signal detection
 // ---------------------------------------------------------------------------
+// The plan level before the newest automatic plan lowering of the last 90
+// days, or null. self-booking-plan-sync writes that history row
+// (waveguard_tier_auto_lapsed, metadata.previous_tier) when upcoming coverage
+// shrinks; no other writer keeps an older level that the score can read.
+async function loadTierBeforeRecentLowering(customerId) {
+  const row = await db('activity_log')
+    .where({ customer_id: customerId, action: 'waveguard_tier_auto_lapsed' })
+    .where('created_at', '>', db.raw("now() - interval '90 days'"))
+    .orderBy('created_at', 'desc')
+    .first('metadata');
+  return row?.metadata?.previous_tier || null;
+}
+
 async function detectChurnSignals(customerId, scores) {
   const signals = [];
 
@@ -581,13 +594,15 @@ async function detectChurnSignals(customerId, scores) {
       signals.push({ signal: 'complaints', severity: 'moderate', message: `${satDetails.complaintCount} complaints on record` });
     }
 
-    // 8. Downgraded tier
-    if (customer.previous_tier && customer.waveguard_tier) {
+    // 8. Downgraded tier: an automatic lowering in the last 90 days, and the
+    // plan is still below the level it had before that lowering.
+    const previousTier = customer.waveguard_tier ? await loadTierBeforeRecentLowering(customerId) : null;
+    if (previousTier) {
       const tierRank = { platinum: 4, gold: 3, silver: 2, bronze: 1 };
-      const prev = tierRank[customer.previous_tier?.toLowerCase()] || 0;
-      const curr = tierRank[customer.waveguard_tier?.toLowerCase()] || 0;
+      const prev = tierRank[String(previousTier).toLowerCase()] || 0;
+      const curr = tierRank[String(customer.waveguard_tier).toLowerCase()] || 0;
       if (prev > curr) {
-        signals.push({ signal: 'tier_downgrade', severity: 'moderate', message: `Downgraded from ${customer.previous_tier} to ${customer.waveguard_tier}` });
+        signals.push({ signal: 'tier_downgrade', severity: 'moderate', message: `Downgraded from ${previousTier} to ${customer.waveguard_tier}` });
       }
     }
 

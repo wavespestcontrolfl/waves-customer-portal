@@ -285,11 +285,22 @@ function phase1ContextField() {
 
 const RECENT_COMMS_MAX_ITEMS = 3;
 const RECENT_COMMS_MAX_CHARS = 180;
+// The words behind a tap on the sheet: long enough for a whole text.
+const MESSAGE_MAX_CHARS = 1000;
 const CALL_PROVENANCE_RE = /\s*\((?:the customer called|Waves called the customer|caller unknown);\s*[^)]*\)/i;
 const RECENT_COMM_NON_SMS_RE = /^(Call|Customer email)\s+(\d{4}-\d{2}-\d{2}):\s+(.+)$/;
 
 const recentCallsAllowed = () => featureGates.reportWriterRulesLive?.() === true && featureGates.techReportCallCommsLive?.() === true;
 const techVisitTextsAllowed = () => featureGates.techVisitTextsLive?.() === true;
+
+const COMM_SOURCES = { Call: 'Call', 'Customer email': 'Email', 'Customer text': 'Text' };
+const recentCommEntry = (label, day, ts, body) => ({
+  day,
+  ts,
+  source: COMM_SOURCES[label],
+  text: cutAtWord(body, MESSAGE_MAX_CHARS),
+  line: cutAtWord(`${label} ${day}: ${body}`, RECENT_COMMS_MAX_CHARS),
+});
 
 function screenNonSmsCommLine(rawLine, codes, screenBody) {
   const cleaned = String(rawLine || '').replace(CALL_PROVENANCE_RE, '').replace(/\s+/g, ' ').trim();
@@ -298,7 +309,7 @@ function screenNonSmsCommLine(rawLine, codes, screenBody) {
   const [, label, day, body] = match;
   if (screenBody(body, { codes }) !== 'ok') return null;
   const safeBody = redactAccessCodes(body).replace(/\s+/g, ' ').trim();
-  return safeBody ? { day, ts: Date.parse(`${day}T12:00:00Z`) || 0, line: cutAtWord(`${label} ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+  return safeBody ? recentCommEntry(label, day, Date.parse(`${day}T12:00:00Z`) || 0, safeBody) : null;
 }
 
 async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
@@ -318,7 +329,7 @@ async function loadGatedRecentSmsEntries(knex, service, visitTexts) {
       const ts = atDate.getTime();
       const day = Number.isNaN(ts) ? '' : (etDateString(atDate) || '');
       const safeBody = redactAccessCodes(String(t.body || '')).replace(/\s+/g, ' ').trim();
-      return day && safeBody ? { day, ts, line: cutAtWord(`Customer text ${day}: ${safeBody}`, RECENT_COMMS_MAX_CHARS) } : null;
+      return day && safeBody ? recentCommEntry('Customer text', day, ts, safeBody) : null;
     })
     .filter(Boolean);
   return { unavailable: false, entries };
@@ -347,15 +358,24 @@ async function loadRecentCustomerCommsField(knex, service, opts) {
       .split('\n')
       .map((line) => screenNonSmsCommLine(line, codes, screenBodyForTechnician))
       .filter(Boolean);
-    const items = [...smsRes.entries, ...nonSmsEntries]
-      .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : b.ts - a.ts))
-      .slice(0, RECENT_COMMS_MAX_ITEMS)
-      .map((entry) => entry.line);
-    return items.length ? { recentCustomerComms: items } : {};
+    const entries = [...smsRes.entries, ...nonSmsEntries]
+      .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : b.ts - a.ts));
+    const customerMessages = require('./customer-messages').customerMessagesFrom(entries);
+    // `recentCustomerComms`: the one-line form the termite pretreatment sheet keeps (owner 2026-12-21).
+    return entries.length
+      ? { recentCustomerComms: entries.slice(0, RECENT_COMMS_MAX_ITEMS).map((entry) => entry.line), customerMessages }
+      : {};
   } catch (err) {
     logger.warn(`[closeout-handoff] recent customer comms unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
     return {};
   }
+}
+
+// The customer's messages alone, for a sheet with no context read of its own (the assessment sheet and the full form).
+async function customerMessagesForVisit(knex, visit) {
+  if (featureGates.fastCompletePhase1Live?.() !== true) return {};
+  const { customerMessages } = await loadRecentCustomerCommsField(knex, visit, { includeRecentComms: true });
+  return customerMessages ? { customerMessages } : {};
 }
 
 function recognizesGrassType(raw) {
@@ -410,7 +430,7 @@ async function loadFieldFindingContext(knex, service, opts = {}) {
 
 /**
  * Shared context-endpoint spread helper used by pest, lawn, and T&S fast context
- * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms, fieldFindingContext }`
+ * routes. Returns `{ lastTechHandoff, hotspotMemory, customerRequest, recentCustomerComms, customerMessages, fieldFindingContext }`
  * when GATE_FAST_COMPLETE_PHASE1 is live, or `{}` when off/absent/ineligible.
  */
 async function handoffContextField(knex, contextOrService, explicitServiceLine = null, opts) {
@@ -719,6 +739,7 @@ async function ensureSkippedAddonFollowupAlert({
 }
 
 module.exports = {
+  customerMessagesForVisit,
   HANDOFF_MAX_CHARS,
   SHORT_DWELL_MINUTES,
   detectServiceLine,

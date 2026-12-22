@@ -1,4 +1,25 @@
+.signed-offer-dialog-body .signed-offer-copy {
+  width: 100%;
+  border-top: 1px solid var(--field-rule);
+  border-right: 1px solid var(--field-rule);
+  border-bottom: 1px solid var(--field-rule);
+  border-radius: 10px;
+}
+
+.signed-offer-copy .field-document-footer,
+.signed-offer-copy .field-document-footer > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 @media print {
+  .signed-offer-dialog-body .signed-offer-copy {
+    border-top: 0;
+    border-right: 0;
+    border-bottom: 0;
+    border-radius: 0;
+  }
+
   body:has(.signed-offer-copy) {
     overflow: visible !important;
   }

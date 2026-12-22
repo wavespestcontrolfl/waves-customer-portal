@@ -97,6 +97,18 @@ describe('Pay runs section', () => {
     expect(within(list).getAllByText('$946.00')).toHaveLength(2);
   });
 
+  // Phone first: up to 1100px each pay run is a card, and each value names its column.
+  it('labels each value of a pay run with its column heading, so a phone card names it', async () => {
+    runs = [listItem({ status: 'finalized' })];
+    render(<PayrollSettings />);
+    const table = within(await screen.findByRole('region', { name: 'Pay runs' })).getByRole('table', { name: 'Pay runs list' });
+    expect(table.parentElement.classList.contains('ui-records-table')).toBe(true);
+    const headings = within(table).getAllByRole('columnheader').map(heading => heading.textContent);
+    const labels = Array.from(table.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map(cell => cell.getAttribute('data-label'));
+    // The last column holds the actions: no caption, so the buttons get the full width of the card.
+    expect(labels).toEqual([...headings.slice(0, -1), null]);
+  });
+
   it('works out the default week and pay date from the calendar, not the clock zone', () => {
     expect(lastFinishedWeekStart('2026-10-25')).toBe('2026-10-12');
     expect(lastFinishedWeekStart('2026-10-26')).toBe('2026-10-19');

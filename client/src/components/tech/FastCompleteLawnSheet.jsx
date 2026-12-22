@@ -111,7 +111,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, RecentCustomerCommsStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, recentCustomerCommsFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
@@ -153,6 +153,7 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
 import { useAdminPortalShellClass } from './fieldPortal';
+import { customerMessagesFromContext } from './CustomerMessages';
 import CompleteServiceContactBlock, { visitCustomerId } from './CompleteServiceContactBlock';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -395,7 +396,7 @@ const optionalContextFields = (raw) => {
     lastTechHandoff: handoffFromContext(data),
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
-    recentCustomerComms: recentCustomerCommsFromContext(data),
+    customerMessages: customerMessagesFromContext(data),
     onSiteAt: data.onSiteAt || null,
     fieldFindingContext: fieldFindingContextFromContext(data),
     undoSend: undoSendFromContext(data),
@@ -2235,8 +2236,6 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     // plan unavailable) "+ Other product" hands the visit to the full form.
     onFullForm,
     onPick: products.addProduct,
-    // With a catalog the search sits in the Products section: no sheet to open.
-    inline: true,
   });
   const treatArea = useCallback(
     (area) => treatKnownArea(area, { weedMix, areas, addOns: sheetCtx.addOns, catalog, chinchDecision, rows, setWeedPlaces, addProduct: products.addProduct, updateRow: products.updateRow, onChinchTap: sheetCtx.lawnReportTies ? onChinchTap : null, openPicker: picker.button.onClick, splitAddOns, weedPlaceChoices, chinchPlaceChoices, catalogProductFor }),
@@ -2293,8 +2292,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
-          <RecentCustomerCommsStrip enabled={phase1} items={ctx.recentCustomerComms} />
+          <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <HotspotMemoryStrip enabled={phase1 && !(areas?.known?.length > 0)} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {noteBlock}
@@ -2417,6 +2415,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products used</h3>
       </div>
+      {inlineSearch}
       {ctx.plannedUnavailable && !rows.some((row) => row.planned) && (
         <p className="tech-visit-muted" role="status">The planned products could not be loaded. Add what you applied.</p>
       )}
@@ -2428,7 +2427,7 @@ function ProductsSection({ ctx, newSod = null, weedMix, chinch, areas = null, on
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} areas={areas} onWeedPlace={onWeedPlace} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <ProtocolAddOns newSod={newSod} addOns={ctx.addOns} month={ctx.addOnsMonth} weedMix={weedMix} chinch={chinch} areas={areas} onWeedPlace={onWeedPlace} guideCards={guideCardsOf(guide)} guideChecks={guideChecks} gov={gov} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} markChinch={ctx.lawnReportTies ? { tapped: chinchTap, onTap: onChinchTap } : null} />
-      {inlineSearch || <OtherProductButton {...other} popover={popover} />}
+      {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
 }

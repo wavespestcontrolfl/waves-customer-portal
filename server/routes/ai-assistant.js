@@ -504,8 +504,8 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       )
       // Voice-agent sandbox calls (the dead GA# test number) are test
       // records, never customer calls — same exclusion the unified inbox
-      // applies in conversations.syncVoiceMessageForCall.
-      .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source'));
+      // applies in conversations.syncVoiceMessageForCall. ?voicemail=1: the Voicemail tab's list.
+      .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source')).modify(require('../services/voicemail-inbox').whereVoicemailList, req.query);
     q = addSourceRegistryJoin(q, db, 'cl');
 
     if (exactId) {
@@ -743,15 +743,6 @@ router.get('/admin/calls/route-calibration', adminAuthenticate, requireAdmin, as
       byBlockedReason: ranked(summary.byBlockedReason),
       wrongFields: ranked(summary.wrongFields),
     });
-  } catch (err) { next(err); }
-});
-
-// GET /api/ai/admin/calls/:id — single call with transcription
-router.get('/admin/calls/:id', adminAuthenticate, requireAdmin, async (req, res, next) => {
-  try {
-    const call = await db('call_log').where('id', req.params.id).first();
-    if (!call) return res.status(404).json({ error: 'Call not found' });
-    res.json({ call });
   } catch (err) { next(err); }
 });
 

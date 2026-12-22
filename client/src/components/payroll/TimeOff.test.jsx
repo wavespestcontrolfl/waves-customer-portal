@@ -97,6 +97,21 @@ const openSettings = async name => {
 };
 
 describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
+  // Phone first: up to 1100px each day off is a card, and each value names its column. An empty note leaves an
+  // empty cell, which the card hides.
+  it('labels each value of a day off with its column heading, so a phone card names it', async () => {
+    render(<PayrollSettings />);
+    const view = within(await panel());
+    const table = view.getByRole('table', { name: 'Time off this week' });
+    expect(table.parentElement.classList.contains('ui-records-table')).toBe(true);
+    const headings = within(table).getAllByRole('columnheader').map(heading => heading.textContent);
+    const labels = Array.from(table.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map(cell => cell.getAttribute('data-label'));
+    // The last column holds the actions: no caption, so the buttons get the full width of the card.
+    expect(labels).toEqual([...headings.slice(0, -1), null]);
+    const holiday = view.getByRole('table', { name: 'Upcoming time off' }).querySelector('tbody tr');
+    expect(holiday.querySelector('[data-label="Note"]')).toBeEmptyDOMElement();
+  });
+
   it('lists the week and upcoming days, with the bank of an employee who has one and the year line of one who has not', async () => {
     render(<PayrollSettings />);
     const view = within(await panel());

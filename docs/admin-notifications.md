@@ -292,7 +292,10 @@ customer's message by this rule.
    for a text, a person's text, a person's call back, a call a human answered, a booked
    visit, a quote handed off, a person's Gmail reply. Never because someone opened or read
    the bell (`read_at` is not evidence). Two more rules close by themselves: a voicemail
-   closes once the customer's own visit completed after it the same Eastern day, and a Leads bell
+   closes once the customer's own visit completed after it the same Eastern day, or once the Communications
+   Voicemail tab counts it done: Mark done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
+   or the caller's later call the AI answered (owner 2026-12-21); the unreturned-voicemail reminder reads the same
+   two. A Leads bell
    with `doneWhen: 'lead_contacted'` and a lead id closes once the lead was texted or called back,
    booked or quoted after the bell. A portal chat hand-off bell (`doneWhen: 'customer_answered'`)
    closes once a person called back, answered the customer's call, texted or emailed that
@@ -972,6 +975,14 @@ Nothing retries on its own: only a dry-run park is re-claimed. Cancel is open on
 Mark Ordered and Cancel while its order is unrevoked. One rule decides "an order may be out" everywhere (`maybePlacedSql` / `isMaybePlaced` in order-dispatch.js):
 unrevoked AND (`placed_at` set OR the error is a post-submit reason). It also drives the sweep's hand-off after a gate closes, the claim guards, the month's spend,
 the on-order list, bell re-rings, Record vendor cancellation (service, route and the Restock tab's `order.outstanding`).
+
+**A technician asked for a product** (owner 2026-12-21, the Inventory Order tab; `notifyTechRestockAsk` in `server/services/inventory-operations.js`).
+One bell per NEW ask, from the Order tab or the visit card's "Add to order list"; asking for a product that is on the list already rings nothing.
+Category `alert` with `bell: true`, area Inventory, headline "Inventory — Sam asked for Taurus SC", why "Sam asked for 2 × 78 fl oz of Taurus SC.", link
+`/admin/inventory?tab=restock&requestId=<request id>`, done-when `restock_request_closed`, who `person`, dedupeKey `tech-restock-ask:<request id>`.
+It is written in a savepoint of the request's own transaction, so a failed bell never loses the ask. It closes (`closeAdminAlertKeys`) when the office
+works the line (Bought, Receive, Close already counted, Cancel) and when SiteOne invoices cover the amount asked for
+(`server/services/purchase-receipts/order-list-close.js`). No text, no email, no phone banner.
 
 ## 7. How to raise one
 

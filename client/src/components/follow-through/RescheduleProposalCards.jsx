@@ -205,7 +205,7 @@ function CancelProposalCard({ row, ui, busy, selection, onSelection, preview, on
       <Text tone="muted">Visits with invoices, card fees, credits, or linked follow-ups stay protected and must be cancelled from the Schedule editor.</Text>
     </div>}
 
-    <div className="flex md:flex-wrap gap-2 u-mobile-slider">
+    <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
       <Button secondary={ready} disabled={!canPreview} onClick={() => onStartConfirm(row, selected)}>{ready ? 'Refresh preview' : 'Review cancel'}</Button>
       {ready && <Button disabled={!!busy} onClick={() => onConfirmCancel(row, preview)}>Confirm cancel</Button>}
       {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}
@@ -232,7 +232,7 @@ function ProposalCard({ row, ui, busy, selection, onSelection, preview, onPrevie
 
     <PreviewReview preview={preview} who={who} Text={Text} />
 
-    <div className="flex md:flex-wrap gap-2 u-mobile-slider">
+    <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
       <Button secondary={!!preview} disabled={!!busy || !selected?.display_address?.address_line1} onClick={() => onPreview(row, selected)}>{preview ? 'Refresh preview' : 'Preview change'}</Button>
       {preview && <Button disabled={!!busy} onClick={() => onApply(row, preview)}>Apply change</Button>}
       {openCall && <Link href={`/admin/communications#tab=calls&call=${row.call_log_id}`}>Open call</Link>}

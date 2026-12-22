@@ -77,10 +77,10 @@ function OnSiteTextCompose({ line, contactName, onSend, onClose, onBusyChange })
         style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: CARD.surface, color: CARD.text, fontSize: 15, resize: 'vertical' }}
       />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 44, padding: '8px 14px', borderRadius: 4, border: 'none', background: CARD.ink, color: CARD.onInk, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
+        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 44, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: CARD.ink, color: CARD.onInk, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
           {state.busy ? 'Sending…' : 'Send'}
         </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 44, padding: '8px 12px', borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: 'transparent', color: CARD.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>
+        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 44, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: 'transparent', color: CARD.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>
           Close
         </button>
         <span style={{ fontSize: 13, color: CARD.muted, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
@@ -155,9 +155,9 @@ function OnSiteSetTexts({ line, service, visitIds, contactName, request, onBusyC
   return (
     <div data-testid="onsite-set-text-row" style={{ marginTop: 8 }}>
       <div style={{ fontSize: 12, color: CARD.muted, marginBottom: 4 }}>Quick access texts to on-site</div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 6 }}>
         {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={setTextBtnStyle}>
+          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
             {state.busyKind === o.kind ? 'Sending…' : o.label}
           </button>
         ))}

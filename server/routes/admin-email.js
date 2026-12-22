@@ -194,21 +194,6 @@ router.get('/oauth/status', async (req, res) => {
 });
 
 // ============================================
-// Sync
-// ============================================
-
-// POST /sync — manual sync trigger
-router.post('/sync', async (req, res) => {
-  try {
-    const result = await syncEmails();
-    res.json(result);
-  } catch (err) {
-    logger.error(`[email] Manual sync error: ${err.message}`);
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ============================================
 // Inbox
 // ============================================
 
@@ -702,42 +687,6 @@ router.get('/stats', async (req, res) => {
 });
 
 // ============================================
-// Vendor domains
-// ============================================
-
-router.get('/vendors', async (req, res) => {
-  try {
-    const vendors = await db('vendor_email_domains').orderBy('vendor_name');
-    res.json({ vendors });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.post('/vendors', async (req, res) => {
-  try {
-    const { domain, vendor_name, expense_category, primary_contact } = req.body;
-    if (!domain || !vendor_name) return res.status(400).json({ error: 'domain and vendor_name required' });
-
-    const [vendor] = await db('vendor_email_domains')
-      .insert({ domain: domain.toLowerCase(), vendor_name, expense_category, primary_contact })
-      .returning('*');
-    res.json(vendor);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-router.delete('/vendors/:id', async (req, res) => {
-  try {
-    await db('vendor_email_domains').where('id', req.params.id).del();
-    res.json({ deleted: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// ============================================
 // AI Draft Reply (Session 3)
 // ============================================
 
@@ -1046,22 +995,6 @@ router.post('/message/:id/reclassify', async (req, res) => {
   }
 });
 
-// GET /vendor-invoices — list emails classified as vendor invoices
-router.get('/vendor-invoices', async (req, res) => {
-  try {
-    const invoices = await db('emails')
-      .where('classification', 'vendor_invoice')
-      .orderBy('received_at', 'desc')
-      .limit(100)
-      .select('id', 'gmail_id', 'from_address', 'from_name', 'subject', 'snippet',
-        'received_at', 'extracted_data', 'has_attachments', 'expense_id');
-
-    res.json({ invoices, total: invoices.length });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
 // GET /daily-digest — today's email activity summary
 router.get('/daily-digest', async (req, res) => {
   try {
@@ -1147,18 +1080,6 @@ router.delete('/blocked/:id', async (req, res) => {
       return res.status(502).json({ error: result?.error || 'Unblock failed — sender is still blocked; retry' });
     }
     res.json({ unblocked: true });
-  } catch (err) {
-    res.status(500).json({ error: err.message });
-  }
-});
-
-// GET /unsubscribe-log — list unsubscribe attempts
-router.get('/unsubscribe-log', async (req, res) => {
-  try {
-    const log = await db('email_unsubscribe_log')
-      .orderBy('created_at', 'desc')
-      .limit(100);
-    res.json({ log, total: log.length });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

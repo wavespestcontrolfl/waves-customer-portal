@@ -9,6 +9,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = require('../services/scheduling/occupancy');
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
@@ -31618,6 +31619,11 @@ router.put('/blackout-dates/weekly', requireAdmin, async (req, res, next) => {
         .merge({ value: JSON.stringify(days), updated_at: trx.fn.now() });
     });
     logger.info(`[schedule] weekly days off set to [${days.join(',')}]`);
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.weekly_update', 'system_setting', null, {
+      key: WEEKLY_DAYS_OFF_KEY,
+      beforeDaysOff: previousDays,
+      afterDaysOff: days,
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange(weeklyBlackoutRefreshDates(previousDays, days));
     res.json({ success: true, weeklyDaysOff: days });
@@ -31659,6 +31665,11 @@ router.put('/blackout-dates/holidays', requireAdmin, async (req, res, next) => {
         .merge({ value: JSON.stringify(closed), updated_at: trx.fn.now() });
     });
     logger.info(`[schedule] holiday closures set to [${closed.join(',')}]`);
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.holidays_update', 'system_setting', null, {
+      key: HOLIDAY_CLOSURES_KEY,
+      beforeClosed: previous,
+      afterClosed: closed,
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange(holidayBlackoutRefreshDates(previous, closed));
     res.json({ success: true, closedHolidays: closed });
@@ -31696,6 +31707,10 @@ router.put('/departure-time', requireAdmin, async (req, res, next) => {
       return res.status(400).json({ error: 'departureTime must be a time from 06:00 to 08:00 in 15-minute steps' });
     }
     const departureTime = departure.formatDepartureTime(minutes);
+    const previousSetting = await departure.readDepartureSetting(db).catch(() => null);
+    const previousDepartureTime = previousSetting
+      ? departure.formatDepartureTime(departure.effectiveDepartureMinutes(previousSetting))
+      : null;
     await db('system_settings')
       .insert({
         key: departure.DEPARTURE_TIME_KEY,
@@ -31706,6 +31721,11 @@ router.put('/departure-time', requireAdmin, async (req, res, next) => {
       .onConflict('key')
       .merge({ value: JSON.stringify(departureTime), updated_at: db.fn.now() });
     logger.info(`[schedule] departure time set to ${departureTime}`);
+    await auditScheduleSettings(req, 'scheduling.departure_time.update', 'system_setting', null, {
+      key: departure.DEPARTURE_TIME_KEY,
+      beforeDepartureTime: previousDepartureTime,
+      afterDepartureTime: departureTime,
+    });
     res.json({
       success: true,
       departureTime,
@@ -31740,6 +31760,10 @@ router.post('/blackout-dates', requireAdmin, async (req, res, next) => {
     // Reason is free-form admin text — never log it (PII rule): a staffer
     // may type a name/phone/address into it. Date + presence only.
     logger.info(`[schedule] blackout date ${date} set${reason ? ' (with reason)' : ''}`);
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.add', 'schedule_blackout_date', row.id, {
+      date,
+      hasReason: Boolean(reason),
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange([date]);
     res.json({ success: true, blackout: { id: row.id, date, reason: row.reason || null } });
@@ -31765,11 +31789,27 @@ router.delete('/blackout-dates/:id', requireAdmin, async (req, res, next) => {
       return { row: existing, deleted: count };
     });
     if (!deleted) return res.status(404).json({ error: 'Not found' });
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.remove', 'schedule_blackout_date', req.params.id, {
+      date: blackoutDateString(row && row.date),
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange([blackoutDateString(row && row.date)]);
     res.json({ success: true });
   } catch (err) { next(err); }
 });
+
+function auditScheduleSettings(req, action, resourceType, resourceId, metadata) {
+  return recordAuditEvent({
+    actor_type: 'technician',
+    actor_id: req.technicianId || null,
+    action,
+    resource_type: resourceType,
+    resource_id: resourceId,
+    metadata,
+    ip_address: req.ip,
+    user_agent: req.get?.('user-agent') || null,
+  });
+}
 
 // A blackout mutation changes a schedule-wide fact — flush the estimate
 // slot wrapper cache (5-min TTL) so no cached list keeps offering (or

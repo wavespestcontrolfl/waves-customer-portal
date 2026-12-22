@@ -8,7 +8,7 @@
   font-variant-numeric: tabular-nums;
 }
 .money-header, .money-title, .money-header-right, .money-card-head, .money-row,
-.money-row-actions, .money-payers-tools, .money-payer-row, .money-visit-row,
+.money-payer-row, .money-visit-row,
 .money-payer-head, .money-visit-actions, .money-payout-actions, .money-inline-error {
   display: flex;
   align-items: center;
@@ -67,7 +67,7 @@
 .money-stat-value-long { font-size: clamp(14px, 14cqi, 22px); }
 .money-stat-sub-link { color: var(--waves-ocean); font-weight: 500; }
 .money-card-head { min-height: 50px; padding: 4px var(--money-inset); }
-.money-card-meta, .money-payer-terms, .money-subline, .money-help { color: var(--text-secondary); }
+.money-card-meta, .money-payer-terms, .money-subline { color: var(--text-secondary); }
 .money-card-meta { text-align: right; }
 .money-card-section-pad, .money-row, .money-payer-row, .money-visit-row {
   padding: 12px var(--money-inset); border-top: 1px solid var(--border-subtle);
@@ -76,27 +76,18 @@
 .money-row-label, :where(.money-row-value) { color: var(--waves-navy); font-weight: 500; }
 .money-row-value, .money-visit-price { white-space: nowrap; }
 .money-row-total { background: var(--surface-hover); font-weight: 500; }
-.money-row-actions, .money-header-right { flex: none; }
-.money-help { display: flex; align-items: flex-start; gap: 8px; margin: 0 0 var(--money-gap); }
-.money-help svg { flex: none; margin-top: 2px; }
-.money-status-active, .money-pill-soon, .money-pill-overdue {
+.money-header-right { flex: none; }
+.money-pill-soon, .money-pill-overdue {
   display: inline-flex; padding: 2px 8px; border-radius: 6px; font-weight: 500; white-space: nowrap;
 }
-.money-status-active { color: var(--waves-tint-success-ink); background: var(--waves-tint-success-bg); }
 .money-pill-soon { color: var(--waves-tint-warn-ink); background: var(--waves-tint-warn-bg); }
 .money-pill-overdue, .money-inline-error { background: var(--waves-tint-alert-bg); }
 
 /* Payers */
-.money-payers-tools { margin-bottom: var(--money-gap); }
-.money-search-wrap { position: relative; display: flex; align-items: center; flex: auto; min-width: 0; }
-.money-search-icon { position: absolute; left: 12px; color: var(--text-tertiary); pointer-events: none; }
-.money-search-wrap .money-search-input { padding-left: 38px; }
-.money-search-input::placeholder { color: var(--text-secondary); }
+.money-payers-list > :first-child { border-top: 0; }
 .money-payer-head { flex-wrap: wrap; gap: 4px 8px; }
-.money-payer-name { min-height: 44px; text-align: left; overflow-wrap: anywhere; }
-.money-payer-name:hover { color: var(--waves-ocean); text-decoration: underline; text-underline-offset: 2px; }
+.money-payer-name { overflow-wrap: anywhere; }
 .money-payer-terms { flex: 0 0 28%; }
-.money-payer-row { padding-block: 6px 10px; }
 
 /* Recovery */
 /* The tapped row can be several screens down, so the result of an action stays in
@@ -147,16 +138,10 @@
   .money-repeat-title .money-header-right > * { display: flex; width: 100%; }
   .money-title { gap: 8px; }
   .money-title-icon { width: 28px; height: 28px; border-radius: 8px; }
-  .money-payers-tools { flex-wrap: wrap; gap: 4px 8px; }
-  .money-search-wrap { flex-basis: 100%; }
-  .money-payers-tools .money-payers-unpaid {
-    margin-left: auto; padding-inline: 4px; border-color: transparent; background: transparent; color: var(--waves-ocean);
-  }
   .money-card-head { min-height: 46px; }
   .money-card-head:has(> .money-card-meta) { flex-wrap: wrap; gap: 0 12px; padding-block: 10px; }
   .money-payer-row { display: block; }
   .money-payer-terms { margin: 2px 0 4px; }
-  .money-payer-row .money-row-actions { justify-content: space-between; }
   .money-visit-row { flex-wrap: wrap; align-items: baseline; gap: 8px 12px; }
   .money-visit-price { margin-right: 0; }
   .money-visit-actions { display: grid; grid-template-columns: 1fr 1fr; flex-basis: 100%; }

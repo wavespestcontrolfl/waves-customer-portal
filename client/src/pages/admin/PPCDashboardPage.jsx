@@ -3,12 +3,9 @@ import { useState, useEffect, useMemo } from "react";
 import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
-import { formatETDateTime } from "../../lib/timezone";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const PERIOD_METRICS = ["spend", "conversionValue", "conversions", "clicks", "impressions"];
-const SYNC_STALE_MS = 36 * 60 * 60 * 1000;
-const SYNC_PLATFORM_LABELS = { google_ads: "Google Ads", facebook: "Meta Ads", google_lsa: "Local Service Ads" };
 
 function adminFetch(path) {
   return fetch(`${API_BASE}${path}`, {
@@ -32,37 +29,7 @@ function ranInPeriod(c, period) {
   return Boolean(p && PERIOD_METRICS.some((k) => Number(p[k]) > 0));
 }
 
-function summarizeSyncs(syncs, now = Date.now()) {
-  const byPlatform = new Map();
-  for (const row of syncs || []) {
-    if (!row.configured) continue;
-    const entry = byPlatform.get(row.platform) || { platform: row.platform, times: [], failed: false, error: null };
-    entry.times.push(row.last_success_at ? new Date(row.last_success_at).getTime() : null);
-    if (row.last_status === "failed") {
-      entry.failed = true;
-      entry.error = entry.error || row.last_error || null;
-    }
-    byPlatform.set(row.platform, entry);
-  }
-  return [...byPlatform.values()].map((e) => {
-    const lastSuccessAt = e.times.includes(null) ? null : Math.min(...e.times);
-    return {
-      ...e,
-      lastSuccessAt,
-      label: SYNC_PLATFORM_LABELS[e.platform] || e.platform,
-      stale: lastSuccessAt == null || now - lastSuccessAt > SYNC_STALE_MS,
-    };
-  });
-}
-
-function formatSyncTime(ts) {
-  if (!ts) return "never";
-  return `${formatETDateTime(new Date(ts).toISOString(), { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`;
-}
-
-function SyncHealthNotice({ loadErrors, syncs }) {
-  const warnings = summarizeSyncs(syncs).filter((l) => l.failed || l.stale);
-  if (loadErrors.length === 0 && warnings.length === 0) return null;
+function SyncHealthNotice({ loadErrors }) {
   return (
     <div className="flex flex-col gap-2">
       {loadErrors.length > 0 && (
@@ -70,16 +37,15 @@ function SyncHealthNotice({ loadErrors, syncs }) {
           Couldn&apos;t load {loadErrors.join(", ")}. What&apos;s shown may be missing or out of date -- reload to try again.
         </div>
       )}
-      {warnings.map((l) => {
-        const suffix = l.failed
-          ? ` -- latest sync failed${l.error ? ` (${l.error})` : ""}`
-          : " -- over 36 hours ago";
-        return (
-          <div key={l.platform} data-qa={`sync-${l.platform}`} className="waves-tint-warn rounded-md border p-3 text-ui-body font-medium text-amber-700">
-            {l.label} last synced: {formatSyncTime(l.lastSuccessAt)}{suffix}
-          </div>
-        );
-      })}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
+        <span>Ad platform connections and sync status live in Settings &gt; Integrations.</span>
+        <a
+          href="/admin/settings?tab=integrations&category=ads"
+          className="font-medium text-[var(--waves-ocean)] underline"
+        >
+          Open Integrations
+        </a>
+      </div>
     </div>
   );
 }
@@ -393,23 +359,20 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
   const [loading, setLoading] = useState(true);
   const [campaigns, setCampaigns] = useState([]);
   const [lsaSummary, setLsaSummary] = useState(null);
-  const [syncStatus, setSyncStatus] = useState([]);
   const [loadErrors, setLoadErrors] = useState([]);
 
   useEffect(() => {
     setLoading(true);
     const failed = [];
     const guard = (label, fallback) => () => { failed.push(label); return fallback; };
-    Promise.all([
-      adminFetch("/admin/ads/campaigns").catch(guard("campaigns", { campaigns: [] })),
-      adminFetch("/admin/ads/sync-status").catch(guard("sync status", null)),
-    ]).then(([campRes, sync]) => {
-      setCampaigns(campRes?.campaigns || []);
-      setLsaSummary(campRes?.lsaSummary || null);
-      setSyncStatus(sync?.syncs || []);
-      setLoadErrors(failed);
-      setLoading(false);
-    });
+    adminFetch("/admin/ads/campaigns")
+      .catch(guard("campaigns", { campaigns: [] }))
+      .then((campRes) => {
+        setCampaigns(campRes?.campaigns || []);
+        setLsaSummary(campRes?.lsaSummary || null);
+        setLoadErrors(failed);
+        setLoading(false);
+      });
   }, []);
 
   const totals = useMemo(() => computeTotals(campaigns), [campaigns]);
@@ -424,7 +387,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
   if (campaigns.length === 0) {
     return (
       <div className="flex flex-col gap-4">
-        <SyncHealthNotice loadErrors={loadErrors} syncs={syncStatus} />
+        <SyncHealthNotice loadErrors={loadErrors} />
         <AdsResultsCard />
         {!loadErrors.includes("campaigns") && (
           <UiCard className="p-8 text-center flex flex-col gap-2">
@@ -440,7 +403,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
 
   return (
     <UiSurface className="flex flex-col gap-5 pb-8">
-      <SyncHealthNotice loadErrors={loadErrors} syncs={syncStatus} />
+      <SyncHealthNotice loadErrors={loadErrors} />
 
       <div className="grid grid-cols-2 lg:grid-cols-3 gap-3">
         <KpiTile label="7-Day Spend" value={fmtMoney(totals.spent)} sub={`of ${fmtMoney(totals.budget)} base budget`} />

@@ -1,12 +1,13 @@
 // admin-ui-standard: v1
-import { EmptyState, fmtInt, fmtMoney } from "../../../components/dashboard/chartPrimitives";
+import { EmptyState, fmtInt } from "../../../components/dashboard/chartPrimitives";
 import { Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
 import DashboardFeed from "./DashboardFeed";
 import SampleBadge from "./SampleBadge";
 
-// "By service line" (/admin/dashboard/service-lines): close rate, open estimates over 7 days, first-90-day
-// retention and ad cost per new customer. "—" means the server could not compute it (or had nothing to divide
-// by), never zero. Counts sit on the row, never in a tooltip.
+// "By service line" (/admin/dashboard/service-lines): close rate, open estimates over 7 days and first-90-day
+// retention. The cost to win a customer has one formula, on the scorecard, so it is not split by line here.
+// "—" means the server could not compute it (or had nothing to divide by), never zero. Counts sit on the row,
+// never in a tooltip.
 const dash = "—";
 const fmtPct = (v) => (v == null ? dash : `${v}%`);
 
@@ -24,7 +25,7 @@ function Cell({ label, value, notes = [], n }) {
 }
 
 function LineRow({ line }) {
-  const { ret90, cac } = line;
+  const { ret90 } = line;
   const decided = line.accepted != null;
   const cohort = ret90?.cohort || 0;
   return (
@@ -50,14 +51,8 @@ function LineRow({ line }) {
         notes={[cohort > 0 && `${fmtInt(ret90.retained)}/${fmtInt(cohort)} kept`]}
         n={cohort}
       />
-      <Cell label="Cost per new customer" value={cac?.value != null ? fmtMoney(cac.value) : dash} notes={[spendNote(cac)]} />
     </TR>
   );
-}
-
-function spendNote(cac) {
-  if (cac?.converted > 0) return `${fmtMoney(cac.spend)} / ${fmtInt(cac.converted)} won`;
-  return cac?.spend > 0 && `${fmtMoney(cac.spend)} spend, none won`;
 }
 
 function Lines({ data }) {
@@ -69,7 +64,7 @@ function Lines({ data }) {
         <THead>
           <TR>
             <TH>Line</TH>
-            {["Close rate", "Open over 7 days", "90-day retention", "Cost per new customer"].map((label) => <TH key={label} align="right">{label}</TH>)}
+            {["Close rate", "Open over 7 days", "90-day retention"].map((label) => <TH key={label} align="right">{label}</TH>)}
           </TR>
         </THead>
         <TBody>{lines.map((line) => <LineRow key={line.key} line={line} />)}</TBody>

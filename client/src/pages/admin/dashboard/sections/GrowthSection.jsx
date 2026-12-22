@@ -21,9 +21,7 @@ import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import FunnelBySource from "../FunnelBySource";
-import ChannelROI from "../ChannelROI";
 import ServiceLineTiles from "../ServiceLineTiles";
-import OrganicTrafficCard from "../OrganicTrafficCard";
 import {
   capitalVerdict,
   captureVerdict,
@@ -62,18 +60,19 @@ function heroTiles(data, compare) {
       sub: `+${fmtInt(k.newCustomersThisMonth)} new this month`,
     },
     {
-      label: "MRR",
-      value: fmtMoney(mrr),
-      // Paused-autopay and overdue accounts will not bill, so name the part of MRR at risk.
-      sub: atRisk > 0
-        ? `${fmtMoneyCompact(committed)} committed · ${fmtMoneyCompact(atRisk)} at risk`
-        : `ARR ${fmtMoneyCompact(mrr * 12)}`,
+      // Every WaveGuard plan member, whatever the billing type: the scorecard's headline number.
+      label: "Recurring revenue a month",
+      value: plans ? fmtMoney(plans.monthly) : "—",
+      sub: plans ? `${fmtInt(plans.customers)} plan customers` : undefined,
     },
     {
-      // Every WaveGuard plan member whatever the billing type. MRR counts the monthly-dues lane only.
-      label: "Recurring plans",
-      value: plans ? fmtMoney(plans.monthly) : "—",
-      sub: plans ? `${fmtInt(plans.customers)} members · every billing type` : "every billing type",
+      // The monthly-dues billing lane only (#3669). Paused-autopay and overdue accounts will not bill,
+      // so name the part at risk.
+      label: "Monthly dues",
+      value: fmtMoney(mrr),
+      sub: atRisk > 0
+        ? `${fmtMoneyCompact(committed)} committed · ${fmtMoneyCompact(atRisk)} at risk`
+        : `${fmtMoneyCompact(mrr * 12)} a year`,
     },
     googleReviewsHero(k),
   ];
@@ -154,7 +153,6 @@ export default function GrowthSection({
   kpiHistory,
   funnel,
   revenueByCity,
-  organicTraffic,
   capAlloc,
   callsBySource,
   leadsBySource,
@@ -162,7 +160,6 @@ export default function GrowthSection({
   attributionLoading,
   attributionError,
   leadFunnel,
-  channelRoi,
   serviceLines,
   onDrillSource,
   pending = {},
@@ -236,13 +233,6 @@ export default function GrowthSection({
         </DashboardFeed>
       </FoldCard>
 
-      <StaleNote {...stale("channelRoi", channelRoi, "Channel ROI")} />
-      <FoldCard title="Channel ROI" sub={periodTag(channelRoi, kpis)}>
-        <DashboardFeed {...feed("channelRoi", channelRoi, "channel ROI")}>
-          <ChannelROI data={channelRoi} />
-        </DashboardFeed>
-      </FoldCard>
-
       <FoldCard title="Marketing attribution" sub={periodTag(callsBySource, kpis)}>
         <DashboardFeed value={attribution} pending={attributionLoading} label="marketing attribution" onRetry={onRetry}>
           <AttributionScorecard
@@ -258,12 +248,6 @@ export default function GrowthSection({
       <FoldCard title="Lead funnel" sub={periodTag(leadFunnel, kpis)}>
         <DashboardFeed {...feed("leadFunnel", leadFunnel, "lead funnel")}>
           <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
-        </DashboardFeed>
-      </FoldCard>
-
-      <FoldCard title="Organic search & website traffic" sub="last 30 days vs prior 30 days">
-        <DashboardFeed {...feed("organicTraffic", organicTraffic, "organic traffic")}>
-          <OrganicTrafficCard data={organicTraffic} />
         </DashboardFeed>
       </FoldCard>
     </DashboardSection>

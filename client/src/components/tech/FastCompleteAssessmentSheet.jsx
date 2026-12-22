@@ -27,6 +27,11 @@
 //
 // Required before Complete: a note and an outcome pick. Nothing else blocks.
 //
+// Once the visit is saved, an admin login also gets "Send assessment"
+// (GATE_ASSESSMENT_ESTIMATE_PAGE): a lawn or pest photo assessment built from
+// this visit's own photos, with a link to its review in Assessments, where it
+// is checked, edited and sent. See SendAssessment below.
+//
 // ONE write. The read of the visit rides the /complete body as
 // `consultationOutcome` (the payload ConsultationOutcomeSheet's own
 // buildOutcomePayload builds), and the server records it through recordOutcome
@@ -52,13 +57,14 @@
 // page reopens one here, too, to retry or discard it alone (`recoveryOnly`):
 // no fresh form and no Full form there, since its row may hold only the id.
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router-dom';
+import { Link, useOutletContext } from 'react-router-dom';
 import { isPathAdminOnly } from '../../config/adminNavigation';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
+import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
   FOLLOW_UP_DEFAULT_HINT, INTEREST_OPTIONS, LOST_REASON_OPTIONS, OUTCOME_OPTIONS,
@@ -72,8 +78,9 @@ import {
   Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitNote, useFastCompleteCloseGuard,
   refusalWithoutContext, submissionHolds, toggleInSet, usePhotoManager,
 } from './FastCompleteParts';
+import { VisitCustomerMessages } from './CustomerMessages';
 import TechServicePhotosModal from './TechServicePhotosModal';
-import { ActionFeedback, Field, Input } from '../ui';
+import { ActionFeedback, Button, Field, Input, buttonStyles, useUiDensity } from '../ui';
 import '../../styles/tech-workflow.css';
 
 // The visit the tech tapped, in the keys the server compares under its row
@@ -177,6 +184,127 @@ function EstimateLine({ summary, service }) {
   );
 }
 
+// Send assessment, on the saved view. The server answers this visit's photos
+// only while the switch is on, only for an assessment visit and only to an
+// admin (a technician login never asks). Anything else, a failed read
+// included, shows no section: it is an extra and never holds the saved view.
+function useVisitAssessmentPhotos(serviceId, request) {
+  const isAdmin = useIsStaffAdmin();
+  const [offer, setOffer] = useState(null);
+  useEffect(() => {
+    if (!isAdmin) return undefined;
+    let current = true;
+    request(`/admin/photo-assessments/visit/${encodeURIComponent(serviceId)}/photos`)
+      .then((data) => {
+        if (current && data?.enabled === true && Array.isArray(data.photos)) setOffer({ photos: data.photos, max: data.max_photos });
+      })
+      .catch(() => {});
+    return () => { current = false; };
+  }, [isAdmin, serviceId, request]);
+  return offer;
+}
+
+const ASSESSMENT_KINDS = [['lawn', 'Lawn'], ['pest', 'Pest']];
+
+// A refusal built nothing and says why in the server's own words: a 4xx, or
+// the server's own 503 with its reason (a photo it could not read, an analysis
+// that failed). Anything else may still have built the assessment, because the
+// analysis outlasts a dropped connection and an edge timeout on a long run, and
+// a server error can land after the row is written. Building again would run,
+// and pay for, a second one, so the sheet says to look first.
+function buildFailureText(err) {
+  const refused = err?.status >= 400 && err.status < 500;
+  if (refused || (err?.status === 503 && err.details?.error)) return err.message;
+  return 'Could not confirm the build. The assessment may still have been built: check Assessments before building again.';
+}
+
+// Building runs the paid photo analysis, so nothing starts before the button:
+// lawn or pest must be picked, and the button holds while a run is out. The
+// photos are this visit's, the first five picked to begin with (the most one
+// assessment reads); past that, the rest wait until one is dropped.
+function SendAssessment({ service, request }) {
+  const offer = useVisitAssessmentPhotos(service?.id, request);
+  if (!offer) return null;
+  return (
+    <section className="tech-visit-choice-section tech-assess-send" aria-label="Send assessment">
+      <h3 className="tech-visit-section-title">Send assessment</h3>
+      {offer.photos.length
+        ? <SendAssessmentForm serviceId={service.id} request={request} photos={offer.photos} max={offer.max} />
+        : <p className="tech-visit-muted">No photos on this visit.</p>}
+    </section>
+  );
+}
+
+function SendAssessmentForm({ serviceId, request, photos, max }) {
+  const density = useUiDensity();
+  const [kind, setKind] = useState(null);
+  const [picked, setPicked] = useState(() => photos.slice(0, max).map((photo) => photo.id));
+  const [run, setRun] = useState({ state: 'idle' });
+  const building = run.state === 'building';
+
+  const toggle = (id) => setPicked((prev) => (prev.includes(id) ? prev.filter((each) => each !== id) : [...prev, id]));
+  const build = async () => {
+    setRun({ state: 'building' });
+    try {
+      const created = await request(`/admin/photo-assessments/${kind}`, {
+        method: 'POST',
+        body: JSON.stringify({ visit_photos: { scheduled_service_id: serviceId, photo_ids: picked } }),
+      });
+      setRun({ state: 'built', href: `/admin/lawn-assessments?open=${created.type}:${created.id}` });
+    } catch (err) {
+      setRun({ state: 'failed', error: buildFailureText(err) });
+    }
+  };
+
+  if (run.state === 'built') {
+    return (
+      <>
+        <p className="tech-visit-muted" role="status">Assessment ready.</p>
+        <Link className={buttonStyles({ density, className: 'tech-visit-action tech-visit-complete tech-visit-wide' })} to={run.href}>
+          Review and send
+        </Link>
+      </>
+    );
+  }
+  const missing = (!kind && 'Pick lawn or pest.') || (!picked.length && 'Pick at least one photo.') || '';
+  const limitNote = picked.length >= max && picked.length < photos.length ? ` Up to ${max} photos per assessment: drop one to pick another.` : '';
+  return (
+    <>
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--2">
+        {ASSESSMENT_KINDS.map(([key, label]) => (
+          <Chip key={key} label={label} pressed={kind === key} onClick={() => setKind(key)} disabled={building} />
+        ))}
+      </div>
+      <ul className="tech-assess-photos" aria-label="Photos to use">
+        {photos.map((photo, index) => {
+          const on = picked.includes(photo.id);
+          return (
+            <li key={photo.id}>
+              <Button
+                variant="secondary"
+                className="tech-visit-action tech-assess-photo"
+                aria-pressed={on}
+                aria-label={photo.caption || `Photo ${index + 1}`}
+                onClick={() => toggle(photo.id)}
+                disabled={building || (!on && picked.length >= max)}
+              >
+                {photo.url ? <img src={photo.url} alt="" /> : `Photo ${index + 1}`}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="tech-visit-muted" role="status">
+        {building ? 'Reading the photos. This can take a minute.' : `${missing || `${picked.length} of ${photos.length} photos picked.`}${limitNote}`}
+      </p>
+      {run.state === 'failed' && <ActionFeedback error className="tech-visit-feedback">{run.error}</ActionFeedback>}
+      <Button className="tech-visit-action tech-visit-complete tech-visit-wide" onClick={build} loading={building} disabled={Boolean(missing)}>
+        Build assessment
+      </Button>
+    </>
+  );
+}
+
 export default function FastCompleteAssessmentSheet({ service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
@@ -254,7 +382,11 @@ export default function FastCompleteAssessmentSheet({ service, request, operator
 
 function SheetBody({ service, request, recorded, submission, locked, photos, dictationPending, onDictationPending, onCompleted }) {
   if (submission.done) {
-    return <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)} />;
+    return (
+      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+        <SendAssessment service={service} request={request} />
+      </SavedView>
+    );
   }
   if (submission.recovering) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Checking for an unfinished completion…</ActionFeedback>;
   if (submission.restored) return <RecoveredCompletion submission={submission} />;
@@ -339,15 +471,13 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
     <div className="tech-visit-form-area">
       <div className="tech-visit-body">
         <fieldset className="tech-visit-form" disabled={locked}>
+          <VisitCustomerMessages serviceId={service?.id} request={request} />
           <VisitNote note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked} micInside />
           <PhotoStripSection photos={visitPhotos.photos} locked={formLocked} onOpen={photos.open} />
           {locksOutcome ? (
-            <section className="tech-visit-choice-section">
-              <div className="tech-visit-section-head">
-                <h3 className="tech-visit-section-title">How did it go</h3>
-              </div>
+            <ChoiceSection title="How did it go" columns={1}>
               <p className="tech-visit-muted" role="status">{locksOutcome}</p>
-            </section>
+            </ChoiceSection>
           ) : (
             <>
               <ChoiceSection title="How did it go" columns={3}>

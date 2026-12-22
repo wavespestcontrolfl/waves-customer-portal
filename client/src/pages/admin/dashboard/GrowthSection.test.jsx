@@ -12,12 +12,10 @@ const data = { kpis: { revenueMTD: 123, activeCustomers: 10, newCustomersThisMon
 const props = {
   funnel: { funnel: {}, rates: {} },
   capAlloc: { channels: [] },
-  organicTraffic: { gsc: {}, ga4: {} },
   serviceLines: { lines: [], caveats: [] },
   revenueByCity: { cities: [], total: 0 },
   callsBySource: { sources: [] },
   leadsBySource: { sources: [] },
-  channelRoi: { sources: [] },
   leadFunnel: { sources: [] },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
   salesCapture: { captured: 100, missed: 100, captureRate: 50, wonCount: 1, lostCount: 1 },
@@ -39,17 +37,16 @@ it('keeps independent growth panels usable when the main feed fails', () => {
 it('labels retained growth and channel data as stale without removing it', () => {
   const retry = vi.fn();
   const error = new Error('offline');
-  mount({ data, onRetry: retry, errors: { data: error, channelRoi: error, leadFunnel: error },
-    channelRoi: { sources: [{ sourceKey: 'paid', source: 'Paid search', customers: 1, jobs: 1, allInSpend: 20, revenue: 100 }] },
+  mount({ data, onRetry: retry, errors: { data: error, leadFunnel: error },
     leadFunnel: { sources: [{ sourceKey: 'paid', source: 'Paid search', leads: 3, completed: 1 }], totals: { leads: 3, completed: 1 } },
   });
   expect(screen.getByText('Revenue this month')).toBeInTheDocument();
-  expect(screen.getAllByText('Paid search')).toHaveLength(2);
+  expect(screen.getByText('Paid search')).toBeInTheDocument();
   const alerts = screen.getAllByRole('alert');
-  expect(alerts).toHaveLength(3);
+  expect(alerts).toHaveLength(2);
   for (const alert of alerts) expect(alert).toHaveTextContent('Showing last loaded data');
   for (const button of screen.getAllByRole('button', { name: 'Try again' })) fireEvent.click(button);
-  expect(retry).toHaveBeenCalledTimes(3);
+  expect(retry).toHaveBeenCalledTimes(2);
 });
 
 it('counts wins and losses when no quote amount gives a capture rate', () => {
@@ -59,8 +56,8 @@ it('counts wins and losses when no quote amount gives a capture rate', () => {
 
 it('says a marketing card is unavailable, with a retry, instead of showing an empty one', () => {
   const retry = vi.fn();
-  mount({ data, onRetry: retry, attributionError: new Error('offline'), channelRoi: undefined, leadFunnel: undefined });
-  for (const label of ['marketing attribution', 'channel ROI', 'lead funnel']) {
+  mount({ data, onRetry: retry, attributionError: new Error('offline'), leadFunnel: undefined });
+  for (const label of ['marketing attribution', 'lead funnel']) {
     expect(screen.getByText(`Could not load ${label}.`)).toBeInTheDocument();
   }
   expect(screen.queryByText('No attribution data in this window')).not.toBeInTheDocument();
@@ -68,15 +65,16 @@ it('says a marketing card is unavailable, with a retry, instead of showing an em
   expect(retry).toHaveBeenCalledOnce();
 });
 
-it('shows recurring plans beside MRR, and a dash rather than $0 when the feed lacks them', () => {
+it('leads with recurring revenue from every plan customer, then monthly dues, and a dash rather than $0 without plans', () => {
   mount({ data: { ...data, recurringPlans: { customers: 233, monthly: 12482.5 } } });
-  expect(screen.getAllByText('MRR').length).toBeGreaterThan(0);
-  expect(screen.getByText('Recurring plans')).toBeInTheDocument();
+  const order = screen.getAllByText(/^(Recurring revenue a month|Monthly dues)$/).map((el) => el.textContent);
+  expect(order).toEqual(['Recurring revenue a month', 'Monthly dues']);
   expect(screen.getByText('$12,483')).toBeInTheDocument();
-  expect(screen.getByText('233 members · every billing type')).toBeInTheDocument();
+  expect(screen.getByText('233 plan customers')).toBeInTheDocument();
+  expect(screen.queryByText('MRR')).not.toBeInTheDocument();
   cleanup();
   mount({ data });
-  expect(screen.getByText('Recurring plans')).toBeInTheDocument();
-  expect(screen.getByText('every billing type')).toBeInTheDocument();
-  expect(screen.queryByText('0 members · every billing type')).not.toBeInTheDocument();
+  expect(screen.getByText('Recurring revenue a month')).toBeInTheDocument();
+  expect(screen.queryByText(/^0 plan customers$/)).not.toBeInTheDocument();
+  expect(screen.queryByText('$0')).not.toBeInTheDocument();
 });

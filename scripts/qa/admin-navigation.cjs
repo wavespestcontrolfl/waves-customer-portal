@@ -48,7 +48,6 @@ async function main() {
         '/tech/dictation/availability': { available: false },
         '/tech/rewards-scoreboard/availability': { available: false },
         '/admin/customers': { customers: [], total: 0, totalPages: 1 },
-        '/admin/customers/intelligence': { totalCustomers: 0, distribution: {}, atRiskCustomers: [], pendingOutreach: [], upsells: [] },
         '/admin/leads': { leads: [], total: 0, stats: {} },
         '/admin/leads/sources': { sources: [] },
         '/admin/dispatch/technicians': { technicians: [] },

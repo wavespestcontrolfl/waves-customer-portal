@@ -89,3 +89,15 @@ describe("composer opened from a technician's Text link", () => {
     expect(JSON.parse(post[1].body).customerId).toBeUndefined();
   });
 });
+
+describe("control size", () => {
+  // Messages controls are 44 px at every width (phone-first contract): the page sets the shared comfortable
+  // density, so a computer with a mouse no longer gets the old 28 and 36 px button sizes.
+  it("draws the page's buttons at the comfortable size", async () => {
+    mount("admin", textLink);
+    await screen.findByRole("textbox", { name: "Text message" });
+    const send = screen.getByRole("button", { name: "Send", exact: true });
+    expect(send.closest("[data-ui-density]")).toHaveAttribute("data-ui-density", "comfortable");
+    expect(send).toHaveClass("ui-control-comfortable");
+  });
+});

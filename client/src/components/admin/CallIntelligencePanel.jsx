@@ -215,11 +215,11 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
   const isAdmin = state.isAdmin === true;
 
   return (
-    <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline rounded-md" id={`call-intel-${callId}`}>
+    <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md" id={`call-intel-${callId}`}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring min-h-11 sm:min-h-0"
+        className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring min-h-11"
         aria-expanded={open}
       >
         <span className="text-14 text-ink-tertiary font-medium">Call intelligence</span>
@@ -439,7 +439,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                 const stale = Number.isFinite(latestSeen) && c.source === "ai" && c.last_seen_generation != null && Number(c.last_seen_generation) < latestSeen;
                 const isEditing = editing?.id === c.id;
                 return (
-                  <li key={c.id} className="border-hairline rounded-md bg-white p-2 space-y-1">
+                  <li key={c.id} className="border-hairline border-zinc-200 rounded-md bg-white p-2 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={c.party === "waves" ? "strong" : "neutral"}>{c.party === "waves" ? "Waves" : "Customer"}</Badge>
                       <span className="text-14 text-ink-tertiary">{KIND_LABEL[c.kind] || humanize(c.kind)}</span>

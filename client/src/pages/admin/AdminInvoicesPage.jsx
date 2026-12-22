@@ -2643,7 +2643,7 @@ function InvoiceList({
                         <div
                           role="group"
                           aria-label="Invoice actions"
-                          className="u-mobile-slider mb-3 flex gap-2 px-4 md:flex-wrap"
+                          className="u-mobile-slider u-action-row mb-3 flex gap-2 px-4 md:flex-wrap"
                         >
                           {payerActions.canSendInitial && (
                             <TapButton onClick={() => handleSend(inv)}>Send</TapButton>
@@ -7068,7 +7068,7 @@ function CreateInvoice({
             disabled={builderBusy}
           />
         </label>
-        <div className="u-mobile-slider flex gap-2">
+        <div className="u-mobile-slider u-action-row flex gap-2">
           <TapButton
             onClick={retrySchedule}
             loading={saving}
@@ -8657,7 +8657,7 @@ function FollowupPanel({ invoiceId, showToast }) {
         </div>
       )}
       {seq?.status === "active" && (
-        <div className="u-mobile-slider flex gap-2">
+        <div className="u-mobile-slider u-action-row flex gap-2">
           <TapButton disabled={busy} onClick={sendNow}>
             Send next now
           </TapButton>

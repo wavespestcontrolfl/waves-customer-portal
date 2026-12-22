@@ -1,6 +1,6 @@
-/* Payroll tab: the two lists that hold rows of action buttons are cards, so a row of three or more
-   buttons gets the full width and swipes sideways only when it is too narrow for them. Up to 1100px
-   the shared records layout (ui-workspace.css) builds each card. */
+/* Payroll tab: lists shown as cards. Up to 1100px the shared records layout (ui-workspace.css) builds
+   each card. A row of three or more buttons gets the full width of the card and swipes sideways only
+   when it is too narrow for them. */
 
 /* W-2 employees: one card for each employee at every width. These rules carry the shared card to
    wider screens, with two settings on a line. */
@@ -35,4 +35,9 @@
   /* Mercury takes the full width of the card, under its own label: its buttons need the room. */
   .payroll-check-records > table > tbody > .ui-table-row > .payroll-check-wide[data-label] { display: block; }
   .payroll-check-records > table > tbody > .ui-table-row > .payroll-check-wide[data-label]::before { display: block; margin-bottom: 4px; }
+}
+
+/* Time off and pay lines: one card for each row up to 1100px. An empty note or action leaves no empty line. */
+@media (max-width: 1100px) {
+  .payroll-list-records > table > tbody > .ui-table-row > .ui-table-cell:empty { display: none; }
 }

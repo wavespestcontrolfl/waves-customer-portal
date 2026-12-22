@@ -51,7 +51,6 @@ const CALL_LOG_ROUTES = [
   ['GET', `/admin/calls?id=${CALL_ID}`, null],
   ['GET', '/admin/calls?search=smith', null],
   ['GET', '/admin/calls/route-calibration?days=30', null],
-  ['GET', `/admin/calls/${CALL_ID}`, null],
   ['POST', `/admin/calls/${CALL_ID}/route-feedback`, { verdict: 'correct' }],
 ];
 

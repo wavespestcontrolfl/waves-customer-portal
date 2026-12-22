@@ -98,7 +98,7 @@ router.post('/', async (req, res, next) => {
       const { payer, error, inactive, created } = await PayerService.findOrCreatePayerByEmail(body);
       if (inactive) {
         return res.status(409).json({
-          error: 'A deactivated payer already uses this AP email — reactivate or edit it in Finance → Payers.',
+          error: 'A deactivated payer already uses this AP email — reactivate or edit it in Money → Payers.',
         });
       }
       if (error) return res.status(400).json({ error });

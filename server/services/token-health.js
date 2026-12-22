@@ -12,6 +12,7 @@ const MODELS = require('../config/models');
 const { TYPESAFE_SYSTEMONE_API, TYPESAFE_PINNED_MODEL_RE, WORKERS_AI_ACCOUNTS_API, workersAiDecisionModel } = require('./llm/call');
 
 const { etDateString } = require('../utils/datetime-et');
+const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps } = require('./token-health-ops');
 
 const GBP_LOCATION_KEYS = ['LWR', 'PARRISH', 'SARASOTA', 'VENICE'];
 
@@ -37,6 +38,7 @@ const KNOWN_PLATFORMS = new Set([
   'stripe', 'twilio', 'anthropic', 'openai', 'gemini', 'typesafe', 'cloudflare_workers_ai', 'google',
   'sendgrid',
   'github',
+  ...OPS_PLATFORMS,
 ]);
 
 // Location ids used by google-business.js for OAuth token storage in
@@ -1090,6 +1092,7 @@ const PLATFORM_CHECKERS = {
   google: checkGoogle,
   sendgrid: checkSendGrid,
   github: checkGitHub,
+  ...Object.fromEntries(OPS_PLATFORMS.map((p) => [p, () => checkOpsPlatform(p, upsertResult)])),
 };
 
 const TokenHealthService = {
@@ -1140,6 +1143,7 @@ const TokenHealthService = {
     results.push(await checkGoogle());
     results.push(await checkSendGrid());
     results.push(await checkGitHub());
+    results.push(...(await checkAllOps(upsertResult)));
 
     results = await recheckErrors(results, recheckDelayMs);
 

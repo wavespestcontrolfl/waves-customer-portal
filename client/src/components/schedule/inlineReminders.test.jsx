@@ -277,3 +277,16 @@ describe('Inline reminder rendering across schedule views', () => {
     expect(fallback.inlineIds.size).toBe(0);
   });
 });
+
+describe('mobile reminder card tech button', () => {
+  afterEach(cleanup);
+
+  it('reads just "Tech" when a teammate is assigned and "+ Assign" when not', async () => {
+    const { RouteReminderRow } = await import('./InlineReminderCard');
+    const props = { mobile: true, canAssign: true, technicians: [TECH_1], onReassign: vi.fn(), onStatusChange: vi.fn() };
+    const { rerender } = render(<RouteReminderRow reminder={REMINDER_TIMED} {...props} />);
+    expect(screen.getByRole('button', { name: 'Technician: Alex Field' })).toHaveTextContent(/^Tech$/);
+    rerender(<RouteReminderRow reminder={{ ...REMINDER_TIMED, assignedToId: null, assignedToName: null }} {...props} />);
+    expect(screen.getByRole('button', { name: 'Assign teammate' })).toHaveTextContent(/^\+Assign$/);
+  });
+});

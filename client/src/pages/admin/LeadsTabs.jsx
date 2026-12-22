@@ -1025,17 +1025,20 @@ function fmtMoneyExact(v) {
 function fmtPct(v) {
   return v != null ? v.toFixed(1) + "%" : "--";
 }
+// Minutes in plain words: "under 1 min", "12 min", "3 h 5 min", "35 d 10 h".
+// A long wait reads as days, never as a clock past 24 hours ("850:19:00").
 function fmtTime(min) {
   if (min == null) return "--";
   const numericMinutes = Number(min);
   if (!Number.isFinite(numericMinutes)) return "--";
-  const totalSeconds = Math.max(0, Math.round(numericMinutes * 60));
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  return [hours, minutes, seconds]
-    .map((value) => String(value).padStart(2, "0"))
-    .join(":");
+  const total = Math.max(0, Math.round(numericMinutes));
+  if (total < 1) return "under 1 min";
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const minutes = total % 60;
+  if (days) return hours ? `${days} d ${hours} h` : `${days} d`;
+  if (hours) return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
+  return `${minutes} min`;
 }
 // Short "M/D" for the Speed-to-Lead fresh-start baseline label. Pinned to ET:
 // speedToLeadSince is an ET-midnight cutoff, so a non-ET browser would otherwise
@@ -1155,6 +1158,10 @@ const LOST_REASONS = [
     label: "Other",
   },
 ];
+// The lost-reasons chart counts stored codes ("no_response"): show the words the
+// Mark lost popup offers, and plain words for a code it does not list.
+const lostReasonLabel = (reason) =>
+  LOST_REASONS.find((option) => option.value === reason)?.label ?? String(reason).replace(/_/g, " ");
 
 // ═══════════════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
@@ -3454,7 +3461,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               />{" "}
             </>
           )}
-          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} />{" "}
+          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
           <MetricCard
             label="Average speed to lead"
             value={
@@ -3481,7 +3488,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             }
           />{" "}
           <MetricCard
-            label="Monthly ROI"
+            label="Monthly ROI" sub="Paid sources only"
             value={ov.roi != null ? fmtPct(ov.roi) : "--"}
             alert={ov.roi < 0}
           />{" "}
@@ -3813,7 +3820,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       <span
                         className={`inline-block w-2.5 h-2.5 rounded-sm bg-current ${pieClasses[i % pieClasses.length]}`}
                       />{" "}
-                      <span className="text-zinc-900">{r.reason}</span>{" "}
+                      <span className="text-zinc-900">{lostReasonLabel(r.reason)}</span>{" "}
                       <span className="text-ink-secondary">{r.count}</span>{" "}
                     </div>
                   ))}

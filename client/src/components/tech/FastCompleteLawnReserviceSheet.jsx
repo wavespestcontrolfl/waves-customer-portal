@@ -37,6 +37,7 @@
 // then needs the full form).
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
+import { customerMessagesFromContext } from './CustomerMessages';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -64,7 +65,7 @@ import {
 } from './FastCompleteVoiceFill';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
-  LastTechHandoffStrip, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
+  HandoffAndMessages, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { Button, ActionFeedback, Input, Select } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -297,6 +298,7 @@ function contextFrom(data, service) {
     wrapUp: data?.wrapUp === true,
     fastCompletePhase1: data?.fastCompletePhase1 === true,
     lastTechHandoff: handoffFromContext(data),
+    customerMessages: customerMessagesFromContext(data),
     undoSend: undoSendFromContext(data),
   };
 }
@@ -644,14 +646,14 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip enabled={ctx.fastCompletePhase1 === true} handoff={ctx.lastTechHandoff} />
+          <HandoffAndMessages enabled={ctx.fastCompletePhase1 === true} ctx={ctx} hideReported={asks.shows} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           {/* The "They told us" block, when it shows items, already leads with the booking words. */}
           {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} other={picker.button} popover={picker.popover} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
+          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
           <ChoiceSection title="Treating for" columns={2}>
             {TURF_ISSUE_OPTIONS.map((label) => (
               <Chip disabled={locked} key={label} label={label} pressed={form.issues.has(label)} onClick={() => toggleIssue(label)} />
@@ -706,7 +708,7 @@ function CustomerRequest({ request }) {
 }
 
 // The last lawn visit's products as suggestions, then anything the tech adds.
-function ProductsSection({ ctx, form, products, locked, other, popover, heardLines = null }) {
+function ProductsSection({ ctx, form, products, locked, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate, removeRow } = products;
   const hint = ctx.lastVisit ? 'Tap what you applied' : 'Add what you applied';
   return (
@@ -715,8 +717,9 @@ function ProductsSection({ ctx, form, products, locked, other, popover, heardLin
         <h3 className="tech-visit-section-title">Products used</h3>
         <span className="tech-visit-muted">{hint}</span>
       </div>
+      {search}
       {!rows.length && <p className="tech-visit-muted">No earlier lawn visit products on record. Add what you applied.</p>}
-      <div className="tech-visit-tile-grid">
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
         {rows.map((row) => (
           <ProductTile key={row.productId} row={row} locked={locked} onClick={() => (row.active ? updateRow(row.productId, { active: false }) : activate(row.productId))} />
         ))}

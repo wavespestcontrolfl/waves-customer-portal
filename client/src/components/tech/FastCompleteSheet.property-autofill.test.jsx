@@ -106,7 +106,8 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · 6 gal · 3,200 sq ft');
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Sized for 3,200 sq ft');
+    expect(screen.getByText('Tank').closest('li').textContent).toBe('Tank6 gal');
     // Must NOT falsely warn over-limit because rateInput='0.4' classifies 2.4 fl oz as 0.03%.
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
 
@@ -238,7 +239,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
     expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Default · size unknown');
-    expect(screen.getByText(/Taurus left out: this home reached the label's yearly limit/i)).toBeTruthy();
+    expect(screen.getByText(/Skip Taurus: yearly label limit reached/)).toBeTruthy();
 
     // Switching to 6 gal still scales Crosscheck & Surfactant cleanly without re-adding capped Taurus SC.
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));

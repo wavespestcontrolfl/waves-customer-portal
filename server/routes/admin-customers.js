@@ -1390,33 +1390,6 @@ function deliverySettledLiveCredit(delivery) {
 // churned_at / active consistency, shared with the Intelligence Bar paths) —
 // imported at top; still re-exported below for this route's test suite.
 
-function mapPipelineCustomer(c, stage = c.pipeline_stage) {
-  return {
-    id: c.id,
-    firstName: c.first_name || '',
-    lastName: c.last_name || '',
-    name: `${c.first_name || ''} ${c.last_name || ''}`.trim(),
-    accountId: c.account_id,
-    profileLabel: c.profile_label,
-    address: formatAddress({
-      line1: c.address_line1,
-      line2: c.address_line2,
-      city: c.city,
-      state: c.state,
-      zip: c.zip,
-    }),
-    phone: c.phone,
-    tier: c.waveguard_tier,
-    monthlyRate: parseFloat(c.monthly_rate || 0),
-    leadScore: c.lead_score,
-    leadSource: c.lead_source,
-    pipelineStage: stage,
-    stageEnteredAt: c.pipeline_stage_changed_at,
-    pipelineStageChangedAt: c.pipeline_stage_changed_at,
-    nextFollowUp: c.next_follow_up_date,
-  };
-}
-
 function toCoordinate(value) {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
@@ -3095,42 +3068,6 @@ router.get('/', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/customers/pipeline — kanban view
-router.get('/pipeline/view', requireAdmin, async (req, res, next) => {
-  try {
-    const limitPerStage = Math.min(500, Math.max(1, parseInt(req.query.limitPerStage) || 100));
-    const result = {};
-    const flatCustomers = [];
-
-    for (const stage of CUSTOMER_STAGES) {
-      const stageQuery = db('customers')
-        .where({ pipeline_stage: stage })
-        .whereNull('deleted_at');
-      const [countRow, revenueRow] = await Promise.all([
-        stageQuery.clone().count('* as count').first(),
-        stageQuery.clone().sum('monthly_rate as total').first(),
-      ]);
-      const customers = await db('customers')
-        .where({ pipeline_stage: stage })
-        .whereNull('deleted_at')
-        .select('*')
-        .orderBy('lead_score', 'desc')
-        .limit(limitPerStage);
-
-      const mappedCustomers = customers.map(c => mapPipelineCustomer(c, stage));
-      flatCustomers.push(...mappedCustomers);
-
-      result[stage] = {
-        count: parseInt(countRow?.count || 0),
-        monthlyRevenue: parseFloat(revenueRow?.total || 0),
-        customers: mappedCustomers,
-      };
-    }
-
-    res.json({ pipeline: result, customers: flatCustomers });
-  } catch (err) { next(err); }
-});
-
 // GET /api/admin/customers/:id/cards — just the saved payment methods.
 // Lightweight endpoint so the MobilePaymentSheet's Card on File picker
 // doesn't have to load the full customer profile (tags, interactions,
@@ -3243,7 +3180,9 @@ router.put('/:id/contact-access', requireAdmin, async (req, res, next) => {
       recordAuditEvent,
     }));
     if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
-    if (outcome.plan.nextLevel === 'full_access') {
+    // Email the holder when full access is new (or was lapsed), not on a
+    // repeat save of a grant the contact already holds.
+    if (outcome.plan.nextLevel === 'full_access' && !outcome.plan.hadLiveGrant) {
       void ContactGrants.notifyHolderOfContactAction({
         customer: outcome.customer,
         contact: outcome.plan.slot,
@@ -7383,6 +7322,7 @@ router.post('/:id/credits', requireAdmin, async (req, res, next) => {
           source: ledgerSource,
           note: ledgerNote || null,
           createdBy,
+          refuseRecentDuplicate: true,
         }, trx);
 
         // Cash-backed prepayment → recognize the money at receipt. No
@@ -7491,7 +7431,6 @@ router._private = {
   stageLifecycleStamps,
   mapCustomerListRow,
   servedLastContactDate,
-  mapPipelineCustomer,
   membershipDetailsChanged,
   normalizeAdminAddressInput,
   parseAnnualPrepayAmount,

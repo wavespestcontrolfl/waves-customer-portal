@@ -127,6 +127,38 @@ describe('MobileDispatchList technician workflow', () => {
   });
 });
 
+describe('MobileDispatchList day card tags', () => {
+  const visit = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', rainAtStop: 9, prepaidAmount: 100 };
+  const renderCard = (service, props) => render(<MobileDispatchList mode="day" date="2026-07-15" compactDay services={[service]} {...props} />);
+
+  it('puts Prepaid on the rain line, away from the name and time', () => {
+    renderCard(visit);
+    expect(screen.getByText('9% rain').closest('.phone-visit-facts')).toContainElement(screen.getByText('Prepaid'));
+    expect(screen.getByText('Pat Sample').parentElement).toHaveTextContent('Pat Sample8:00–9:00 AM');
+  });
+
+  it('still shows Prepaid when the stop has no rain figure', () => {
+    renderCard({ ...visit, rainAtStop: null });
+    expect(screen.getByText('Prepaid')).toBeVisible();
+  });
+
+  it.each([['en_route', 'En route'], ['on_site', 'On site']])('leads an %s card with its status beside the time', (status, label) => {
+    renderCard({ ...visit, status });
+    const tag = screen.getByText(label);
+    expect(tag.parentElement).toHaveTextContent(`${label}8:00–9:00 AM`);
+    expect(tag.compareDocumentPosition(screen.getByText('Pat Sample')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText('8:00–9:00 AM')).toHaveLength(1);
+  });
+
+  it('shows a finished visit\'s tags once when its folded line is opened', () => {
+    renderCard({ ...visit, status: 'completed' });
+    fireEvent.click(screen.getByRole('button', { name: /Pat Sample/ }));
+    expect(screen.getByText('1 Test Lane')).toBeVisible();
+    expect(screen.getAllByText('Done')).toHaveLength(1);
+    expect(screen.getAllByText('Paid')).toHaveLength(1);
+  });
+});
+
 describe('MobileDispatchList closeout-owed badge', () => {
   it('flags a completed stop that still owes its closeout, per the dispatch predicate', () => {
     fetch.mockResolvedValue({ ok: true, json: async () => ({}) });
@@ -685,7 +717,7 @@ describe('MobileDispatchList card button labels', () => {
         onEnRoute={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Technician: Alex Tech' })).toHaveTextContent('ATech');
+    expect(screen.getByRole('button', { name: 'Technician: Alex Tech' })).toHaveTextContent(/^Tech$/);
     expect(screen.getByRole('button', { name: 'Protocol' })).toHaveTextContent('Protocol');
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toHaveTextContent('En route');
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' })).toHaveTextContent('Map');

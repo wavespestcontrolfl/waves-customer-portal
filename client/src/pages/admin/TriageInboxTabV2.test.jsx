@@ -69,6 +69,19 @@ describe('reschedule proposal controls', () => {
   });
 });
 
+describe('Deny question', () => {
+  it('shows every "What was wrong?" choice in a grid, not a sliding row (answer sets stay fully visible)', async () => {
+    render(<TriageInboxTabV2 />);
+    const ordinaryCard = (await screen.findByText('Ordinary Card')).closest('.py-4');
+    fireEvent.click(within(ordinaryCard).getByRole('button', { name: /deny/i }));
+    const group = await screen.findByRole('group', { name: 'Wrong parts' });
+    expect(within(group).getAllByRole('button').map((b) => b.textContent))
+      .toEqual(['Name', 'Address', 'Service', 'Date / time', 'SMS consent', 'Spam vs legit', 'Routing (wrong call)']);
+    expect(group).toHaveClass('grid');
+    expect(group).not.toHaveClass('u-scroll-strip');
+  });
+});
+
 describe('cards a call verdict cannot settle', () => {
   const list = (item) => ({ items: [item], counts: { open: 1, resolved: 0, dismissed: 0 } });
 

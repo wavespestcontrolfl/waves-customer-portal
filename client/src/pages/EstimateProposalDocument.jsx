@@ -158,6 +158,56 @@ const FREQUENCY_VISITS = {
   quarterly: 4, semi_annual: 2, annual: 1,
 };
 
+function acceptedFrequencyKeyOf(data) {
+  const est = data && data.estimate ? data.estimate : {};
+  const acc = data && data.acceptance ? data.acceptance : {};
+  return String(est.acceptedFrequencyKey || acc.selectedFrequency || '').trim();
+}
+
+function matchingPricingFrequency(data) {
+  const freqs = data && data.pricing && Array.isArray(data.pricing.frequencies) ? data.pricing.frequencies : [];
+  if (!freqs.length) return null;
+  const acceptedKey = acceptedFrequencyKeyOf(data);
+  if (acceptedKey) {
+    const byKey = freqs.find((f) => f && (f.key === acceptedKey || f.billingFrequencyKey === acceptedKey));
+    if (byKey) return byKey;
+  }
+  if (freqs.length === 1) return freqs[0];
+  const totals = data.proposal && data.proposal.totals ? data.proposal.totals : null;
+  const annual = totals ? Number(totals.annualRecurring) : 0;
+  return annual > 0 ? (freqs.find((f) => f && Math.abs(Number(f.annual) - annual) < 0.01) || null) : null;
+}
+
+function pestVisitsFromPricing(data) {
+  const match = matchingPricingFrequency(data);
+  if (!match) return null;
+  const rows = Array.isArray(match.perServiceTreatments) ? match.perServiceTreatments : [];
+  const pestRow = rows.find((r) => r && r.service === 'pest_control');
+  const visits = Number(pestRow?.visitsPerYear ?? match.visitsPerYear);
+  if (Number.isFinite(visits) && visits > 0) return Math.round(visits);
+  return FREQUENCY_VISITS[match.key] || null;
+}
+
+function inclusionVisitsForLine(item, isSynthesized, data) {
+  if (item.frequency === 'per_application') return Number(item.visitsPerYear) || null;
+  if (isSynthesized && item.frequency === 'monthly') {
+    const explicit = Number(item.visitsPerYear);
+    return explicit > 0 ? explicit : pestVisitsFromPricing(data);
+  }
+  return FREQUENCY_VISITS[item.frequency] || null;
+}
+
+function inclusionItemsForRecurringLine(slug, item, isSynthesized, data, rowScope) {
+  const visits = inclusionVisitsForLine(item, isSynthesized, data);
+  const items = proposalInclusions(glassRowInclusions(slug, visits, false), rowScope);
+  if (!items) return null;
+  if (isSynthesized && item.frequency === 'monthly' && !visits) {
+    const filtered = items.filter((line) => !/^Protected \d+× a year\b/.test(line));
+    return filtered.length ? filtered : null;
+  }
+  return items;
+}
+
 function InfoRow({ label, children }) {
   if (children == null || children === '') return null;
   return (
@@ -424,14 +474,11 @@ export default function EstimateProposalDocument({ data, token }) {
     const seen = new Map();
     for (const { item, slug } of recurringLines) {
       if (seen.has(slug)) continue;
-      const visits = item.frequency === 'per_application'
-        ? (Number(item.visitsPerYear) || null)
-        : (FREQUENCY_VISITS[item.frequency] || null);
-      const items = proposalInclusions(glassRowInclusions(slug, visits, false), slugScopes.get(slug));
+      const items = inclusionItemsForRecurringLine(slug, item, isSynthesized, data, slugScopes.get(slug));
       if (items) seen.set(slug, { key: slug, title: 'What this service includes', items });
     }
     return [...seen.values(), ...oneTimeStacks];
-  }, [isCommercial, pestRecurringOnly, authoredTermsPresent, buildings, programList, scope, oneTimeBreakdownItems, isSynthesized]);
+  }, [isCommercial, pestRecurringOnly, authoredTermsPresent, buildings, programList, scope, oneTimeBreakdownItems, isSynthesized, data]);
 
   // Terms line — only claims the estimate page itself already makes for the
   // same services. Authored terms govern (neutral line beside them, never a

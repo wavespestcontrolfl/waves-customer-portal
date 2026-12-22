@@ -689,33 +689,6 @@ function sourceLabel(source) {
   return labels[source] || String(source || "Unknown").replace(/_/g, " ");
 }
 
-const FLORIDA_COMPLIANCE_ITEMS = [
-  {
-    title: "Automatic renewal disclosure",
-    body: "Service contracts with automatic renewal terms should disclose those terms clearly and conspicuously. For covered 12-month-plus contracts that renew for more than one month, send renewal notice 30-60 days before the cancellation deadline and support cancellation through the same acceptance method.",
-    citation: "Fla. Stat. 501.165",
-    href: "https://www.flsenate.gov/Laws/Statutes/2025/501.165",
-  },
-  {
-    title: "No unfair or deceptive billing practice",
-    body: "Keep payment timing, saved-payment use, processing fees, cancellation, and revocation terms easy to understand so the billing practice does not create avoidable FDUTPA risk.",
-    citation: "Fla. Stat. 501.204",
-    href: "https://www.leg.state.fl.us/statutes/index.cfm/index.cfm?App_mode=Display_Statute&URL=0500-0599/0501/Sections/0501.204.html",
-  },
-  {
-    title: "Electronic signature record",
-    body: "Capture the customer's intent to sign electronically and retain the electronic record, signature, initials, IP address, user agent, timestamp, and exact contract snapshot.",
-    citation: "Fla. Stat. 668.50",
-    href: "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0600-0699/0668/Sections/0668.50.html",
-  },
-  {
-    title: "Personal information security",
-    body: "Use reasonable safeguards for electronic personal information and retain only processor-safe payment tokens. Do not treat this admin contract view as a place to store raw card data.",
-    citation: "Fla. Stat. 501.171",
-    href: "https://www.leg.state.fl.us/statutes/index.cfm?App_mode=Display_Statute&URL=0500-0599/0501/Sections/0501.171.html",
-  },
-];
-
 function paymentMethodLabel(method) {
   if (!method) return "No payment method selected";
   const methodType = method.methodType || method.method_type;
@@ -894,17 +867,6 @@ function ElectronicAuthorizationContractV2({
   const signedAt = signedTimestamp
     ? `${fmtDate(signedTimestamp)} · ${new Date(signedTimestamp).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}`
     : "Not signed";
-  const requestedAt = latestContract?.createdAt
-    ? new Date(latestContract.createdAt)
-    : latest?.createdAt
-      ? new Date(latest.createdAt)
-      : new Date();
-  const requestedLabel = requestedAt.toLocaleDateString("en-US", {
-    month: "long",
-    day: "numeric",
-    year: "numeric",
-  });
-  const contractDate = requestedAt.toLocaleDateString("en-US");
   const signerName =
     `${customer.firstName || ""} ${customer.lastName || ""}`.trim() ||
     "Customer";
@@ -973,9 +935,6 @@ function ElectronicAuthorizationContractV2({
     latestContract || latest || selectedPaymentMethod || defaultCard;
   const hasSignedAuthorization =
     latestContract?.status === "signed" || consents.length > 0;
-  const displayedContractText =
-    latestContract?.contractTextSnapshot ||
-    ["AutoPay Authorization", displayedText].join("\n\n");
   const updateContractForm = (key, value) =>
     setContractForm((prev) => ({ ...prev, [key]: value }));
   const canCreateContract = !!selectedPaymentMethodId;
@@ -1781,165 +1740,19 @@ function ElectronicAuthorizationContractV2({
                 />{" "}
                 <ContractMeta label="Signed" value={signedAt} />{" "}
               </div>{" "}
-              <SectionTitle>Contract Preview</SectionTitle>{" "}
-              <div className="rounded-md border-hairline border-zinc-200 bg-surface-card p-4">
-                {" "}
-                <div className="flex items-start justify-between gap-4 pb-4 border-b border-hairline border-zinc-200">
-                  {" "}
-                  <div>
-                    {" "}
-                    <div className="text-14 font-medium text-ink-primary">
-                      Waves Pest Control
-                    </div>{" "}
-                    <div className="text-14 text-ink-secondary mt-1">
-                      Signature requested on {requestedLabel}
-                    </div>{" "}
-                  </div>{" "}
-                  <Badge
-                    tone={
-                      latestContract
-                        ? contractStatusTone(latestContract.status)
-                        : hasSignedAuthorization
-                          ? "accent"
-                          : "neutral"
-                    }
-                  >
-                    {latestContract
-                      ? statusLabel(latestContract.status)
-                      : hasSignedAuthorization
-                        ? "Signed"
-                        : "Draft"}
-                  </Badge>{" "}
-                </div>{" "}
-                <div className="py-4 border-b border-hairline border-zinc-200">
-                  {" "}
-                  <div className="text-18 font-semibold text-ink-primary mb-3">
-                    AutoPay Authorization
-                  </div>{" "}
-                  <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3 text-14">
-                    {" "}
-                    <div>
-                      {" "}
-                      <div className="text-14 text-ink-secondary mb-1">
-                        Business
-                      </div>{" "}
-                      <div className="text-ink-primary">Waves Pest Control</div>{" "}
-                      <div className="text-ink-secondary mt-1">
-                        contact@wavespestcontrol.com
-                      </div>{" "}
-                      <div className="text-ink-secondary">
-                        (941) 318-7612
-                      </div>{" "}
-                    </div>{" "}
-                    <div>
-                      {" "}
-                      <div className="text-14 text-ink-secondary mb-1">
-                        Recipient
-                      </div>{" "}
-                      <div className="text-ink-primary">{signerName}</div>{" "}
-                      <div className="text-ink-secondary mt-1">
-                        {customer.email || "No email on file"}
-                      </div>{" "}
-                      <div className="text-ink-secondary">
-                        {customer.phone || "No phone on file"}
-                      </div>{" "}
-                    </div>{" "}
-                  </div>{" "}
-                  <div className="mt-4 text-14 leading-5 text-ink-primary">
-                    This contract is between Waves Pest Control (the Business)
-                    and {signerName} (the Client) dated {contractDate}.
-                  </div>{" "}
-                </div>{" "}
-                <div className="py-4 border-b border-hairline border-zinc-200">
-                  {" "}
-                  <div className="text-14 text-ink-secondary mb-2">
-                    Terms
-                  </div>{" "}
-                  <div className="text-14 font-medium text-ink-primary mb-2">
-                    AutoPay Authorization
-                  </div>{" "}
+              {latestContract?.contractTextSnapshot && (
+                <>
+                  <SectionTitle>Contract terms</SectionTitle>{" "}
                   <p className="text-14 leading-6 text-ink-primary m-0 whitespace-pre-line">
-                    {displayedContractText}
-                  </p>{" "}
-                  <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken px-3 py-2">
-                    {" "}
-                    <div className="text-14 text-ink-secondary mb-1">
-                      Recipient Initial
-                    </div>{" "}
-                    <div className="h-7 rounded-md border-hairline border-zinc-200 bg-surface-card" />{" "}
-                  </div>{" "}
-                </div>{" "}
-                <div className="pt-4">
-                  {" "}
-                  <div className="text-14 text-ink-secondary mb-2">
-                    Signatures
-                  </div>{" "}
-                  <div className="text-14 text-ink-secondary leading-5 mb-4">
-                    Electronic signatures count as original for all purposes. By
-                    typing their names as signatures below, both parties agree
-                    to the terms and provisions of this agreement.
-                  </div>{" "}
-                  <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {" "}
-                    <ContractMeta
-                      label="Business signature"
-                      value="Waves Pest Control"
-                    />{" "}
-                    <ContractMeta
-                      label="Business date signed"
-                      value={contractDate}
-                    />{" "}
-                    <ContractMeta
-                      label="Recipient signature"
-                      value={
-                        latestContract?.signedName ||
-                        (hasSignedAuthorization ? signerName : "")
-                      }
-                    />{" "}
-                    <ContractMeta
-                      label="Recipient date signed"
-                      value={signedTimestamp ? fmtDate(signedTimestamp) : ""}
-                    />{" "}
-                  </div>{" "}
-                </div>{" "}
-              </div>{" "}
+                    {latestContract.contractTextSnapshot}
+                  </p>
+                </>
+              )}
               <div className="mt-4 rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3 text-14 text-ink-secondary leading-5">
                 This authorization covers saved-payment use only. Service scope,
                 visit frequency, renewal terms, and cancellation policy remain
                 controlled by the customer&apos;s service agreement and account
                 record.
-              </div>{" "}
-              <div className="mt-4">
-                {" "}
-                <SectionTitle>Florida Compliance Reference</SectionTitle>{" "}
-                <div className="c360-contract-grid grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {FLORIDA_COMPLIANCE_ITEMS.map((item) => (
-                    <div
-                      key={item.title}
-                      className="rounded-md border-hairline border-zinc-200 bg-surface-sunken p-3"
-                    >
-                      {" "}
-                      <div className="text-14 font-medium text-ink-primary">
-                        {item.title}
-                      </div>{" "}
-                      <div className="text-14 text-ink-secondary leading-5 mt-1">
-                        {item.body}
-                      </div>{" "}
-                      <a
-                        href={item.href}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex mt-2 text-14 text-ink-primary hover:underline"
-                      >
-                        {item.citation}
-                      </a>{" "}
-                    </div>
-                  ))}
-                </div>{" "}
-                <div className="mt-2 text-14 text-ink-secondary leading-5">
-                  Internal compliance reference only. Final customer-facing
-                  contract language should be reviewed by counsel before use.
-                </div>{" "}
               </div>{" "}
             </div>{" "}
           </CardBody>{" "}
@@ -3597,12 +3410,12 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
       setDirection("add");
       setFundKind("prepayment");
       setMethod("cash");
-      load();
-      if (onChanged) onChanged();
+      if (onChanged) onChanged(); // the record's after-save refresh: success only
     } catch (e) {
       setErr(e.message || "Failed to update credit");
     } finally {
       setSaving(false);
+      load(); // after a refusal too: a repeat save then shows the credit it booked
     }
   };
 
@@ -3873,22 +3686,8 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
       options.push({ value: service.name, label: service.name });
     }
   }
-  const serviceKey = annualPrepaySuggestionLabelKey(serviceType);
-  const selected = options.find((option) => option.value === serviceType)
-    || options.find((option) => serviceKey && annualPrepaySuggestionLabelKey(option.value) === serviceKey);
 
   return <>
-    <label className="block sm:col-span-2">
-      <div className="text-14 text-ink-secondary mb-1">Service plan</div>
-      <Select
-        value={selected?.value || "__custom__"}
-        onChange={(e) => onChange(e.target.value === "__custom__" ? "" : e.target.value)}
-        className="w-full"
-      >
-        {options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-        <option value="__custom__">Custom label</option>
-      </Select>
-    </label>
     <label className="block sm:col-span-2">
       <div className="text-14 text-ink-secondary mb-1">Service covered</div>
       <Input
@@ -8261,7 +8060,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
               {field.key === "apEmail" && (
                 <div className="text-14 text-ink-secondary mb-2">
                   Without an email, invoices to this payer can’t be delivered
-                  until one is added in Finance → Payers.
+                  until one is added in Money → Payers.
                 </div>
               )}
             </div>

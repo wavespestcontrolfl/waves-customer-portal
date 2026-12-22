@@ -380,19 +380,19 @@ describe("Use ticks on the Job tab", () => {
     expect(screen.getAllByText("Fixture substitute").length).toBeGreaterThan(0);
   });
 
-  it("no restock sized for the old selection: Order more is gone while a tick is re-read, and an open confirmation does not survive it", async () => {
+  it("no restock sized for the old selection: the order-list button is gone while a tick is re-read, and an open confirmation does not survive it", async () => {
     await mount();
     await screen.findByLabelText("Use Fixture optional");
     fireEvent.click(document.getElementById("job-card-product-opt"));
-    fireEvent.click(await screen.findByRole("button", { name: "Order more" }));
-    expect(screen.getByRole("button", { name: "Tap again to order" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "Add to order list" }));
+    expect(screen.getByRole("button", { name: "Tap again to add" })).toBeInTheDocument();
     hold = deferred();
     fireEvent.click(screen.getByLabelText("Use Fixture optional"));
     await screen.findAllByText("Checking the amounts…");
-    expect(screen.queryByRole("button", { name: /Order more|Tap again to order/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Add to order list|Tap again to add/ })).toBeNull();
     await act(async () => { hold.release(); });
-    expect(await screen.findByRole("button", { name: "Order more" })).not.toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Tap again to order" })).toBeNull();
+    expect(await screen.findByRole("button", { name: "Add to order list" })).not.toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Tap again to add" })).toBeNull();
   });
 
   it("a tick clears the Tank search's product and result, and the next search reads the same ticks", async () => {

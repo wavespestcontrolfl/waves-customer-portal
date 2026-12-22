@@ -829,11 +829,36 @@ function parseJson(value, fallback = {}) {
 }
 
 /**
+ * The stored contract and price snapshot with the staff edit on the customer's
+ * link applied (staff_edits.released; services/assessment-staff-edits.js saves
+ * it and admits only a library slug). A corrected ID reads as the contract
+ * that library entry would have produced at high confidence: a person
+ * identified it, so the label is stated plainly, and an inspection-first
+ * entry stays hedged exactly as it does for any high-confidence ID. A price
+ * snapshot taken for a different service is withheld, never re-priced here.
+ */
+function reportInForce(row) {
+  const contract = parseJson(row.report_contract, {});
+  const pricing = parseJson(row.pricing_snapshot, null);
+  const released = parseJson(row.staff_edits, {}).released || {};
+  const item = LIBRARY_BY_SLUG.get(released.species_slug);
+  if (!item) return { contract, pricing };
+  const corrected = buildPestReportContract({
+    identification: { entry: item, category: item.category, confidence: 'high' },
+    observations: contract.observations,
+    distinguishing_features: contract.distinguishing_features,
+    alternate_slugs: contract.alternate_slugs,
+  });
+  const sameService = corrected.service.key === (contract.service || {}).key;
+  return { contract: { ...contract, ...corrected }, pricing: sameService ? pricing : null };
+}
+
+/**
  * Whitelist a stored identification row into the customer-facing report.
  * Every string comes from the fixed library/templates — never model output.
  */
 function buildPublicPestReport(row = {}) {
-  const contract = parseJson(row.report_contract, {});
+  const { contract, pricing } = reportInForce(row);
   const ident = contract.identification || {};
   const item = ident.slug ? LIBRARY_BY_SLUG.get(ident.slug) : null;
   const { label, hedged, specificity } = publicIdentificationLabel(contract);
@@ -885,7 +910,7 @@ function buildPublicPestReport(row = {}) {
         : (service.key ? null : 'We confirm this one in person first — the inspection is free and the quote comes from what we actually find.'),
     },
     // Server-computed at claim time by the pricing engine; re-clamped at egress.
-    pricing: sanitizePricingSnapshot(parseJson(row.pricing_snapshot, null)),
+    pricing: sanitizePricingSnapshot(pricing),
   };
 }
 

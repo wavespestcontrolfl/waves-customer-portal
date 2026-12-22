@@ -609,6 +609,55 @@ async function confirmPairOnRoads(pairs, { sourceLegs, floor, config, travel }) 
   }
 }
 
+// Real-road drive of a 1-stop source day: home -> stop -> home, propagating
+// outbound arrival, window wait, and service duration onto the return leg.
+async function loneStopSourceRoadDrive(sourceLegs, travel) {
+  if (!sourceLegs || !sourceLegs.date || !sourceLegs.home || !sourceLegs.stop) return null;
+  const { date, home, stop } = sourceLegs;
+  const dep1 = Number.isFinite(sourceLegs.firstDepMin) ? sourceLegs.firstDepMin : sourceLegs.firstStartMin;
+  if (!Number.isFinite(dep1)) return null;
+  const leg = (from, to, departureMin) => ({ date, from, to, departureMin });
+  const t1 = await lookupOneGoogleLeg(leg(home, stop, dep1), travel);
+  if (t1 == null) return null;
+  const start1 = Math.max(dep1 + t1, Number.isFinite(sourceLegs.firstStartMin) ? sourceLegs.firstStartMin : dep1 + t1);
+  const dep2 = Math.round(start1 + (Number.isFinite(sourceLegs.firstDurationMin) ? sourceLegs.firstDurationMin : 0));
+  const t2 = await lookupOneGoogleLeg(leg(stop, home, dep2), travel);
+  return t2 == null ? null : round2(t1 + t2);
+}
+
+/**
+ * Confirm the top qualifying 1-stop day-clearing candidates on real Google roads.
+ * Always requires real Google confirmation (fails closed when unavailable).
+ */
+async function confirmLoneStopOnRoads(candidates, { sourceLegs, floor, config, travel }) {
+  if (!Array.isArray(candidates) || !candidates.length) return null;
+  if (!config || config.roadCheckEnabled !== true || !travel || !(floor > 0)) return null;
+  try {
+    const sourceDrive = await loneStopSourceRoadDrive(sourceLegs, travel);
+    if (sourceDrive == null) return null;
+    for (const candidate of candidates.slice(0, ROAD_CHECK_SLOTS)) {
+      const addedDrive = await sameDestRoadAdded(candidate.roadSpec, travel);
+      if (addedDrive == null) continue;
+      const saving = round2(sourceDrive - addedDrive);
+      if (saving >= floor) {
+        return {
+          candidate,
+          road: {
+            source_drive_minutes: sourceDrive,
+            added_drive_minutes: addedDrive,
+            saving_minutes: saving,
+            source: 'google',
+          },
+        };
+      }
+    }
+    return null;
+  } catch (err) {
+    logger.warn(`[auto-dispatch] lone-stop road check failed (fail closed): ${err.message}`);
+    return null;
+  }
+}
+
 // For the run's log line: how many route-matrix legs the run bought.
 function spendOf(travel) {
   return travel && typeof travel.diagnostics === 'function' ? travel.diagnostics().elements : 0;
@@ -620,6 +669,6 @@ function roadResultOf(cand) {
 }
 
 module.exports = {
-  ROAD_LEGS, ROAD_CHECK_SLOTS, roadLegsOf, createRunTravel, deferredToApply, pass1Travel, confirmOnRoads, confirmPairOnRoads, roadResultOf, spendOf,
-  _internals: { ROAD_RESULT, roadDetour, roadSaving, legsFor, roadCheckBudget, sourceDayRoadDrive, sameDestRoadAdded },
+  ROAD_LEGS, ROAD_CHECK_SLOTS, roadLegsOf, createRunTravel, deferredToApply, pass1Travel, confirmOnRoads, confirmPairOnRoads, confirmLoneStopOnRoads, roadResultOf, spendOf,
+  _internals: { ROAD_RESULT, roadDetour, roadSaving, legsFor, roadCheckBudget, sourceDayRoadDrive, loneStopSourceRoadDrive, sameDestRoadAdded },
 };
