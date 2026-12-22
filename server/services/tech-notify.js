@@ -21,4 +21,20 @@ async function sendTechNotification(technicianId, { type, message, payload }, { 
   }
 }
 
-module.exports = { sendTechNotification };
+/**
+ * The phone banner that goes with a field technician's card. Technicians only: the owner's own visits write the card on Today
+ * and no banner (owner 2026-12-21, alerts for the second technician). Never throws; false = no banner went out.
+ */
+async function pushFieldTechnician(technicianId, { title, body, url = '/admin/dispatch?tab=schedule', tag }) {
+  try {
+    const tech = await db('technicians').where({ id: technicianId, active: true }).first('role');
+    if (tech?.role !== 'technician') return false;
+    await require('./push-notifications').sendToAdminUser(technicianId, { title, body, url, tag });
+    return true;
+  } catch (err) {
+    logger.warn(`[tech-notify] banner failed for technician ${technicianId}: ${err.code || err.name}`);
+    return false;
+  }
+}
+
+module.exports = { sendTechNotification, pushFieldTechnician };

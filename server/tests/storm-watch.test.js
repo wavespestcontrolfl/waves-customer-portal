@@ -10,7 +10,10 @@ jest.mock('../services/weather-forecast', () => {
   };
 });
 
+jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn().mockResolvedValue({ sent: 1 }) }));
+
 const db = require('../models/db');
+const PushService = require('../services/push-notifications');
 const { getHourlyRainOutlook, getNwsActiveAlerts } = require('../services/weather-forecast');
 const StormWatch = require('../services/storm-watch');
 
@@ -45,7 +48,7 @@ function hourlyAt(chance, when = NOON_ET) {
 // resolves a row only when the queried technician_id is in the set.
 // A second scheduled_services read is the visit-member lookup (rain-fit outdoorStopRows):
 // the grouped stops themselves plus `outside` members the list did not carry, or an error.
-function wireDb({ stops = [], alertedTechIds = [], advisoryRows = [], addOns = [], outside = [], membersError = null } = {}) {
+function wireDb({ role = 'technician', stops = [], alertedTechIds = [], advisoryRows = [], addOns = [], outside = [], membersError = null } = {}) {
   const notifInsert = jest.fn().mockResolvedValue();
   const dedupeWhere = jest.fn();
   const whereIn = jest.fn().mockReturnThis();
@@ -88,6 +91,7 @@ function wireDb({ stops = [], alertedTechIds = [], advisoryRows = [], addOns = [
     if (table === 'scheduled_service_addons') {
       return { whereIn: jest.fn().mockReturnThis(), select: jest.fn().mockResolvedValue(addOns) };
     }
+    if (table === 'technicians') return { where: jest.fn().mockReturnThis(), first: jest.fn().mockResolvedValue({ role }) };
     throw new Error(`Unexpected db('${table}') call`);
   });
   return { notifInsert, dedupeWhere, whereIn };
@@ -95,6 +99,21 @@ function wireDb({ stops = [], alertedTechIds = [], advisoryRows = [], addOns = [
 
 describe('storm-watch sweep', () => {
   beforeEach(() => jest.clearAllMocks());
+
+  test('a storm card also rings the technician once; the owner gets the card and no banner (owner 2026-12-21)', async () => {
+    getHourlyRainOutlook.mockResolvedValue(hourlyAt(70));
+    const own = wireDb({ role: 'admin', stops: [stop()] });
+    await StormWatch.sweep(NOON_ET);
+    expect(own.notifInsert).toHaveBeenCalledTimes(1);
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+    const { notifInsert } = wireDb({ stops: [stop()] });
+    await StormWatch.sweep(NOON_ET);
+    const { message } = notifInsert.mock.calls[0][0];
+    expect(PushService.sendToAdminUser.mock.calls).toEqual([['tech-1', {
+      title: 'Storm near your next stop', body: message, url: '/admin/dispatch?tab=schedule', tag: 'storm_watch_alert:svc-1',
+    }]]);
+    expect(message).toBe('70% chance of storms near your 1:30 PM Venice stop.');
+  });
 
   test('outside ET service hours the sweep is a no-op', async () => {
     const { notifInsert } = wireDb({ stops: [stop()] });
@@ -119,7 +138,7 @@ describe('storm-watch sweep', () => {
     const row = notifInsert.mock.calls[0][0];
     expect(row.technician_id).toBe('tech-1');
     expect(row.type).toBe('storm_watch_alert');
-    expect(row.message).toContain('70% storms');
+    expect(row.message).toContain('70% chance of storms');
     expect(row.message).toContain('1:30 PM');
     expect(row.message).toContain('Venice');
     const payload = JSON.parse(row.payload);
@@ -318,7 +337,7 @@ describe('storm-watch sweep', () => {
     expect(notifInsert).toHaveBeenCalledTimes(1);
     expect(notifInsert.mock.calls[0][0].type).toBe('weather_safety_advisory');
     expect(notifInsert.mock.calls[0][0].message).toContain('Heat Advisory');
-    expect(notifInsert.mock.calls[0][0].message).toContain('no schedule move');
+    expect(notifInsert.mock.calls[0][0].message).toContain('Your schedule does not change.');
   });
 
   test('hourly wind gusts >= 30 mph and FAWN ground-truth fallback emit alert-only weather_safety_advisory', async () => {
@@ -346,7 +365,7 @@ describe('storm-watch sweep', () => {
     expect(fawnRes).toEqual({ checked: 1, alerted: 0, advisories: 1 });
     expect(fawnInsert.mock.calls[0][0].type).toBe('weather_safety_advisory');
     expect(fawnInsert.mock.calls[0][0].message).toContain('North Port');
-    expect(fawnInsert.mock.calls[0][0].message).toContain('no schedule move');
+    expect(fawnInsert.mock.calls[0][0].message).toContain('Your schedule does not change.');
   });
 
   test('P1-8: thunder with null rainChance does not trigger a storm_watch_alert without an active severe NWS alert', async () => {
