@@ -1,4 +1,6 @@
+const { Readable } = require('node:stream');
 const { google } = require('googleapis');
+const MailComposer = require('nodemailer/lib/mail-composer');
 const db = require('../../models/db');
 const logger = require('../logger');
 
@@ -261,6 +263,23 @@ function ownAddress() {
   return sanitizeHeaderValue(process.env.GMAIL_USER_EMAIL || 'contact@wavespestcontrol.com');
 }
 
+// Every file a message carries, inline pictures included (those have a cid), with a loader for
+// its bytes. Read live: the synced rows do not record which files are inline.
+async function listMessageFiles(messageId) {
+  const gmail = await getGmail();
+  const { data } = await gmail.users.messages.get({ userId: 'me', id: messageId, format: 'full' });
+  // An attached email is one file: what is inside it stays inside it.
+  const parts = (part) => (part.filename ? [part] : [part, ...(part.parts || []).flatMap(parts)]);
+  const header = (part, name) => (part.headers || []).find((h) => h.name.toLowerCase() === name)?.value || '';
+  return parts(data.payload || {}).map((part) => ({ part, cid: header(part, 'content-id').replace(/^\s*<|>\s*$/g, '') }))
+    .filter(({ part, cid }) => part.filename || (cid && /^image\//i.test(part.mimeType)))
+    .map(({ part, cid }) => ({
+      filename: part.filename || 'image', contentType: part.mimeType, size: part.body?.size || 0,
+      ...(cid && { cid, contentDisposition: /^inline/i.test(header(part, 'content-disposition')) ? 'inline' : 'attachment' }),
+      load: async () => (part.body?.attachmentId ? getAttachment(messageId, part.body.attachmentId) : Buffer.from(part.body?.data || '', 'base64url')),
+    }));
+}
+
 // The From header of every message this client sends (the Intelligence Bar's compose_email card shows it).
 function fromHeader() {
   return `Waves Pest Control <${ownAddress()}>`;
@@ -314,11 +333,21 @@ function markUncertainSendFailure(err) {
   return err;
 }
 
+// A message with files is uploaded as it is: the JSON request below is only for small ones.
+async function uploadRequest(to, subject, body, { cc, bcc, forward }) {
+  const mail = new MailComposer({ from: fromHeader(), to: sanitizeHeaderValue(to), cc, bcc, subject, html: body + forward.html, attachments: forward.attachments }).compile();
+  // Gmail reads the Bcc header to deliver, then removes it.
+  mail.keepBcc = true;
+  return { requestBody: {}, media: { mimeType: 'message/rfc822', body: Readable.from([await mail.build()]) } };
+}
+
 // options.cc / options.bcc (optional): comma-separated addresses.
+// options.forward (optional): forward-original.js's { html, attachments }.
 async function sendMessage(to, subject, body, threadId = null, inReplyTo = null, options) {
   const gmail = await getGmail();
-  const raw = buildRawMessage(to, subject, body, inReplyTo, options || {});
-  const params = { userId: 'me', requestBody: { raw, ...(threadId ? { threadId } : {}) } };
+  const params = { userId: 'me', ...(options?.forward
+    ? await uploadRequest(to, subject, body, options)
+    : { requestBody: { raw: buildRawMessage(to, subject, body, inReplyTo, options || {}), ...(threadId ? { threadId } : {}) } }) };
 
   await runBeforeSend(gmail, options);
   let res;
@@ -547,6 +576,7 @@ module.exports = {
   listMessages,
   getMessage,
   getAttachment,
+  listMessageFiles,
   sendMessage,
   createDraft,
   ensureLabel,
