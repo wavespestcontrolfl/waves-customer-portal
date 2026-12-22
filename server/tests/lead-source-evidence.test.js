@@ -410,17 +410,17 @@ describe('persistence and sorting helpers', () => {
     expect(raw.bindings.length).toBeGreaterThan(5);
   });
 
-  test('google_lsa source_type renders Google Local Services Ads and aligns with sort SQL', () => {
+  test('google_lsa source_type renders Google LSA and aligns with sort SQL', () => {
     expect(sourceEvidenceForLead({
       lead_type: 'inbound_call',
       first_contact_channel: 'call',
       source_type: 'google_lsa',
       source_channel: 'paid',
-      source_name: 'Google Local Services Ads',
+      source_name: 'Google LSA',
       fbclid: 'later-meta',
     })).toEqual({
       kind: 'google_ads',
-      label: 'Google Local Services Ads',
+      label: 'Google LSA',
       detail: 'Paid local services call',
       basis: 'The recorded lead source is Google Local Services Ads.',
     });
@@ -433,13 +433,13 @@ describe('persistence and sorting helpers', () => {
       source_name: 'Google LSA — Local Services profile line',
     })).toMatchObject({
       kind: 'google_ads',
-      label: 'Google Local Services Ads',
+      label: 'Google LSA',
       detail: 'Paid local services call',
     });
 
     const db = { raw: jest.fn((sql, bindings) => ({ sql, bindings })) };
     const raw = sourceEvidenceLabelSql(db);
-    expect(raw.sql).toContain("= 'google_lsa' THEN 'Google Local Services Ads'");
+    expect(raw.sql).toContain("= 'google_lsa' THEN 'Google LSA'");
   });
 
   test('hasPersistedSourceEvidence detects valid persisted evidence only', () => {

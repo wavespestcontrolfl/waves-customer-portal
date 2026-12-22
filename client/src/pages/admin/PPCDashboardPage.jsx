@@ -208,7 +208,7 @@ function LsaLeadsRow({ summary }) {
 
 function PlatformSplit({ campaigns, lsaSummary }) {
   const cards = ["google_search", "google_lsa"].map((type) => {
-    const label = type === "google_lsa" ? "Local Service Ads" : "Google Search Ads";
+    const label = type === "google_lsa" ? "Google LSA" : "Google Search Ads";
     const typeCamps = campaigns.filter(
       (c) => ranInPeriod(c, "last30d") && (c.campaign_type === type || (type === "google_search" && c.platform === "google_ads" && ["SEARCH", "2"].includes(c.campaign_type))),
     );
