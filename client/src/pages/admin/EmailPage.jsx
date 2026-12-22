@@ -1,9 +1,10 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
+import { cn } from "../../components/ui/cn";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
 import EmailComposer from "./email/EmailComposer";
 import useEmailInbox from "./email/useEmailInbox";
@@ -18,23 +19,9 @@ const EMAIL_SECTIONS = [
 ];
 const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
 
-function defaultDesktopExpanded() {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return true;
-  return window.matchMedia("(min-width: 768px)").matches;
-}
-
+// Counts for the day, folded under the mail so the inbox starts at the top.
 function EmailActivityDisclosure({ mailbox }) {
-  const [open, setOpen] = useState(defaultDesktopExpanded);
-  useEffect(() => {
-    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return undefined;
-    const mq = window.matchMedia("(min-width: 768px)");
-    const onChange = (event) => { if (event.matches) setOpen(true); };
-    if (typeof mq.addEventListener === "function") {
-      mq.addEventListener("change", onChange);
-      return () => mq.removeEventListener("change", onChange);
-    }
-    return undefined;
-  }, []);
+  const [open, setOpen] = useState(false);
   const hasActivityError = Boolean(mailbox.statsState?.error || mailbox.digestState?.error);
   const effectiveOpen = open || hasActivityError;
   const showMeta = !effectiveOpen && mailbox.stats && !mailbox.statsState?.error;
@@ -42,7 +29,7 @@ function EmailActivityDisclosure({ mailbox }) {
     <details
       open={effectiveOpen}
       onToggle={(event) => setOpen(event.currentTarget.open)}
-      className="group mb-5 rounded-md border-hairline border-zinc-200 bg-white"
+      className={cn("mt-5 rounded-md border-hairline border-zinc-200 bg-white", mailbox.selectedEmail && "max-xl:hidden")}
     >
       <summary className="u-focus-ring flex min-h-[44px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-14 font-medium">
         <span>Email activity</span>
@@ -129,12 +116,12 @@ export default function EmailPage({ navigation, active }) {
         <ScheduledWhileDisconnected scheduled={scheduled} editor={editor} mailbox={mailbox} />
       </div> : <>
         {(hasDrafts || storageError) && <ActionFeedback error={storageError} className="mb-4">{recoveryNotice}</ActionFeedback>}
-        <EmailActivityDisclosure mailbox={mailbox} />
         {{
           blocked: () => <BlockedSenders mailbox={mailbox} />,
           scheduled: () => <ScheduledEmails scheduled={scheduled} editor={editor} mailbox={mailbox} />,
           inbox: () => <InboxWithFeedback active={active} mailbox={mailbox} editor={mailEditor} />,
         }[pane]()}
+        <EmailActivityDisclosure mailbox={mailbox} />
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />
   </UiSurface>;

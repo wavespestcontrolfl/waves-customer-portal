@@ -3777,3 +3777,9 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** Reject, Dismiss, Resume and the shadow/suggest switch now use the tab's existing confirmation, as Approve, Accept and Enable auto-send already did (owner OK 2026-12-22). Each dialog states the effect: a rejected profile or dismissed proposal cannot be brought back, and Resume makes paid AI calls.
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
+
+## 2026-12-22 — Email: inbox and conversation layout
+
+**Decision** The thread opens at the last message received, with our answers under it; older messages fold behind one button, and the 420px scroll box is gone. Inbox rows gain initials, phone filters move behind the Filters button, and Email activity folds under the mail. A phone brings an opened email up past the page's sections.
+**Why** The owner approved this layout with the reply screen (owner OK 2026-12-22). The inbox started below a panel of counts, and a reply sat under a box that scrolled inside the page.
+**Retained** Data, requests, actions, filters, URLs, focus return and the confirmation before Trash and Block sender.

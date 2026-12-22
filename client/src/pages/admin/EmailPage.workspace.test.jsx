@@ -163,6 +163,18 @@ describe("Email workspace feedback and request ownership", () => {
     } finally { delete Element.prototype.scrollIntoView; }
   });
 
+  it("folds messages before the last one received, and shows our answer under it", async () => {
+    const mail = (n, extra) => ({ ...a, id: `mail-${n}`, body_text: `Fixture body ${n}`, ...extra });
+    overrides.set("/api/admin/email/thread/thread-a", () => response({ thread: [mail(1), mail(2, { label_ids: ["SENT"] }), a, mail(4, { label_ids: ["SENT"] })] }));
+    mount(); await open();
+    const history = within(screen.getByRole("region", { name: "Email history" }));
+    expect(await history.findByText("Fixture body 4")).toBeInTheDocument();
+    expect(history.getByText(a.body_text)).toBeInTheDocument();
+    expect(history.queryByText("Fixture body 1")).not.toBeInTheDocument();
+    fireEvent.click(history.getByRole("button", { name: "2 earlier messages" }));
+    expect(history.getByText("Fixture body 1")).toBeInTheDocument();
+  });
+
   it("returns to the inbox when a retained message cannot be refreshed", async () => {
     const view = mount();
     fireEvent.change(await open(), { target: { value: "Keep this reply" } });
