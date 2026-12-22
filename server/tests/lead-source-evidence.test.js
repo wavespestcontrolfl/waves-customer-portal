@@ -263,6 +263,7 @@ describe('sourceEvidenceForLead', () => {
     expect(strength({ heard_about: 'radio' })).toEqual(['unknown', null]);
     expect(strength({ source_type: 'referral', first_contact_channel: 'call' })).toEqual(['said', 'caller: Friend or neighbor']);
     expect(strength({ source_type: 'referral', first_contact_channel: 'call', heard_about: 'nextdoor' })).toEqual(['said', 'caller: Nextdoor']);
+    expect(strength({ source_type: 'referral', first_contact_channel: 'call', heard_about: '' })).toEqual(['unknown', null]);
     // The tag on an email's address is a hint, whatever source it names; an office-set source is not.
     expect(strength({ ...saved('google_ads'), first_contact_channel: 'email' })).toEqual(['unknown', null]);
     expect(strength({ source_type: 'referral', first_contact_channel: 'email' })).toEqual(['proven', null]);

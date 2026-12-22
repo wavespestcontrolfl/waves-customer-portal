@@ -688,9 +688,11 @@ describe('handleLeadInquiry — lead-creation guards', () => {
     let state = setupDb();
     await handleLeadInquiry(makeEmail({ from_address: 'sam.homeowner@gmail.com' }), classification());
     expect(insertsFor(state, 'leads')[0].row.heard_about).toBe('nextdoor');
-    for (const from_address of ['notifications@leadrelay.example.com', 'pat.forwarder@gmail.com']) {
+    for (const from_address of ['notifications@leadrelay.example.com', 'pat.forwarder@gmail.com', 'hello@nextdoor.com']) {
       state = setupDb();
-      await handleLeadInquiry(makeEmail({ from_address }), classification());
+      const { extracted } = classification();
+      if (from_address.endsWith('nextdoor.com')) extracted.email = null;
+      await handleLeadInquiry(makeEmail({ from_address }), makeClassification({ extracted }));
       expect(insertsFor(state, 'leads')[0].row.heard_about).toBeNull();
     }
     state = setupDb();

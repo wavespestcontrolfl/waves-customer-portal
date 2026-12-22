@@ -23,6 +23,7 @@ const { isInternalEmailRecipient } = require('../../utils/internal-email-recipie
 const { emailSourceEvidence, ownMailboxAddress } = require('./email-source-tag');
 const { heardAboutFromCallReferral } = require('../heard-about');
 const { isForwardSubject } = require('./email-strip');
+const { LEAD_RELAY_OR_INTERNAL_DOMAIN_RE } = require('./email-decision-router');
 const {
   parseExtractedPhones,
   phoneLast10sFromParsed,
@@ -1291,7 +1292,9 @@ async function notifyFollowUpLeadDraftBell(email, existingLead, classification, 
 // (Nextdoor, Thumbtack, a no-reply form) names itself, and a person forwarding
 // someone else's inquiry speaks for themselves.
 const emailHeardAbout = (email, extracted, automatedSender) => (
-  !automatedSender && !isForwardSubject(email.subject) && senderMatchesRecordAndExtraction(email, email.from_address, extracted.email)
+  !automatedSender && !isForwardSubject(email.subject)
+    && !LEAD_RELAY_OR_INTERNAL_DOMAIN_RE.test(domainFromAddress(email.from_address))
+    && senderMatchesRecordAndExtraction(email, email.from_address, extracted.email)
     ? heardAboutFromCallReferral(extracted.referral_source)
     : null
 );
