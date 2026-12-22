@@ -43,7 +43,7 @@ const et = (col) => `(${col} at time zone 'America/New_York')`;
 // invoice is paid: a won lead that cancelled every visit and paid nothing is not a customer. The first sale is the first
 // visit with a price (a free check does not count), else the first paid invoice.
 const NO_STOP = NOT_A_ROUTE_STOP_STATUSES.map((status) => `'${status}'`).join(', ');
-const visits = (day) => `from scheduled_services s where s.customer_id = ld.customer_id and s.status not in (${NO_STOP}) and s.scheduled_date >= ${day}`;
+const visits = (day) => `from scheduled_services s where s.customer_id = ld.customer_id and s.status not in (${NO_STOP}) and (s.track_state is null or s.track_state <> 'cancelled') and s.scheduled_date >= ${day}`;
 const paid = (since) => `from invoices i where i.customer_id = ld.customer_id and i.status = 'paid' and i.created_at >= ${since} - interval '1 day'`;
 const customerSql = (day, since) => `coalesce(ld.status = 'won' and (exists (select 1 ${visits(day)}) or exists (select 1 ${paid(since)})), false)`;
 const firstSaleSql = (day, since) => `coalesce(
@@ -80,11 +80,13 @@ const CALLERS_SQL = `
   from linked k left join leads ld on ld.id = k.lead_id order by k.created_at`;
 
 /** The real ad during the run: every phone lead of the synced account that Google charged and did not credit back. `answered` null = no call matched
- * yet. A message or a booking is no call, so it is not in the comparison with a practice ad that only knows calls. */
+ * yet. A message or a booking is no call, so it is not in the comparison with a practice ad that only knows calls. Someone
+ * who was a customer before the call is a paid call, but no new customer. */
 const REAL_SQL = `
   select to_char(${et('x.lead_created_at')}, 'YYYY-MM-DD') as date, extract(hour from ${et('x.lead_created_at')})::int as hour,
     extract(minute from ${et('x.lead_created_at')})::int as minute, case when cl.id is null then null else cl.answered_by = 'human' end as answered,
-    ${customerSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as won, ${firstSaleSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as first_sale, ld.customer_id
+    ${customerSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')}
+      and not exists (select 1 from customers cu where cu.id = ld.customer_id and cu.created_at < coalesce(cl.created_at, x.lead_created_at) - interval '5 minutes') as won, ${firstSaleSql(`${et('x.lead_created_at')}::date`, 'x.lead_created_at')} as first_sale, ld.customer_id
   from lsa_leads x left join call_log cl on cl.id = x.call_log_id left join leads ld on ld.id = x.lead_id
   where x.account_id = :account and x.lead_type = 'calls' and x.charged is true and coalesce(x.credit_state, '') <> 'CREDITED' and ${et('x.lead_created_at')}::date between :start::date and :end::date
   order by x.lead_created_at`;
@@ -134,10 +136,10 @@ async function loadCampaign(conn, today) {
   const row = campaigns.find(ownsCampaign);
   if (!row) return null;
   const meta = typeof row.metadata === 'string' ? JSON.parse(row.metadata) : row.metadata || {};
-  const weekBudget = Number(row.daily_budget_current) * 7;
+  const weekBudget = row.daily_budget_current == null ? null : Number(row.daily_budget_current) * 7; // null = Google sent no budget: unknown, not $0
   return {
     id: row.id, account: String(meta.lsa_customer_id), status: row.status, performanceMax: meta.performance_max_present === true, syncedOn: job?.last_success_at ? etDateString(new Date(job.last_success_at)) : null, weekBudget,
-    otherBudget: today < PLAN.followFrom && Math.round(weekBudget) !== Math.round(PLAN.weekBudget) ? Math.round(weekBudget) : null,
+    otherBudget: weekBudget != null && today < PLAN.followFrom && Math.round(weekBudget) !== Math.round(PLAN.weekBudget) ? Math.round(weekBudget) : null,
   };
 }
 
@@ -207,8 +209,9 @@ async function buildLsaSimulation({ now = new Date(), conn = db } = {}) {
   const data = {
     today, plan: { ...PLAN, end: RUN_END, openWeekBudget: OPEN_WEEK_BUDGET }, doneDays, rangeDays: doneDays || PLAN.days, weekBudget: campaign.weekBudget, matt: { places: MATT.places, weeks: matt },
     ad: started ? await realAd(conn, campaign, today) : practiceAd(pool, ad, today),
-    // No comparison after the run: the limit may change again, and then it would no longer be the limit of those days.
-    expected: today > EMAIL_LAST_DAY ? null : { enough: range(CALLS_A_DAY.enough), few: range(CALLS_A_DAY.few), ...(started ? {} : { open: range(CALLS_A_DAY.enough, OPEN_WEEK_BUDGET / 7) }) },
+    // No comparison after the run: the limit may change again, and then it would no longer be the limit of those days. None
+    // either while the limit that the days since Jan 4 need is unknown.
+    expected: today > EMAIL_LAST_DAY || (doneDays > planDays && campaign.weekBudget == null) ? null : { enough: range(CALLS_A_DAY.enough), few: range(CALLS_A_DAY.few), ...(started ? {} : { open: range(CALLS_A_DAY.enough, OPEN_WEEK_BUDGET / 7) }) },
     performanceMax: campaign.performanceMax, otherBudget: campaign.otherBudget,
   };
   return { ...data, text: panelText(data) };
@@ -239,7 +242,7 @@ const totalWords = (t) => `${count(t.calls, 'paid call')}, ${usd(t.spend)}, ${t.
 // The practice ad again, without the $300 limit.
 const openLine = ({ ad: { open }, plan }) => (open ? `Without the ${usd(plan.weekBudget)} limit, up to ${usd(plan.openWeekBudget)} a week: ${totalWords(open.totals)}` : null);
 const mattLine = ({ places }, { week, booked, open, rideAlong }) => `Week of ${monthDay(week)}${rideAlong ? ' (ride-along)' : ''}: ${booked} of ${places} places booked, ${open} open`;
-const limitLine = ({ today, weekBudget }) => (today >= PLAN.followFrom ? `The LSA limit is now ${usd(weekBudget)} a week` : null);
+const limitLine = ({ today, weekBudget }) => (today >= PLAN.followFrom && weekBudget != null ? `The LSA limit is now ${usd(weekBudget)} a week` : null);
 
 // The finished days in one sentence. Google's cost comes a day later than the calls, so the sentence says how far it goes.
 function sumLine({ today, doneDays, ad: { kind, days, totals, costUntil } }) {
@@ -276,7 +279,7 @@ function formatLsaSimulationLines(data) {
     ...(yesterday ? [yesterday] : []),
     `${sumLine(data)}${kind === 'practice' ? '. No money spent' : ''}`,
     ...(kind === 'practice' ? [openLine(data)] : []),
-    ...(doneDays ? [`Expected by now: ${span(expected.enough.calls)} calls if $${plan.price.pest} is enough, ${span(expected.few.calls)} if it is too low`] : []),
+    ...(doneDays && expected ? [`Expected by now: ${span(expected.enough.calls)} calls if $${plan.price.pest} is enough, ${span(expected.few.calls)} if it is too low`] : []),
     ...(limitLine(data) ? [limitLine(data)] : []),
     `Matt, ${mattLine(data.matt, data.matt.weeks[0]).replace('Week', 'week')}`,
     ...warningLines(data),

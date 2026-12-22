@@ -154,6 +154,15 @@ describe('lsa simulation: rows from the database', () => {
     expect(await read('2027-01-12T17:00:00Z', '42.86')).toEqual([null, 'The LSA limit is now $300 a week', 15]); // never raised
   });
 
+  test('a budget that Google did not send is unknown, never $0: no false warning, and no comparison that needs it', async () => {
+    const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-12', 150), campaign: { status: 'active', daily_budget_current: null } }), now: new Date(now) });
+    const before = await read('2027-01-03T17:00:00Z'); // these days follow the plan
+    expect([before.weekBudget, before.otherBudget, before.text.warnings, before.expected.enough.calls.high]).toEqual([null, null, [], 6]);
+    const after = await read('2027-01-12T17:00:00Z');
+    expect([after.text.limit, after.expected]).toEqual([null, null]);
+    expect(formatLsaSimulationLines(after).join()).not.toMatch(/Expected by now|LSA limit/);
+  });
+
   test('the comparison ends on Jan 17 and is gone after the last email: a new limit would not fit those days', async () => {
     const read = (now) => buildLsaSimulation({ conn: fakeConn({ callers: dailyCallers('2027-01-20', 160), campaign: { status: 'active' }, syncedAt: now }), now: new Date(now) });
     const last = await read('2027-01-18T10:30:00Z');

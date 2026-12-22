@@ -30,7 +30,7 @@ const call = (from_phone, over = {}) => add('call_log', { direction: 'inbound', 
 async function person(phone, { status = 'won', visits = [], invoices = [], interest = 'Pest control' } = {}) {
   const customer_id = randomUUID();
   await call(phone);
-  for (const [scheduled_date, visitStatus, estimated_price] of visits) await add('scheduled_services', { customer_id, scheduled_date, status: visitStatus, estimated_price });
+  for (const [scheduled_date, visitStatus, estimated_price, track_state] of visits) await add('scheduled_services', { customer_id, scheduled_date, status: visitStatus, estimated_price, track_state });
   for (const [invoiceStatus, total] of invoices) await add('invoices', { customer_id, status: invoiceStatus, total, created_at: '2026-12-02T15:00:00Z' });
   return add('leads', { phone, status, customer_id, service_interest: interest, created_at: '2026-12-01T15:08:00Z' });
 }
@@ -90,6 +90,7 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
     ['a free check first, then a visit with a price', { visits: [['2026-12-03', 'completed', 0], ['2026-12-10', 'pending', 89.5]] }, true, 89.5],
     ['two services on the first day', { visits: [['2026-12-03', 'pending', 60], ['2026-12-03', 'pending', 40], ['2026-12-20', 'pending', 500]] }, true, 100],
     ['only a visit from before the call', { visits: [['2026-11-20', 'completed', 120]] }, false, 0],
+    ['only a visit cancelled in the tracker', { visits: [['2026-12-03', 'confirmed', 120, 'cancelled']] }, false, 0],
     ['a visit, but the lead was lost', { status: 'lost', visits: [['2026-12-03', 'confirmed', 120]] }, false, 0],
   ])('customer or not: %s', async (_name, person_, won, firstSale) => {
     expect(await oneCaller('+19415550108', person_)).toMatchObject({ lead: true, won, firstSale });
@@ -133,6 +134,19 @@ describeOrSkip('lsa simulation SQL (PostgreSQL)', () => {
     } finally {
       if (gate === undefined) delete process.env.GATE_VISIT_HOLD; else process.env.GATE_VISIT_HOLD = gate;
     }
+  });
+
+  test('the real ad: a customer from before the call is a paid call, but no new customer', async () => {
+    const paidLead = async (phone, created_at) => {
+      const lead_id = await person(phone, { visits: [['2027-01-05', 'pending', 150]] });
+      const { customer_id } = await db('leads').where({ id: lead_id }).first();
+      await db('customers').insert({ id: customer_id, phone, created_at });
+      await add('lsa_leads', { account_id: '1', lead_type: 'calls', charged: true, lead_id, lead_created_at: '2026-12-28T15:12:00Z' });
+    };
+    await paidLead('+19415550130', '2026-06-01T15:00:00Z');
+    await paidLead('+19415550131', '2026-12-28T15:20:00Z'); // became a customer after the call
+    const { rows } = await db.raw(REAL_SQL, { account: '1', start: '2026-12-28', end: '2027-01-10' });
+    expect(rows.map((r) => r.won).sort()).toEqual([false, true]);
   });
 
   test('the real ad: only phone leads that cost money, by the Florida date, with the match to our call', async () => {
