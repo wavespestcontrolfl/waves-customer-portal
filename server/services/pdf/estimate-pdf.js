@@ -367,6 +367,38 @@ function correctiveWorkBlock(ctx, correctiveWork, y) {
 // commercialTermLines now lives in estimate-proposal-billing.js (one
 // definition for the renderer and the served-disclosure evidence).
 
+function displayProposalForPdf(proposal, estimate, billing) {
+  const setupFeeDisplay = billing ? billing.setupFeeDisplay : null;
+  const bundle = billing && billing.livePricing ? billing.livePricing.bundle : null;
+  const { withoutDuplicateWaveGuardSetupRow, totalsProposalForDocument } = require('../estimate-document-setup-fee');
+  const displayProposal = withoutDuplicateWaveGuardSetupRow(proposal, {
+    estimate,
+    estimateData: estimate ? estimate.estimate_data : null,
+    bundle,
+    setupFeeDisplay,
+  });
+  return { displayProposal, totalsProposal: totalsProposalForDocument(proposal, displayProposal) };
+}
+
+function setupFeeBlock(ctx, billing, y) {
+  const setupFeeDisplay = billing ? billing.setupFeeDisplay : null;
+  if (!setupFeeDisplay || !(Number(setupFeeDisplay.amount) > 0)) return y;
+  const { doc } = ctx;
+  const setupLine = `One-time setup: ${currency(setupFeeDisplay.amount)}${setupFeeDisplay.waivedWithPrepay ? ' (waived if you prepay the year)' : ''}`;
+  const firstVisitLine = Number(setupFeeDisplay.firstVisitTotal) > 0
+    ? `First visit total: ${currency(setupFeeDisplay.firstVisitTotal)}`
+    : null;
+  y = ensureSpace(ctx, y, firstVisitLine ? 44 : 26);
+  y += 4;
+  doc.fontSize(10).font('Helvetica').fillColor(INK).text(setupLine, L, y, { width: W });
+  y += doc.heightOfString(setupLine, { width: W }) + 4;
+  if (firstVisitLine) {
+    doc.fontSize(10.5).font('Helvetica-Bold').fillColor(NAVY).text(firstVisitLine, L, y, { width: W });
+    y += doc.heightOfString(firstVisitLine, { width: W }) + 4;
+  }
+  return y + 6;
+}
+
 function quotesPerApplication(proposal) {
   return (proposal.buildings || []).some((building) => (building.lineItems || [])
     .some((item) => item.frequency === 'per_application'));
@@ -591,7 +623,8 @@ function generateEstimateProposalPDF(estimate, res, billing = {}) {
   // (monthly member, annual prepay, unknown) keeps the legacy rendering.
   const recurringMode = recurringModeForPdfBilling(billing);
   const proposal = normalizeProposal(estimate, { recurringMode, livePricing: billing?.livePricing || null });
-  const totals = computeProposalTotals(proposal);
+  const { displayProposal, totalsProposal } = displayProposalForPdf(proposal, estimate, billing);
+  const totals = computeProposalTotals(totalsProposal);
 
   const doc = new PDFDocument({ size: 'LETTER', margin: 40 });
   const fileName = `proposal-${safeFilename(proposal.preparedFor || estimate.id)}.pdf`;
@@ -636,12 +669,13 @@ function generateEstimateProposalPDF(estimate, res, billing = {}) {
   y = propertyScopeBlock(ctx, proposal.propertyScope, y);
   y = programsBlock(ctx, proposal.programs, y);
 
-  for (const building of proposal.buildings) {
-    y = buildingBlock(ctx, building, y, proposal.taxRate);
+  for (const building of displayProposal.buildings) {
+    y = buildingBlock(ctx, building, y, displayProposal.taxRate);
   }
 
-  y = correctiveWorkBlock(ctx, proposal.correctiveWork, y);
-  y = responsibilitiesBlock(ctx, proposal.customerResponsibilities, y);
+  y = setupFeeBlock(ctx, billing, y);
+  y = correctiveWorkBlock(ctx, displayProposal.correctiveWork, y);
+  y = responsibilitiesBlock(ctx, displayProposal.customerResponsibilities, y);
   y = totalsBlock(ctx, totals, y + 4);
   y = termsBlock(ctx, proposal, totals, y + 8);
   acceptanceBlock(ctx, billing?.acceptance || null, y + 8);
@@ -682,7 +716,11 @@ function streamToBuffer(streamFn) {
 async function buildEstimateProposalPDFBuffer(estimate, billing = null) {
   const resolved = billing || await resolveProposalBillingContext(estimate);
   const recurringMode = await proposalRecurringMode(estimate, resolved);
-  return streamToBuffer((sink) => generateEstimateProposalPDF(estimate, sink, { ...resolved, recurringMode }));
+  const withMode = { ...resolved, recurringMode };
+  const { resolveDocumentSetupFeeForPdf } = require('../estimate-document-setup-fee');
+  const setupFeeDisplay = await resolveDocumentSetupFeeForPdf(estimate, withMode);
+  const pdfBilling = setupFeeDisplay ? { ...withMode, setupFeeDisplay } : withMode;
+  return streamToBuffer((sink) => generateEstimateProposalPDF(estimate, sink, pdfBilling));
 }
 
 // SendGrid / EmailTemplateLibrary attachment shape (base64 content).
