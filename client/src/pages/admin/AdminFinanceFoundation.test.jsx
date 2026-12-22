@@ -618,13 +618,13 @@ describe("Finance workflow preservation", () => {
       "Could not load expenses",
     );
     expect(
-      screen.queryByText("Total Expenses", { exact: true }),
+      screen.queryByText("Total expenses", { exact: true }),
     ).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/tax/expenses");
     fireEvent.click(
       screen.getByRole("button", { name: "Try again", exact: true }),
     );
-    await screen.findByText("Total Expenses", { exact: true });
+    await screen.findByText("Total expenses", { exact: true });
   });
   it.each([
     [{}, "0"],

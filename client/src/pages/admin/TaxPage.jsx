@@ -1425,9 +1425,9 @@ export function ExpensesTab() {
         }}
       >
         {" "}
-        <StatCard label="Total Expenses" value={fmtM(totalExpenses)} />{" "}
+        <StatCard label="Total expenses" value={fmtM(totalExpenses)} />{" "}
         <StatCard
-          label="Tax Deductible"
+          label="Tax deductible"
           value={fmtM(totalDeductible)}
           color={"var(--text-primary)"}
         />{" "}
@@ -3602,11 +3602,11 @@ function PnlTab() {
     }
   };
   const periods = [
-    { id: "mtd", label: "This Month" },
-    { id: "last_month", label: "Last Month" },
-    { id: "quarterly", label: "This Quarter" },
+    { id: "mtd", label: "This month" },
+    { id: "last_month", label: "Last month" },
+    { id: "quarterly", label: "This quarter" },
     { id: "ytd", label: "YTD" },
-    { id: "last_year", label: "Last Year" },
+    { id: "last_year", label: "Last year" },
     { id: "custom", label: "Custom" },
   ];
   const PnlRow = ({ label, value, bold, indent, color, heading }) => (

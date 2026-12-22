@@ -124,6 +124,8 @@ it('a loss reads with the minus before the dollar sign, the P&L dates read as da
   expect(screen.getByText('12/1/2026 to 12/22/2026')).toBeInTheDocument();
   // a heading row used to print a dash where its amount would be
   expect(screen.getByText('Cost of goods sold').parentElement).toHaveTextContent(/^Cost of goods sold$/);
+  // the period chips read in sentence case
+  expect(['This month', 'Last month', 'This quarter', 'YTD', 'Last year', 'Custom'].map((name) => screen.getByRole('button', { name }).textContent)).toHaveLength(6);
 });
 
 it('a trip shows its purpose and its source in words', async () => {
