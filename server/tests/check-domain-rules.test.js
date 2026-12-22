@@ -8,6 +8,7 @@ const {
   checkCronSchedulesInSource,
   checkInternalsExportInSource,
   reportAiFenceViolations,
+  lateDesignLogHeadings,
 } = require('../../scripts/check-domain-rules');
 
 const REPO_ROOT = path.join(__dirname, '../..');
@@ -15,6 +16,12 @@ const REPO_ROOT = path.join(__dirname, '../..');
 function ruleIds(relPath, src) {
   return checkSource(relPath, src).map((h) => h.rule);
 }
+
+test('the closed design log refuses entries dated 2026-12-24 or later', () => {
+  const late = '## 2026-12-24 — New look';
+  expect(lateDesignLogHeadings(`## 2026-04 — Baseline\n\n## 2026-12-22 — Old look\n\n${late}\n\ntext`)).toEqual([late]);
+  expect(lateDesignLogHeadings('## 2027-01-02 — Later')).toHaveLength(1);
+});
 
 describe('check-domain-rules promoted AST gates', () => {
   describe('no-client-server-timezone-import', () => {

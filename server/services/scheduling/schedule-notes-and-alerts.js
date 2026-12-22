@@ -4,6 +4,7 @@ const PropertyPrefsStore = require('../property-preferences-store');
 const { compilePropertyAlerts } = require('../nextstop-alerts');
 const { loadBatchLastServices } = require('../../utils/last-line-service');
 const { loadBatchHasCompletedVisit } = require('../../utils/service-normalizer');
+const { prefsForVisit } = require('../call-notes-by-house');
 const {
   isTechnicianRequest, technicianMayReadVisitAccessCodes, visitHasDirectPremiseStamp,
   loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows,
@@ -84,10 +85,10 @@ function mergeSecondaryOverridePrefs(visit, primary, ovRow) {
 
 function buildEffectivePrefsEntry(visit, primaryByCustomer, homesByCustomer, overrideByProperty) {
   const cid = asString(visit.customer_id);
-  const primary = primaryByCustomer.get(cid) || null;
+  const homes = homesByCustomer.get(cid) || [];
+  const primary = prefsForVisit(primaryByCustomer.get(cid) || null, homes.length);
   const pid = asString(visit.property_id).trim();
   if (!pid) return { prefs: primary, isSecondary: false, explicitOverrides: null };
-  const homes = homesByCustomer.get(cid) || [];
   const match = homes.find((h) => String(h.id) === pid);
   if (!match) return { prefs: null, isSecondary: false, explicitOverrides: null };
   if (homes.length <= 1 || match.is_primary) return { prefs: primary, isSecondary: false, explicitOverrides: null };
@@ -138,15 +139,17 @@ async function loadBatchedWeekPrefInputs(conn, allServices, isTech) {
   const onSourceError = failClosedForTech(isTech);
   const [primaryRows, homeRows, overrideRows, lastBatch] = await Promise.all([
     conn('property_preferences').whereIn('customer_id', customerIds).select('*').catch(onSourceError),
-    hasProps ? conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch(onSourceError) : Promise.resolve([]),
+    // Always read: how many homes there are decides whether an old call note may show (call-notes-by-house).
+    conn('customer_properties').whereIn('customer_id', customerIds).where({ active: true }).select('id', 'customer_id', 'is_primary').catch((err) => { onSourceError(err); return null; }),
     (hasProps || isTech) ? conn('property_preference_overrides').whereIn('customer_id', customerIds).select('customer_id', 'property_id', 'overrides', 'updated_at').catch(onSourceError) : Promise.resolve([]),
     loadBatchLastServices(conn, allServices).catch(() => ({ customersWithCompletedRecord: new Set() })),
   ]);
   const withoutRecord = customerIds.filter((id) => !lastBatch.customersWithCompletedRecord.has(String(id)));
   const extraCompleted = withoutRecord.length ? await loadBatchHasCompletedVisit(conn, withoutRecord).catch(() => new Set()) : new Set();
   return {
-    primaryByCustomer: new Map(primaryRows.map((r) => [String(r.customer_id), PropertyPrefsStore.hydrateJsonFields(r)])),
-    homesByCustomer: indexHomeRows(homeRows),
+    // Homes unreadable: an old call note could be about any of them, so it is left out.
+    primaryByCustomer: new Map(primaryRows.map((r) => [String(r.customer_id), prefsForVisit(PropertyPrefsStore.hydrateJsonFields(r), homeRows ? 0 : Infinity)])),
+    homesByCustomer: indexHomeRows(homeRows || []),
     ...indexOverrideRows(overrideRows),
     completedCustomers: new Set([...lastBatch.customersWithCompletedRecord, ...extraCompleted]),
   };

@@ -147,6 +147,12 @@ describe('composeAutopaySmsDigest', () => {
     expect(composed.text).not.toContain('NOT a monthly member');
   });
 
+  test('the templates link names the screen in the hash, which is what Messages reads', () => {
+    const composed = composeAutopaySmsDigest([row()]);
+    expect(composed.text).toMatch(/\/admin\/communications#tab=templates$/);
+    expect(composed.html).toContain('/admin/communications#tab=templates">Autopay templates (kill switch)</a>');
+  });
+
   test('html escapes the preview and reports overflow beyond the page', () => {
     const composed = composeAutopaySmsDigest([row({ total_count: 80, body_preview: 'x <b>&</b>' })]);
     expect(composed.html).toContain('x &lt;b&gt;&amp;&lt;/b&gt;');

@@ -94,8 +94,8 @@ export const ACCOUNT_TYPE_LABELS = {
   liability: "Liabilities",
   equity: "Equity",
   revenue: "Revenue",
-  cogs: "Cost of Goods Sold",
-  expense: "Operating Expenses",
+  cogs: "Cost of goods sold",
+  expense: "Operating expenses",
 };
 
 export const ACCOUNT_TYPE_ORDER = ["asset", "liability", "equity", "revenue", "cogs", "expense"];

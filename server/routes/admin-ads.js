@@ -67,7 +67,7 @@ const LSA_SYNCED_STATUS_REFUSAL = "A synced Local Services campaign's status com
 // The sync writes its row's type once, at insert, and the Ads page puts a row on
 // the "Local Service Ads" card by that type. A changed type would take the
 // row's cost off the card for good.
-const LSA_SYNCED_TYPE_REFUSAL = "The synced Local Services row's type is set by the daily Local Services sync. It keeps the row on the Local Service Ads card.";
+const LSA_SYNCED_TYPE_REFUSAL = "The synced Local Services row's type is set by the daily Local Services sync. It keeps the row on the Google LSA card.";
 function ownedByLsaSync(campaign) {
   return campaign.platform === 'google_lsa' && require('../services/ads/google-lsa').ownsCampaign(campaign);
 }
@@ -844,6 +844,16 @@ router.get('/route-fill', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// GET /api/admin/ads/lsa-simulation — read-only: the practice Local Services ad on the newest real callers, then the real
+// ad next to it (owner 2026-12-21). null after Jan 31, 2027.
+let _lsaSimulation;
+function getLsaSimulation() { return _lsaSimulation || (_lsaSimulation = require('../services/ads/lsa-simulation')); }
+router.get('/lsa-simulation', async (req, res, next) => {
+  try {
+    return res.json(await getLsaSimulation().buildLsaSimulation());
+  } catch (err) { return next(err); }
+});
+
 // GET /api/admin/ads/results?period=30d|90d|180d — the read-only Ad results card (owner 2026-11-23, plan v2): per
 // campaign and ET day, spend, leads, paid customers (plan or one-time), 90-day paid, and cancels.
 // The window covers today and the days before it, like /service-lines.
@@ -1610,8 +1620,8 @@ router.get('/capital-allocation', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// The one cost to win a customer (dashboard plan step 2, owner 2026-12-20): all paid
-// marketing in the window over the customers it won. The scorecard reads it for
+// The one cost to win a plan customer (owner 2026-12-22): all paid
+// marketing in the window over the plan customers it won. The scorecard reads it for
 // period=quarter (90 days); the Leads page and the Intelligence Bar call this too.
 // Its channels are the Growth tab's ranked lead sources (plan step 3).
 async function capitalAllocationFor(period) {

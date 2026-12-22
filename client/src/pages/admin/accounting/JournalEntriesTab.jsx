@@ -1,12 +1,10 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
   Badge,
   Button,
   Card,
-  CardHeader,
-  CardTitle,
-  CardBody,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -14,83 +12,104 @@ import {
   DialogFooter,
   Input, SearchInput,
   Select,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
+  TablePagination,
 } from "../../../components/ui";
-import { etDateString } from "../../../lib/timezone";
+import { etDateString, formatETDateOnly } from "../../../lib/timezone";
 import { getJson, postJson, formatCents, parseDollarsToCents } from "./api";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
+import { DisclosureRow } from "./LedgerRows";
 import useIsMobile from "../../../hooks/useIsMobile";
 
 const JOURNAL_PAGE_SIZE = 50;
 
-function JournalPaginationBar({ offset, pageSize, count, total, loading, onPrev, onNext }) {
-  if (total <= pageSize && offset === 0) return null;
-  const pageStart = total > 0 ? offset + 1 : 0;
-  const pageEnd = Math.min(offset + count, total);
+// "stripe_payout" reads "Stripe payout". Hand-posted entries show their entry type.
+function entryKind(entry) {
+  const raw = entry.source_type && entry.source_type !== "manual" ? entry.source_type : entry.entry_type;
+  const words = String(raw || "").replace(/_/g, " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function EntryDetails({ entry, onStartReverse }) {
+  const canReverse = !entry.reversed_by_entry_id && entry.entry_type !== "reversal";
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-[var(--border-default)] text-14 text-[var(--text-secondary)]">
-      <span>Showing {pageStart}–{pageEnd} of {total}</span>
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" disabled={offset === 0 || loading} onClick={onPrev}>
-          Previous
-        </Button>
-        <Button variant="ghost" size="sm" disabled={offset + pageSize >= total || loading} onClick={onNext}>
-          Next
-        </Button>
-      </div>
+    <div className="bg-[var(--surface-hover)] px-4 py-3 text-14">
+      <table className="w-full border-collapse">
+        <thead>
+          <tr className="text-[var(--text-secondary)]">
+            <th scope="col" className="pb-1 text-left font-medium">Account</th>
+            <th scope="col" className="pb-1 pl-2 text-right font-medium">Debit</th>
+            <th scope="col" className="pb-1 pl-2 text-right font-medium">Credit</th>
+          </tr>
+        </thead>
+        <tbody className="text-[var(--text-primary)]">
+          {(entry.lines || []).map((line) => (
+            <tr key={line.id}>
+              <td className="py-1 align-top">
+                {line.account_name} <span className="text-[var(--text-secondary)]">{line.account_code}</span>
+                {line.vendor_name ? <span className="block text-[var(--text-secondary)]">{line.vendor_name}</span> : null}
+              </td>
+              <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.debit_cents ? formatCents(line.debit_cents) : ""}</td>
+              <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.credit_cents ? formatCents(line.credit_cents) : ""}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {canReverse ? (
+        <div className="mt-2 text-right">
+          <Button
+            variant="ghost"
+            onClick={(event) => {
+              event.currentTarget.focus({ preventScroll: true });
+              onStartReverse(entry);
+            }}
+          >
+            Reverse entry
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }
 
-function JournalEntriesTableBody({ entries, emptyText, onStartReverse }) {
-  if (entries.length === 0) {
-    return (
-      <TR><TD colSpan={6} className="text-center text-[var(--text-tertiary)] py-8">{emptyText}</TD></TR>
-    );
-  }
-  return entries.map((e) => (
-    <TR key={e.id}>
-      <TD data-label="Date" className="whitespace-nowrap align-top">{e.entry_date}</TD>
-      <TD data-label="Journal" className="font-mono text-[var(--text-secondary)] align-top whitespace-nowrap">#{e.entry_number}</TD>
-      <TD className="align-top">
-        <div className="font-medium text-[var(--text-primary)]">{e.memo}</div>
-        {e.reference ? <div className="text-14 text-[var(--text-secondary)]">Ref {e.reference}</div> : null}
-        <div className="mt-1 space-y-0.5 text-14 text-[var(--text-secondary)]">
-          {(e.lines || []).map((l) => (
-            <div key={l.id} className="flex items-start justify-between gap-4">
-              <span className="min-w-0">
-                <span className="font-mono text-[var(--text-tertiary)] mr-1.5">{l.account_code}</span>
-                {l.account_name}{l.vendor_name ? ` · ${l.vendor_name}` : ""}
-              </span>
-              <span className="font-mono u-nums whitespace-nowrap">
-                {l.debit_cents ? `DR ${formatCents(l.debit_cents)}` : `CR ${formatCents(l.credit_cents)}`}
-              </span>
-            </div>
-          ))}
-        </div>
-      </TD>
-      <TD data-label="Type" className="align-top">
-        <Badge tone={e.reversed_by_entry_id ? "warn" : "neutral"}>
-          {e.reversed_by_entry_id ? "reversed" : e.entry_type}
-        </Badge>
-      </TD>
-      <TD data-label="Amount" align="right" nums className="font-mono font-medium align-top whitespace-nowrap text-[var(--waves-navy)]">
-        {formatCents(e.total_cents)}
-      </TD>
-      <TD align="right" className="align-top whitespace-nowrap">
-        {!e.reversed_by_entry_id && e.entry_type !== "reversal" ? (
-          <Button variant="ghost" size="sm" onClick={() => onStartReverse(e)}>
-            Reverse
-          </Button>
-        ) : null}
-      </TD>
-    </TR>
+function entryMeta(entry) {
+  const vendors = [...new Set((entry.lines || []).map((line) => line.vendor_name))];
+  return [
+    `#${entry.entry_number}`,
+    entryKind(entry),
+    entry.reference && `Ref ${entry.reference}`,
+    ...vendors,
+    entry.reversed_by_entry_id && "Reversed",
+  ].filter(Boolean).join(", ");
+}
+
+function JournalRow({ entry, term, onStartReverse }) {
+  const [toggled, setToggled] = useState(null);
+  const meta = entryMeta(entry);
+  const amount = formatCents(entry.total_cents);
+  // A search that matched only inside the entry, on an account or one line's amount, opens it to show why.
+  const matchHidden = Boolean(term) && ![entry.memo, meta, amount].join(" ").toLowerCase().includes(term.toLowerCase());
+  const open = toggled ?? matchHidden;
+  return (
+    <DisclosureRow title={entry.memo} meta={meta} amount={amount} open={open} onToggle={() => setToggled(!open)}>
+      <EntryDetails entry={entry} onStartReverse={onStartReverse} />
+    </DisclosureRow>
+  );
+}
+
+function JournalDays({ entries, term, onStartReverse }) {
+  const days = [...new Set(entries.map((entry) => entry.entry_date))];
+  return days.map((day) => (
+    <section key={day}>
+      <h2 className="m-0 mb-1.5 text-14 font-medium text-[var(--text-secondary)]">
+        {formatETDateOnly(day, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}
+      </h2>
+      <Card className="overflow-hidden">
+        {entries.filter((entry) => entry.entry_date === day).map((entry) => (
+          <JournalRow key={entry.id} entry={entry} term={term} onStartReverse={onStartReverse} />
+        ))}
+      </Card>
+    </section>
   ));
 }
 
@@ -438,79 +457,55 @@ export default function JournalEntriesTab({ onChanged }) {
   const emptyText = error ? "Journal entries did not load." : filtered ? "No entries match." : "No journal entries posted yet.";
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardBody className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-3">
-          <JournalFilterBar
-            isMobile={isMobile}
-            search={search}
-            fromDate={fromDate}
-            toDate={toDate}
-            onSearchChange={setSearch}
-            onFromDateChange={(value) => { setOffset(0); setTerm(search.trim()); setFromDate(value); }}
-            onToDateChange={(value) => { setOffset(0); setTerm(search.trim()); setToDate(value); }}
-            onClearDates={() => { setOffset(0); setTerm(search.trim()); setFromDate(""); setToDate(""); }}
-            onClearAll={() => { setOffset(0); setSearch(""); setTerm(""); setFromDate(""); setToDate(""); }}
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Button onClick={() => openPopup(xferPost, () => setXferOpen(true))} className="flex-1 sm:flex-none">
-              Record Transfer / Card Payment
-            </Button>
-            <MobileCreateAction variant="primary" onClick={() => openPopup(entryPost, () => setJeOpen(true))} className="flex-1 sm:flex-none">
-              New Journal Entry
-            </MobileCreateAction>
-          </div>
-        </CardBody>
-      </Card>
+    <div className="space-y-3">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <JournalFilterBar
+          isMobile={isMobile}
+          search={search}
+          fromDate={fromDate}
+          toDate={toDate}
+          onSearchChange={setSearch}
+          onFromDateChange={(value) => { setOffset(0); setTerm(search.trim()); setFromDate(value); }}
+          onToDateChange={(value) => { setOffset(0); setTerm(search.trim()); setToDate(value); }}
+          onClearDates={() => { setOffset(0); setTerm(search.trim()); setFromDate(""); setToDate(""); }}
+          onClearAll={() => { setOffset(0); setSearch(""); setTerm(""); setFromDate(""); setToDate(""); }}
+        />
+        <div className="hidden items-center gap-2 md:flex">
+          <MobileCreateAction onClick={() => openPopup(entryPost, () => setJeOpen(true))}>New entry</MobileCreateAction>
+          <MobileCreateAction onClick={() => openPopup(xferPost, () => setXferOpen(true))}>Record transfer</MobileCreateAction>
+        </div>
+      </div>
 
       {error ? <ActionFeedback error onRetry={() => { loadAccounts(); loadData(); }}>{error}</ActionFeedback> : null}
       {notice ? <ActionFeedback>{notice}</ActionFeedback> : null}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>General Journal ({totalEntries})</CardTitle>
-        </CardHeader>
-        <CardBody className="p-0">
-          {loading ? (
-            <div className="p-6 text-14 text-[var(--text-tertiary)]">Loading journal entries...</div>
-          ) : (
-            <Table layout="records">
-              <THead>
-                <TR>
-                  <TH>Date</TH>
-                  <TH>JE #</TH>
-                  <TH>Memo &amp; Split Lines</TH>
-                  <TH>Type</TH>
-                  <TH align="right">Total</TH>
-                  <TH align="right">Actions</TH>
-                </TR>
-              </THead>
-              <TBody>
-                <JournalEntriesTableBody
-                  entries={entries}
-                  emptyText={emptyText}
-                  onStartReverse={(e) => openPopup(reversePost, () => { setReversing(e); setReverseDate(today); setReverseReason(""); })}
-                />
-              </TBody>
-            </Table>
-          )}
-          <JournalPaginationBar
-            offset={offset}
-            pageSize={JOURNAL_PAGE_SIZE}
-            count={entries.length}
-            total={totalEntries}
-            loading={loading}
-            onPrev={() => setOffset((prev) => Math.max(0, prev - JOURNAL_PAGE_SIZE))}
-            onNext={() => setOffset((prev) => prev + JOURNAL_PAGE_SIZE)}
-          />
-        </CardBody>
-      </Card>
+      {loading ? <ActionFeedback>Loading journal entries...</ActionFeedback> : null}
+      {!loading && entries.length === 0 ? <ActionFeedback>{emptyText}</ActionFeedback> : null}
+      {loading ? null : (
+        <JournalDays
+          entries={entries}
+          term={term}
+          onStartReverse={(e) => openPopup(reversePost, () => { setReversing(e); setReverseDate(today); setReverseReason(""); })}
+        />
+      )}
+      {totalEntries > 0 ? (
+        <TablePagination
+          label="Journal"
+          itemLabel="entries"
+          page={offset / JOURNAL_PAGE_SIZE + 1}
+          totalPages={Math.ceil(totalEntries / JOURNAL_PAGE_SIZE)}
+          total={totalEntries}
+          pageSize={JOURNAL_PAGE_SIZE}
+          disabled={loading}
+          onPageChange={(page) => setOffset((page - 1) * JOURNAL_PAGE_SIZE)}
+        />
+      ) : null}
 
       {/* New Balanced Journal Entry Dialog */}
       <Dialog open={jeOpen} onClose={() => { if (!entryPost.saving) setJeOpen(false); }} size="lg" className="admin-shell-v2">
         <form onSubmit={entryPost.submit}>
           <DialogHeader>
-            <DialogTitle>New Double-Entry Journal Entry</DialogTitle>
+            <DialogTitle>New journal entry</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-4">
             <PostFeedback post={entryPost} startNewLabel="Start a new entry" onStartNew={startNewEntry} />
@@ -522,17 +517,17 @@ export default function JournalEntriesTab({ onChanged }) {
             ) : null}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-date">Entry Date (ET)</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-date">Entry date (ET)</label>
                 <Input id="je-date" type="date" required value={entryDate} onChange={(e) => { entryPost.clear(); setEntryDate(e.target.value); }} />
               </div>
               <div>
-                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-type">Entry Type</label>
+                <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="je-type">Entry type</label>
                 <Select id="je-type" value={entryType} onChange={(e) => setEntryType(e.target.value)}>
-                  <option value="adjusting">Adjusting Entry</option>
+                  <option value="adjusting">Adjusting entry</option>
                   <option value="operational">Operational</option>
                   <option value="depreciation">Depreciation</option>
-                  <option value="opening_balance">Opening Balance</option>
-                  <option value="closing">Period Closing</option>
+                  <option value="opening_balance">Opening balance</option>
+                  <option value="closing">Period closing</option>
                 </Select>
               </div>
               <div>
@@ -549,12 +544,12 @@ export default function JournalEntriesTab({ onChanged }) {
               <div className="flex items-center justify-between">
                 <span className="text-14 font-medium text-[var(--text-primary)]">Lines</span>
                 <Button size="sm" onClick={() => setLines((prev) => [...prev, blankLine()])}>
-                  Add Line
+                  Add line
                 </Button>
               </div>
               {lines.map((line, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                  <div className="sm:col-span-5">
+                <div key={idx} className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+                  <div className="min-w-0 basis-full sm:flex-1">
                     <Select
                       aria-label={`Account line ${idx + 1}`}
                       value={line.accountId}
@@ -562,11 +557,11 @@ export default function JournalEntriesTab({ onChanged }) {
                     >
                       <option value="">Select account...</option>
                       {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>{a.code} — {a.name}</option>
+                        <option key={a.id} value={a.id}>{a.code} {a.name}</option>
                       ))}
                     </Select>
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
                     <Input
                       aria-label={`Debit line ${idx + 1}`}
                       inputMode="decimal"
@@ -575,7 +570,7 @@ export default function JournalEntriesTab({ onChanged }) {
                       onChange={(e) => updateLine(idx, { debit: e.target.value, credit: e.target.value ? "" : line.credit })}
                     />
                   </div>
-                  <div className="sm:col-span-3">
+                  <div className="min-w-0 flex-1 sm:w-36 sm:flex-none">
                     <Input
                       aria-label={`Credit line ${idx + 1}`}
                       inputMode="decimal"
@@ -584,13 +579,13 @@ export default function JournalEntriesTab({ onChanged }) {
                       onChange={(e) => updateLine(idx, { credit: e.target.value, debit: e.target.value ? "" : line.debit })}
                     />
                   </div>
-                  <div className="sm:col-span-1 text-right">
-                    {lines.length > 2 ? (
+                  {lines.length > 2 ? (
+                    <div className="shrink-0">
                       <Button variant="ghost" size="sm" onClick={() => setLines((prev) => prev.filter((_, i) => i !== idx))}>
                         Remove
                       </Button>
-                    ) : null}
-                  </div>
+                    </div>
+                  ) : null}
                 </div>
               ))}
             </div>
@@ -604,7 +599,7 @@ export default function JournalEntriesTab({ onChanged }) {
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" disabled={entryPost.saving} onClick={() => setJeOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit" disabled={!check.balanced} loading={entryPost.saving}>Post Journal Entry</Button>
+            <Button variant="primary" type="submit" disabled={!check.balanced} loading={entryPost.saving}>Post entry</Button>
           </DialogFooter>
         </form>
       </Dialog>
@@ -613,7 +608,7 @@ export default function JournalEntriesTab({ onChanged }) {
       <Dialog open={xferOpen} onClose={() => { if (!xferPost.saving) setXferOpen(false); }} size="md" className="admin-shell-v2">
         <form onSubmit={xferPost.submit}>
           <DialogHeader>
-            <DialogTitle>Record Internal Transfer or Credit Card Payment</DialogTitle>
+            <DialogTitle>Record a transfer or card payment</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
             <PostFeedback post={xferPost} startNewLabel="Start a new transfer" onStartNew={startNewTransfer} />
@@ -631,17 +626,17 @@ export default function JournalEntriesTab({ onChanged }) {
               </div>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-from">From Account (Credit)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-from">From account (credit)</label>
               <Select id="xf-from" required value={xferFrom} onChange={(e) => setXferFrom(e.target.value)}>
                 <option value="">Select source account...</option>
-                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
               </Select>
             </div>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-to">To Account / Card Paid (Debit)</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="xf-to">To account or card (debit)</label>
               <Select id="xf-to" required value={xferTo} onChange={(e) => setXferTo(e.target.value)}>
                 <option value="">Select destination account...</option>
-                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} — {a.name}</option>)}
+                {bsAccounts.map((a) => <option key={a.id} value={a.id}>{a.code} {a.name}</option>)}
               </Select>
             </div>
             <div>
@@ -651,7 +646,7 @@ export default function JournalEntriesTab({ onChanged }) {
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" disabled={xferPost.saving} onClick={() => setXferOpen(false)}>Cancel</Button>
-            <Button variant="primary" type="submit" loading={xferPost.saving}>Post Transfer</Button>
+            <Button variant="primary" type="submit" loading={xferPost.saving}>Post transfer</Button>
           </DialogFooter>
         </form>
       </Dialog>
@@ -660,7 +655,7 @@ export default function JournalEntriesTab({ onChanged }) {
       <Dialog open={Boolean(reversing)} onClose={() => { if (!reversePost.saving) setReversing(null); }} size="sm" className="admin-shell-v2">
         <form onSubmit={reversePost.submit}>
           <DialogHeader>
-            <DialogTitle>Reverse Journal Entry #{reversing?.entry_number}</DialogTitle>
+            <DialogTitle>Reverse entry #{reversing?.entry_number}</DialogTitle>
           </DialogHeader>
           <DialogBody className="space-y-3">
             <PostFeedback post={reversePost} />
@@ -668,7 +663,7 @@ export default function JournalEntriesTab({ onChanged }) {
               Original entries are never deleted. This posts an exact mirror entry swapping debits and credits.
             </p>
             <div>
-              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-date">Reversal Date</label>
+              <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rev-date">Reversal date</label>
               <Input id="rev-date" type="date" required value={reverseDate} onChange={(e) => { reversePost.clear(); setReverseDate(e.target.value); }} />
             </div>
             <div>
@@ -678,7 +673,7 @@ export default function JournalEntriesTab({ onChanged }) {
           </DialogBody>
           <DialogFooter>
             <Button variant="ghost" disabled={reversePost.saving} onClick={() => setReversing(null)}>Cancel</Button>
-            <Button type="submit" loading={reversePost.saving}>Post Reversal</Button>
+            <Button type="submit" loading={reversePost.saving}>Post reversal</Button>
           </DialogFooter>
         </form>
       </Dialog>

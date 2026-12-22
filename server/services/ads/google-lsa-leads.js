@@ -777,7 +777,7 @@ async function runLeadSync() {
 // empty or an organic Bradenton office line row and whose funnel row is already
 // proven google_lsa for the same call.
 // ---------------------------------------------------------------------------
-const LSA_LEAD_SOURCE_NAME = 'Google Local Services Ads';
+const LSA_LEAD_SOURCE_NAME = 'Google LSA';
 const REPOINTABLE_RELABEL_RESULTS = ['relabeled', 'created', 'already_lsa'];
 const REPOINTABLE_OFFICE_TYPES = new Set(['main_site', 'website_organic']);
 

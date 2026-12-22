@@ -48,6 +48,7 @@ const logger = require('./logger');
 const { mergeLeadExtractedData, shouldRefreshLeadSummary } = require('../utils/lead-extracted-data-merge');
 const { properCase } = require('../utils/name-case');
 const { composeServiceInterest } = require('../utils/lead-service-interest');
+const { heardAboutFillIfEmpty, heardAboutFromCallReferral } = require('./heard-about');
 const { leadContactCompleteness, leadQualification } = require('../utils/lead-contact-completeness');
 
 const isEmpty = (v) => v === null || v === undefined || v === '';
@@ -841,7 +842,7 @@ async function createLeadFromExtraction(extracted = {}, opts = {}) {
     const current = q.isTransaction
       ? await q('leads').where({ id: leadId }).forUpdate().first()
       : existingLead || (await q('leads').where({ id: leadId }).first());
-    const leadUpdates = {};
+    const leadUpdates = heardAboutFillIfEmpty(q, { heardAbout: heardAboutFromCallReferral(extracted.referral_source) });
     if (extracted.first_name && isEmpty(current?.first_name)) leadUpdates.first_name = nameCase(extracted.first_name);
     if (extracted.last_name && isEmpty(current?.last_name)) leadUpdates.last_name = nameCase(extracted.last_name);
     if (extracted.email && isEmpty(current?.email)) leadUpdates.email = extracted.email;

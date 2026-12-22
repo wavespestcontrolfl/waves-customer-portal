@@ -7,7 +7,7 @@ import { Button } from "../ui";
 const MobileActionSlotContext = createContext(null);
 
 export function AdminMobileActionSlot({ slotRef }) {
-  return <div ref={slotRef} className="md:hidden empty:hidden mb-2.5" />;
+  return <div ref={slotRef} className="mb-2.5 flex gap-2 empty:hidden md:hidden" />;
 }
 
 export function MobileActionScope({ children, className }) {

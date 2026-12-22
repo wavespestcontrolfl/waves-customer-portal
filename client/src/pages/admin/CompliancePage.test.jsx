@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -197,8 +197,8 @@ describe('CompliancePage Staff authentication', () => {
     await screen.findByText('Fixture technician');
     // The table shows the expiry like every other date on the page; the
     // dialog still edits the YYYY-MM-DD value.
-    expect(screen.getByText('2/1/2027')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByText('expires 2/1/2027')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit license' }));
     expect(screen.getByRole('dialog', { name: 'Edit license' })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('License #'), { target: { value: 'NEW-2' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -260,7 +260,7 @@ describe('CompliancePage Staff authentication', () => {
       expect(screen.getAllByRole('button', { name: 'Training log' })).toHaveLength(1);
       expect(screen.getAllByRole('button', { name: 'Print record' })).toHaveLength(1);
 
-      fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Edit license' })[0]);
       fireEvent.change(screen.getByLabelText('ID card applied'), { target: { value: '2026-10-28' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
@@ -385,6 +385,85 @@ describe('CompliancePage dashboard failure states', () => {
   });
 });
 
+// Owner 2026-12-21: certificates and course hours for every staff row, with or without a hire date.
+describe('certificates and course hours', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+  const ID = '11111111-1111-4111-8111-111111111111';
+  const operator = {
+    id: 'c1', kind: 'certified_operator', county: null, categories: ['GHP'], issuedOn: '2026-06-30', expiresOn: '2027-06-30', renewBy: '2027-08-29', status: 'active', proofDocumentId: null,
+    hours: { countsAfter: '2026-06-30', needKnown: true, missing: 2, met: false, lines: [{ label: 'Core', need: 2, have: 2 }, { label: 'GHP', need: 2, have: 0 }] },
+  };
+  const detail = { certificates: [operator], courses: [], documents: [{ id: 'd1', title: 'Fixture proof' }], options: { counties: ['Manatee', 'Sarasota'], categories: ['GHP', 'L&O'], credits: ['Core', 'GHP', 'Fertilizer'] } };
+  const person = { id: ID, name: 'Fixture owner', license: null, licenseExpiry: null, licenseCategories: null, licenseStatus: 'none', certificates: [operator] };
+
+  function open() {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const fetchMock = vi.fn(async (url) => ({ ok: true, json: async () => (String(url).endsWith('/licenses') ? { technicians: [person] } : detail) }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderCompliance('/admin/compliance?tab=licenses');
+    return fetchMock;
+  }
+
+  it('says "not entered" for what is unknown, and never fills it in', async () => {
+    open();
+    await screen.findByText('Fixture owner');
+    expect(screen.getByText('expires 6/30/2027')).toBeInTheDocument();
+    expect(screen.getAllByText('not entered')).toHaveLength(3);
+  });
+
+  it('starts the form from the stored certificate, so a save keeps what was not changed', async () => {
+    const fetchMock = open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Certificates' }));
+    expect(await screen.findByLabelText('Expires')).toHaveValue('2027-06-30');
+    expect(screen.getByText('GHP 0 of 2 h')).toBeInTheDocument();
+    expect(screen.getByText(/Last day to renew without a new exam: 8\/29\/2027/)).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('L&O'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save certificate' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/admin/compliance-v2/licenses/${ID}/certificates`, expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ kind: 'certified_operator', county: null, categories: ['GHP', 'L&O'], issued_on: '2026-06-30', expires_on: '2027-06-30', proof_document_id: '' }),
+    })));
+    fireEvent.change(screen.getByLabelText('Certificate'), { target: { value: 'county_fertilizer' } });
+    expect(screen.getByLabelText('County')).toHaveValue('Manatee');
+    expect(screen.getByLabelText('Expires')).toHaveValue('');
+  });
+
+  it.each([['Certificates', 'Save certificate'], ['Course hours', 'Add course hours']])('%s cannot be saved until the chosen proof file is uploaded', async (dialog, save) => {
+    const fetchMock = open();
+    const answer = fetchMock.getMockImplementation();
+    let finish;
+    fetchMock.mockImplementation((url, init) => (String(url).endsWith('/upload')
+      ? new Promise((resolve) => { finish = () => resolve({ ok: true, json: async () => ({ id: 'd2', title: 'New proof' }) }); })
+      : answer(url, init)));
+    fireEvent.click(await screen.findByRole('button', { name: dialog }));
+    fireEvent.change(await screen.findByLabelText('Proof file upload'), { target: { files: [new File(['x'], 'New proof.pdf', { type: 'application/pdf' })] } });
+    await waitFor(() => expect(screen.getByRole('button', { name: save })).toBeDisabled());
+    await act(async () => finish());
+    await waitFor(() => expect(screen.getByRole('button', { name: save })).toBeEnabled());
+    expect(screen.getByLabelText('Proof file')).toHaveValue('d2');
+  });
+
+  it('adds course hours with a proof file, and asks before removing a certificate', async () => {
+    const fetchMock = open();
+    fireEvent.click(await screen.findByRole('button', { name: 'Course hours' }));
+    fireEvent.change(await screen.findByLabelText(/^Date/), { target: { value: '2027-03-04' } });
+    fireEvent.change(screen.getByLabelText(/^Provider/), { target: { value: 'Test provider' } });
+    fireEvent.change(screen.getByLabelText(/^Subject/), { target: { value: 'Label law' } });
+    fireEvent.change(screen.getByLabelText('Proof file'), { target: { value: 'd1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add course hours' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(`/api/admin/compliance-v2/licenses/${ID}/courses`, expect.objectContaining({
+      method: 'POST',
+      body: JSON.stringify({ course_date: '2027-03-04', hours: 1, credit: 'Core', provider: 'Test provider', subject: 'Label law', proof_document_id: 'd1' }),
+    })));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Certificates' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText(/Remove the Operator certificate from Fixture owner's record/)).toBeInTheDocument();
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+  });
+});
+
 // Operations audit OP-08/OP-09: a failed restriction read is "unknown", never
 // "No Active Nitrogen Blackout" or "No lawn customers found", and a failed
 // Check Limits says so for the customer that was checked.
@@ -465,5 +544,50 @@ describe('CompliancePage nitrogen and limits failure states', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't check limits for customer cust-2 — HTTP 503");
     expect(screen.queryByText('Synthetic Customer')).not.toBeInTheDocument();
     expect(screen.queryByText('Checking…')).not.toBeInTheDocument();
+  });
+});
+
+// Owner 2026-12-21: the clearance list shows and warns; only the owner account gets the buttons.
+describe('cleared to work alone', () => {
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
+  const service = {
+    family: 'pest', label: 'Pest', trainingHours: { logged: 16, needed: 40 }, fieldDays: [{ category: 'GHP', days: 2, shared: 1, needed: 5 }], questions: ['Can one day count for both?'],
+    certificates: [{ kind: 'id_card', label: 'ID card', state: 'not_entered' }], cleared: false, openItems: ['field days', 'ID card'], history: [],
+  };
+  function open(canDecide, extra = {}) {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ canDecide, people: [{ id: 'p1', name: 'Fixture tech', services: [{ ...service, ...extra }] }] }) }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderCompliance('/admin/compliance?tab=work-alone');
+    return fetchMock;
+  }
+
+  it('shows the days, the question and what is missing, with no button for an office login', async () => {
+    open(false);
+    expect(await screen.findByText('GHP: 2 of 5 days')).toBeInTheDocument();
+    expect(screen.getByText('16 of 40 hours, all categories')).toBeInTheDocument();
+    expect(screen.getByText('Can one day count for both?')).toBeInTheDocument();
+    expect(screen.getByText('not entered')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Clear Fixture tech/ })).not.toBeInTheDocument();
+  });
+
+  it('the owner clears with a note even while items are open', async () => {
+    const fetchMock = open(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Clear Fixture tech for Pest' }));
+    expect(screen.getByText(/Still open: field days, ID card/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('What they showed you'), { target: { value: 'Five ride-alongs' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/api/admin/compliance-v2/licenses/p1/solo-clearances', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ service_family: 'pest', decision: 'cleared', note: 'Five ride-alongs' }),
+    })));
+  });
+
+  it('a cleared service keeps its warning and its history, and can be undone', async () => {
+    const row = (id, decision) => ({ id, decision, note: `note ${id}`, decidedBy: 'Fixture owner', decidedAt: '2026-12-21T15:00:00Z' });
+    open(true, { cleared: true, history: [row('2', 'cleared'), row('1', 'undone')] });
+    expect(await screen.findByText('Cleared 12/21/2026 by Fixture owner')).toBeInTheDocument();
+    expect(screen.getByText('Still open: field days, ID card')).toBeInTheDocument();
+    expect(screen.getByText(/Undone 12\/21\/2026 by Fixture owner: note 1/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Undo Fixture tech for Pest' })).toBeEnabled();
   });
 });

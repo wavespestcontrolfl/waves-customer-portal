@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
+import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
@@ -1035,7 +1036,7 @@ function PriceSyncTab({ showToast }) {
             <TBody>
               {vendors.map((vendor) => (
                 <TR key={vendor.id}>
-                  <TD className="font-medium text-zinc-900">{vendor.name}</TD>
+                  <TD className="font-medium text-zinc-900"><BrandName name={vendor.name} website={vendor.website} /></TD>
                   <TD data-label="Connections">
                     <div className="flex gap-1 flex-wrap">
                       {(vendor.connections || []).map((connection) => (
@@ -1183,7 +1184,7 @@ function PriceSyncTab({ showToast }) {
                   <TD className="font-medium text-zinc-900">
                     {approval.productName}
                   </TD>
-                  <TD data-label="Vendor">{approval.vendorName}</TD>
+                  <TD data-label="Vendor"><BrandName name={approval.vendorName} /></TD>
                   <TD nums data-label="Old">
                     {approval.oldPrice != null
                       ? `$${approval.oldPrice.toFixed(2)}`
@@ -2148,7 +2149,7 @@ export function ProductsTab({
                         {formatUnitPriceList(p.unitPrices) ||
                           formatUnitCost(p.costPerUnit, p.costUnit)}
                       </TD>
-                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor || "—"}</TD>
+                      <TD className="inv-cell-vendor" data-label="Vendor">{p.bestVendor ? <BrandName name={p.bestVendor} /> : "—"}</TD>
                       <TD className="inv-cell-status" data-label="Status">
                         {/* Main painted these amber vs green; both sides neutral
                             erased the at-a-glance signal. The kit has no success
@@ -2537,13 +2538,13 @@ function RestockRequestFacts({ request }) {
     request.shortName && request.shortName !== request.productName && request.productName,
     `${request.liveStock ?? "\u2014"} ${unitText(request.inventoryUnit || request.unit)} on hand`,
     request.neededBy && `Needed ${formatETDateOnly(request.neededBy, { month: "short", day: "numeric" })}`,
-    request.vendor && `${request.vendor}${request.vendorSku ? ` ${request.vendorSku}` : ""}`,
+    request.vendor && <><BrandName name={request.vendor} />{request.vendorSku ? ` ${request.vendorSku}` : ""}</>,
     visitDay && [request.customerName, request.serviceType, visitDay].filter(Boolean).join(", "),
     request.reason,
   ].filter(Boolean);
   return (
     <div className="text-ink-secondary">
-      {facts.map((fact) => <div key={fact}>{fact}</div>)}
+      {facts.map((fact, i) => <div key={i}>{fact}</div>)}
       {vendorHref && (
         <a href={vendorHref} target="_blank" rel="noopener noreferrer"
           className="inline-flex min-h-11 items-center underline underline-offset-2">
@@ -2808,14 +2809,9 @@ function AutoReorderEditor({
         onChange={(e) => setAutoForm((f) => ({ ...f, autoReorderEnabled: e.target.checked }))}
       />
       <div className="grid grid-cols-2 gap-2">
-        <Field label="Reorder from" className="col-span-full">
-          <Select value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
-            <option value="">No vendor</option>
-            {vendors.map((v) => (
-              <option key={v.id} value={v.id}>{v.name}</option>
-            ))}
-          </Select>
-        </Field>
+        <VendorSelect label="Reorder from" vendors={vendors} value={autoForm.autoReorderVendorId} onChange={set("autoReorderVendorId")}>
+          <option value="">No vendor</option>
+        </VendorSelect>
         <Field label={`Reorder amount${unit}`}>
           <Input type="number" inputMode="decimal" step="0.0001" min="0" value={autoForm.reorderQuantity} onChange={set("reorderQuantity")} />
         </Field>
@@ -2904,6 +2900,21 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
     </DetailSection>
   );
 }
+// A browser menu shows words only, so the picked vendor's logo sits beside it.
+function VendorSelect({ label, vendors, children, ...select }) {
+  const picked = vendors.find((v) => String(v.id) === String(select.value));
+  return (
+    <div className="col-span-full flex items-end gap-2">
+      <Field label={label} className="min-w-0 flex-1">
+        <Select {...select}>
+          {children}
+          {vendors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+        </Select>
+      </Field>
+      {picked && <span className="flex min-h-11 items-center"><BrandLogo name={picked.name} website={picked.website} size="md" /></span>}
+    </div>
+  );
+}
 function AddPriceForm({ vendors, onSave }) {
   const choices = vendors.filter((v) => v.active);
   const [vendorId, setVendorId] = useState("");
@@ -2921,13 +2932,7 @@ function AddPriceForm({ vendors, onSave }) {
   };
   return (
     <div className="grid grid-cols-2 gap-2">
-      <Field label="Vendor" className="col-span-full">
-        <Select value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving}>
-          {choices.map((v) => (
-            <option key={v.id} value={v.id}>{v.name}</option>
-          ))}
-        </Select>
-      </Field>
+      <VendorSelect label="Vendor" vendors={choices} value={vendorId || choices[0]?.id} onChange={(e) => setVendorId(e.target.value)} disabled={saving} />
       <Field label="Price">
         <Input value={price} onChange={(e) => setPrice(e.target.value)} type="number" inputMode="decimal" step="0.01" min="0" disabled={saving} />
       </Field>
@@ -2947,7 +2952,7 @@ function VendorPriceRow({ vp }) {
   const href = safeExternalHref(vp.url);
   return (
     <li className="inv-line">
-      <span className="font-medium">{vp.vendorName}{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
+      <span className="font-medium"><BrandName name={vp.vendorName} />{vp.isBest && <span className="text-[var(--waves-ocean)]"> · Best</span>}</span>
       <span className="u-nums font-medium">{formatMoney(vp.price)}</span>
       <span className="inv-line-meta u-nums">
         {[
@@ -3385,9 +3390,12 @@ function VendorsTab({ showToast }) {
       {vendors.map((v) => (
         <Card key={v.id} className="grid content-start gap-2 p-4 text-ui-body text-ink-secondary">
           <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="font-medium text-zinc-900">{v.name}</div>
-              <div>{v.type}</div>
+            <div className="flex min-w-0 items-center gap-3">
+              <BrandLogo name={v.name} website={v.website} />
+              <div className="min-w-0">
+                <div className="break-words font-medium text-zinc-900">{v.name}</div>
+                <div>{v.type}</div>
+              </div>
             </div>
             <div className="flex gap-1">
               {v.hasCredentials && <Badge tone="neutral">Login saved</Badge>}
@@ -3600,7 +3608,7 @@ function ApprovalsTab({ showToast, onUpdate }) {
                   />
                   <div className="min-w-0 flex-1">
                     <div className="font-medium">{a.product_name}</div>
-                    <div className="text-ink-secondary">{a.vendor_name} · {a.category}</div>
+                    <div className="text-ink-secondary"><BrandName name={a.vendor_name} /> · {a.category}</div>
                     {a.notes && <div>{a.notes}</div>}
                     {source && (
                       <a href={source} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-11 items-center underline underline-offset-2">
@@ -3688,7 +3696,7 @@ function protocolLineForService(serviceType) {
   return "pest";
 }
 const DEFAULT_PROTOCOL_SERVICE = {
-  pest: "General Pest Perimeter",
+  pest: "Quarterly Pest Control",
   termite: "Termite Bait Station",
   lawn: "Lawn Care",
   mosquito: "Mosquito Treatment",

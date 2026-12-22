@@ -55,9 +55,6 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 {
 html.admin-app .route-focus [data-testid="schedule-access-line"] * { color: inherit !important; }
 html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .text-ink-secondary { color: rgba(224, 242, 254, 0.9) !important; }
 
-.route-focus-notes { display: flex; flex-wrap: wrap; gap: 4px 10px; min-width: 0; flex: 1 1 150px; }
-.route-focus-note { font-size: 14px; font-weight: 500; line-height: 1.35; color: rgba(255, 255, 255, 0.94); overflow-wrap: anywhere; }
-.route-focus-note--warn { display: inline-flex; align-items: center; background: #fef3c7; color: #78350f; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
 
 .route-focus-actions { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 
@@ -109,3 +106,5 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 .route-shortcuts button { background: transparent; border: 0; }
 .route-shortcuts button + * { border-top: 1px solid var(--border-subtle, #e6eff6); }
 .route-shortcuts span, .route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+
+.route-focus-access .visit-notes { flex: 1 1 260px; margin-top: 0; }

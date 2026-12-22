@@ -9,10 +9,6 @@ export function isInvoiceChemicalReviewHold(inv) {
   return /^chemical_addon_review:/.test(String(inv.scheduled_send_error || ""));
 }
 
-export function isBatchSendSelectableInvoice(row, sendableStatuses) {
-  return sendableStatuses.has(row?.status) && !isInvoiceChemicalReviewHold(row);
-}
-
 export function chemicalReviewTimelineEvent(inv) {
   if (!isInvoiceChemicalReviewHold(inv)) return null;
   return {

@@ -1,13 +1,13 @@
-import { CompactStatSummary, CompactStatItem } from "../../components/admin/CompactStatSummary";
+// admin-ui-standard: v1
 import {
   Button,
   Field,
   Input,
   Badge,
-  Card,
   UiSurface,
   ActionFeedback,
   Table,
+  TablePagination,
   THead,
   TBody,
   TR,
@@ -18,18 +18,11 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
+  cn,
 } from "../../components/ui";
 import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
-import {
-  ArrowUpRight,
-  ChevronDown,
-  ChevronRight,
-  Clock3,
-  Download,
-  Landmark,
-  Zap,
-} from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, ChevronRight, Landmark } from "lucide-react";
 import {
   BarChart,
   Bar,
@@ -53,10 +46,11 @@ import {
   MoneySectionNav,
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import CashForecastTab, { useCashForecastAvailable } from "../../components/admin/CashForecastTab";
 import { reportError } from "../../lib/reportError";
 const API = import.meta.env.VITE_API_URL || "/api";
-// V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
 
 function adminFetch(path, options = {}) {
   return fetch(`${API}${path}`, {
@@ -102,10 +96,16 @@ const fmtM = (n) => {
 // Real instants (created_at_stripe, reconciled_at) render as their ET
 // calendar day; bare new Date(d).toLocaleDateString() showed them (and the
 // midnight-UTC Stripe arrival dates) one day early for an ET viewer.
-const fmtD = (d) => (d ? formatETDate(d) : "--");
+const fmtD = (d) => (d ? formatETDate(d) : "—");
 // Calendar-day values (Stripe arrival_date is midnight UTC "the day it
 // arrives") keep their day via the noon-UTC anchor.
-const fmtDay = (d) => (d ? formatETDateOnly(d) : "--");
+const fmtDay = (d) => (d ? formatETDateOnly(d) : "—");
+// "in_transit" reads "In transit", "stripe_fee" reads "Stripe fee".
+const plainWord = (word) => {
+  const text = String(word || "").replaceAll("_", " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const payoutCount = (n) => `${n} payout${n === 1 ? "" : "s"}`;
 // Money clawed back or a payout that never happened needs an alert badge.
 const PAYOUT_ALERTS = new Set(["failed", "canceled", "reversed"]);
 const INSTANT_PAYOUT_FEE_RATE = 0.015;
@@ -188,18 +188,23 @@ function exportRange(preset, today = etDateString()) {
 // The section row, with the owner-only Cash forecast tab when it is available
 // (useCashForecastAvailable).
 const BANKING_NAV = {
-  plain: { sections: BANKING_SECTIONS, grid: "grid-cols-2 md:grid-cols-4" },
-  forecast: {
-    sections: [
-      ...BANKING_SECTIONS,
-      {
-        key: "forecast",
-        label: "Cash forecast",
-      },
-    ],
-    grid: "grid-cols-2 md:grid-cols-5",
-  },
+  plain: { sections: BANKING_SECTIONS },
+  forecast: { sections: [...BANKING_SECTIONS, { key: "forecast", label: "Cash forecast" }] },
 };
+const PAYOUT_METHODS = [
+  { key: "standard", label: "Standard", note: "No instant fee" },
+  { key: "instant", label: "Instant", note: "~1.5% fee" },
+];
+const CASHFLOW_PERIODS = [
+  ["weekly", "Weekly"],
+  ["monthly", "Monthly"],
+];
+const EXPORT_PRESETS = [
+  ["this_month", "This month"],
+  ["last_month", "Last month"],
+  ["this_quarter", "This quarter"],
+  ["ytd", "Year to date"],
+];
 
 // ═══════════════════════════════════════════════════════════════
 // PAYOUTS TAB
@@ -207,11 +212,11 @@ const BANKING_NAV = {
 function PayoutsTab() {
   const [payouts, setPayouts] = useState([]);
   const [page, setPage] = useState(1);
-  const [hasMore, setHasMore] = useState(true);
+  const [list, setList] = useState({ pages: 1, total: 0 });
   const [expanded, setExpanded] = useState(null);
   const [txns, setTxns] = useState({});
   const [txnErrors, setTxnErrors] = useState({});
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   // reqId guard (same pattern as CashFlowTab): rapid Next/Previous clicks
   // must not let a slower OLDER request — success or failure — clobber the
@@ -225,8 +230,8 @@ function PayoutsTab() {
       if (reqId !== reqIdRef.current) return;
       setPayouts(d.payouts || []);
       setLoadError(null);
-      // The server counts the pages: a short first page must not switch Next off.
-      setHasMore(p < d.pages);
+      // The server counts the payouts and their pages; the paging row shows both.
+      setList({ pages: d.pages, total: d.total });
     } catch (e) {
       if (reqId !== reqIdRef.current) return;
       // Distinguish "load failed" from "no payouts" — the old no-op catch
@@ -267,255 +272,197 @@ function PayoutsTab() {
     if (!txns[payoutId]) loadTransactions(payoutId);
   };
   return (
-    <div className="min-h-60">
-      {loading && <ActionFeedback>Loading payouts…</ActionFeedback>}
-      {!loading && !loadError && payouts.length === 0 && (
-        <ActionFeedback>
-          No payouts found. New Stripe payouts will appear here after syncing.
-        </ActionFeedback>
-      )}
-      {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>Couldn't load payouts ({loadError}).</span>
-          <Button
-            onClick={() => load(page)}
-            type="button"
-            className="min-w-11"
-          >
-            Retry
-          </Button>
+    <MoneySectionCard
+      title="Recent payouts"
+      right={
+        <a
+          href="https://dashboard.stripe.com/payouts"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="money-link-btn u-focus-ring"
+        >
+          Stripe payouts
+          <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
+        </a>
+      }
+    >
+      {loading && (
+        <div className="money-card-section-pad">
+          <ActionFeedback>Loading payouts…</ActionFeedback>
         </div>
       )}
-      <MoneySectionCard title="Recent payouts">
-      <Table
-        layout="records"
-        aria-label="Stripe payouts"
-        containerClassName="banking-payouts-records border-t border-hairline"
-        className="min-[1101px]:min-w-[860px]"
-      >
-        <THead>
-          <TR>
-            <TH>Date</TH>
-            <TH align="right">Amount</TH>
-            <TH>Status</TH>
-            <TH align="right">Transactions</TH>
-            <TH align="right">Fees</TH>
-            <TH>Arrival</TH>
-            <TH>Reconciled</TH>
-          </TR>
-        </THead>
-        <TBody>
-          {payouts.map((p) => (
-            <Fragment key={p.id}>
-              <TR
-                className="banking-payout-row"
-                data-expanded={expanded === p.id}
-                onClick={() => toggleExpand(p.id)}
-              >
-                <TD
-                  data-label="Date"
-                  nums
-                  className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
-                >
-                  <Button
-                    variant="ghost"
-                    className="justify-start gap-1 whitespace-nowrap px-0"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      toggleExpand(p.id);
-                    }}
-                    aria-expanded={expanded === p.id}
-                    aria-controls={
-                      expanded === p.id ? `payout-detail-${p.id}` : undefined
-                    }
-                    aria-label={`Payout ${p.id}`}
-                  >
-                    {expanded === p.id ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                    {fmtD(
-                      p.created_at_stripe ||
-                        p.created_at ||
-                        p.date ||
-                        p.created,
-                    )}
-                  </Button>
-                </TD>
-                <TD
-                  data-label="Amount"
-                  align="right"
-                  nums
-                  className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
-                >
-                  {fmtM(p.amount)}
-                </TD>
-                <TD data-label="Status" className="banking-payout-status">
-                  <Badge
-                    tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
-                  >
-                    {p.status?.replaceAll("_", " ")}
-                  </Badge>
-                </TD>
-                <TD
-                  data-label="Transactions"
-                  align="right"
-                  nums
-                  className="banking-payout-transactions whitespace-nowrap"
-                >
-                  {p.transaction_count ?? "--"}
-                </TD>
-                <TD
-                  data-label="Fees"
-                  align="right"
-                  nums
-                  className="banking-payout-fees whitespace-nowrap text-ink-secondary"
-                >
-                  {(p.fee_total ?? p.fees) == null ? "--" : fmtM(p.fee_total ?? p.fees)}
-                </TD>
-                <TD
-                  data-label="Arrival"
-                  nums
-                  className="banking-payout-arrival whitespace-nowrap"
-                >
-                  {fmtDay(p.arrival_date)}
-                </TD>
-                <TD
-                  data-label="Reconciled"
-                  align="center"
-                  className="banking-payout-reconciled"
-                >
-                  {p.reconciled ? (
-                    <span
-                      style={{
-                        color: "var(--text-primary, #18181B)",
-                        fontSize: 16,
-                      }}
+      {!loading && loadError && (
+        <div className="money-card-section-pad">
+          <ActionFeedback error onRetry={() => load(page)}>
+            Couldn't load payouts ({loadError}).
+          </ActionFeedback>
+        </div>
+      )}
+      {!loading && !loadError && payouts.length === 0 && (
+        <div className="money-card-section-pad">
+          <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
+        </div>
+      )}
+      {payouts.length > 0 && (
+        <Table
+          layout="records"
+          aria-label="Stripe payouts"
+          containerClassName="banking-payouts-records border-t border-hairline border-zinc-200"
+          className="min-[1101px]:min-w-[860px]"
+        >
+          <THead>
+            <TR>
+              <TH>Date</TH>
+              <TH align="right">Amount</TH>
+              <TH>Status</TH>
+              <TH align="right">Transactions</TH>
+              <TH align="right">Fees</TH>
+              <TH>Arrival</TH>
+              <TH align="center">Reconciled</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {payouts.map((p) => {
+              const open = expanded === p.id;
+              const created = fmtD(p.created_at_stripe || p.created_at);
+              return (
+                <Fragment key={p.id}>
+                  <TR className="banking-payout-row [&>td]:align-middle" data-expanded={open} onClick={() => toggleExpand(p.id)}>
+                    <TD
+                      data-label="Date"
+                      nums
+                      className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
                     >
-                      &#10003;
-                    </span>
-                  ) : (
-                    <span className="text-ink-secondary">--</span>
-                  )}
-                </TD>
-              </TR>
-              {expanded === p.id && (
-                <TR key={`${p.id}-detail`} id={`payout-detail-${p.id}`}>
-                  <TD
-                    colSpan={7}
-                    style={{
-                      background: "var(--surface-hover, #F4F4F5)",
-                    }}
-                  >
-                    <div className="px-0 py-3 min-[1101px]:px-5">
-                      {txnErrors[p.id] ? (
-                        <ActionFeedback
-                          error
-                          onRetry={() => loadTransactions(p.id)}
-                        >
-                          Could not load payout transactions: {txnErrors[p.id]}
-                        </ActionFeedback>
-                      ) : !txns[p.id] ? (
-                        <div className="text-ink-secondary">
-                          Loading transactions...
-                        </div>
-                      ) : txns[p.id].length === 0 ? (
-                        <div className="text-ink-secondary">
-                          No transaction details available
-                        </div>
+                      <Button
+                        variant="ghost"
+                        className="justify-start gap-1 whitespace-nowrap px-0"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleExpand(p.id);
+                        }}
+                        aria-expanded={open}
+                        aria-controls={open ? `payout-detail-${p.id}` : undefined}
+                        aria-label={`Payout ${created}, ${fmtM(p.amount)}`}
+                      >
+                        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                        {created}
+                      </Button>
+                    </TD>
+                    <TD
+                      data-label="Amount"
+                      align="right"
+                      nums
+                      className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
+                    >
+                      {fmtM(p.amount)}
+                    </TD>
+                    <TD data-label="Status" className="banking-payout-status">
+                      <Badge tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}>{plainWord(p.status)}</Badge>
+                    </TD>
+                    <TD
+                      data-label="Transactions"
+                      align="right"
+                      nums
+                      className="banking-payout-transactions whitespace-nowrap"
+                    >
+                      {p.transaction_count ?? "—"}
+                    </TD>
+                    <TD
+                      data-label="Fees"
+                      align="right"
+                      nums
+                      className="banking-payout-fees whitespace-nowrap text-ink-secondary"
+                    >
+                      {p.fee_total == null ? "—" : fmtM(p.fee_total)}
+                    </TD>
+                    <TD data-label="Arrival" nums className="banking-payout-arrival whitespace-nowrap">
+                      {fmtDay(p.arrival_date)}
+                    </TD>
+                    <TD data-label="Reconciled" align="center" className="banking-payout-reconciled">
+                      {p.reconciled ? (
+                        <Check size={16} aria-label="Yes" className="inline" />
                       ) : (
-                        <Table
-                          layout="records"
-                          aria-label={`Transactions for payout ${p.id}`}
-                          className="min-[1101px]:min-w-[680px]"
-                        >
-                          <THead>
-                            <TR>
-                              <TH>Customer / Type</TH>
-                              <TH>Description</TH>
-                              <TH align="right">Amount</TH>
-                              <TH align="right">Fee</TH>
-                              <TH align="right">Net</TH>
-                            </TR>
-                          </THead>
-                          <TBody>
-                            {txns[p.id].map((t, i) => {
-                              const isFee =
-                                t.type === "stripe_fee" || t.type === "fee";
-                              return (
-                                <TR key={i} className={isFee ? "text-ink-secondary" : undefined}>
-                                  <TD
-                                    data-label="Customer / Type"
-                                    className="break-words"
-                                  >
-                                    {t.customer_name || t.type || "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Description"
-                                    className="break-words text-ink-secondary"
-                                  >
-                                    {t.description || "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Amount"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap"
-                                  >
-                                    {fmtM(t.amount)}
-                                  </TD>
-                                  <TD
-                                    data-label="Fee"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap text-ink-secondary"
-                                  >
-                                    {t.fee != null ? fmtM(t.fee) : "--"}
-                                  </TD>
-                                  <TD
-                                    data-label="Net"
-                                    align="right"
-                                    nums
-                                    className="whitespace-nowrap"
-                                  >
-                                    {t.net != null ? fmtM(t.net) : "--"}
-                                  </TD>
-                                </TR>
-                              );
-                            })}
-                          </TBody>
-                        </Table>
+                        <span className="text-ink-secondary">—</span>
                       )}
-                    </div>{" "}
-                  </TD>
-                </TR>
-              )}
-            </Fragment>
-          ))}
-        </TBody>
-      </Table>
-      </MoneySectionCard>
-      <div className="flex justify-center gap-2">
-        <Button
-          disabled={page <= 1}
-          onClick={() => setPage((p) => p - 1)}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-        >
-          Previous
-        </Button>{" "}
-        <span className="u-nums self-center text-ink-secondary">
-          Page {page}
-        </span>{" "}
-        <Button
-          disabled={!hasMore}
-          onClick={() => setPage((p) => p + 1)}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-        >
-          Next
-        </Button>{" "}
-      </div>{" "}
-    </div>
+                    </TD>
+                  </TR>
+                  {open && (
+                    <TR id={`payout-detail-${p.id}`}>
+                      <TD colSpan={7} className="banking-payout-detail">
+                        <div className="px-0 py-3 min-[1101px]:px-5">
+                          {txnErrors[p.id] ? (
+                            <ActionFeedback error onRetry={() => loadTransactions(p.id)}>
+                              Could not load payout transactions: {txnErrors[p.id]}
+                            </ActionFeedback>
+                          ) : !txns[p.id] ? (
+                            <ActionFeedback>Loading transactions…</ActionFeedback>
+                          ) : txns[p.id].length === 0 ? (
+                            <ActionFeedback>No transaction details available</ActionFeedback>
+                          ) : (
+                            <Table
+                              layout="records"
+                              aria-label={`Transactions in the payout of ${created}`}
+                              className="min-[1101px]:min-w-[680px]"
+                            >
+                              <THead>
+                                <TR>
+                                  <TH>Customer / type</TH>
+                                  <TH>Description</TH>
+                                  <TH align="right">Amount</TH>
+                                  <TH align="right">Fee</TH>
+                                  <TH align="right">Net</TH>
+                                </TR>
+                              </THead>
+                              <TBody>
+                                {txns[p.id].map((t, i) => (
+                                  <TR
+                                    key={i}
+                                    className={t.type === "stripe_fee" || t.type === "fee" ? "text-ink-secondary" : undefined}
+                                  >
+                                    <TD data-label="Customer / type" className="break-words">
+                                      {t.customer_name || plainWord(t.type) || "—"}
+                                    </TD>
+                                    <TD data-label="Description" className="break-words text-ink-secondary">
+                                      {t.description || "—"}
+                                    </TD>
+                                    <TD data-label="Amount" align="right" nums className="whitespace-nowrap">
+                                      {fmtM(t.amount)}
+                                    </TD>
+                                    <TD data-label="Fee" align="right" nums className="whitespace-nowrap text-ink-secondary">
+                                      {t.fee != null ? fmtM(t.fee) : "—"}
+                                    </TD>
+                                    <TD data-label="Net" align="right" nums className="whitespace-nowrap">
+                                      {t.net != null ? fmtM(t.net) : "—"}
+                                    </TD>
+                                  </TR>
+                                ))}
+                              </TBody>
+                            </Table>
+                          )}
+                        </div>
+                      </TD>
+                    </TR>
+                  )}
+                </Fragment>
+              );
+            })}
+          </TBody>
+        </Table>
+      )}
+      {(list.total > 0 || page > 1) && (
+        <div className="money-card-section-pad">
+          <TablePagination
+            label="Payouts"
+            itemLabel="payouts"
+            page={page}
+            totalPages={list.pages}
+            total={list.total}
+            pageSize={20}
+            onPageChange={setPage}
+          />
+        </div>
+      )}
+    </MoneySectionCard>
   );
 }
 
@@ -563,21 +510,15 @@ function CashFlowTab() {
   const summary = data?.summary || {};
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-end gap-3">
-        <div className="flex gap-1">
-          {["weekly", "monthly"].map((p) => (
-            <Button
-              key={p}
-              onClick={() => setPeriod(p)}
-              type="button"
-              aria-pressed={period === p}
-              className="min-w-11"
-            >
-              {p}
+      <div className="mb-4 grid gap-3 sm:flex sm:flex-wrap sm:items-end">
+        <div role="group" aria-label="Period" className="grid grid-cols-2 gap-2">
+          {CASHFLOW_PERIODS.map(([key, label]) => (
+            <Button key={key} onClick={() => setPeriod(key)} aria-pressed={period === key}>
+              {label}
             </Button>
           ))}
         </div>
-        <div className="grid w-full min-w-0 grid-cols-2 gap-2 sm:w-auto">
+        <div className="grid min-w-0 grid-cols-2 gap-2">
           <Field label="Start date" className="min-w-0">
             <Input
               type="date"
@@ -596,119 +537,49 @@ function CashFlowTab() {
           </Field>
         </div>
       </div>
-      {loading && (
-        <div
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            padding: 16,
-            textAlign: "center",
-          }}
-        >
-          Loading cash flow data...
-        </div>
+      {loading && <ActionFeedback className="mb-4">Loading cash flow data…</ActionFeedback>}
+      {!loading && loadError && (
+        <ActionFeedback error onRetry={load} className="mb-4">
+          Couldn't load cash flow ({loadError}). Figures are unavailable — not zero.
+        </ActionFeedback>
+      )}
+      {!loading && data && (
+        <MoneySummaryGrid
+          items={[
+            { label: "Revenue in", value: fmtM(summary.total_in) },
+            { label: "Expenses + fees", value: fmtM(summary.total_out) },
+            { label: "Operating net", value: fmtM(summary.net), alert: summary.net < 0 },
+            { label: "Stripe fees", value: fmtM(summary.stripe_fees) },
+          ]}
+        />
       )}
       {!loading && chartData.length > 0 && (
-        <Card
-          style={{
-            padding: 20,
-            marginBottom: 20,
-          }}
-        >
+        <div className="money-card p-4">
           <ResponsiveContainer width="100%" height={320}>
-            <BarChart
-              data={chartData}
-              margin={{
-                top: 10,
-                right: 10,
-                left: 0,
-                bottom: 0,
-              }}
-            >
-              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />{" "}
+            <BarChart data={chartData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="var(--border-default)" />
               <XAxis
                 dataKey="label"
                 tickFormatter={(label) => periodLabel(label)}
-                tick={{
-                  fill: "var(--text-secondary)",
-                  fontSize: 14,
-                }}
-                axisLine={{
-                  stroke: "var(--border-strong)",
-                }}
-              />{" "}
-              <YAxis className="u-nums"
-                tick={{
-                  fill: "var(--text-secondary)",
-                  fontSize: 14,
-                }}
-                axisLine={{
-                  stroke: "var(--border-strong)",
-                }}
+                tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
+                axisLine={{ stroke: "var(--border-strong)" }}
+              />
+              <YAxis
+                className="u-nums"
+                tick={{ fill: "var(--text-secondary)", fontSize: 14 }}
+                axisLine={{ stroke: "var(--border-strong)" }}
                 tickFormatter={axisDollars}
-              />{" "}
-              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />{" "}
-              <Legend
-                wrapperStyle={{
-                  fontSize: 14,
-                  color: "var(--text-secondary)",
-                }}
-              />{" "}
-              <Bar
-                dataKey="money_in"
-                name="Money In"
-                fill="var(--waves-ocean)"
-                radius={[4, 4, 0, 0]}
-              />{" "}
-              <Bar
-                dataKey="money_out"
-                name="Money Out"
-                fill="var(--waves-ring-reports)"
-                radius={[4, 4, 0, 0]}
-              />{" "}
-            </BarChart>{" "}
-          </ResponsiveContainer>{" "}
-        </Card>
+              />
+              <Tooltip cursor={{ fill: "var(--surface-hover)" }} content={<CashFlowTooltip />} />
+              <Legend wrapperStyle={{ fontSize: 14, color: "var(--text-secondary)" }} />
+              <Bar dataKey="money_in" name="Money in" fill="var(--waves-ocean)" radius={[4, 4, 0, 0]} />
+              <Bar dataKey="money_out" name="Money out" fill="var(--waves-ring-reports)" radius={[4, 4, 0, 0]} />
+            </BarChart>
+          </ResponsiveContainer>
+        </div>
       )}
       {!loading && data && chartData.length === 0 && (
         <ActionFeedback>No money came in or went out between these dates.</ActionFeedback>
-      )}
-      {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>
-            Couldn't load cash flow ({loadError}). Figures are unavailable — not
-            zero.
-          </span>
-          <Button
-            onClick={load}
-            type="button"
-            className="min-w-11"
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-      {!loading && !loadError && (
-        <CompactStatSummary columns={4}>
-          <CompactStatItem
-            label="Revenue In"
-            value={data ? fmtM(summary.total_in) : "—"}
-          />{" "}
-          <CompactStatItem
-            label="Expenses + Fees"
-            value={data ? fmtM(summary.total_out) : "—"}
-          />{" "}
-          <CompactStatItem
-            label="Operating Net"
-            value={data ? fmtM(summary.net) : "—"}
-            tone={summary.net < 0 ? "alert" : "neutral"}
-          />{" "}
-          <CompactStatItem
-            label="Stripe Fees"
-            value={data ? fmtM(summary.stripe_fees) : "—"}
-            tone="muted"
-          />{" "}
-        </CompactStatSummary>
       )}
     </div>
   );
@@ -716,31 +587,14 @@ function CashFlowTab() {
 function CashFlowTooltip({ active, payload, label }) {
   if (!active || !payload?.length) return null;
   return (
-    <Card
-      style={{
-        padding: "10px 14px",
-        fontSize: 14,
-      }}
-    >
-      <div
-        style={{
-          color: "var(--text-secondary)",
-          marginBottom: 4,
-        }}
-      >
-        {periodLabel(label, true)}
-      </div>
+    <div className="money-card px-3.5 py-2.5">
+      <div className="mb-1 text-ink-secondary">{periodLabel(label, true)}</div>
       {payload.map((p, i) => (
-        <div className="u-nums"
-          key={i}
-          style={{
-            color: p.color,
-          }}
-        >
+        <div className="u-nums" key={i} style={{ color: p.color }}>
           {fmtM(p.value)} {p.name}
         </div>
       ))}
-    </Card>
+    </div>
   );
 }
 
@@ -757,11 +611,14 @@ function ReconciliationTab() {
   const [actuals, setActuals] = useState({});
   const [notes, setNotes] = useState({});
   const [reconciling, setReconciling] = useState(null);
+  const [showAll, setShowAll] = useState(false);
+  // null = not chosen yet: a single waiting payout shows its form at once.
+  const [picked, setPicked] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
       const d = await adminFetch("/admin/banking/reconciliation");
-      setItems(Array.isArray(d) ? d : d.payouts || []);
+      setItems(d.payouts || []);
       setLoadError(null);
     } catch (e) {
       // A failed load must be distinguishable from "nothing outstanding" —
@@ -794,6 +651,7 @@ function ReconciliationTab() {
           }),
         });
         await load();
+        setPicked(null);
       } catch (e) {
         reportError(e, "banking:reconcile");
         setActionError("Reconciliation failed: " + e.message);
@@ -804,6 +662,10 @@ function ReconciliationTab() {
       setPendingAction("");
     }
   };
+  // The work comes first. What is already matched (the bank import does most of it) is a short list under it.
+  const waiting = items.filter((item) => !item.reconciled);
+  const done = items.filter((item) => item.reconciled);
+  const openId = picked ?? (waiting.length === 1 ? waiting[0].id : "");
   return (
     <div>
       {actionError && (
@@ -811,227 +673,132 @@ function ReconciliationTab() {
           {actionError}
         </ActionFeedback>
       )}
-      {loading && (
-        <div
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            padding: 16,
-            textAlign: "center",
-          }}
-        >
-          Loading reconciliation data...
-        </div>
-      )}
-
+      {loading && <ActionFeedback className="mb-4">Loading reconciliation data…</ActionFeedback>}
       {!loading && loadError && (
-        <div className="money-inline-error text-alert-fg flex-wrap" role="alert">
-          <span>
-            Couldn't load reconciliation ({loadError}) — outstanding payouts may
-            be hidden.
-          </span>
-          <Button
-            onClick={load}
-            type="button"
-            className="min-w-11"
-            disabled={!!pendingAction}
-          >
-            Retry
-          </Button>
-        </div>
+        <ActionFeedback error onRetry={load} className="mb-4">
+          Couldn't load reconciliation ({loadError}) — outstanding payouts may be hidden.
+        </ActionFeedback>
       )}
-
-      {!loading && !loadError && items.length === 0 && (
-        <div
-          style={{
-            color: "var(--text-secondary)",
-            fontSize: 14,
-            padding: 20,
-            textAlign: "center",
-          }}
-        >
-          No payouts to reconcile
-        </div>
-      )}
-
-      {items.map((item) => {
-        const expected = item.amount;
-        const typedCents = depositCents(actuals[item.id], expected);
-        const discrepancy = typedCents ? (typedCents - Math.round(expected * 100)) / 100 : 0;
-        const amountError = actuals[item.id] && !typedCents
-          && (expected < 0 ? "This payout took money out: type it with a minus sign" : "Dollars and cents above $0");
-        return (
-          <Card
-            key={item.id}
-            style={{
-              padding: "14px 18px",
-              marginBottom: 8,
-            }}
-          >
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
-              <div
-                style={{
-                  flex: 1,
-                  minWidth: 150,
-                }}
-              >
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: "var(--text-primary, #09090B)",
-                  }}
+      {!loading && !loadError && items.length === 0 && <ActionFeedback>No payouts to reconcile</ActionFeedback>}
+      {waiting.length > 0 && (
+        <MoneySectionCard title="To reconcile" right={payoutCount(waiting.length)}>
+          {waiting.map((item) => {
+            const expected = item.amount;
+            const open = openId === item.id;
+            const typedCents = depositCents(actuals[item.id], expected);
+            const difference = typedCents ? (typedCents - Math.round(expected * 100)) / 100 : 0;
+            return (
+              <div key={item.id} role="group" aria-label={`Payout arriving ${fmtDay(item.arrival_date)}`}>
+                {/* One line per payout until it is opened: a list of open forms hid the reconciled list on a phone. */}
+                <button
+                  type="button"
+                  className="money-row money-row-link u-focus-ring min-h-11 w-full text-left"
+                  aria-expanded={open}
+                  aria-controls={open ? `reconcile-${item.id}` : undefined}
+                  onClick={() => setPicked(open ? "" : item.id)}
                 >
-                  {fmtDay(item.arrival_date)}
-                </div>{" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: "var(--text-tertiary, #71717A)",
-                    marginTop: 2,
-                  }}
-                >
-                  Expected:{" "}
-                  <span className="u-nums"
-                    style={{
-                      color: "var(--text-primary, #27272A)",
-                    }}
-                  >
-                    {fmtM(expected)}
+                  <span className="money-row-main money-row-label">{`Arrival ${fmtDay(item.arrival_date)}`}</span>{" "}
+                  <span className="money-subline">
+                    Expected: <strong className="money-row-value">{fmtM(expected)}</strong>
                   </span>
-                </div>{" "}
-              </div>
-              {item.reconciled ? (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                  }}
-                >
-                  <span
-                    style={{
-                      color: "var(--text-primary, #18181B)",
-                      fontSize: 16,
-                    }}
-                  >
-                    &#10003;
-                  </span>{" "}
-                  <div
-                    style={{
-                      fontSize: 14,
-                      color: "var(--text-tertiary, #71717A)",
-                    }}
-                  >
-                    <div>
-                      Actual:{" "}
-                      <span className="u-nums"
-                        style={{
-                          color: "var(--text-primary, #18181B)",
-                        }}
+                  {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+                </button>
+                {open && (
+                  <div id={`reconcile-${item.id}`} className="money-row-detail">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <Field
+                        label="Actual amount"
+                        className="min-w-0"
+                        error={actuals[item.id] && !typedCents
+                          ? (expected < 0 ? "This payout took money out: type it with a minus sign" : "Dollars and cents above $0")
+                          : undefined}
                       >
-                        {fmtM(item.actual_amount)}
-                      </span>
-                    </div>{" "}
-                    <div>
-                      {fmtD(item.reconciled_at)} by{" "}
-                      {item.reconciled_by || "admin"}
-                    </div>{" "}
-                  </div>{" "}
-                </div>
-              ) : (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  <div>
-                    {" "}
-                    <Field label="Actual Amount" className="min-w-0" error={amountError}>
-                      <Input
-                        type="number"
-                        step="0.01"
-                        placeholder={String(expected || "")}
-                        value={actuals[item.id] || ""}
-                        onChange={(e) =>
-                          setActuals((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        style={{
-                          width: 120,
-                        }}
-                        disabled={!!pendingAction}
-                      />
-                    </Field>{" "}
-                  </div>
-                  {discrepancy !== 0 && (
-                    <div className="u-nums"
-                      style={{
-                        fontSize: 14,
-                        color:
-                          discrepancy > 0 ? "var(--text-primary)" : "var(--waves-ring-alert)",
-                        alignSelf: "flex-end",
-                        padding: "8px 0",
-                      }}
-                    >
-                      {discrepancy > 0 ? "+" : ""}
-                      {fmtM(discrepancy)}
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={actuals[item.id] || ""}
+                          onChange={(e) =>
+                            setActuals((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full"
+                          disabled={!!pendingAction}
+                        />
+                      </Field>
+                      <Field label="Notes" className="min-w-0">
+                        <Input
+                          value={notes[item.id] || ""}
+                          onChange={(e) =>
+                            setNotes((prev) => ({
+                              ...prev,
+                              [item.id]: e.target.value,
+                            }))
+                          }
+                          className="w-full"
+                          disabled={!!pendingAction}
+                        />
+                      </Field>
                     </div>
-                  )}
-                  <div>
-                    {" "}
-                    <Field label="Notes" className="min-w-0">
-                      <Input
-                        value={notes[item.id] || ""}
-                        onChange={(e) =>
-                          setNotes((prev) => ({
-                            ...prev,
-                            [item.id]: e.target.value,
-                          }))
-                        }
-                        placeholder="Optional notes"
-                        style={{
-                          width: 160,
-                        }}
-                        disabled={!!pendingAction}
-                      />
-                    </Field>{" "}
-                  </div>{" "}
-                  <Button
-                    onClick={() => handleReconcile(item.id, expected)}
-                    disabled={
-                      !!pendingAction ||
-                      reconciling === item.id ||
-                      !typedCents
-                    }
-                    style={{
-                      alignSelf: "flex-end",
-                    }}
-                    type="button"
-                    variant="primary"
-                    loading={reconciling === item.id}
-                    className="min-w-11"
-                  >
-                    {"Reconcile"}
-                  </Button>{" "}
+                    {difference !== 0 && (
+                      <div className={cn("u-nums mt-2", difference < 0 && "text-alert-fg")}>
+                        Difference: {difference > 0 ? "+" : ""}
+                        {fmtM(difference)}
+                      </div>
+                    )}
+                    <Button
+                      onClick={() => handleReconcile(item.id, expected)}
+                      disabled={!!pendingAction || reconciling === item.id || !typedCents}
+                      variant="primary"
+                      loading={reconciling === item.id}
+                      className="mt-3 w-full sm:w-auto"
+                    >
+                      Reconcile
+                    </Button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </MoneySectionCard>
+      )}
+      {done.length > 0 && (
+        <MoneySectionCard title="Reconciled">
+          {(showAll ? done : done.slice(0, 10)).map((item) => {
+            // Uploads and links made on the Tax page are written by the bank import too. Its notes hold row ids, not words.
+            const byImport = String(item.reconciled_by || "").startsWith("bank-import");
+            // No amount on record counts at the expected amount, as the bank import counts it (bank-import.js).
+            const actual = item.actual_amount ?? item.amount;
+            const off = Math.round(actual * 100) !== Math.round(item.amount * 100);
+            return (
+              <div key={item.id} className="money-row">
+                <div className="money-row-main">
+                  <div className="money-row-label">{`Arrival ${fmtDay(item.arrival_date)}`}</div>
+                  <div className="money-subline">
+                    {byImport ? "Bank import" : "Entered here"} on {fmtD(item.reconciled_at)}
+                    {!byImport && item.reconciliation_notes ? ` · ${item.reconciliation_notes}` : ""}
+                  </div>
+                  {off && <div className="text-alert-fg">Expected {fmtM(item.amount)}</div>}
                 </div>
-              )}
-            </div>{" "}
-          </Card>
-        );
-      })}
+                <strong className="money-row-value">{fmtM(actual)}</strong>
+              </div>
+            );
+          })}
+          {done.length > 10 && (
+            <div className="money-card-section-pad">
+              <Button
+                variant="ghost"
+                className="w-full"
+                aria-expanded={showAll}
+                onClick={() => setShowAll((shown) => !shown)}
+              >
+                {showAll ? "Show the latest 10" : `Show all ${done.length}`}
+              </Button>
+            </div>
+          )}
+        </MoneySectionCard>
+      )}
     </div>
   );
 }
@@ -1126,154 +893,71 @@ function ExportsTab() {
           {actionError}
         </ActionFeedback>
       )}
-      <Card
-        style={{
-          padding: 20,
-          marginBottom: 16,
-        }}
-      >
-        <div
-          style={{
-            fontSize: 14,
-            fontWeight: 500,
-            color: "var(--text-primary, #09090B)",
-            marginBottom: 14,
-          }}
-        >
-          Export Settings
-        </div>
-        {/* Date range */}
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginBottom: 14,
-            flexWrap: "wrap",
-            alignItems: "center",
-          }}
-        >
-          <div>
-            {" "}
-            <Field label="Start Date" className="min-w-0">
-              <Input
-                type="date"
-                value={startDate}
-                onChange={(e) => setStartDate(e.target.value)}
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <Field label="End Date" className="min-w-0">
-              <Input
-                type="date"
-                value={endDate}
-                onChange={(e) => setEndDate(e.target.value)}
-                style={{
-                  width: 150,
-                }}
-                disabled={!!pendingAction}
-              />
-            </Field>{" "}
-          </div>{" "}
-        </div>
-        {/* Presets */}
-        <div
-          style={{
-            display: "flex",
-            gap: 6,
-            marginBottom: 16,
-            flexWrap: "wrap",
-          }}
-        >
-          {[
-            {
-              key: "this_month",
-              label: "This Month",
-            },
-            {
-              key: "last_month",
-              label: "Last Month",
-            },
-            {
-              key: "this_quarter",
-              label: "This Quarter",
-            },
-            {
-              key: "ytd",
-              label: "YTD",
-            },
-          ].map((p) => (
-            <Button
-              key={p.key}
-              onClick={() => applyPreset(p.key)}
-              type="button"
-              variant="secondary"
-              className="min-w-11"
+      <div className="money-card grid gap-4 p-4">
+        <div className="grid grid-cols-2 gap-2 sm:max-w-md">
+          <Field label="Start date" className="min-w-0">
+            <Input
+              type="date"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              className="w-full min-w-0"
               disabled={!!pendingAction}
-            >
-              {p.label}
-            </Button>
-          ))}
+            />
+          </Field>
+          <Field label="End date" className="min-w-0">
+            <Input
+              type="date"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              className="w-full min-w-0"
+              disabled={!!pendingAction}
+            />
+          </Field>
         </div>
-        {/* Format */}
         <div
-          style={{
-            marginBottom: 16,
-          }}
+          role="group"
+          aria-label="Date range"
+          className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap"
         >
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginBottom: 6,
-            }}
-          >
-            Format
-          </div>{" "}
-          <div
-            style={{
-              display: "flex",
-              gap: 4,
-            }}
-          >
-            {["csv", "ofx"].map((f) => (
+          {EXPORT_PRESETS.map(([key, label]) => {
+            const [start, end] = exportRange(key);
+            return (
               <Button
-                key={f}
-                onClick={() => setFormat(f)}
-                type="button"
-                aria-pressed={format === f}
-                className="min-w-11"
+                key={key}
+                onClick={() => applyPreset(key)}
+                aria-pressed={startDate === start && endDate === end}
                 disabled={!!pendingAction}
               >
-                {f}
+                {label}
+              </Button>
+            );
+          })}
+        </div>
+        <div className="ui-field">
+          <span className="ui-label" id="banking-export-format">
+            Format
+          </span>
+          <div role="group" aria-labelledby="banking-export-format" className="grid grid-cols-2 gap-2 sm:flex">
+            {["csv", "ofx"].map((f) => (
+              <Button key={f} onClick={() => setFormat(f)} aria-pressed={format === f} disabled={!!pendingAction}>
+                {f.toUpperCase()}
               </Button>
             ))}
-          </div>{" "}
-        </div>{" "}
+          </div>
+        </div>
         <Button
           onClick={handleDownload}
           disabled={!!pendingAction || downloading || !rangeReady}
-          type="button"
           variant="primary"
           loading={downloading}
-          className="min-w-11"
+          className="w-full sm:w-auto sm:justify-self-start"
         >
-          {"Generate & Download"}
-        </Button>{" "}
-      </Card>
-      {previewLoading && (
-        <ActionFeedback>Loading export preview…</ActionFeedback>
-      )}
+          {"Generate & download"}
+        </Button>
+      </div>
+      {previewLoading && <ActionFeedback>Loading export preview…</ActionFeedback>}
       {previewError && (
-        <ActionFeedback
-          error
-          onRetry={() => setPreviewAttempt((value) => value + 1)}
-        >
+        <ActionFeedback error onRetry={() => setPreviewAttempt((value) => value + 1)}>
           Could not load export preview: {previewError}
         </ActionFeedback>
       )}
@@ -1284,77 +968,35 @@ function ExportsTab() {
             : "Pick a start date and an end date, start first."}
         </ActionFeedback>
       )}
-      {/* Preview */}
       {preview.length > 0 && (
-        <Card
-          style={{
-            padding: 20,
-          }}
-        >
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: "var(--text-primary, #09090B)",
-              marginBottom: 10,
-            }}
-          >
-            {previewTotal > preview.length
+        <MoneySectionCard
+          title={
+            previewTotal > preview.length
               ? `Newest ${preview.length} of ${previewTotal} paid payouts in the file`
-              : `All ${preview.length} paid payout${preview.length === 1 ? "" : "s"} in the file`}
-          </div>{" "}
-          <div
-            style={{
-              overflowX: "auto",
-            }}
-          >
-            <Table>
-              <THead>
-                <TR>
-                  <TH>Date</TH>
-                  <TH
-                    style={{
-                      textAlign: "right",
-                    }}
-                  >
-                    Amount
-                  </TH>
-                  <TH>Status</TH>
-                  <TH>Arrival</TH>
+              : `All ${preview.length} paid payout${preview.length === 1 ? "" : "s"} in the file`
+          }
+        >
+          <Table aria-label="Export preview" containerClassName="border-t border-hairline border-zinc-200">
+            <THead>
+              <TR>
+                <TH>Date</TH>
+                <TH align="right">Amount</TH>
+                <TH>Arrival</TH>
+              </TR>
+            </THead>
+            <TBody>
+              {preview.map((p) => (
+                <TR key={p.id}>
+                  <TD nums>{fmtD(p.created_at_stripe || p.created_at)}</TD>
+                  <TD align="right" nums>
+                    {fmtM(p.amount)}
+                  </TD>
+                  <TD nums>{fmtDay(p.arrival_date)}</TD>
                 </TR>
-              </THead>
-              <TBody>
-                {preview.map((p, i) => (
-                  <TR key={i}>
-                    <TD>
-                      {fmtD(
-                        p.created_at_stripe ||
-                          p.created_at ||
-                          p.date ||
-                          p.created,
-                      )}
-                    </TD>
-                    <TD
-                      style={{
-                        textAlign: "right",
-                      }}
-                    >
-                      {fmtM(p.amount)}
-                    </TD>
-                    <TD>
-                      <Badge
-                        tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}
-                      >
-                        {p.status}
-                      </Badge>
-                    </TD>
-                    <TD>{fmtDay(p.arrival_date)}</TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
-        </Card>
+              ))}
+            </TBody>
+          </Table>
+        </MoneySectionCard>
       )}
     </div>
   );
@@ -1396,7 +1038,6 @@ function PayoutModal({
   // The limit is for a new payout. The server answers an open try's key with that try's own payout.
   const isOverLimit = !unconfirmed && parsedAmount > methodLimit;
   const canSubmit = !submitting && parsedAmount > 0 && !isOverLimit;
-  const submitLabel = `Confirm ${isInstant ? "Instant" : "Standard"}`;
   const selectMethod = (nextMethod) => {
     const nextLimit = payoutLimitForMethod(
       nextMethod,
@@ -1464,219 +1105,80 @@ function PayoutModal({
   return (
     <Dialog open onClose={submitting ? undefined : onClose} size="md">
       <DialogHeader>
-        <DialogTitle>Transfer Stripe Balance</DialogTitle>
+        <DialogTitle>Transfer Stripe balance</DialogTitle>
       </DialogHeader>
       <DialogBody>
-        <div
-          style={{
-            fontSize: 14,
-            color: "var(--text-secondary)",
-            marginBottom: 20,
-          }}
-        >
-          Standard payout avoids the Instant Payout fee. Instant is available
-          when speed matters.
-        </div>
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 8,
-            marginBottom: 18,
-          }}
-        >
-          {[
-            {
-              key: "standard",
-              label: "Standard",
-              note: "No instant fee",
-              Icon: Clock3,
-            },
-            {
-              key: "instant",
-              label: "Instant",
-              note: "~1.5% fee",
-              Icon: Zap,
-            },
-          ].map(({ key, label, note, Icon }) => {
-            const selected = method === key;
-            const disabled =
+        <div role="group" aria-label="Payout method" className="mb-4 grid grid-cols-2 gap-2">
+          {PAYOUT_METHODS.map(({ key, label, note }) => {
+            const unavailable =
               key === "instant" &&
               !canStartPayout(attempts, key, payoutLimitForMethod(key, available, instantAvailable));
             return (
               <Button
                 key={key}
-                type="button"
-                disabled={!!pendingAction || disabled}
-                onClick={() => {
-                  if (!disabled) selectMethod(key);
-                }}
-                style={{
-                  textAlign: "left",
-                }}
-                aria-pressed={selected}
-                className="min-w-11 flex-col !h-auto p-3"
+                disabled={!!pendingAction || unavailable}
+                onClick={() => selectMethod(key)}
+                aria-pressed={method === key}
+                className="!h-auto flex-col gap-1 p-3"
               >
-                <span
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    gap: 8,
-                    fontSize: 14,
-                    fontWeight: 500,
-                  }}
-                >
-                  <Icon size={16} strokeWidth={2} />
-                  {label}
-                </span>
-                <span
-                  style={{
-                    display: "block",
-                    marginTop: 4,
-                    fontSize: 14,
-                    color: selected ? "currentColor" : "var(--text-tertiary, #71717A)",
-                    opacity: selected ? 0.85 : 1,
-                  }}
-                >
-                  {disabled ? "Unavailable" : note}
-                </span>
+                <span>{label}</span>
+                <span className="font-normal">{unavailable ? "Unavailable" : note}</span>
               </Button>
             );
           })}
         </div>
-        <div
-          style={{
-            marginBottom: 16,
-          }}
-        >
-          {" "}
-          <Field label="Payout Amount" className="min-w-0">
-            <Input
-              type="number"
-              step="0.01"
-              min="0"
-              max={unconfirmed ? undefined : methodLimit}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              style={{
-                width: "100%",
-              }}
-              disabled={!!pendingAction}
-            />
-          </Field>{" "}
-          <div
-            style={{
-              fontSize: 14,
-              color: "var(--text-secondary)",
-              marginTop: 4,
-            }}
-          >
-            {isInstant ? "Instant available" : "Available"}:{" "}
-            <span className="u-nums"
-              style={{
-                color: methodLimit > 0 ? "var(--text-primary, #18181B)" : "var(--status-red, #C8312F)",
-              }}
-            >
-              {fmtM(methodLimit)}
-            </span>
-          </div>{" "}
+        <Field label="Payout amount" className="min-w-0">
+          <Input
+            type="number"
+            step="0.01"
+            min="0"
+            max={unconfirmed ? undefined : methodLimit}
+            value={amount}
+            onChange={(e) => setAmount(e.target.value)}
+            className="w-full"
+            disabled={!!pendingAction}
+          />
+        </Field>
+        <div className="mb-4 mt-1 text-ink-secondary">
+          {isInstant ? "Instant available" : "Available"}:{" "}
+          <span className={cn("u-nums", methodLimit > 0 ? "text-ink-primary" : "text-alert-fg")}>
+            {fmtM(methodLimit)}
+          </span>
         </div>
-        <div
-          style={{
-            background: "var(--surface-hover, #F4F4F5)",
-            borderRadius: 10,
-            padding: 14,
-            marginBottom: 20,
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              marginBottom: 6,
-            }}
-          >
-            <span
-              style={{
-                fontSize: 14,
-                color: "var(--text-tertiary, #71717A)",
-              }}
-            >
+        <div className="mb-4 rounded-[10px] bg-surface-hover p-3.5 text-ink-primary">
+          <div className="flex justify-between gap-3">
+            <span className="text-ink-secondary">
               {isInstant ? "Instant fee estimate, from your Stripe balance" : "Instant fee"}
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 14,
-                color: isInstant ? "var(--text-secondary, #52525B)" : "var(--text-primary, #18181B)",
-              }}
-            >
-              {fmtM(fee)}
-            </span>{" "}
-          </div>{" "}
-          <div
-            style={{
-              borderTop: "1px solid var(--border-default, #E4E4E7)",
-              paddingTop: 6,
-              display: "flex",
-              justifyContent: "space-between",
-            }}
-          >
-            <span
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: "var(--text-primary, #09090B)",
-              }}
-            >
-              Arrives at your bank
-            </span>{" "}
-            <span className="u-nums"
-              style={{
-                fontSize: 15,
-                fontWeight: 500,
-                color: "var(--text-primary, #18181B)",
-              }}
-            >
-              {fmtM(parsedAmount)}
-            </span>{" "}
-          </div>{" "}
+            </span>
+            <span className="u-nums whitespace-nowrap">{fmtM(fee)}</span>
+          </div>
+          <div className="mt-1.5 flex justify-between gap-3 border-t border-hairline border-zinc-200 pt-1.5 font-medium">
+            <span>Arrives at your bank</span>
+            <span className="u-nums whitespace-nowrap">{fmtM(parsedAmount)}</span>
+          </div>
         </div>
         {actionError ? (
-          <ActionFeedback error className="mb-4 whitespace-pre-wrap">
+          <ActionFeedback error className="whitespace-pre-wrap">
             {actionError}
           </ActionFeedback>
         ) : unconfirmed && (
-          <ActionFeedback error className="mb-4">
+          <ActionFeedback error>
             Your last try at this amount was not confirmed. Confirming again finishes that same payout: it does not start a second one.
           </ActionFeedback>
         )}
       </DialogBody>
       <DialogFooter>
-        <Button
-          onClick={onClose}
-          style={{
-            flex: 1,
-          }}
-          type="button"
-          variant="ghost"
-          className="min-w-11"
-          disabled={!!pendingAction}
-        >
+        <Button onClick={onClose} variant="ghost" disabled={!!pendingAction}>
           Cancel
-        </Button>{" "}
+        </Button>
         <Button
           onClick={handleSubmit}
           disabled={!!pendingAction || !canSubmit}
-          style={{
-            flex: 1,
-          }}
-          type="button"
           variant="primary"
-          className="min-w-11"
           loading={pendingAction === "handleSubmit"}
         >
-          {submitLabel}
-        </Button>{" "}
+          {isInstant ? "Confirm instant" : "Confirm standard"}
+        </Button>
       </DialogFooter>
     </Dialog>
   );
@@ -1892,6 +1394,11 @@ export default function BankingPage() {
     loadStats();
     setCashRefresh((n) => n + 1);
   };
+  // Focus the opener first: the popup hands focus back to it on close, and a tap does not focus a button on iOS.
+  const openPayout = (method) => (event) => {
+    event.currentTarget.focus({ preventScroll: true });
+    setPayoutModalMethod(method);
+  };
   const handleSectionChange = (nextTab) => {
     if (nextTab === tab) return;
     const next = new URLSearchParams(searchParams);
@@ -1903,20 +1410,31 @@ export default function BankingPage() {
     <UiSurface
       density="comfortable"
       className="money-page ui-workspace mx-auto max-w-[1300px] text-ui-body"
-    >
+    ><MobileActionScope>
       <MoneyHeader
         title="Banking"
         icon={Landmark}
         right={
-          tab === "payouts" && <a
-            href="https://dashboard.stripe.com/payouts"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="money-link-action u-focus-ring"
-          >
-            Stripe payouts
-            <ArrowUpRight size={16} strokeWidth={1.9} aria-hidden="true" />
-          </a>
+          tab === "payouts" && (
+            <ActionSlider
+              label="Payout actions"
+              actions={[
+                {
+                  key: "standard",
+                  label: "Standard payout",
+                  onClick: openPayout("standard"),
+                  disabled: !canStartPayout(payoutAttempts.current, "standard", balanceError ? 0 : available),
+                },
+                {
+                  key: "instant",
+                  label: "Instant payout",
+                  onClick: openPayout("instant"),
+                  disabled: !canStartPayout(payoutAttempts.current, "instant", instantAvailable),
+                  title: instantPayoutAvailable ? undefined : "No instant-available Stripe balance",
+                },
+              ]}
+            />
+          )
         }
       />
       <MoneySectionNav
@@ -1940,7 +1458,6 @@ export default function BankingPage() {
               key: "pending",
               label: "Pending",
               value: balanceUnavailable ? "—" : fmtM(pending),
-              sub: "Processing",
             },
             {
               key: "next",
@@ -1954,59 +1471,20 @@ export default function BankingPage() {
               key: "mtd",
               label: "Deposited",
               value: !stats || statsError ? "—" : fmtM(stats?.mtd_deposited),
-              sub: statsError
-                ? "Unavailable"
-                : stats && `${stats.payout_count ?? 0} payout${(stats.payout_count ?? 0) !== 1 ? "s" : ""} this month`,
+              sub: statsError ? "Unavailable" : stats && `${payoutCount(stats.payout_count ?? 0)} this month`,
             },
           ]}
         />
         {balanceError && (
-          <div className="money-inline-error text-alert-fg" role="alert">
-            <span>Couldn&apos;t load balance.</span>
-            <Button
-              type="button"
-              onClick={loadBalance}
-              className="min-w-11"
-            >
-              Retry
-            </Button>
-          </div>
+          <ActionFeedback error onRetry={loadBalance} className="mb-4">
+            Couldn&apos;t load balance.
+          </ActionFeedback>
         )}
         {statsError && (
           <ActionFeedback error onRetry={loadStats} className="mb-4">
             Could not load deposit totals.
           </ActionFeedback>
         )}
-        <div className="money-payout-actions">
-          <Button
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setPayoutModalMethod("standard");
-            }}
-            disabled={!canStartPayout(payoutAttempts.current, "standard", balanceError ? 0 : available)}
-            type="button"
-            variant="primary"
-            className="min-w-11"
-          >
-            Standard Payout
-          </Button>
-          <Button
-            onClick={(event) => {
-              event.currentTarget.focus({ preventScroll: true });
-              setPayoutModalMethod("instant");
-            }}
-            disabled={!canStartPayout(payoutAttempts.current, "instant", instantAvailable)}
-            title={
-              instantPayoutAvailable
-                ? "Create an instant payout"
-                : "No instant-available Stripe balance"
-            }
-            type="button"
-            className="min-w-11"
-          >
-            Instant Payout
-          </Button>
-        </div>
         <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
       </div>
       {tab === "payouts" && <PayoutsTab key={cashRefresh} />}
@@ -2025,6 +1503,6 @@ export default function BankingPage() {
           onSuccess={handlePayoutSuccess}
         />
       )}
-    </UiSurface>
+    </MobileActionScope></UiSurface>
   );
 }

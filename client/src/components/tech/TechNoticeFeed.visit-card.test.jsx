@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 // The tech-home feed renders the four visit-change notices from
 // tech-visit-notifications.js as one card shape, and never auto-dismisses
-// them: the card stays until the tech taps "Got it" (a dismiss, not a read).
+// them: the card stays until the tech taps the X (a dismiss, not a read).
 import '@testing-library/jest-dom/vitest';
-import { act, waitFor, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, waitFor, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TechNoticeFeed from './TechNoticeFeed';
 
@@ -72,7 +73,7 @@ describe('TechNoticeFeed — visit cards', () => {
     const movedAgain = { ...ASSIGNED, type: 'visit_rescheduled', payload: { ...ASSIGNED.payload, previous_when: 'Thu Sep 10, 9–11 AM', when: 'Mon Sep 14, 8–9 AM', actor: 'by the office', changed_again: true } };
     const cancelled = { ...ASSIGNED, type: 'visit_cancelled', payload: { ...ASSIGNED.payload, headline: 'Visit cancelled', actor: null } };
     stubFeed((poll) => (poll === 1 ? [ASSIGNED] : poll === 2 ? [movedAgain] : [cancelled]));
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('visit-notice')).toHaveTextContent('Assigned by Virginia');
     await act(async () => { vi.advanceTimersByTime(10_000); await Promise.resolve(); });
@@ -91,14 +92,12 @@ describe('TechNoticeFeed — visit cards', () => {
     ['cancelled', GONE, ['Visit cancelled', 'Cancelled by the office']],
   ])('renders the %s card with its headline, customer, details, and who acted', async (_kind, fixture, expected) => {
     stubFeed([fixture]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     const card = await screen.findByTestId('visit-notice');
     for (const text of expected) expect(card).toHaveTextContent(text);
-    // No "Open visit": the tech home has no per-visit page to land on.
-    expect(screen.queryByRole('button', { name: /open visit/i })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Got it' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeInTheDocument();
   });
 
   it('caps the stack at two visit cards (newest first) behind any storm warning, and summarizes the rest', async () => {
@@ -108,7 +107,7 @@ describe('TechNoticeFeed — visit cards', () => {
       created_at: `2026-09-08T18:4${i}:00Z`,
     }));
     stubFeed([...many, storm]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     const cards = await screen.findAllByTestId('visit-notice');
@@ -122,7 +121,7 @@ describe('TechNoticeFeed — visit cards', () => {
     expect(stormCard.compareDocumentPosition(cards[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
     // Clearing one promotes the next unread card; held-back cards were never marked read.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Got it' })[0]);
+    fireEvent.click(within(cards[0]).getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.getAllByTestId('visit-notice')[1]).toHaveTextContent('Customer 3');
     expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('2 more notices');
@@ -134,7 +133,7 @@ describe('TechNoticeFeed — visit cards', () => {
       if (poll === 3) return { error: 503 }; // a bad poll is not an empty feed
       return [ASSIGNED, MOVED]; // poll 4: the feed lists it again (it had only been pushed out of the window)
     });
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findAllByTestId('visit-notice')).toHaveLength(2);
 
@@ -151,13 +150,13 @@ describe('TechNoticeFeed — visit cards', () => {
     expect(await screen.findAllByTestId('visit-notice')).toHaveLength(2);
   });
 
-  it('a "Got it" the network lost brings the card back on the next poll instead of hiding it for the session', async () => {
+  it('an X tap the network lost brings the card back on the next poll instead of hiding it for the session', async () => {
     const calls = stubFeed([ASSIGNED], { failPosts: true });
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('visit-notice')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     expect(screen.queryByTestId('visit-notice')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/dismiss'))).toBe(true);
@@ -166,9 +165,9 @@ describe('TechNoticeFeed — visit cards', () => {
     expect(await screen.findByTestId('visit-notice')).toBeInTheDocument();
   });
 
-  it('stays until "Got it" (dismiss) — the 5-minute reminder timer never marks it read', async () => {
+  it('stays until the X (dismiss) — the 5-minute reminder timer never marks it read', async () => {
     const calls = stubFeed([ASSIGNED]);
-    render(<TechNoticeFeed />);
+    render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('visit-notice')).toBeInTheDocument();
 
@@ -176,7 +175,7 @@ describe('TechNoticeFeed — visit cards', () => {
     expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
     expect(calls.some((c) => c.url.endsWith('/read'))).toBe(false);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     await act(async () => { await Promise.resolve(); });
     expect(screen.queryByTestId('visit-notice')).not.toBeInTheDocument();
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/n-visit_assigned/dismiss'))).toBe(true);
@@ -185,7 +184,7 @@ describe('TechNoticeFeed — visit cards', () => {
   it('on the admin Today page (inlineScheduleChanges) schedule changes stay in the page, never float; storm warnings still show', async () => {
     const storm = notification('storm_watch_alert', { job_id: 'j-storm', city: 'Venice' }, 'n-storm');
     stubFeed([ASSIGNED, MOVED, OFF, GONE, storm].map((n) => ({ ...n, created_at: new Date().toISOString() })));
-    render(<TechNoticeFeed inlineScheduleChanges />);
+    render(<TechNoticeFeed inlineScheduleChanges />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
     expect(await screen.findByText(/Storm watch/)).toBeInTheDocument();

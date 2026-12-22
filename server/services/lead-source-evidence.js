@@ -15,6 +15,7 @@ const { findGbpLocationByUtmContent } = require('../config/locations');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { websiteOnlyLines } = require('../config/shared-phone-lines');
 const { nanpNationalDigits } = require('../utils/phone');
+const { HEARD_ABOUT_LABELS, sanitizeHeardAbout } = require('./heard-about');
 
 const EVIDENCE_KINDS = new Set([
   'google_ads', 'google_business', 'meta_ads', 'organic_search',
@@ -117,6 +118,22 @@ function isCallOriginLead(lead = {}) {
   return !contact && CALL_ORIGIN_LEAD_TYPES.has(text(lead.lead_type).toLowerCase());
 }
 
+// A lead that began with a call or a text: the phone line it reached is the
+// evidence, not a website visit saved on the row later.
+const isTextOriginLead = (lead) => text(lead.first_contact_channel).toLowerCase() === 'sms';
+const isPhoneOriginLead = (lead = {}) => isCallOriginLead(lead) || isTextOriginLead(lead);
+
+// The first call or text of a lead, for every query that shows source
+// evidence. The two joins never repeat a lead: twilio_call_sid is unique in
+// call_log, and the text is read with LIMIT 1. Pair with DIALED_PHONE_SQL.
+function joinFirstContactLine(query) {
+  return query
+    .leftJoin('call_log as lead_call', 'lead_call.twilio_call_sid', 'leads.twilio_call_sid')
+    .joinRaw(`LEFT JOIN LATERAL (SELECT sms_log.to_phone FROM sms_log
+      WHERE sms_log.twilio_sid = leads.twilio_message_sid AND sms_log.direction = 'inbound' LIMIT 1) AS lead_text ON TRUE`);
+}
+const DIALED_PHONE_SQL = "(CASE WHEN LOWER(BTRIM(COALESCE(leads.first_contact_channel, ''))) = 'sms' THEN lead_text.to_phone ELSE lead_call.to_phone END)";
+
 // `facebook` is a historically shared web/call source row. Positively calling
 // it Meta Ads therefore needs the complete phone-placement proof, not merely
 // the shared source_type: a call-only lead type, call-origin channel, its
@@ -140,16 +157,20 @@ const websiteOnlyNationalNumbers = () => websiteOnlyLines(TWILIO_NUMBERS).map((l
  * (config/shared-phone-lines) that a call lead's initiating call dialed, or
  * null. A call to one proves a website visit, and the line names the site. The main line and the office lines are
  * shared with Google Business Profile, citations, texts and invoices; any
- * other or missing number proves nothing. `call_dialed_phone` is the to_phone
- * of the lead's initiating call (call_log joined on twilio_call_sid). The
- * call's own record decides, not the source row: a later quote can fill an
- * empty lead_source_id with another website's row.
+ * other or missing number proves nothing. `dialed_phone` is the number the
+ * lead's first call or text reached (DIALED_PHONE_SQL). That record decides,
+ * not the source row: a later quote can fill an empty lead_source_id with
+ * another website's row.
  */
 function dialedWebsiteLineName(lead = {}) {
-  const dialed = nanpNationalDigits(lead.call_dialed_phone);
+  const dialed = nanpNationalDigits(lead.dialed_phone);
   const line = dialed === null ? null : websiteOnlyLines(TWILIO_NUMBERS).find((entry) => nanpNationalDigits(entry.number) === dialed);
   return line ? line.label || line.domain : null;
 }
+
+// Google Business Profile lines, for a text lead whose source row does not say so.
+const gbpNationalNumbers = () => Object.values(TWILIO_NUMBERS.gbpTracking || {}).map((line) => nanpNationalDigits(line.number));
+const textedGbpLine = (lead) => isTextOriginLead(lead) && gbpNationalNumbers().includes(nanpNationalDigits(lead.dialed_phone) || 'none');
 
 function attributionParts(attribution = {}) {
   const attr = attribution && typeof attribution === 'object' ? attribution : {};
@@ -344,13 +365,30 @@ const UNKNOWN = () => evidence('unknown', 'Source unknown', null, 'No verified s
 
 const GOOGLE_SOURCE_TYPES = new Map([
   ['google_ads', { label: 'Google Ads', fallback: 'Paid search', basis: 'The recorded lead source is a Google Ads source.' }],
-  ['google_lsa', { label: 'Google Local Services Ads', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
+  ['google_lsa', { label: 'Google LSA', detail: 'Paid local services call', basis: 'The recorded lead source is Google Local Services Ads.' }],
 ]);
 
 const DIRECT_SOURCE_TYPES = new Map([
   ['referral', { kind: 'referral', label: 'Referral', basis: 'The recorded lead source is a customer referral.' }],
   ['email', { kind: 'email', label: 'Email inquiry', basis: 'The lead was received through the recorded email inquiry source.' }],
 ]);
+
+// With no recorded source, the intake channel is all that is left. Only a web
+// form or an email says anything about where the lead came from.
+const unprovenIntake = (detail) => evidence('unknown', 'Source unknown', detail, 'The intake channel does not prove the acquisition source.');
+const WEBSITE_INTAKE = evidence('website', 'Website', 'Website intake', 'The lead was received through a website intake, but no referrer evidence was captured.');
+const INTAKE_CHANNEL_EVIDENCE = new Map([
+  ['form', WEBSITE_INTAKE],
+  ['website_quote', WEBSITE_INTAKE],
+  ['lawn_assessment_funnel', WEBSITE_INTAKE],
+  ['pest_identifier_funnel', WEBSITE_INTAKE],
+  ['email', evidence('email', 'Email inquiry', null, 'The lead was received through email.')],
+  ['manual', unprovenIntake('Manual intake')],
+  ...['phone', 'call', 'inbound_call', 'sms'].map((channel) => [channel, unprovenIntake('Shared phone line')]),
+]);
+
+const whoSaid = (lead) => (isCallOriginLead(lead) ? 'caller' : 'customer');
+const saidLabel = (answer, who) => `${HEARD_ABOUT_LABELS[answer]} (${who} said)`;
 
 /** Present persisted evidence, with conservative historical fallbacks. */
 function sourceEvidenceForLead(lead = {}) {
@@ -359,14 +397,14 @@ function sourceEvidenceForLead(lead = {}) {
   if (persisted) return persisted;
 
   // A later quote can attach to an open call lead and populate browser click
-  // ids on that same row. Those ids describe the later browser visit, not the
-  // original call acquisition. The original registry placement below wins for
-  // call-origin rows; web-first rows continue to use their click ids.
-  const callOrigin = isCallOriginLead(lead);
-  if (!callOrigin && [lead.gclid, lead.wbraid, lead.gbraid].some((value) => text(value))) {
+  // ids on that same row. Those ids describe the later browser visit, not how
+  // the call or text came in. The original registry placement below wins for
+  // phone-origin rows; web-first rows continue to use their click ids.
+  const phoneOrigin = isPhoneOriginLead(lead);
+  if (!phoneOrigin && [lead.gclid, lead.wbraid, lead.gbraid].some((value) => text(value))) {
     return evidence('google_ads', 'Google Ads', 'Paid search click', 'A Google Ads click identifier is stored on this lead.');
   }
-  if (!callOrigin && [lead.fbclid, lead.fbc].some((value) => text(value))) {
+  if (!phoneOrigin && [lead.fbclid, lead.fbc].some((value) => text(value))) {
     return evidence('meta_ads', 'Meta Ads', 'Meta-routed click', 'Waves groups links that carry a Facebook click identifier under Meta Ads.');
   }
 
@@ -382,14 +420,18 @@ function sourceEvidenceForLead(lead = {}) {
     return evidence('google_business', 'Google Business Profile', sourceName || null, 'The recorded lead source is a Google Business Profile.');
   }
   const websiteSource = type === 'main_site' || type === 'spoke_site' || channel === 'website_organic';
-  // A call to a website-only line names the site when the recorded source is
-  // a website or there is none. Any other recorded source (an office edit
-  // such as Referral) keeps its label below.
-  const websiteLineName = callOrigin && (websiteSource || !(type || channel)) ? dialedWebsiteLineName(lead) : null;
-  if (websiteLineName) {
-    return evidence('website', 'Website', websiteLineName, 'The caller dialed a phone line that only a Waves website shows.');
+  const lineDecides = phoneOrigin && (websiteSource || !(type || channel));
+  if (lineDecides && textedGbpLine(lead)) {
+    return evidence('google_business', 'Google Business Profile', sourceName || null, 'The text was sent to a phone line that only a Google Business Profile shows.');
   }
-  if (websiteSource && callOrigin) {
+  // A call or text to a website-only line names the site when the recorded
+  // source is a website or there is none. Any other recorded source (an
+  // office edit such as Referral) keeps its label below.
+  const websiteLineName = lineDecides ? dialedWebsiteLineName(lead) : null;
+  if (websiteLineName) {
+    return evidence('website', 'Website', websiteLineName, 'The first call or text went to a phone line that only a Waves website shows.');
+  }
+  if (websiteSource && phoneOrigin) {
     return evidence('unknown', 'Source unknown', 'Shared phone line', 'The historical source record names a shared website phone line and does not prove how the caller found Waves.');
   }
   if (websiteSource) {
@@ -414,33 +456,58 @@ function sourceEvidenceForLead(lead = {}) {
     return evidence('unknown', 'Source unknown', null, 'The historical source record is shared and does not prove the specific acquisition source.');
   }
 
-  if (['form', 'website_quote'].includes(contact)) {
-    return evidence('website', 'Website', 'Website intake', 'The lead was received through a website intake, but no referrer evidence was captured.');
-  }
-  if (contact === 'email') return evidence('email', 'Email inquiry', null, 'The lead was received through email.');
-  if (['manual', 'phone', 'call', 'inbound_call'].includes(contact)) {
-    return evidence('unknown', 'Source unknown', contact === 'manual' ? 'Manual intake' : 'Shared phone line', 'The intake channel does not prove the acquisition source.');
-  }
-  if (lead.heard_about) {
-    return evidence('unknown', 'Source unknown', 'Self-reported only', 'A self-reported answer exists, but no technical source evidence was captured.');
-  }
-  return UNKNOWN();
-}
-
-// `call_dialed_phone` only feeds the website-only-line check; it is not part
-// of the response shape, so it never leaves this function.
-function withSourceEvidence(rows) {
-  return rows.map(({ call_dialed_phone: callDialedPhone, ...row }) => ({
-    ...row,
-    source_evidence: sourceEvidenceForLead({ ...row, call_dialed_phone: callDialedPhone }),
-  }));
+  return INTAKE_CHANNEL_EVIDENCE.get(contact) ?? UNKNOWN();
 }
 
 /**
- * SQL label expression matching sourceEvidenceForLead for list sorting before
+ * What the Leads screen shows. Proof wins. Without proof, the caller's own
+ * answer is shown as a self-report: `self_reported` is not in EVIDENCE_KINDS,
+ * so it can never be saved or read back as evidence.
+ */
+function shownSourceForLead(lead = {}) {
+  const proof = sourceEvidenceForLead(lead);
+  const answer = sanitizeHeardAbout(lead.heard_about);
+  if (proof.kind !== 'unknown' || !answer) return proof;
+  const who = whoSaid(lead);
+  return evidence('self_reported', saidLabel(answer, who), 'Not verified', `The ${who}’s own answer to “How did you find us?”. Nothing recorded proves it.`);
+}
+
+// These say how a lead reached Waves, not how they found us: someone who types
+// the address in, fills a form or writes an email may have heard of us anywhere.
+const REACHED_US_KINDS = new Set(['unknown', 'direct', 'website', 'email']);
+
+/**
+ * How sure we are of how a lead found us: `proven` by something recorded,
+ * `said` by the customer, or `unknown`. `answer` is kept beside proof, so an
+ * answer that disagrees with it stays visible.
+ */
+function sourceStrengthForLead(lead = {}) {
+  const { kind } = sourceEvidenceForLead(lead);
+  // On a call, "Referral" is recorded from what the caller told us, until staff clear the box.
+  const toldReferral = kind === 'referral' && isCallOriginLead(lead);
+  const answer = sanitizeHeardAbout(lead.heard_about)
+    || (toldReferral && lead.heard_about !== '' ? 'friend_neighbor' : null);
+  const said = answer && { who: whoSaid(lead), answer: HEARD_ABOUT_LABELS[answer] };
+  // An email's saved evidence is the tag on the address it went to: a hint anyone can type.
+  const hint = normalized(lead.first_contact_channel) === 'email' && hasPersistedSourceEvidence(lead.extracted_data);
+  if (!hint && !toldReferral && !REACHED_US_KINDS.has(kind)) return { strength: 'proven', said };
+  return { strength: said ? 'said' : 'unknown', said };
+}
+
+// `dialed_phone` only feeds the website-only-line check; it is not part
+// of the response shape, so it never leaves this function.
+function withSourceEvidence(rows) {
+  return rows.map(({ dialed_phone: dialedPhone, ...row }) => {
+    const lead = { ...row, dialed_phone: dialedPhone };
+    return { ...row, source_evidence: { ...shownSourceForLead(lead), ...sourceStrengthForLead(lead) } };
+  });
+}
+
+/**
+ * SQL label expression matching shownSourceForLead for list sorting before
  * LIMIT/OFFSET. The persisted server-owned label wins; historical fallbacks
- * intentionally stay conservative. The query joins lead_sources and the lead's
- * initiating call (call_log AS lead_call, on twilio_call_sid).
+ * intentionally stay conservative. The query joins lead_sources and
+ * joinFirstContactLine.
  */
 function sourceEvidenceLabelSql(db) {
   // SQL twins of isCallOriginLead and hasMetaCallPlacementEvidence. Keep the
@@ -450,6 +517,8 @@ function sourceEvidenceLabelSql(db) {
   const typeSql = "LOWER(BTRIM(COALESCE(leads.lead_type, '')))";
   const callOriginSql = `((${contactSql}) IN ('phone', 'call', 'inbound_call')
     OR ((${contactSql}) = '' AND (${typeSql}) IN ('inbound_call', 'voicemail')))`;
+  // SQL twin of isPhoneOriginLead.
+  const phoneOriginSql = `(${callOriginSql} OR (${contactSql}) = 'sms')`;
   const metaCallPlacementSql = `((${typeSql}) IN ('inbound_call', 'voicemail')
     AND (${contactSql}) IN ('phone', 'call', 'inbound_call')
     AND NULLIF(BTRIM(leads.twilio_call_sid), '') IS NOT NULL
@@ -459,13 +528,15 @@ function sourceEvidenceLabelSql(db) {
   // call dialed against the website-only lines, by nanpNationalDigits' rule.
   // No call, a number written with + and another country code, or a number
   // that is not 10 digits (or 11 starting with 1) never matches, as in the JS.
-  const dialedDigitsSql = "regexp_replace(COALESCE(lead_call.to_phone, ''), '[^0-9]', '', 'g')";
-  const dialedNationalSql = `(CASE WHEN BTRIM(COALESCE(lead_call.to_phone, '')) LIKE '+%'
+  const dialedDigitsSql = `regexp_replace(COALESCE(${DIALED_PHONE_SQL}, ''), '[^0-9]', '', 'g')`;
+  const dialedNationalSql = `(CASE WHEN BTRIM(COALESCE(${DIALED_PHONE_SQL}, '')) LIKE '+%'
       THEN CASE WHEN LENGTH(${dialedDigitsSql}) = 11 AND LEFT(${dialedDigitsSql}, 1) = '1' THEN RIGHT(${dialedDigitsSql}, 10) END
     WHEN LENGTH(${dialedDigitsSql}) = 10 THEN ${dialedDigitsSql}
     WHEN LENGTH(${dialedDigitsSql}) = 11 AND LEFT(${dialedDigitsSql}, 1) = '1' THEN RIGHT(${dialedDigitsSql}, 10) END)`;
   const websiteOnlyNumbers = websiteOnlyNationalNumbers();
   const websiteOnlyCallSql = `COALESCE(${dialedNationalSql} IN (${websiteOnlyNumbers.map(() => '?').join(', ')}), FALSE)`;
+  const gbpNumbers = gbpNationalNumbers();
+  const textedGbpSql = `((${contactSql}) = 'sms' AND COALESCE(${dialedNationalSql} IN (${gbpNumbers.map(() => '?').join(', ')}), FALSE))`;
   // SQL twin of normalized(): trimmed, lowercased, each run of whitespace or
   // hyphens turned into '_', so an office-typed 'Main Site' matches as in JS.
   const normalizedSql = (column) => `regexp_replace(LOWER(regexp_replace(COALESCE(${column}, ''), '^[[:space:]]+|[[:space:]]+$', '', 'g')), '[[:space:]-]+', '_', 'g')`;
@@ -475,34 +546,45 @@ function sourceEvidenceLabelSql(db) {
   const websiteSourceSql = `(${sourceTypeSql} IN ('main_site', 'spoke_site') OR ${sourceChannelSql} = 'website_organic')`;
   // No joined row, or one with neither a source type nor a channel.
   const noRecordedSourceSql = `(${sourceTypeSql} = '' AND ${sourceChannelSql} = '')`;
+  // SQL twin of the self-report step in shownSourceForLead: it takes the
+  // place of an unproven label only.
+  const saidSql = (who) => `CASE LOWER(BTRIM(leads.heard_about))
+    ${Object.keys(HEARD_ABOUT_LABELS).map((answer) => `WHEN '${answer}' THEN '${saidLabel(answer, who)}'`).join('\n    ')} END`;
+  const callerSaidSql = `(CASE WHEN ${callOriginSql} THEN ${saidSql('caller')} ELSE ${saidSql('customer')} END)`;
+  const unknownSql = `COALESCE(${callerSaidSql}, 'Source unknown')`;
   return db.raw(`LOWER(CASE
+    WHEN (leads.extracted_data->'source_evidence'->>'kind') = 'unknown'
+      AND NULLIF(BTRIM(leads.extracted_data->'source_evidence'->>'label'), '') IS NOT NULL
+      AND NULLIF(BTRIM(leads.extracted_data->'source_evidence'->>'basis'), '') IS NOT NULL
+      AND ${callerSaidSql} IS NOT NULL THEN ${callerSaidSql}
     WHEN (leads.extracted_data->'source_evidence'->>'kind') IN (${[...EVIDENCE_KINDS].map(() => '?').join(', ')})
       AND NULLIF(BTRIM(leads.extracted_data->'source_evidence'->>'label'), '') IS NOT NULL
       AND NULLIF(BTRIM(leads.extracted_data->'source_evidence'->>'basis'), '') IS NOT NULL
       THEN LEFT(BTRIM(leads.extracted_data->'source_evidence'->>'label'), 80)
-    WHEN NOT ${callOriginSql}
+    WHEN NOT ${phoneOriginSql}
       AND COALESCE(NULLIF(BTRIM(leads.gclid), ''), NULLIF(BTRIM(leads.wbraid), ''), NULLIF(BTRIM(leads.gbraid), '')) IS NOT NULL THEN 'Google Ads'
-    WHEN NOT ${callOriginSql}
+    WHEN NOT ${phoneOriginSql}
       AND COALESCE(NULLIF(BTRIM(leads.fbclid), ''), NULLIF(BTRIM(leads.fbc), '')) IS NOT NULL THEN 'Meta Ads'
     WHEN ${sourceTypeSql} = 'google_ads' THEN 'Google Ads'
-    WHEN ${sourceTypeSql} = 'google_lsa' THEN 'Google Local Services Ads'
+    WHEN ${sourceTypeSql} = 'google_lsa' THEN 'Google LSA'
     WHEN ${sourceTypeSql} = 'gbp'
       OR (${sourceTypeSql} = 'website_organic' AND lead_sources.name ILIKE '%Google Business%') THEN 'Google Business Profile'
-    WHEN ${callOriginSql} AND ${websiteOnlyCallSql}
+    WHEN ${textedGbpSql}
+      AND (${websiteSourceSql} OR ${noRecordedSourceSql}) THEN 'Google Business Profile'
+    WHEN ${phoneOriginSql} AND ${websiteOnlyCallSql}
       AND (${websiteSourceSql} OR ${noRecordedSourceSql}) THEN 'Website'
-    WHEN ${websiteSourceSql} AND ${callOriginSql} THEN 'Source unknown'
+    WHEN ${websiteSourceSql} AND ${phoneOriginSql} THEN ${unknownSql}
     WHEN ${websiteSourceSql} THEN 'Website'
     WHEN ${sourceTypeSql} = 'referral' THEN 'Referral'
     WHEN ${sourceTypeSql} = 'email' THEN 'Email inquiry'
     WHEN ${sourceTypeSql} IN ('vehicle', 'walk_in') OR ${sourceChannelSql} = 'offline' THEN COALESCE(NULLIF(BTRIM(lead_sources.name), ''), 'Offline')
     WHEN ${sourceTypeSql} = 'ai_assistant' THEN 'AI assistant referral'
     WHEN ${metaCallPlacementSql} THEN 'Meta Ads'
-    WHEN ${sourceTypeSql} = 'facebook' THEN 'Source unknown'
-    WHEN ${contactChannelSql} IN ('form', 'website_quote') THEN 'Website'
+    WHEN ${sourceTypeSql} = 'facebook' THEN ${unknownSql}
+    WHEN ${contactChannelSql} IN ('form', 'website_quote', 'lawn_assessment_funnel', 'pest_identifier_funnel') THEN 'Website'
     WHEN ${contactChannelSql} = 'email' THEN 'Email inquiry'
-    WHEN ${contactChannelSql} IN ('manual', 'phone', 'call', 'inbound_call') THEN 'Source unknown'
-    ELSE 'Source unknown'
-  END)`, [...EVIDENCE_KINDS, ...websiteOnlyNumbers]);
+    ELSE ${unknownSql}
+  END)`, [...EVIDENCE_KINDS, ...gbpNumbers, ...websiteOnlyNumbers]);
 }
 
 function attributionWithSourceEvidence(attribution) {
@@ -520,6 +602,8 @@ module.exports = {
   PAID_MEDIA,
   sourceEvidenceFromAttribution,
   sourceEvidenceForLead,
+  shownSourceForLead,
+  sourceStrengthForLead,
   sourceEvidenceLabelSql,
   withSourceEvidence,
   attributionWithSourceEvidence,
@@ -531,4 +615,7 @@ module.exports = {
   firstSourceEvidenceObjectSql,
   hasPersistedSourceEvidence,
   isCallOriginLead,
+  isPhoneOriginLead,
+  joinFirstContactLine,
+  DIALED_PHONE_SQL,
 };

@@ -77,17 +77,17 @@ it("moves only the active ledger action above the tabs on phones", async () => {
   const nav = await screen.findByRole("navigation", { name: "Ledger sections" });
   for (const [tab, name] of [
     ["Accounts", /New account/],
-    ["Journal", /New Journal Entry/],
-    ["Close", /Add Vendor/],
+    ["Journal", /New entry/],
+    ["Close", /Add vendor/],
   ]) {
     fireEvent.click(screen.getByRole("button", { name: tab }));
     const button = await screen.findByRole("button", { name });
     expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: /New account|New Journal Entry|Add Vendor/ })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /New account|New entry|Add vendor/ })).toHaveLength(1);
   }
   vi.stubGlobal("innerWidth", 1280);
   fireEvent(window, new Event("resize"));
-  const inline = await screen.findByRole("button", { name: /Add Vendor/ });
+  const inline = await screen.findByRole("button", { name: /Add vendor/ });
   expect(nav.compareDocumentPosition(inline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 

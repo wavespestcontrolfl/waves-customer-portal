@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -11,48 +11,16 @@ import {
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { getAdminAuthToken, getAdminUser } from "../../lib/adminAuth";
-import { formatETDateOnly } from "../../lib/timezone";
 import CredentialsPage from "./CredentialsPage";
 import FieldAiScoreboardTab from "../../components/admin/FieldAiScoreboardTab";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { API, ErrorState, StatusBadge, fmtDay, headers, useFetch, useRecordSender } from "./compliance/complianceShared";
+import SoloClearanceTab from "./compliance/SoloClearanceTab";
+import { CertificateList, CertificatesDialog, CourseHoursDialog } from "./compliance/CertificateRecords";
 
-const API = "/api/admin/compliance-v2";
 const APPLICATION_PAGE_SIZE = 25;
 const titleCaseCounty = (value) => String(value || "").split("_").filter(Boolean)
   .map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
-const fmtDay = (value) => formatETDateOnly(value) || value || "";
-const headers = (token) => ({ Authorization: `Bearer ${token}`, "Content-Type": "application/json" });
-
-function useFetch(url, token, deps = []) {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
-  const reload = useCallback(() => {
-    setLoading(true);
-    setError(null);
-    fetch(url, { headers: headers(token) })
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
-      })
-      .then(setData)
-      .catch((requestError) => {
-        console.error(requestError);
-        setData(null);
-        setError(requestError?.message || "Request failed");
-      })
-      .finally(() => setLoading(false));
-  }, [url, token]);
-  useEffect(() => { reload(); }, [reload, ...deps]);
-  return { data, loading, error, reload };
-}
-
-function ErrorState({ children, onRetry, className = "" }) {
-  return <div className={`flex flex-wrap items-center gap-3 ${className}`}>
-    <ActionFeedback error>{children}</ActionFeedback>
-    <Button onClick={onRetry}>Retry</Button>
-  </div>;
-}
-
 
 function DashboardTab({ token }) {
   const { data, loading, error, reload } = useFetch(`${API}/dashboard`, token);
@@ -184,19 +152,6 @@ function ApplicationLogTab({ token }) {
   </div>;
 }
 
-// Same class as the severity badge: main painted exceeded / blackout_active /
-// expired red and warning / expiring_soon amber, so collapsing all five into
-// alert put reserved red on two warning states.
-const ALERT_STATUSES = ["exceeded", "blackout_active", "expired", "overdue"];
-const WARN_STATUSES = ["warning", "expiring_soon", "due_soon"];
-function statusTone(status) {
-  if (ALERT_STATUSES.includes(status)) return "alert";
-  return WARN_STATUSES.includes(status) ? "warn" : "neutral";
-}
-function StatusBadge({ status }) {
-  return <Badge tone={statusTone(status)}>{status?.replace(/_/g, " ")}</Badge>;
-}
-
 function ProductLimitsTab({ token }) {
   const [customerId, setCustomerId] = useState("");
   const [result, setResult] = useState(null);
@@ -279,14 +234,13 @@ function ProductLimitsTab({ token }) {
 }
 
 // ID card and training. The server sends these blocks only for a technician with a hire date; without them the Licenses tab
-// shows no training column. F.S. 482.091 and rule 5E-14.1421.
+// shows no training facts. F.S. 482.091 and rule 5E-14.1421.
 const TRAINING_CATEGORIES = ["GHP", "L&O", "Termite/WDO", "Fumigation"];
 const EMPTY_TRAINING_DAY = { training_date: "", hours: "8", category: "GHP", topics: "", trainer_name: "", materials: "" };
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 
-function TrainingCell({ technician }) {
+function TrainingFacts({ technician }) {
   const { idCard, training, classroom, renewalTraining } = technician;
-  if (!idCard) return <span className="text-ink-secondary">—</span>;
   const line = "flex flex-wrap items-center gap-x-2 gap-y-1";
   return <div className="space-y-1.5 text-ui-body">
     <div className={line}><span className="font-medium text-zinc-900">ID card</span>
@@ -296,10 +250,10 @@ function TrainingCell({ technician }) {
       <span className="u-nums text-ink-secondary">{training.days} {training.days === 1 ? "day" : "days"}, {training.hours} h</span>
       <Badge tone={training.fiveDaysDone ? "neutral" : "warn"}>{training.fiveDaysDone ? "5-day check met" : "5-day check open"}</Badge></div>
     <div className={line}><span className="font-medium text-zinc-900">Classroom</span>
-      <span className="u-nums text-ink-secondary">{classroom.doneOn ? `done ${fmtDay(classroom.doneOn)}` : classroom.dueOn ? `due ${fmtDay(classroom.dueOn)}` : "starts when the card is issued"}</span>
+      <span className="u-nums text-ink-secondary">{classroom.status === "exempt" ? "certified operator" : classroom.doneOn ? `done ${fmtDay(classroom.doneOn)}` : classroom.dueOn ? `due ${fmtDay(classroom.dueOn)}` : "starts when the card is issued"}</span>
       {classroom.status && <StatusBadge status={classroom.status} />}</div>
     {renewalTraining.dueBy && <div className={line}><span className="font-medium text-zinc-900">Renewal training</span>
-      <span className="u-nums text-ink-secondary">by {fmtDay(renewalTraining.dueBy)}</span>
+      <span className="u-nums text-ink-secondary">{renewalTraining.status === "exempt" ? "certified operator" : `by ${fmtDay(renewalTraining.dueBy)}`}</span>
       {renewalTraining.status && <StatusBadge status={renewalTraining.status} />}</div>}
   </div>;
 }
@@ -308,33 +262,8 @@ function TrainingLogDialog({ token, technician, onClose }) {
   const url = `${API}/licenses/${technician.id}/training-days`;
   const { data, loading, error, reload } = useFetch(url, token);
   const [form, setForm] = useState(EMPTY_TRAINING_DAY);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState(null);
-  const savingRef = useRef(false);
-  const dirtyRef = useRef(false);
+  const { send, saving, saveError, close } = useRecordSender(token, reload, onClose);
   const set = (field) => (event) => setForm((current) => ({ ...current, [field]: event.target.value }));
-  const send = async (target, init, failure) => {
-    if (savingRef.current) return false;
-    savingRef.current = true;
-    setSaving(true);
-    setSaveError(null);
-    try {
-      const response = await fetch(target, { headers: headers(token), ...init });
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body?.error || `HTTP ${response.status}`);
-      }
-      dirtyRef.current = true;
-      reload();
-      return true;
-    } catch (requestError) {
-      setSaveError(`${failure} — ${requestError?.message || "Request failed"}`);
-      return false;
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  };
   const addDay = async (event) => {
     event.preventDefault();
     const added = await send(url, { method: "POST", body: JSON.stringify({ ...form, hours: Number(form.hours), materials: form.materials || null }) }, "Couldn't add the day");
@@ -342,8 +271,6 @@ function TrainingLogDialog({ token, technician, onClose }) {
   };
   const removeDay = (day) => send(`${url}/${day.id}`, { method: "DELETE" }, "Couldn't remove the day");
   const summary = data?.summary;
-  // The license list reloads when the log closes (not on each change), so the open dialog is not unmounted by its loading state.
-  const close = () => { if (!savingRef.current) onClose(dirtyRef.current); };
   return <Dialog open onClose={close} size="lg">
     <DialogHeader><DialogTitle>Training log</DialogTitle></DialogHeader>
     <DialogBody className="space-y-4">
@@ -427,14 +354,39 @@ function TrainingRecordDialog({ token, technician, onClose }) {
   </Dialog>;
 }
 
+function PersonFacts({ title, children }) {
+  return <section className="min-w-0 space-y-1.5 text-ui-body"><h3 className="m-0 text-ui-body font-medium text-ink-secondary">{title}</h3>{children}</section>;
+}
+
+function PersonCard({ technician, onEdit, onOpen }) {
+  return <Card><CardBody className="space-y-4">
+    <h2 className="m-0 text-16 font-medium text-zinc-900">{technician.name}</h2>
+    <div className="grid gap-x-8 gap-y-4 lg:grid-cols-3">
+      <PersonFacts title="License">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="u-nums">{technician.license || "No license number"}</span>{technician.license && <StatusBadge status={technician.licenseStatus} />}</div>
+        {technician.licenseExpiry && <div className="u-nums text-ink-secondary">expires {fmtDay(technician.licenseExpiry)}</div>}
+        {Array.isArray(technician.licenseCategories) && <div className="text-ink-secondary">{technician.licenseCategories.join(", ")}</div>}
+      </PersonFacts>
+      <PersonFacts title="Certificates"><CertificateList certificates={technician.certificates} /></PersonFacts>
+      {technician.idCard && <PersonFacts title="ID card and training"><TrainingFacts technician={technician} /></PersonFacts>}
+    </div>
+    <ActionSlider label={`Actions for ${technician.name}`} actions={[
+      { key: "edit", label: "Edit license", onClick: (event) => onEdit(event, technician) },
+      { key: "certificates", label: "Certificates", onClick: (event) => onOpen(event, { Dialog: CertificatesDialog, technician }) },
+      { key: "courses", label: "Course hours", onClick: (event) => onOpen(event, { Dialog: CourseHoursDialog, technician }) },
+      technician.idCard && { key: "log", label: "Training log", onClick: (event) => onOpen(event, { Dialog: TrainingLogDialog, technician }) },
+      technician.idCard && { key: "record", label: "Print record", onClick: (event) => onOpen(event, { Dialog: TrainingRecordDialog, technician }) },
+    ]} />
+  </CardBody></Card>;
+}
+
 function LicensesTab({ token }) {
   const { data, loading, error, reload } = useFetch(`${API}/licenses`, token);
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState({});
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState(null);
-  const [logFor, setLogFor] = useState(null);
-  const [recordFor, setRecordFor] = useState(null);
+  const [record, setRecord] = useState(null);
   const savingRef = useRef(false);
   const startEdit = (event, technician) => {
     event.currentTarget.focus({ preventScroll: true });
@@ -478,28 +430,14 @@ function LicensesTab({ token }) {
       setSaving(false);
     }
   };
+  const openRecord = (event, next) => { event.currentTarget.focus({ preventScroll: true }); setRecord(next); };
+  const closeRecord = (changed) => { setRecord(null); if (changed === true) reload(); };
   if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load licenses — {error}</ErrorState>;
   if (loading) return <ActionFeedback className="min-h-20">Loading…</ActionFeedback>;
   const editingTechnician = data?.technicians?.find((technician) => technician.id === editing);
-  const trainingOn = Boolean(data?.technicians?.some((technician) => technician.idCard));
   const dateField = (label, field) => <Field label={label}><Input type="date" value={form[field] || ""} onChange={(event) => setForm((current) => ({ ...current, [field]: event.target.value }))} /></Field>;
   return <>
-    <Card><CardBody className="p-0"><Table layout="records">
-      <THead><TR>{["Technician", "License #", "Expiry", "Categories", "Status", ...(trainingOn ? ["ID card and training"] : []), ""].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
-      <TBody>{data?.technicians?.map((technician) => <TR key={technician.id}>
-        <TD className="font-medium text-zinc-900">{technician.name}</TD>
-        <TD data-label="License #" className="u-nums">{technician.license || "—"}</TD>
-        <TD data-label="Expiry" className="u-nums">{fmtDay(technician.licenseExpiry) || "—"}</TD>
-        <TD data-label="Categories" className="text-ink-secondary">{Array.isArray(technician.licenseCategories) ? technician.licenseCategories.join(", ") : "—"}</TD>
-        <TD data-label="Status"><StatusBadge status={technician.licenseStatus} /></TD>
-        {trainingOn && <TD data-label="ID card and training"><TrainingCell technician={technician} /></TD>}
-        <TD className="text-right"><div className="flex flex-wrap justify-end gap-2">
-          <Button onClick={(event) => startEdit(event, technician)}>Edit</Button>
-          {technician.idCard && <Button onClick={() => setLogFor(technician)}>Training log</Button>}
-          {technician.idCard && <Button onClick={() => setRecordFor(technician)}>Print record</Button>}
-        </div></TD>
-      </TR>)}</TBody>
-    </Table></CardBody></Card>
+    <div className="space-y-4">{data?.technicians?.map((technician) => <PersonCard key={technician.id} technician={technician} onEdit={startEdit} onOpen={openRecord} />)}</div>
     <Dialog open={editing !== null} onClose={closeEditor} size="sm">
       <DialogHeader><DialogTitle>Edit license</DialogTitle></DialogHeader>
       <form onSubmit={save} className="flex min-h-0 flex-col">
@@ -518,8 +456,7 @@ function LicensesTab({ token }) {
         <DialogFooter><Button variant="ghost" onClick={closeEditor} disabled={saving}>Cancel</Button><Button type="submit" loading={saving}>Save</Button></DialogFooter>
       </form>
     </Dialog>
-    {logFor && <TrainingLogDialog token={token} technician={logFor} onClose={(changed) => { setLogFor(null); if (changed) reload(); }} />}
-    {recordFor && <TrainingRecordDialog token={token} technician={recordFor} onClose={() => setRecordFor(null)} />}
+    {record && <record.Dialog token={token} technician={record.technician} onClose={closeRecord} />}
   </>;
 }
 
@@ -528,6 +465,7 @@ const COMPLIANCE_TABS = [
   { key: "log", label: "Applications" },
   { key: "limits", label: "Limits" },
   { key: "licenses", label: "Licenses" },
+  { key: "work-alone", label: "Work alone", adminOnly: true },
   { key: "credentials", label: "Credentials", adminOnly: true },
   { key: "field-ai", label: "Field AI", adminOnly: true },
 ];
@@ -550,11 +488,12 @@ export default function CompliancePage() {
   return <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary"><MobileActionScope>
     <AdminCommandHeader variant="workspace" title="Compliance" icon={ShieldCheck} sections={visibleTabs}
       activeKey={tab} onSectionChange={selectTab} ariaLabel="Compliance section"
-      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-6" : "grid-cols-2 lg:grid-cols-4"} />
+      navGridClassName={isAdmin ? "grid-cols-2 lg:grid-cols-7" : "grid-cols-2 lg:grid-cols-4"} />
     {tab === "dashboard" && <DashboardTab token={token} />}
     {tab === "log" && <ApplicationLogTab token={token} />}
     {tab === "limits" && <ProductLimitsTab token={token} />}
     {tab === "licenses" && <LicensesTab token={token} />}
+    {tab === "work-alone" && isAdmin && <SoloClearanceTab token={token} />}
     {tab === "credentials" && isAdmin && <CredentialsPage embedded />}
     {tab === "field-ai" && isAdmin && <FieldAiScoreboardTab token={token} />}
     </MobileActionScope></UiSurface>;

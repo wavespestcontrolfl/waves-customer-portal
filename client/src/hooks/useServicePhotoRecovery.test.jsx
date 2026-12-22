@@ -192,7 +192,7 @@ describe('service photo recovery controller', () => {
 
     expect(recovery.ensureIdentity).toHaveBeenCalledTimes(2);
     expect(recovery.confirm).toHaveBeenCalledWith(photo, 'visit-a', 'tech-a');
-    expect(props.onUploaded).toHaveBeenCalledWith({ photo: { id: 'photo-a', staged: true } });
+    expect(props.onUploaded).toHaveBeenCalledWith({ photo: { id: 'photo-a', staged: true } }, expect.objectContaining({ serviceId: expect.any(String), photoType: expect.any(String) }));
     expect(props.refreshPhotos).toHaveBeenCalledTimes(1);
     expect(result.current).toMatchObject({ pendingPhoto: null, deviceSaveState: 'idle' });
   });
@@ -271,7 +271,7 @@ describe('service photo recovery controller', () => {
     await act(async () => { await result.current.retry(); });
     expect(byteUploads).toBe(1);
     expect(result.current.pendingPhoto).toBeNull();
-    expect(props.onUploaded).toHaveBeenCalledWith({ photo: { id: 'photo-a', staged: false } });
+    expect(props.onUploaded).toHaveBeenCalledWith({ photo: { id: 'photo-a', staged: false } }, expect.objectContaining({ serviceId: expect.any(String), photoType: expect.any(String) }));
   });
 
   it('retains ownership when an accepted receipt cannot be persisted', async () => {

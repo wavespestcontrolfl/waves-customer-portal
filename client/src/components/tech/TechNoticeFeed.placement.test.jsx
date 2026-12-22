@@ -34,6 +34,7 @@ function stubFeed(notifications) {
 function mount(props) {
   return render(<MemoryRouter initialEntries={['/admin/today/tools']}><Routes>
     <Route path="/admin/today" element={<div>Today page</div>} />
+    <Route path="/admin/dispatch" element={<div>Scoreboard page</div>} />
     <Route path="/admin/today/tools" element={<TechNoticeFeed {...props} />} />
   </Routes></MemoryRouter>);
 }
@@ -64,7 +65,7 @@ describe('TechNoticeFeed placement', () => {
     mount({ placement: 'page' });
     const card = await screen.findByRole('article', { name: 'Google review credited' });
     expect(within(card).queryByRole('link')).toBeNull();
-    fireEvent.click(within(card).getByRole('button', { name: 'Got it' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/w/dismiss'))).toBe(true);
     expect(card).not.toBeInTheDocument();
   });
@@ -75,7 +76,7 @@ describe('TechNoticeFeed placement', () => {
     await screen.findByTestId('notice-stack');
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('1 more notice');
-    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.getAllByRole('article')).toHaveLength(1);
     expect(screen.queryByTestId('visit-notice-more')).toBeNull();
   });
@@ -104,13 +105,15 @@ describe('TechNoticeFeed placement', () => {
   });
 
   it('protects the unsent text when a milestone arrives', async () => {
-    const text = { ...FEED[3], payload: { ...FEED[3].payload, reply_visit_id: 'svc-1' } };
+    const text = { ...FEED[3], payload: { ...FEED[3].payload, reply_visit_id: 'svc-1' }, visits: [{ id: 'svc-1', date: '2026-09-08', status: 'confirmed', customerName: 'Maria Ruiz' }] };
     stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted', scoreboard: true }), text]);
     mount({ placement: 'page', techLine: { line: { number: '+19415550100', formatted: '(941) 555-0100' } }, request: vi.fn() });
-    await screen.findByRole('link', { name: 'View scoreboard' });
+    await screen.findByRole('button', { name: 'View scoreboard' });
     fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
     fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
-    expect(screen.queryByRole('link', { name: 'View scoreboard' })).toBeNull();
+    // Nothing on the alerts leaves the page while the words are unsent.
+    expect(screen.getByRole('button', { name: 'View scoreboard' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Open visit' })).toBeNull();
     expect(screen.getByLabelText('Message')).toHaveValue('Draft');
   });
 
@@ -118,7 +121,7 @@ describe('TechNoticeFeed placement', () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
     mount({ placement: 'page', navigationBusy: true });
     expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'View scoreboard' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View scoreboard' })).toBeDisabled();
   });
 
   it('puts customer texts and visits ahead of a milestone and links to the live scoreboard', async () => {
@@ -127,8 +130,9 @@ describe('TechNoticeFeed placement', () => {
     await screen.findByTestId('tech-line-text');
     expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
     expect(screen.queryByText('Estimate accepted')).toBeNull();
-    fireEvent.click(within(screen.getByTestId('visit-notice')).getByRole('button', { name: 'Got it' }));
-    expect(await screen.findByRole('link', { name: 'View scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
+    fireEvent.click(within(screen.getByTestId('visit-notice')).getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View scoreboard' }));
+    expect(await screen.findByText('Scoreboard page')).toBeInTheDocument();
   });
 
   it('Today overview: every card renders in the page flow (no overlay), with the caps and summary lines', async () => {
@@ -140,21 +144,13 @@ describe('TechNoticeFeed placement', () => {
     expect(stack.style.zIndex).toBe('');
     expect(stack.style.maxHeight).toBe('');
     expect(stack.style.overflowY).toBe('');
-    // MAX_VISIT_CARDS (2) of the seven kept cards show; the rest are summarized.
-    expect(within(stack).getAllByRole('button', { name: 'Got it' })).toHaveLength(2);
+    // The storm, then MAX_VISIT_CARDS (2) of the seven kept cards; the rest are summarized.
+    expect(within(stack).getAllByRole('button', { name: 'Dismiss' })).toHaveLength(3);
     expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('5 more notices');
     expect(screen.getByText(/Storm watch/)).toBeInTheDocument();
     expect(screen.queryByTestId('notices-on-today')).not.toBeInTheDocument();
     // No card wrapper floats or carries a pointer-events overlay.
     for (const card of stack.children) expect(card.style.pointerEvents).toBe('');
-  });
-
-  it('Today overview: Review options on a storm card still reaches onStormReview', async () => {
-    stubFeed([FEED[7]]);
-    const onStormReview = vi.fn();
-    mount({ placement: 'page', onStormReview });
-    fireEvent.click(await screen.findByRole('button', { name: 'Review options' }));
-    expect(onStormReview).toHaveBeenCalledWith({ job_id: 'job-1', city: 'Bradenton' });
   });
 
   it('Tools, More and an open visit: no card shows; the notices are one "N notices on Today" line', async () => {

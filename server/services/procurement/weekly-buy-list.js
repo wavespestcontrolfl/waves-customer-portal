@@ -768,6 +768,23 @@ async function readWeek(conn, { now, fromDate, weekEnd }) {
   return { groups, techs, kit, demandIds, taurusFailed, lawnCapped: (forecast.serviceCount || 0) >= FORECAST_VISIT_LIMIT, ...catalog };
 }
 
+/**
+ * What the visits booked from `fromDate` to `toDate` take, company-wide: Map(product id -> { demand, onHand, onOrder }) in the
+ * product's stock unit (stock-outlook.js), all from one database snapshot. A demand that does not convert to it is left out, never guessed.
+ */
+async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDate }) {
+  const { groups, products } = await inSnapshot(knex, (conn) => readWeek(conn, { now, fromDate, weekEnd: toDate }));
+  const out = new Map();
+  for (const { demand } of groups.values()) {
+    for (const [id, { qty, unit }] of demand) {
+      const product = products.get(id);
+      const amount = product && convertInventoryQuantity(qty, unit, product.unit);
+      if (amount > 0) out.set(id, { demand: exact((out.get(id)?.demand || 0) + amount), onHand: product.onHand, onOrder: product.onOrder || 0 });
+    }
+  }
+  return out;
+}
+
 module.exports = {
-  buildWeeklyBuyList, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, readUpcomingDemand, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };
