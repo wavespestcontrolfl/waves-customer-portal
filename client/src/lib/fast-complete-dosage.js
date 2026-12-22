@@ -11,6 +11,7 @@
 
 import { flOzAmount } from '@taurus-concentration';
 import { TSP_PER_FL_OZ } from './measure-units';
+import palmFeedSizes from '../../../shared/palm-feed-sizes.json';
 
 const round1 = (value) => Math.round(value * 10) / 10;
 const roundQuarter = (value) => Math.max(0.5, Math.round(value * 4) / 4);
@@ -183,6 +184,17 @@ export function largeHomePestChip(rows, homeSqft) {
   };
 }
 
+// The house amount for each palm size, the same as the visit card (server/services/tree-shrub-dose-plan.js).
+const palmTotal = (sizes) => palmFeedSizes.reduce((sum, size) => sum + (Number(sizes?.[size.key]) || 0), 0);
+
+// The sizes saved on the property stand unless the tech typed another total; a typed or last count knows only large palms.
+function palmsBySize({ palmCount, palmLarge, lastPalms, palmSizes }) {
+  const saved = palmTotal(palmSizes);
+  if (saved > 0 && (!(Number(palmCount) > 0) || Number(palmCount) === saved)) return palmSizes;
+  const counts = palmTotals(palmCount, palmLarge, lastPalms);
+  return counts && { small: 0, medium: counts.total - counts.large, large: counts.large };
+}
+
 function palmTotals(palmCount, palmLarge, lastPalms) {
   const typedTotal = Number(palmCount);
   if (typedTotal > 0) {
@@ -211,7 +223,7 @@ export function isGranularPalmFertilizer(row) {
   return (!cat || /fert/.test(cat)) && (!form || /gran/.test(form));
 }
 
-export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, lastPalms } = {}) {
+export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, lastPalms, palmSizes } = {}) {
   const name = String(row?.name || '').trim();
   if (!name) return null;
   if (/\bsnapshot\b/i.test(name) && Number(bedSqft) > 0) {
@@ -228,14 +240,14 @@ export function suggestedTreeShrubDose(row, { bedSqft, palmCount, palmLarge, las
     return { amount: String(maxDose), unit: 'lb', label: `0.75 lb/100 sq ft max · ${fmtSqft(sqft)}` };
   }
   if (isGranularPalmFertilizer(row)) {
-    const counts = palmTotals(palmCount, palmLarge, lastPalms);
+    const counts = palmsBySize({ palmCount, palmLarge, lastPalms, palmSizes });
     if (!counts) return null;
-    const std = Math.max(0, counts.total - counts.large);
-    const amount = round1(std * 1.5 + counts.large * 3.0);
+    const total = palmTotal(counts);
+    const amount = palmFeedSizes.reduce((sum, size) => sum + (counts[size.key] || 0) * size.lb, 0);
     return {
       amount: fmtNum(amount),
       unit: 'lb',
-      label: `${counts.total} palm${counts.total === 1 ? '' : 's'} (1.5 lb std / 3 lb lg)`,
+      label: `${total} palm${total === 1 ? '' : 's'} (${palmFeedSizes.map((size) => `${size.lb} lb ${size.key}`).join(' / ')})`,
     };
   }
   return null;

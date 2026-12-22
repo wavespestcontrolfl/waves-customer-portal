@@ -92,12 +92,16 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
       .toBeNull();
 
     expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical', dimension: 'weight', product: { category: 'fertilizer', formulation: 'granular' } }, { palmCount: '5', palmLarge: '2' }))
-      .toEqual({ amount: '10.5', unit: 'lb', label: '5 palms (1.5 lb std / 3 lb lg)' });
+      .toEqual({ amount: '7', unit: 'lb', label: '5 palms (0.5 lb small / 1 lb medium / 2 lb large)' });
     expect(suggestedTreeShrubDose({ name: 'Arborjet Palm-Jet Palm Nutrition', dimension: 'liquid', product: { category: 'micronutrient', formulation: 'liquid' } }, { palmCount: '5', palmLarge: '2' }))
       .toBeNull();
 
     expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical' }, { lastPalms: { count: 3, large: 1 } }))
-      .toEqual({ amount: '6', unit: 'lb', label: '3 palms (1.5 lb std / 3 lb lg)' });
+      .toEqual({ amount: '4', unit: 'lb', label: '3 palms (0.5 lb small / 1 lb medium / 2 lb large)' });
+    // The sizes saved on the property, unless another total is typed.
+    const palmSizes = { small: 2, medium: 1, large: 0 };
+    expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical' }, { palmSizes, palmCount: '3' }).amount).toBe('2');
+    expect(suggestedTreeShrubDose({ name: 'LESCO 8-0-12 Palm & Tropical' }, { palmSizes, palmCount: '4' }).amount).toBe('4');
   });
 
   it('computes Trelona 2 cartridges per serviced/activity station', () => {
