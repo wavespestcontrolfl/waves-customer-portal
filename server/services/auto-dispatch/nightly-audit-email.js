@@ -244,7 +244,7 @@ const UNAPPLIED_REASON_LABELS = {
   changed_since_plan: 'schedule changed before save — not applied',
   slot_taken: 'target time was taken — not applied',
   blackout_date: 'company closed that day — not applied',
-  route_order_not_coherent: 'the stop order changed before it could be saved',
+  route_order_not_coherent: 'the planned route failed its final check',
   'visit_not_movable:reminder_24h_sent': 'a visit on that day already had its day-before reminder',
 };
 const parsePlanChanges = (changes) => {

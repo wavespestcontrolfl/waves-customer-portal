@@ -129,10 +129,13 @@ const timeMs = (val) => (val == null ? NaN : new Date(val).getTime());
 
 /**
  * Splits the same-night hour changes written on a landing day: one for a visit this run moved there becomes that move's
- * final hour; the rest are the other stops re-timed to fit, one entry per customer and span.
+ * final hour; the rest are the other stops those moves re-timed (their own shifted_neighbor_ids, so an office-started
+ * run the same day is left out), one entry per customer and span.
  */
 function splitRepackMoves(moves = [], repackMoves = [], customerLabelFn = defaultLabel) {
   const finalStarts = new Map();
+  const shiftedByMoves = new Set(moves.flatMap((m) => (m.constraints_checked?.full_day_repack?.shifted_neighbor_ids || [])
+    .map((id) => `${id}|${fmtDate(m.new_scheduled_date)}`)));
   const others = new Map();
   const rows = [...repackMoves].sort((a, b) => timeMs(a.pre_move_at) - timeMs(b.pre_move_at));
   for (const r of rows) {
@@ -145,6 +148,7 @@ function splitRepackMoves(moves = [], repackMoves = [], customerLabelFn = defaul
       continue;
     }
     const key = `${id}|${date}`;
+    if (!shiftedByMoves.has(key)) continue;
     others.set(key, { ...r, old_window_start: others.has(key) ? others.get(key).old_window_start : r.old_window_start });
   }
   const retimed = new Map();
@@ -504,8 +508,8 @@ function groupMultiStopDays(scheduledStops, todayEt) {
 }
 
 /**
- * Late stops with no route number on a numbered day. The projection drives such a stop last, so its delay counts only
- * when it is still late with the day in the board's own order (effectiveDayOrder).
+ * Late stops with no route number on a numbered day. The projection drives such a stop last, so its delay is replaced
+ * by whatever is late with the day in the board's own order (effectiveDayOrder). Other late stops stay as they are.
  */
 function splitUnnumberedLate(dayStops, late, projectLate) {
   if (!dayStops.some((s) => s.route_order != null)) return { late, unnumbered: [] };
@@ -514,7 +518,9 @@ function splitUnnumberedLate(dayStops, late, projectLate) {
   if (!unnumberedIds.size) return { late, unnumbered: [] };
   const { effectiveDayOrder } = require('../route-reorder-window-fit');
   const reordered = effectiveDayOrder(dayStops).map((s, i) => ({ ...s, route_order: i + 1 }));
-  const stillLate = projectLate(reordered).filter((x) => unnumberedIds.has(String(x.id)));
+  const numberedLate = late.filter((x) => !unnumberedIds.has(String(x.id)));
+  const listed = new Set(numberedLate.map((x) => String(x.id)));
+  const lateOnBoard = projectLate(reordered).filter((x) => !listed.has(String(x.id)));
   const unnumbered = new Map();
   for (const id of unnumberedIds) {
     const s = byId.get(id);
@@ -522,7 +528,7 @@ function splitUnnumberedLate(dayStops, late, projectLate) {
       customer: s.customer_name || 'Unknown customer', city: s.customer_city || null, windowStart: s.window_start,
     });
   }
-  return { late: [...late.filter((x) => !unnumberedIds.has(String(x.id))), ...stillLate], unnumbered: [...unnumbered.values()] };
+  return { late: [...numberedLate, ...lateOnBoard], unnumbered: [...unnumbered.values()] };
 }
 
 function buildUnnumberedStopIssues(projectedLateDays = [], formatTime = String) {

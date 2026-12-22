@@ -53,7 +53,7 @@ describe('a refused overnight plan', () => {
   ])('leaves the end time out when %s', async (_name, over) => {
     const email = compose({ dayReplan: await loadReplan([refusedPlan({ apply_reason: 'route_order_not_coherent', ...over })]) });
     expect(email.issues.map((i) => i.text)).toEqual([
-      'Wed Dec 30: a shorter route was found but not saved (~228 to ~186 est. drive min). Reason: the stop order changed before it could be saved.',
+      'Wed Dec 30: a shorter route was found but not saved (~228 to ~186 est. drive min). Reason: the planned route failed its final check.',
     ]);
   });
 
@@ -99,6 +99,7 @@ describe('same-day hour changes after a day move', () => {
     scheduled_service_id: 'v-moved', customer_id: 'c-moved', first_name: 'Sample', last_name: 'Moved', city: 'Venice', service_type: 'Quarterly Pest',
     old_scheduled_date: '2027-01-21', old_window_start: '13:00:00', new_scheduled_date: '2027-01-20', new_window_start: '12:00:00',
     created_at: '2026-12-22T09:11:32Z', route_metrics_snapshot: { drive_saving_minutes: 20 },
+    constraints_checked: { full_day_repack: { shifted_neighbor_ids: ['v-moved', 'Alpha', 'Beta', 'beta-2', 'Same', 'Twice', 'Back'] } },
   };
   const row = (id, from, to, over = {}) => ({
     reschedule_log_id: `r-${id}`, scheduled_service_id: id, customer_id: `c-${id}`, first_name: 'Sample', last_name: id, city: 'Osprey',
@@ -141,6 +142,13 @@ describe('same-day hour changes after a day move', () => {
     expect(email.text).not.toContain('Sample Back');
   });
 
+  test('a stop re-timed by another run the same day is not listed or counted', async () => {
+    const repackMoves = await load([row('Alpha', '11:00', '12:00'), row('Office', '09:00', '10:00')]);
+    const email = compose({ moves: [MOVE], repackMoves });
+    expect(email.text).toContain('Re-timed to fit: 1 ·');
+    expect(email.text).not.toContain('Sample Office');
+  });
+
   test('a re-time written before the move, or on another day, is not folded into the move line', async () => {
     const repackMoves = await load([
       row('v-moved', '09:00', '10:00', { pre_move_at: '2026-12-22T09:10:00Z' }),
@@ -181,6 +189,13 @@ describe('a stop with no route number', () => {
     const days = await lateDays([stop('Long', '08:00', 1, { estimated_duration_minutes: 240 }), stop('Nine', '09:00', null)]);
     const email = compose({ projectedLateDays: days });
     expect(email.issueCount).toBe(1);
+    expect(email.text).toMatch(/Projected late days \(1\): Tue Dec 22 \(Adam Sample: 1 stop late, up to \d+m\)\./);
+  });
+
+  test('a numbered stop that is late only in the board\'s order is counted', async () => {
+    const days = await lateDays([stop('Long', '08:00', null, { estimated_duration_minutes: 300 }), stop('Ten', '10:00', 1)]);
+    const email = compose({ projectedLateDays: days });
+    expect(email.issues.map((i) => i.text)).toEqual([expect.stringContaining('the 8 AM stop for Sample Long')]);
     expect(email.text).toMatch(/Projected late days \(1\): Tue Dec 22 \(Adam Sample: 1 stop late, up to \d+m\)\./);
   });
 
