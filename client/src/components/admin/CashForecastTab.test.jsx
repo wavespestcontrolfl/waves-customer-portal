@@ -109,6 +109,7 @@ describe("Cash forecast tab", () => {
         { kind: "card_not_in_feed", account: "example-card-5678", last_day: "2026-10-27", debits_30d_usd: 900 },
         { kind: "last_year_months", months: ["2025-11", "2025-12"] },
         { kind: "draft_invoices", count: 2, usd: 300 },
+        { kind: "card_payments_left_out", usd: 9000 },
         { kind: "payouts_overdue", count: 1, usd: 500, first_day: "2026-11-03" },
       ],
     })));
@@ -116,6 +117,7 @@ describe("Cash forecast tab", () => {
     expect(await screen.findByText("Example Bank ••1234 is not counted. The Cash today card on the Payouts tab says how to fix it.")).toBeInTheDocument();
     expect(screen.getByText(/Card ••5678 is not in the bank feed .*\$900 of charges in its last 30 days/)).toBeInTheDocument();
     expect(screen.getByText(/last year's money in for November 2025, December 2025/)).toBeInTheDocument();
+    expect(screen.getByText(/^\$9,000 paid to cards outside the feed did not repeat .* not counted as a weekly cost/)).toBeInTheDocument();
     expect(screen.getByText("2 draft invoices ($300) were never sent. They are not counted.")).toBeInTheDocument();
     expect(screen.getByText("Stripe still shows a payout ($500) on the way past the arrival day (the first was due Nov 3). It is not counted: check that it reached the bank.")).toBeInTheDocument();
   });

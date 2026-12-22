@@ -2512,19 +2512,17 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // MONTHLY, 2ND 5:35 AM ET — monthly financial snapshot (office cost per stop). Writes last month's row and
-  // re-writes the month before it (late ledger entries). Days 3-7 at 5:35 are the catch-up for a lost tick on
-  // the 2nd: they write only while last month's row is missing, so a finished month is never written twice.
+  // DAILY 5:35 AM ET — monthly financial snapshot (office cost per stop). On the 2nd it writes last month's row and
+  // re-writes the month before it; days 3-7 are the catch-up for a lost tick on the 2nd. Every day it then brings the
+  // last three closed months up to date when their books changed (late or edited expenses, a Stripe sync).
   // Writes one table (monthly_financial_snapshots), sends nothing. runExclusive: a deploy overlap must not
   // double-write.
   // =========================================================================
-  cron.schedule('35 5 2-7 * *', async () => {
+  cron.schedule('35 5 * * *', async () => {
     try {
-      const { etDateString: etToday } = require('./../utils/datetime-et');
-      const catchUp = Number(etToday().slice(8, 10)) > 2;
       await runExclusive('monthly-financial-snapshot', async () => {
-        const { runMonthlyFinancialSnapshots } = require('./monthly-financial-snapshot');
-        await runMonthlyFinancialSnapshots({ catchUp });
+        const { runDailyFinancialSnapshots } = require('./monthly-financial-snapshot');
+        await runDailyFinancialSnapshots();
       });
     } catch (err) {
       logger.error(`[monthly-financial-snapshot] cron failed: ${err.message}`);
