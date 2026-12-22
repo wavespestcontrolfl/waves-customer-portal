@@ -30,6 +30,7 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/EquipmentMaintenancePage.jsx',
   'pages/admin/EquipmentPage.jsx',
   'components/admin/AccessCodePanels.jsx',
+  'components/protocols/LawnGuide.jsx',
   'components/protocols/PestIdList.jsx',
   'components/protocols/PestPhotoForm.jsx',
   'components/protocols/PestPhotoLibrary.jsx',

@@ -29,6 +29,8 @@ const knex = require('knex');
 const sharp = require('sharp');
 const PhotoService = require('../services/photos');
 const catalog = require('../services/species-catalog');
+const { guidePhotos } = require('../services/pest-id-photos');
+const { fieldChecksForSpecies } = require('../services/species-field-checks');
 const migration = require('../models/migrations/20261222060000_pest_id_photos');
 
 const describeDb = SKIP ? describe.skip : describe;
@@ -80,7 +82,7 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     expect((await approve(photo.id)).status).toBe(200);
     const [card] = (await call('GET', '/photos?line=lawn')).photos;
     const entry = catalog.getEntry('chinch-bug');
-    expect(card).toMatchObject({ name: entry.common_name, looksLike: entry.traits, handCheck: entry.tech_notes, caption: 'Adult on a blade' });
+    expect(card).toMatchObject({ name: entry.common_name, looksLike: entry.traits, handCheck: fieldChecksForSpecies('chinch-bug').join(' '), fieldNotes: entry.tech_notes, caption: 'Adult on a blade' });
     expect(card.confusedWith).toEqual([expect.objectContaining({ subject: 'big-eyed-bug', difference: entry.look_alikes[0].difference })]);
     expect((await call('GET', '/photos?line=pest')).photos).toEqual([]);
   });
@@ -105,6 +107,14 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     } finally { mockViewer.id = null; }
   });
 
+  test('a how-to picture shows on its guide only, never in the ID guide', async () => {
+    const { photo } = await add({ subject: 'guide:spray' });
+    await approve(photo.id);
+    expect((await call('GET', '/photos')).photos).toEqual([]);
+    expect(await guidePhotos('guide:spray')).toMatchObject([{ id: photo.id, caption: 'Adult on a blade' }]);
+    expect(await guidePhotos('guide:spreader')).toEqual([]);
+  });
+
   test('links to our protocols only when they name it', async () => {
     expect((await add()).photo.protocolTerm).toMatch(/chinch/);
     expect((await add({ subject: 'doveweed' })).photo.protocolTerm).toBeNull();
@@ -113,6 +123,7 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     try {
       expect((await add({ subject: 'gray-leaf-spot' })).photo.protocolTerm).toBe('gray leaf spot');
       expect((await add({ subject: 'magnesium-deficiency-turf' })).photo.protocolTerm).toBeNull();
+      expect((await add({ subject: 'iron-deficiency-turf' })).photo.protocolTerm).toBeNull(); // only the shrub and palm programs treat iron
     } finally { gate.mockRestore(); }
   });
 
@@ -162,6 +173,13 @@ describeDb('Pest ID photos (PostgreSQL)', () => {
     expect((await call('GET', '/photos')).photos).toEqual([]);
     expect((await call('DELETE', `/pest-photos/${photo.id}`)).status).toBe(200);
     expect(mockStored.size).toBe(0);
+    expect((await call('GET', '/pest-photos')).photos).toEqual([]);
+  });
+
+  test('an approval made while a photo is being deleted does not bring it back', async () => {
+    const { photo } = await add();
+    PhotoService.deletePhoto.mockImplementationOnce(async () => { await approve(photo.id); });
+    expect((await call('DELETE', `/pest-photos/${photo.id}`)).status).toBe(200);
     expect((await call('GET', '/pest-photos')).photos).toEqual([]);
   });
 

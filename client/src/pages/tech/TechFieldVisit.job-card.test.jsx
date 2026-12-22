@@ -3,6 +3,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import TechFieldVisit from './TechFieldVisit';
 
@@ -12,9 +13,14 @@ const SERVICE = { id: 'svc-1', status: 'confirmed', customerName: 'Pat Sample', 
 const stop = { key: 'row:1', isVisit: false, services: [SERVICE], primary: SERVICE, liveCount: 1 };
 const idle = {};
 
+function Where() {
+  const { pathname, search } = useLocation();
+  return <output>{pathname + search}</output>;
+}
+
 function renderVisit(props = {}) {
-  render(<TechFieldVisit stop={stop} loading={false} error={null} onBack={() => {}} onRetry={() => {}} busy={false}
-    enRouteState={idle} onSiteState={idle} onEnRoute={() => {}} onSite={() => {}} onSync={() => {}} onMove={() => {}} {...props} />);
+  render(<MemoryRouter initialEntries={['/admin/today?visit=row%3A1']}><Where /><TechFieldVisit stop={stop} loading={false} error={null} onBack={() => {}} onRetry={() => {}} busy={false}
+    enRouteState={idle} onSiteState={idle} onEnRoute={() => {}} onSite={() => {}} onSync={() => {}} onMove={() => {}} {...props} /></MemoryRouter>);
 }
 
 describe('Job card action on the Today visit', () => {
@@ -40,5 +46,14 @@ describe('Job card action on the Today visit', () => {
     expect(onJobCard).toHaveBeenCalledWith(lawn);
     fireEvent.click(screen.getByRole('button', { name: 'Job card: Quarterly Pest Control' }));
     expect(onJobCard).toHaveBeenLastCalledWith(SERVICE);
+  });
+
+  it('links a stop with a lawn service to the lawn guides, and no other stop', () => {
+    renderVisit({ onProtocols: () => {} });
+    expect(screen.queryByRole('button', { name: 'Guides' })).not.toBeInTheDocument();
+    cleanup();
+    renderVisit({ stop: { ...stop, services: [{ ...SERVICE, serviceType: 'Lawn Care' }] }, onProtocols: () => {} });
+    fireEvent.click(screen.getByRole('button', { name: 'Guides' }));
+    expect(screen.getByRole('status')).toHaveTextContent('/admin/today/reference?section=articles&visit=row%3A1');
   });
 });

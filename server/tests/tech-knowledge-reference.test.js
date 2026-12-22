@@ -26,6 +26,8 @@ jest.mock('../models/db', () => jest.fn((table) => {
     whereNull() { return qb; },
     whereNotIn() { return qb; },
     whereNotNull() { return qb; },
+    whereIn(column, values) { preds.push((r) => values.includes(r[column])); return qb; },
+    join() { return qb; },
     whereRaw() { return qb; },
     orderBy() { return qb; },
     select() { return qb; },
@@ -259,6 +261,26 @@ describe('GET /api/tech/knowledge/reference', () => {
       expect(body.protocols).toEqual([]);
       expect(body.species).toEqual([]);
       expect(body.products.map((p) => p.name)).toEqual(['Demand CS']);
+    });
+  });
+
+  test('lawn guides: numbers match the spreader sheet, only a real test reads "Field tested", and unapproved steps stay out', async () => {
+    const { spreaderCatalog } = require('../services/spreader-settings');
+    const guidePath = 'guides/using-the-spreader';
+    state.knowledge_base = [{ id: 'g', path: guidePath, title: 'Using the spreader', content: 'Draft steps', visible_to_techs: false, status: 'active', active: true }];
+    state['equipment_calibrations as c'] = [
+      { 'c.active': true, 's.active': true, name: 'Fixture tank', carrier_gal_per_1000: '2.000', calibration_status: 'field_verified', expires_at: null },
+      { 'c.active': true, 's.active': true, name: 'Fixture old test', carrier_gal_per_1000: '1.500', calibration_status: 'field_verified', expires_at: '2020-01-01' },
+      { 'c.active': true, 's.active': true, name: 'Fixture guess', carrier_gal_per_1000: '4.000', calibration_status: 'owner_estimate', expires_at: null },
+    ];
+    await withServer(async (base) => {
+      const read = async () => (await (await fetch(`${base}/api/tech/knowledge/reference?section=articles`)).json());
+      const [spreader, spray] = (await read()).guides;
+      expect(spreader.content).toBeNull();
+      expect(spreader.numbers.rows.map((row) => [row.label, row.value, row.basis])).toEqual(spreaderCatalog().rows.map((row) => [row.productMatch, row.settingLabel, row.basisLabel]));
+      expect(spray.numbers.rows.map((row) => [row.value, row.basis])).toEqual([['2 gal', 'Field tested'], ['1.5 gal', 'Test out of date'], ['4 gal', 'Estimate']]);
+      state.knowledge_base[0].visible_to_techs = true;
+      expect((await read()).guides[0].content).toBe('Draft steps');
     });
   });
 });
