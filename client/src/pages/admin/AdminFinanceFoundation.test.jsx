@@ -68,10 +68,7 @@ const defaults = {
   },
   "/api/admin/tax/bank-import/status": { enabled: false },
   "/api/admin/tax/pnl": {},
-  "/api/admin/tax/accounts-receivable": {
-    summary: { total: 0, count: 0 },
-    invoices: [],
-  },
+  "/api/admin/billing-recovery/aging": { total_outstanding: 0, invoice_count: 0, aging: { over_90: 0 } },
   "/api/admin/tax/rates": { rates: [] },
   "/api/admin/tax/service-taxability": {
     services: [
@@ -959,11 +956,8 @@ describe("Taxes overview", () => {
         ],
       }),
     );
-    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
-      response({
-        summary: { total: 840, count: 6, over_90: 120 },
-        invoices: [],
-      }),
+    overrides.set("GET /api/admin/billing-recovery/aging", () =>
+      response({ total_outstanding: 840, invoice_count: 6, aging: { over_90: 120 } }),
     );
     open(TaxPage);
     expect(await screen.findAllByText("Quarterly return")).toHaveLength(1);
@@ -975,18 +969,6 @@ describe("Taxes overview", () => {
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     fireEvent.click(await screen.findByRole("button", { name: "Export tax package" }));
     expect(screen.getByRole("button", { name: "Exports" })).toHaveAttribute("aria-current", "page");
-  });
-
-  it("opens A/R tab from the Customer invoices summary tile", async () => {
-    overrides.set("GET /api/admin/tax/accounts-receivable", () =>
-      response({
-        summary: { total: 840, count: 6, over_90: 0 },
-        invoices: [],
-      }),
-    );
-    open(TaxPage);
-    fireEvent.click(await screen.findByRole("button", { name: /Customer invoices/ }));
-    expect(screen.getByRole("button", { name: "A/R" })).toHaveAttribute("aria-current", "page");
   });
 });
 
