@@ -80,7 +80,7 @@ function CodePanel({ label, getUrl, shareTitle, children }) {
       {shareNote && <p role="status" className="text-14 text-center m-0">{shareNote}</p>}
       <div className="flex gap-2">
         {children}
-        <Button type="button" variant="secondary" className={`${BTN_CLASS} gap-2`} disabled={!qrSrc} onClick={share}>
+        <Button type="button" variant="primary" className={`${GOLD_BTN_CLASS} gap-2`} disabled={!qrSrc} onClick={share}>
           <Share2 size={18} aria-hidden />Share
         </Button>
       </div>
