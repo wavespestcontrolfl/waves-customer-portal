@@ -91,3 +91,36 @@ it("a reload keeps them, and a draft saved before Cc and Bcc still opens", () =>
     .toEqual({ compose: { ...compose, ...copies }, replies: { e1: "Yes." }, copies: { e1: copies } });
   expect(reload({ compose, replies: { e1: "Yes." } })).toEqual({ compose, replies: { e1: "Yes." }, copies: {} });
 });
+
+// Marked as sent, or found queued after all: the draft goes only while it is still that email.
+const settled = [["the same people", copies, false], ["someone added since", { ...copies, cc: "sam@example.com, jo@example.com" }, true]];
+
+it.each(settled)("an unconfirmed reply marked as sent, with %s", async (_, now, kept) => {
+  const result = editor();
+  await edit(() => { result.current.setReplyDraft("e1", "Yes."); result.current.setReplyCopies("e1", copies); });
+  adminFetch.mockRejectedValue(new Error("offline"));
+  await edit(() => result.current.handleReply(email, async () => {}));
+  await edit(() => result.current.setReplyCopies("e1", now));
+  await edit(() => result.current.reconcileSend("reply:e1", "sent"));
+  expect(result.current.drafts.replies.e1).toBe(kept ? "Yes." : "");
+  expect(result.current.drafts.copies.e1).toEqual(kept ? now : undefined);
+});
+
+it.each(settled)("an unconfirmed scheduled reply found queued, with %s", async (_, now, kept) => {
+  const result = editor();
+  await edit(() => { result.current.setReplyDraft("e1", "Yes."); result.current.setReplyCopies("e1", copies); });
+  adminFetch.mockRejectedValue(new Error("offline"));
+  await edit(() => result.current.handleReplySchedule(email, "2027-01-05T09:00"));
+  await edit(() => result.current.setReplyCopies("e1", now));
+  answer({ success: true, scheduled: { status: "scheduled", sendAt: "2027-01-05T14:00:00Z", replyEmailId: "e1", draftText: "Yes.", ...copies } });
+  await edit(() => result.current.confirmScheduleChecked("e1"));
+  expect(result.current.drafts.copies.e1).toEqual(kept ? now : undefined);
+});
+
+it.each(settled)("a taken-back reply found in Sent, with %s", async (_, now, kept) => {
+  const result = editor();
+  await edit(() => { result.current.restoreScheduledDraft({ id: "s1", replyEmailId: "e1", draftText: "Yes.", mayHaveSent: true, ...copies }); });
+  await edit(() => result.current.setReplyCopies("e1", now));
+  await edit(() => result.current.resolveSentCheck("e1", true));
+  expect(result.current.drafts.copies.e1).toEqual(kept ? now : undefined);
+});

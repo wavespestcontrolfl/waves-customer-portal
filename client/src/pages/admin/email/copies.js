@@ -11,6 +11,9 @@ export const restoredCopies = ({ cc = "", bcc = "" }) => (cc || bcc ? { cc, bcc 
 export const sameCopies = (a, b) => ["cc", "bcc"].every((name) =>
   addressesIn(a?.[name]).sort().join() === addressesIn(b?.[name]).sort().join());
 
+// The same comparison, for a stored fingerprint: nothing when an email has no copies.
+export const copiesPrint = (email) => Object.entries(filledCopies(email)).map(([name, line]) => `${name}:${addressesIn(line).sort().join()}`);
+
 // A reply's text and its Cc and Bcc go together.
 export const withReply = (drafts, id, text, copies = null) => ({
   ...drafts, replies: { ...drafts.replies, [id]: text }, copies: { ...drafts.copies, [id]: copies || undefined },

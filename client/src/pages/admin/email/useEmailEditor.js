@@ -8,7 +8,7 @@ import {
   updateEmailDrafts,
   updateEmailSendAttempt,
 } from "../../../lib/emailDrafts";
-import { filledCopies, restoredCopies, sameCopies, withReply } from "./copies";
+import { copiesPrint, filledCopies, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
 import { replyAddress } from "./replyAddress";
 import { formatSendAt } from "./scheduleSend";
@@ -147,10 +147,10 @@ function sentReplyRow(email, messageId, text, copies) {
 
 // The fingerprint a may-have-sent guard keeps of its email: recipient,
 // subject and text for a new email, the text alone for a reply (its
-// recipient and subject come from the conversation).
+// recipient and subject come from the conversation), and any Cc and Bcc.
 function emailPrint(email, reply = Boolean(email.replyEmailId)) {
   const subject = String(email.subject || "").trim();
-  return fingerprint(JSON.stringify(reply ? [email.draftText || ""] : [String(email.to || "").trim(), subject === "(no subject)" ? "" : subject, email.draftText || "", ...Object.values(filledCopies(email))]));
+  return fingerprint(JSON.stringify([...(reply ? [email.draftText || ""] : [String(email.to || "").trim(), subject === "(no subject)" ? "" : subject, email.draftText || ""]), ...copiesPrint(email)]));
 }
 
 // FNV-1a, enough to tell "the same email at the same time" from another one.
@@ -297,7 +297,7 @@ export default function useEmailEditor(userId) {
     // Removed only while it is still that email's text (compared by a
     // fingerprint: storage never holds the email); newer edits stay.
     const current = replyId
-      ? { draftText: draftSession.drafts.replies[replyId] || "" }
+      ? { draftText: draftSession.drafts.replies[replyId] || "", ...draftSession.drafts.copies[replyId] }
       : { to: draftSession.drafts.compose.to, subject: draftSession.drafts.compose.subject, draftText: draftSession.drafts.compose.body, ...filledCopies(draftSession.drafts.compose) };
     if (emailPrint(current, Boolean(replyId)) !== entry.textPrint) { say("Marked as sent. Your newer edits stay in the draft."); return; }
     if (replyId) setReplyDraft(replyId, "", null);
@@ -310,7 +310,7 @@ export default function useEmailEditor(userId) {
   // whether it removed the draft.
   const withdrawIfQueued = (replyId, row) => {
     if (replyId) {
-      if ((draftSession.drafts.replies[replyId] || "") !== row.draftText) return false;
+      if (!sameCopies(draftSession.drafts.copies[replyId], row) || (draftSession.drafts.replies[replyId] || "") !== row.draftText) return false;
       setReplyDraft(replyId, "", null);
       return true;
     }
@@ -357,7 +357,7 @@ export default function useEmailEditor(userId) {
     if (draftSession.attempts[key]) return;
     if (!setEmailSending(draftSession, kind, true)) return;
     setSendFeedback(feedbackFor(replyId));
-    const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, replyId };
+    const attempt = { id: crypto.randomUUID(), status: "running", startedAt: new Date().toISOString(), snapshot, copies: filledCopies(payload), replyId };
     if (!updateEmailSendAttempt(draftSession, key, attempt)) {
       setEmailSending(draftSession, kind, false);
       setSendFeedback(feedbackFor(replyId, "Send was not started because its recovery record could not be saved.", true));
@@ -589,7 +589,8 @@ export default function useEmailEditor(userId) {
       changeDrafts(current => key === "compose" ? { ...current, compose:
         ["to", "subject", "body"].every(field => current.compose[field] === attempt.snapshot[field]) && sameCopies(current.compose, attempt.snapshot)
           ? EMPTY_COMPOSE : current.compose,
-      } : current.replies[attempt.replyId] === attempt.snapshot ? withReply(current, attempt.replyId, "") : current);
+      } : current.replies[attempt.replyId] === attempt.snapshot && sameCopies(current.copies[attempt.replyId], attempt.copies)
+        ? withReply(current, attempt.replyId, "") : current);
       if (!draftSession.saved) return;
     }
     if (updateEmailSendAttempt(draftSession, key, null, attempt.id)) {
