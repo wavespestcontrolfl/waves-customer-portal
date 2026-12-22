@@ -24,6 +24,8 @@ const MONTH = `(${MONTHS.join('|')})`;
 // "this one", "the one", "one of": the word is not the number 1.
 const ONE_IS_PRONOUN = new Set(['this', 'that', 'the', 'which', 'no', 'each', 'every', 'another', 'any', 'next', 'last', 'first', 'other']);
 
+const isPronoun = (tokens, i) => tokens[i] === 'one' && tokens[i + 1] !== "o'clock" && (ONE_IS_PRONOUN.has(tokens[i - 1]) || tokens[i + 1] === 'of');
+
 // One number said in words, from tokens[i]: { value, used } or null. "forty nine" = 49, "a hundred and five" = 105.
 function numberAt(tokens, i) {
   const small = (k) => {
@@ -61,7 +63,7 @@ function fold(words) {
     .split(/\s+/).filter(Boolean);
   const out = [];
   for (let i = 0; i < tokens.length;) {
-    const pronoun = tokens[i] === 'one' && (ONE_IS_PRONOUN.has(tokens[i - 1]) || tokens[i + 1] === 'of');
+    const pronoun = isPronoun(tokens, i);
     const ordinal = pronoun ? null : ordinalAt(tokens, i);
     const number = pronoun || ordinal ? null : numberAt(tokens, i);
     if (ordinal) out.push(`${ordinal.value}th`);

@@ -30,6 +30,7 @@ test.each([
   ['twelve thirty on Wednesday', [['12:30']]],
   ['nine in the morning on Saturday', [['09:00']]],
   ['at noon', [['12:00']]],
+  ['make that one o\'clock', [['13:00']]],
   ['Thursday morning', [['morning']]],
   ['at seven', [['07:00', '19:00']]],
   ['from nine in the morning to three in the afternoon tomorrow', [['09:00'], ['15:00']]],
