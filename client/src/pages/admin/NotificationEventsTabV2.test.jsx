@@ -7,7 +7,10 @@ import NotificationEventsTabV2 from "./NotificationEventsTabV2";
 const text = (id, name, body, is_active = true) => ({ id, template_key: `${id}_key`, name, body, is_active });
 const EVENTS = { events: [
   { event_key: "visit.reminder", name: "Visit reminder", fires_when: "The day before", channels_expected: ["sms"], sms_templates: [text("r1", "Reminder text", "See you tomorrow"), text("r2", "Second reminder", "Nearly there", false)] },
-  { event_key: "invoice.sent", name: "Invoice sent", description: "An invoice was issued.", channels_expected: ["email", "sms"], sms_templates: [] },
+  { event_key: "invoice.sent", name: "Invoice sent", description: "An invoice was issued.", channels_expected: ["email", "sms"], sms_templates: [], email_templates: [
+    { id: "e1", template_key: "invoice.sent", name: "New invoice", status: "active" },
+    { id: "e2", template_key: "invoice.other", name: "Other invoice email", status: "draft" },
+  ] },
   { event_key: "report.ready", name: "Report ready", channels_expected: ["email"] },
   { event_key: "__sms_only__", name: "Channel-only - SMS", sms_templates: [text("u1", "Loose text", "Hello"), text("u2", "Other loose text", "Hi")] },
 ] };
@@ -23,8 +26,8 @@ it("lists every automation with its texts and their On or Off, and nothing on it
   render(<NotificationEventsTabV2 />);
   await screen.findByText("Visit reminder");
   expect(headings()).toEqual(["Visit reminder", "Invoice sent", "Report ready"]);
-  expect(screen.getByRole("button", { name: "Open Reminder text in Text templates" })).toHaveTextContent("On");
-  expect(screen.getByRole("button", { name: "Open Second reminder in Text templates" })).toHaveTextContent("Off");
+  expect(screen.getByRole("button", { name: "Open Reminder text in Text templates, On" })).toHaveTextContent("On");
+  expect(screen.getByRole("button", { name: "Open Second reminder in Text templates, Off" })).toHaveTextContent("Off");
   // Only a trigger that should send a text is missing one.
   expect(screen.getAllByText("No text is linked to this trigger.")).toHaveLength(1);
   expect(screen.getByText(/2 more texts are not linked/)).toBeInTheDocument();
@@ -34,11 +37,23 @@ it("lists every automation with its texts and their On or Off, and nothing on it
 
 it("opens the one text editor on the chosen text, and the full list for unlinked ones", async () => {
   render(<NotificationEventsTabV2 />);
-  fireEvent.click(await screen.findByRole("button", { name: "Open Reminder text in Text templates" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Open Reminder text in Text templates, On" }));
   expect(window.location.hash).toBe("#tab=templates&key=r1_key");
   fireEvent.click(screen.getByRole("button", { name: "Open Text templates" }));
   expect(window.location.hash).toBe("#tab=templates");
   expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("shows the emails an automation sends, finds them by name, and opens the email editor", async () => {
+  render(<NotificationEventsTabV2 />);
+  const email = await screen.findByRole("button", { name: "Open New invoice in Email templates, On" });
+  expect(email).toHaveTextContent("Email");
+  // An email that is not active is never sent.
+  expect(screen.getByRole("button", { name: "Open Other invoice email in Email templates, Off" })).toHaveTextContent("Off");
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search automations" }), { target: { value: "new invoice" } });
+  expect(headings()).toEqual(["Invoice sent"]);
+  fireEvent.click(email);
+  expect(window.location.hash).toBe("#tab=email_templates&key=invoice.sent");
 });
 
 it("searches the automation and the wording it sends", async () => {

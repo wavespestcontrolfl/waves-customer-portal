@@ -1,8 +1,11 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const {
   DEFAULT_VITEST_MAX_WORKERS,
+  parseArgs,
+  jestRunArgs,
   parseNonNegativeInt,
   parsePositiveInt,
   splitChangedFiles,
@@ -20,6 +23,21 @@ const {
 } = require('../../scripts/run-related-tests');
 
 describe('run-related-tests', () => {
+  test('GitHub runs three workers with the long timeout; a local run stays in one process', () => {
+    expect(jestRunArgs(['a.test.js'], true)).toEqual(['--ci', '--maxWorkers=3', '--testTimeout=15000', 'a.test.js']);
+    expect(jestRunArgs(['a.test.js'], false)).toEqual(['--runInBand', 'a.test.js']);
+  });
+
+  test('--strict fails when the check cannot compare the push; without it the push goes on', () => {
+    const run = (...flags) => spawnSync(process.execPath, [
+      path.resolve(__dirname, '../../scripts/run-related-tests.js'), ...flags, '--base', 'no-such-ref', '--head', 'HEAD',
+    ], { encoding: 'utf8' });
+    expect(parseArgs(['--strict']).strict).toBe(true);
+    expect(parseArgs([]).strict).toBe(false);
+    expect(run('--strict').status).toBe(1);
+    expect(run().status).toBe(0);
+  });
+
   test('splits server/scripts from client/src and skips generic/test basenames', () => {
     const changed = [
       'server/services/billing-core.js',

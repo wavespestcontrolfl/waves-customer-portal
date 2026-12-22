@@ -975,6 +975,14 @@ describe('intelligence bar set_railway_gate', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
+  test.each(['GATE_TECH_REWARDS_MONTHLY_BONUS', 'GATE_TECH_REWARDS_STAY_BONUS'])('retired pay gate %s is refused on BOTH preview and commit with zero network calls', async (name) => {
+    configure();
+    const refusal = { error: 'Retired under Offer Letter v11/v12 and must stay off.', code: 'by_owner_rule', rule: 'retired_gate' };
+    expect(await propose({ gate_name: name, value: 'true' })).toEqual(refusal);
+    expect(await commit({ _verified_railway_gate_name: name, _verified_railway_gate_value: 'true' })).toEqual(refusal);
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
   test('active restart blackout window blocks preview and commit unless server opts explicitly allow/override', async () => {
     configure();
     blackoutSpy.mockReturnValue({ active: true, key: 'night_dispatch', label: '3:50–4:20 AM ET daily (nightly auto-dispatch)' });

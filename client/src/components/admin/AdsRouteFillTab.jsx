@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Card } from "../ui";
 import AdsGapRulePanel from "./AdsGapRulePanel";
+import AdsLsaSimulationPanel from "./AdsLsaSimulationPanel";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -291,6 +292,7 @@ export default function AdsRouteFillTab() {
           ))}
         </div>
       )}
+      <AdsLsaSimulationPanel pool={data.capacityPool} />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <StatusCard data={data} />
         <SpendWatchCard portfolio={data.portfolio} />
