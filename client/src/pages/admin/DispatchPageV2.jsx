@@ -1523,7 +1523,8 @@ export default function DispatchPageV2({
   const phoneDay = isMobile && isAdminRole && onDayBoard;
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
-  const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady });
+  const [lawnSaves, setLawnSaves] = useState(0);
+  const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
   })), [data?.services, readiness]);
@@ -2541,10 +2542,8 @@ export default function DispatchPageV2({
         <ProtocolPanel
           service={protocolService}
           initialSection={protocolSection}
-          onClose={() => {
-            setProtocolService(null);
-            setProtocolSection(null);
-          }}
+          onLawnSaved={() => setLawnSaves((n) => n + 1)}
+          onClose={() => { setProtocolService(null); setProtocolSection(null); }}
         />
       )}
       {detailService && (

@@ -108,7 +108,7 @@ export function UploadDocumentDialog({ techs, onClose, onUploaded, showToast }) 
           </div>
           <DocumentFields form={form} setForm={setForm} techs={techs} />
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={uploading}>Cancel</Button>
           <Button onClick={upload} disabled={uploading || !file} aria-busy={uploading || undefined}>{uploading ? "Uploading…" : "Upload"}</Button>
         </DialogFooter>
@@ -154,7 +154,7 @@ export function EditDocumentDialog({ doc, techs, onClose, onSaved, showToast }) 
         <DialogBody className="grid grid-cols-2 content-start gap-4">
           <DocumentFields form={form} setForm={setForm} techs={techs} />
         </DialogBody>
-        <DialogFooter className="max-md:portrait:pb-[140px]">
+        <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={saving}>Cancel</Button>
           <Button onClick={save} disabled={saving} aria-busy={saving || undefined}>{saving ? "Saving…" : "Save"}</Button>
         </DialogFooter>

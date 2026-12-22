@@ -411,6 +411,7 @@ describe('CalendarRemindersStrip', () => {
   });
 
   it('EditReminderModal updates duration/title via PATCH, supports Dismiss, and hides teammate reassign for techs', async () => {
+    window.scrollTo = vi.fn();
     const onSaved = vi.fn();
     const onClose = vi.fn();
     const request = vi.fn(async () => ({ reminder: { id: 'r9', durationMinutes: 45 } }));
@@ -481,5 +482,22 @@ describe('CalendarRemindersStrip', () => {
         expect.objectContaining({ method: 'PATCH', body: JSON.stringify({ status: 'dismissed' }) }),
       );
     });
+  });
+
+  it('EditReminderModal sits on the page body above the phone bars and closes on Escape', () => {
+    window.scrollTo = vi.fn();
+    const onClose = vi.fn();
+    const reminder = { id: 'r9', kind: 'drive_by', title: 'Manatee Tax Collector', reminderDate: '2026-12-15', reminderTime: '11:00', durationMinutes: 30, assignedToId: 't1', status: 'active' };
+    const { container } = render(
+      <EditReminderModal reminder={reminder} isAdmin={false} currentUserId="t1" technicians={[{ id: 't1', name: 'Adam' }]} request={vi.fn()} onSaved={vi.fn()} onClose={onClose} />,
+    );
+
+    const dialog = screen.getByRole('dialog', { name: 'Edit Reminder' });
+    expect(dialog.parentElement).toBe(document.body);
+    expect(container.contains(dialog)).toBe(false);
+    expect(dialog.style.zIndex).toBe('120');
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

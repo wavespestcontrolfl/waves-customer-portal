@@ -16,6 +16,7 @@
     {"id":"ff21277316ddd3e63145d807","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":100,"handler":"OrderAddCard"},"operation":{"method":"GET","endpoint":"/admin/inventory/order-catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rsBuhHYCxOnuUgjs2rGrbHW_xkS_NX8jGeY08aKlAcE","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's product search for a person picking by eye (no prices, vendors or SKUs); the office assistant already searches products and stock with its own tools."}},
     {"id":"30700789c954d5a2f3ba869c","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":52,"handler":"send"},"operation":{"method":"POST","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WUix7YpIrQIQE8ooHufVtImHRQKkdjny8TPKTvzz8Yg","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"The Order screen's Add (office) and Ask (technician); the office assistant already has create_restock_request, which writes to the same list."}},
     {"id":"de17960ce7ff585d4ebf642a","module":"shared admin","ui":{"file":"client/src/pages/tech/TechHomePage.jsx","line":1259,"handler":"TechHomePage"},"operation":{"method":"GET","endpoint":"/admin/inventory","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"K9Bk8eu6qMGD-RFRujsue8ijLor9JaVUbgk6IYmJJlA","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen (owner 2026-12-21, $0/mo): server Jest role, duplicate and bell tests, client Vitest tests, and phone + desktop screenshots in both themes.","reason":"Client-side navigation from the field Tools page to the Order tab; not a server action."}},
+    {"id":"44dc0ba73b790618ad1a3c12","module":"shared admin","ui":{"file":"client/src/components/schedule/JobCardLawnGrass.jsx","line":99,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/customers/:param/turf-profile","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"CKu_UdD3Wahe64oqXZlCaF4KQMEyvnH4LqMcuIdibfM","evidence":["client/src/components/schedule/JobCardLawnGrass.test.jsx","client/src/pages/admin/SchedulePage.job-card-lawn-grass.test.jsx"],"exception":{"review":"Job card grass type and lawn size (owner 2026-12-21): traced against the existing save in server/routes/admin-customer-turf-profile.js (lawn_sqft is dropped for a technician; confirmed_as_of refuses a grass check of a yard that changed) and run on a local database as office and as technician.","reason":"Saves the grass type or lawn size of the lawn visit on screen. No Intelligence Bar tool writes a turf profile, so it stays unsupported/unverified; it is not claimed as covered."}},
     {"id":"b899a55253095a82e73cdca3","module":"shared admin","ui":{"file":"client/src/components/tech/CustomerMessages.jsx","line":26,"handler":"useCustomerMessages"},"operation":{"method":"GET","endpoint":"/admin/dispatch/:param/customer-messages","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ioaEwNzgSHcHWP3hfQHG2wQVpLDejqR50zGLLXTSW9c","evidence":["server/tests/admin-dispatch-pest-recap-context-wrap-up.test.js","client/src/components/tech/CustomerMessages.test.jsx"],"exception":{"review":"Complete sheet field clarity (owner 2026-12-21, PR #10222): source review plus route ownership and reassignment tests and client RTL tests.","reason":"Read-only lookup of the customer's already screened recent reports and messages for the visit being completed; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"09aa9996cb2892970dc2f5bc","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":318,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
     {"id":"38484356479e3ff5e430bf62","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4572,"handler":"fetchRow"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"pdVjcloAlbmL0Azle1yDfANnRbut0pDiVXgQRZLY9FE","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
@@ -23904,6 +23905,54 @@
       "exception": {
         "review": "Waves Assessment Fast Complete sheet (GATE_ASSESSMENT_FAST_COMPLETE, owner 2026-10-09): the estimate line reads the new GET /admin/consultations/:id/estimate (adminAuthenticate + requireTechOrAdmin, own-visit check, 404 while the gate is off). Tests: server/tests/assessment-estimate-summary.test.js, server/tests/admin-consultations-routes.test.js, client/src/components/tech/FastCompleteAssessmentSheet.test.jsx.",
         "reason": "Read-only: shows whether one assessment visit has an estimate and whether it went out (status and handoff date; no amount, no estimate token) so the sheet can link to it. Re-read when the tab is focused again. No mutation, no price input, no customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
+    },
+    {
+      "id": "3eda5b9a3dc946a608e5b82e",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
+        "line": 248,
+        "handler": "build"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/photo-assessments/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "7SDAdioLyuPwE7cQ1A9Uzf7lZ7mnmQoSEQfZXJt3wzE",
+      "evidence": [
+        "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
+        "server/tests/photo-assessment-from-visit.db.test.js"
+      ],
+      "exception": {
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off).",
+        "reason": "Each build runs one paid photo analysis, so it starts only on an admin's Build assessment click with the photos they picked. Nothing is sent to the customer. No assistant tool is added."
+      }
+    },
+    {
+      "id": "3d60323c66d15d3715ffd260",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
+        "line": 196,
+        "handler": "useVisitAssessmentPhotos"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/photo-assessments/visit/:param/photos",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "dNOiFOh2N_P7eAf3Um0lroTmYVvMXhwyJc2WOaFdT2w",
+      "evidence": [
+        "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
+        "server/tests/photo-assessment-from-visit.db.test.js"
+      ],
+      "exception": {
+        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off).",
+        "reason": "Read-only request. It lists one Waves Assessment visit's own photos with short-lived view links so an admin can pick which to build from. Nothing is analyzed, sent or stored, and no assistant tool is added."
       }
     },
     {

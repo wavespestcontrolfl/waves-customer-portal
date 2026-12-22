@@ -78,7 +78,7 @@ function PhoneMatchStep({ answer: { match, code }, saving, onSave, onCancel }) {
           ? "They already have a profile at this address — saving again would create a duplicate."
           : "Attach this address to their account as an additional property, or create a separate account."}
       </div>
-      <DialogFooter className="max-md:portrait:pb-[140px]">
+      <DialogFooter>
         <Button type="button" disabled={saving} onClick={() => onSave(confirmed)}>{duplicate ? "Create duplicate profile" : "Attach as additional property"}</Button>
         <Button type="button" disabled={saving} onClick={() => onSave({ forceNewAccount: true, ignorePhoneMatch: true })}>Create separate account</Button>
         <Button type="button" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
@@ -201,7 +201,7 @@ export default function NewCustomerDialog({ onClose, onCreated, initialValues = 
         {phoneMatch ? (
           <PhoneMatchStep answer={phoneMatch} saving={saving} onSave={save} onCancel={() => setPhoneMatch(null)} />
         ) : (
-          <DialogFooter className="max-md:portrait:pb-[140px]">
+          <DialogFooter>
             <Button type="button" variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={saving || !form.firstName.trim() || !form.phone.trim()}>{saving ? "Saving…" : "Save"}</Button>
           </DialogFooter>

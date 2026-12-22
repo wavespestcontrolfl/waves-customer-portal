@@ -1369,9 +1369,15 @@ function conversionFailure(err, updatedEstimate) {
 }
 
 // Step 5 (everything else): the converter, for a recurring monthly total or an
-// annual prepay.
+// annual prepay. A one-time win converts nothing, so the lawn facts the
+// converter saves are saved here for it (owner 2026-12-21).
 async function convertAcceptedEstimate(trx, ctx, updatedEstimate, annualPrepayAmount) {
-  if (!(asMoneyOrNull(updatedEstimate.monthly_total) || ctx.annualPrepaySelected)) return null;
+  if (!(asMoneyOrNull(updatedEstimate.monthly_total) || ctx.annualPrepaySelected)) {
+    await EstimateConverter.saveLawnProfileFromEstimate(trx, {
+      customerId: updatedEstimate.customer_id, estimate: updatedEstimate, estimateData: parseEstimateData(updatedEstimate.estimate_data),
+    });
+    return null;
+  }
   try {
     return await runConversion(trx, ctx, updatedEstimate, annualPrepayAmount);
   } catch (err) {

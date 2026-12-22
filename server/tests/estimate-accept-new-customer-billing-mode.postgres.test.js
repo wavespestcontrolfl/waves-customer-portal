@@ -277,6 +277,100 @@ suite('public accept — billing lane of the customer the accept creates', () =>
     expect(customer.monthly_rate == null).toBe(true);
     expect(customer.waveguard_tier).toBe('One-Time');
   });
+
+  // The converter's commercial stamp never runs for a one-time accept either (codex #3594 r2): without it the accepted
+  // commercial line is invoiced with no sales tax.
+  test('a one-time commercial accept makes a residential customer commercial', async () => {
+    const customer = existingCustomer({ pipeline_stage: 'active_customer', property_type: 'single_family', address_line1: '123 Synthetic Ave', city: 'Bradenton', zip: '34205' });
+    const line = { service: 'one_time_pest', name: 'One-Time Pest Control', price: 240, isCommercial: true, propertyType: 'commercial', commercialPricingMode: 'auto_estimate' };
+    const { token } = await estimateFixture(mockTransaction, {
+      estimateData: { result: { recurring: { discount: 0, services: [] }, oneTime: { items: [line], membershipFee: 0 } } }, monthly: 0, annual: 0, onetime: 240, linkedCustomer: customer,
+    });
+    expect((await putAccept(token)).status).toBe(200);
+    expect(await mockTransaction('customers').where({ id: customer.id }).first('property_type')).toEqual({ property_type: 'commercial' });
+  });
+
+  // Owner 2026-12-21: the visit's lawn plan needs both facts, and a one-time accept never runs the converter that saves
+  // them for a recurring lawn. The estimate is the real engine's one-time lawn, mapped as the office form saves it.
+  describe('a one-time lawn saves the grass type and lawn size it was quoted on', () => {
+    const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
+    const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+    const lawnQuote = (turf = { measuredTurfSf: 4200 }) => {
+      const engineResult = generateEstimate({
+        homeSqFt: 1800, lotSqFt: 8000, stories: 1, propertyType: 'single_family', ...turf,
+        services: { oneTimeLawn: { treatmentType: 'weed', track: 'zoysia' } },
+      });
+      const result = mapV1ToLegacyShape(engineResult);
+      return { engineResult, office: { inputs: { grassType: 'zoysia' }, result }, onetime: result.oneTime.total };
+    };
+    const profileOf = (customerId) => mockTransaction('customer_turf_profiles').where({ customer_id: customerId }).first();
+    const accepted = async (options) => {
+      const { estimateId, token } = await estimateFixture(mockTransaction, { monthly: 0, annual: 0, ...options });
+      const res = await putAccept(token);
+      expect(res.status).toBe(200);
+      return customerForEstimate(estimateId);
+    };
+
+    test('online, for a customer the accept creates: both facts, marked as from the estimate, with an audit row', async () => {
+      const quote = lawnQuote();
+      const customer = await accepted({ estimateData: quote.office, onetime: quote.onetime });
+      expect(customer).toMatchObject({ waveguard_tier: 'One-Time', property_sqft: 4200 });
+      expect(await profileOf(customer.id)).toMatchObject({ grass_type: 'zoysia', grass_type_source: 'estimate', lawn_sqft: 4200, active: true });
+      const audit = await mockTransaction('audit_log').where({ action: 'customer.lawn_sqft.set_from_estimate', resource_id: customer.id });
+      expect(audit).toHaveLength(1);
+      // The job card reads the same row: nothing missing, a grass type to check on site.
+      const { loadLawnGrass } = require('../services/job-card-lawn-grass');
+      expect(await loadLawnGrass({ customerId: customer.id, serviceKey: 'lawn_care_one_time', lawnSqft: 4200 }, mockTransaction))
+        .toMatchObject({ state: 'confirm', grassLabel: 'Zoysia', lawnSqft: 4200 });
+    });
+
+    test('an engine-shaped save (quote wizard, agent) counts too, and a satellite size fills an empty profile', async () => {
+      const quote = lawnQuote({ estimatedTurfSf: 5100 });
+      const customer = await accepted({ estimateData: { engineResult: quote.engineResult }, onetime: quote.onetime });
+      expect(await profileOf(customer.id)).toMatchObject({ grass_type: 'zoysia', grass_type_source: 'estimate', lawn_sqft: 5100 });
+    });
+
+    test('a satellite size and the quoted grass never replace what is on file', async () => {
+      const existing = existingCustomer({ pipeline_stage: 'active_customer', address_line1: '123 Synthetic Ave', city: 'Bradenton', zip: '34205' });
+      const quote = lawnQuote({ estimatedTurfSf: 5100 });
+      const { token } = await estimateFixture(mockTransaction, { estimateData: quote.office, monthly: 0, annual: 0, onetime: quote.onetime, linkedCustomer: existing });
+      await mockTransaction('customer_turf_profiles').insert({ customer_id: existing.id, grass_type: 'bermuda', grass_type_source: 'staff', lawn_sqft: 3900 });
+      expect((await putAccept(token)).status).toBe(200);
+      expect(await profileOf(existing.id)).toMatchObject({ grass_type: 'bermuda', grass_type_source: 'staff', lawn_sqft: 3900 });
+    });
+
+    test('the office marks it won: saved too, though a one-time win never runs the converter', async () => {
+      const quote = lawnQuote();
+      const customer = existingCustomer({ pipeline_stage: 'lead', address_line1: '123 Synthetic Ave', city: 'Bradenton', zip: '34205' });
+      const { estimateId } = await estimateFixture(mockTransaction, { estimateData: quote.office, monthly: 0, annual: 0, onetime: quote.onetime, linkedCustomer: customer });
+      const convertEstimate = jest.fn();
+      await require('../services/estimate-manual-acceptance').markEstimateManuallyAccepted({
+        estimateId, database: mockTransaction, leadLinkService: { markLinkedLeadEstimateAccepted: jest.fn(), resolveLinkedLeadWon: jest.fn() }, estimateConverter: { convertEstimate },
+      });
+      expect(await mockTransaction('estimates').where({ id: estimateId }).first('status')).toMatchObject({ status: 'accepted' });
+      expect(convertEstimate).not.toHaveBeenCalled();
+      expect(await profileOf(customer.id)).toMatchObject({ grass_type: 'zoysia', grass_type_source: 'estimate', lawn_sqft: 4200 });
+    });
+
+    test('a one-time lawn at another address leaves the customer\'s own lawn alone, online and marked won', async () => {
+      const quote = lawnQuote();
+      const elsewhere = () => existingCustomer({ pipeline_stage: 'active_customer', address_line1: '9 Other Rd', city: 'Bradenton', zip: '34205' });
+      const estimateFor = (linkedCustomer) => estimateFixture(mockTransaction, { estimateData: quote.office, monthly: 0, annual: 0, onetime: quote.onetime, linkedCustomer });
+      const [online, office] = [elsewhere(), elsewhere()];
+      expect((await putAccept((await estimateFor(online)).token)).status).toBe(200);
+      await require('../services/estimate-manual-acceptance').markEstimateManuallyAccepted({
+        estimateId: (await estimateFor(office)).estimateId, database: mockTransaction,
+        leadLinkService: { markLinkedLeadEstimateAccepted: jest.fn(), resolveLinkedLeadWon: jest.fn() }, estimateConverter: { convertEstimate: jest.fn() },
+      });
+      expect([await profileOf(online.id), await profileOf(office.id)]).toEqual([undefined, undefined]);
+    });
+
+    test('a one-time estimate with no lawn on it leaves no profile, though the form always saves a grass type', async () => {
+      const customer = await accepted({ estimateData: { ...ONE_TIME_DATA, inputs: { grassType: 'st_augustine' } }, onetime: 85 });
+      expect(await profileOf(customer.id)).toBeUndefined();
+    });
+  });
+
   // ---------------------------------------------------------------------
   // Round 1 (#5311): identity-scoped exemption + parked minted customer.
   // ---------------------------------------------------------------------

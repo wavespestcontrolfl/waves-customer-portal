@@ -1,14 +1,21 @@
-import { AlertTriangle, CloudRain, HelpCircle } from 'lucide-react';
+import { AlertTriangle, CloudRain, HelpCircle, Package } from 'lucide-react';
 import { cn } from '../ui';
+
+// Red is for holds only: a rain caution and a low stock reminder stay monochrome, each with its own icon.
+function stripIcon(issues) {
+  const has = status => issues.some(issue => issue.status === status);
+  if (has('hold')) return AlertTriangle;
+  if (has('caution')) return CloudRain;
+  return has('low') ? Package : HelpCircle;
+}
 
 export default function DispatchReadinessStrip({ readiness, onOpen, compact = false, iconOnly = false, className }) {
   if (!readiness || !onOpen) return null;
-  const issues = readiness.issues || [];
+  // What makes it red is said first: on the desktop grid the end of a long strip is cut off.
+  const issues = [...(readiness.issues || [])].sort((a, b) => (b.status === 'hold') - (a.status === 'hold'));
   const hasHold = issues.some(issue => issue.status === 'hold');
   const label = issues.length ? issues.map(issue => issue.label).join(' · ') : 'View Job Card';
-  // A rain caution stays monochrome like any non-hold: red is for holds only.
-  const hasCaution = issues.some(issue => issue.status === 'caution');
-  const Icon = hasHold ? AlertTriangle : (hasCaution ? CloudRain : HelpCircle);
+  const Icon = stripIcon(issues);
   return (
     <button
       type="button"
