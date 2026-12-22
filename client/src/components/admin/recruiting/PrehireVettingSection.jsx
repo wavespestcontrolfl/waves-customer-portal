@@ -184,7 +184,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
   return (
     <div className="mb-4 rounded-[14px] border border-solid border-zinc-200 p-3" data-testid="prehire-vetting-section">
       <div className="text-ui-caption font-medium text-ink-secondary mb-2">Pre-hire verification ({doneCount}/{PREHIRE_CHECKLIST_META.length})</div>
-      <div role="group" aria-label="Pre-hire tools" className="u-mobile-slider u-action-row flex items-center gap-2 mb-3">
+      <div role="group" aria-label="Pre-hire tools" className="u-mobile-slider u-action-row flex items-center gap-2 mb-3 max-md:-mx-3 max-md:px-3 max-md:scroll-px-3 max-md:!max-w-none">
         {applicantName && (
           <Button type="button" size="sm" className="shrink-0" onClick={copyName}>
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}

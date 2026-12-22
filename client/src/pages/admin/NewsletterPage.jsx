@@ -787,7 +787,7 @@ function EventInboxView() {
       {/* Filters */}
       <div className="bg-white border-hairline border-zinc-200 rounded-sm p-4 space-y-3">
         {/* Status tabs */}
-        <div className="flex flex-wrap gap-1">
+        <div className="u-mobile-slider flex flex-wrap gap-1">
           {STATUS_FILTERS.map((s) => (
             <Button
               key={s}

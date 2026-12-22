@@ -343,7 +343,7 @@ function MergeIntoPanel({ neighborhood, initialTarget = null, busy, error, onSea
         </>
       )}
       {(localError || error) && <ActionFeedback error>{localError || error}</ActionFeedback>}
-      <div className="flex flex-wrap gap-2">
+      <div className="u-mobile-slider flex flex-wrap gap-2">
         {picked && <Button disabled={busy || !preview} onClick={() => onMerge(picked)}>Merge</Button>}
         {picked && <Button variant="ghost" disabled={busy} onClick={unpick}>Pick another</Button>}
         <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>

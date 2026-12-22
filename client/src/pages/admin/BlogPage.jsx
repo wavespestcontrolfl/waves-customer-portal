@@ -2571,9 +2571,8 @@ export default function BlogPage() {
       ) : (
         <>
           <div
+            className="u-mobile-slider flex flex-wrap"
             style={{
-              display: "flex",
-              flexWrap: "wrap",
               gap: 8,
               marginBottom: 16,
             }}
