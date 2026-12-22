@@ -13,6 +13,7 @@ const {
 } = require('../utils/staff-time-work-date');
 const { runExclusive } = require('../utils/cron-lock');
 const { shiftCloseReviewLive } = require('../config/feature-gates');
+const { isStaffMaintenanceEnabled } = require('../middleware/staff-maintenance');
 const { usableCell } = require('./tech-line');
 const { endOfETDay, etDateString, etParts, formatETTime } = require('../utils/datetime-et');
 
@@ -147,8 +148,10 @@ function clearOldClockCards(now, day) {
     .update({ dismissed_at: now });
 }
 
-// One card and one banner a day for each. The unique dedupe_key makes every later tick a no-op.
+// One card and one banner a day for each. The unique dedupe_key makes every later tick a no-op. Silent in staff maintenance,
+// like the rest of the tick: nobody can clock in then, and the day's one reminder would be used up.
 async function sendClockNotices(now = new Date()) {
+  if (isStaffMaintenanceEnabled()) return;
   const day = etDateString(now);
   await clearOldClockCards(now, day);
   // A phone that was off must not say "You are not clocked in" hours later. The card stays.

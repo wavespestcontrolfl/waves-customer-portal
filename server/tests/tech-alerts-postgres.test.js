@@ -39,7 +39,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     techIds.push(id);
     await db('technicians').insert({
       id, name: `QA Clock ${id.slice(0, 8)}`, email: `qa-clock-${id.slice(0, 8)}@example.invalid`, role: 'technician', active: true,
-      phone: '+19415550143', hire_date: '2019-01-07', work_days: [TUESDAY], shift_start: '08:00', shift_end: '18:00', ...extra,
+      phone: '+19415550176', hire_date: '2019-01-07', work_days: [TUESDAY], shift_start: '08:00', shift_end: '18:00', ...extra,
     });
     return id;
   };
@@ -57,7 +57,7 @@ describeDb('technician alerts on PostgreSQL', () => {
     technician_id: technicianId, work_date: DAY, trigger: 'first_arrival', event_at: at('07:42'), would_clock_in: true, ...extra,
   });
 
-  const GATES = { GATE_TRUCK_CLOCK_IN: 'start', GATE_VISIT_HOLD: 'true', GATE_TECH_SHIFT_HOURS: 'true', GATE_TECH_WORK_DAYS: 'true' };
+  const GATES = { GATE_TRUCK_CLOCK_IN: 'start', GATE_VISIT_HOLD: 'true', GATE_TECH_SHIFT_HOURS: 'true', GATE_TECH_WORK_DAYS: 'true', STAFF_MAINTENANCE_MODE: 'false' };
   const gatesBefore = Object.keys(GATES).map((name) => [name, process.env[name]]);
   beforeEach(() => { jest.clearAllMocks(); Object.assign(process.env, GATES); });
   afterAll(async () => {
@@ -146,6 +146,16 @@ describeDb('technician alerts on PostgreSQL', () => {
     Object.assign(process.env, { GATE_TECH_SHIFT_HOURS: 'true', GATE_TECH_WORK_DAYS: 'false' });
     await sendClockNotices(at('08:17'));
     expect(await sent()).toEqual([1, 1, 1]);
+  });
+
+  test('staff maintenance: silent while the clock is closed, and the reminder still comes once it opens', async () => {
+    const id = await makeTech();
+    process.env.STAFF_MAINTENANCE_MODE = 'true';
+    await sendClockNotices(at('08:15'));
+    expect(await cards(id)).toEqual([]);
+    process.env.STAFF_MAINTENANCE_MODE = 'false';
+    await sendClockNotices(at('08:17'));
+    expect(await cards(id)).toHaveLength(1);
   });
 
   test('a truck that starts the shift: quiet before the first stop, a reminder after 10 minutes there or on a day with no stop', async () => {
