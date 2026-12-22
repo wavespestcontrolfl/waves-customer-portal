@@ -81,9 +81,9 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(src).toMatch(/if \(created\) \{\s+await newNumber\.booked\(trx, created\);/);
     expect(src).toMatch(/await lockCustomerComms\(trx, customer\.id\);\s+await newNumber\.recheck\(trx\);/);
     // Each way a visit is found instead of made is checked before anything on it changes.
-    expect(src).toMatch(/const existing = await findExistingCallAppointment\(\{[^}]*\}\);\s+await newNumber\.reuse\(trx, existing\);/);
-    expect(src).toContain('const attachMatch = await newNumber.reuse(trx, attachable.row &&');
-    expect(src).toMatch(/if \(existingByKey\) \{\s+await newNumber\.reuse\(trx, existingByKey\);/);
+    expect(src).toMatch(/const existing = await findExistingCallAppointment\(\{[^}]*\}\);\s+await newNumber\.found\(trx, existing\);/);
+    expect(src).toContain('const attachMatch = await newNumber.found(trx, attachable.row &&');
+    expect(src).toMatch(/if \(existingByKey\) \{\s+await newNumber\.found\(trx, existingByKey\);/);
     expect(src).toMatch(/unexpected state'\);\s+\}\)\.catch\(heldResult\);/);
   });
 });
@@ -157,12 +157,12 @@ describe('what a strong link may do before the number is confirmed', () => {
 
   test('a visit this call did not make is held for the office and never touched, even one staff tied to the call; its own keeps its hold', async () => {
     // visitId carries this call's id, as a visit staff made for the call or attached to it does.
-    expect(await heldFor(lane().reuse(trx, await visit()))).toBe('ambiguous_existing_appointment');
+    expect(await heldFor(lane().found(trx, await visit()))).toBe('ambiguous_existing_appointment');
     await file();
-    expect(await heldFor(lane().reuse(trx, await visit({ id: randomUUID() })))).toBe('ambiguous_existing_appointment');
-    expect(await heldFor(lane().reuse(trx, null))).toBeNull();
-    expect((await lane().reuse(trx, await visit())).id).toBe(visitId);
-    expect(await lane({ pending: false }).reuse(trx, { id: 'any' })).toEqual({ id: 'any' });
+    expect(await heldFor(lane().found(trx, await visit({ id: randomUUID() })))).toBe('ambiguous_existing_appointment');
+    expect(await heldFor(lane().found(trx, null))).toBeNull();
+    expect(await heldFor(lane().found(trx, await visit()))).toBe(booking.ALREADY_BOOKED);
+    expect(await lane({ pending: false }).found(trx, { id: 'any' })).toEqual({ id: 'any' });
     expect(await held()).toBe('unresolved_billing_party_hold');
   });
 
@@ -301,7 +301,6 @@ describe('what a strong link may do before the number is confirmed', () => {
   ])('%s while this one waited: nothing is booked or reused', async (_name, change) => {
     await file();
     await trx('call_log').where({ id: callId }).update(change);
-    expect(await heldFor(lane().reuse(trx, await visit()))).toBe('pending_crm_address_link');
     expect(await heldFor(lane().booked(trx, await visit({ id: randomUUID() })))).toBe('pending_crm_address_link');
     expect((await card()).payload.scheduled_service_id).toBe(visitId);
   });
@@ -309,11 +308,9 @@ describe('what a strong link may do before the number is confirmed', () => {
   test('a newer pass took the call: this one stops, with no card and no booking', async () => {
     await file();
     await trx('call_log').where({ id: callId }).update({ processing_token: 'newer' });
-    for (const step of [async () => lane().reuse(trx, await visit()), async () => lane().booked(trx, await visit({ id: randomUUID() }))]) {
-      const err = await step().catch((e) => e);
-      expect(err).toMatchObject({ abortProcessing: true });
-      expect(() => booking.heldResult(err)).toThrow(/claim lost/);
-    }
+    const err = await lane().booked(trx, await visit({ id: randomUUID() })).catch((e) => e);
+    expect(err).toMatchObject({ abortProcessing: true });
+    expect(() => booking.heldResult(err)).toThrow(/claim lost/);
   });
 
   test('a number Confirm cannot save does not book', async () => {
@@ -328,7 +325,7 @@ describe('what a strong link may do before the number is confirmed', () => {
 
   test('reprocessing a call that already has its visit does not ask the office to book again', async () => {
     const asks = async (over = {}) => (await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId, ...over })).askOffice;
-    expect(await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId })).toMatchObject({ reason: booking.ALREADY_BOOKED, askOffice: false });
+    expect(await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId })).toEqual({ reason: booking.ALREADY_BOOKED, askOffice: false });
     // Only a follow-up left: the visit itself still needs booking.
     const followUp = randomUUID();
     await trx('scheduled_services').insert({ id: followUp, customer_id: customerId, scheduled_date: '2027-01-26', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId, parent_service_id: visitId });
@@ -336,7 +333,7 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await asks()).toBe(true);
     expect(await booking.notBooked(trx, { pending: false, reason: 'no_service', call: { id: callId }, customerId })).toEqual({ reason: 'no_service', askOffice: false });
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
-    expect(src).toContain('skippedReason: skip.reason, alreadyBooked: skip.alreadyBooked };');
+    expect(src).toContain('skippedReason: skip.reason };');
     expect(src).toContain('fileSkippedBookingCard({ onlyIf: skip.askOffice,');
     // …nor does the later "approved but not booked" fallback.
     expect(src).toContain('const heldReasons = new Set([ALREADY_BOOKED,');
@@ -400,7 +397,7 @@ describe('what a strong link may do before the number is confirmed', () => {
 
   test('a held booking files the one protected "book this by hand" card, not a card of its own', () => {
     const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
-    expect(src).toContain("!['on_file_house_number_conflict', 'pending_crm_address_link'].includes(svc.__held.reason)) await db('triage_items')");
+    expect(src).toContain("!['on_file_house_number_conflict', 'pending_crm_address_link', ALREADY_BOOKED].includes(svc.__held.reason)) await db('triage_items')");
     expect(src.match(/const heldReasons = new Set\(\[[^\]]*\]/)[0]).not.toContain('pending_crm_address_link');
   });
 
@@ -444,42 +441,35 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect((await put('resolve')).status).toBe(200);
   });
 
-  test('its own visit is not reused once staff moved it to an address that is not this account\'s', async () => {
+  test('processing the call again changes nothing on the visit it already has, and files no card for it', async () => {
     await file();
-    await trx('scheduled_services').where({ id: visitId }).update({ service_address_line1: '77 Heron Point Dr', service_address_city: 'Sarasota', service_address_zip: '34231' });
-    expect(await heldFor(lane().reuse(trx, await visit()))).toBe('pending_crm_address_link');
-  });
-
-  test('a visit staff changed after this pass read it is held for the office, not reused from the old copy', async () => {
-    await file();
-    const asRead = await visit();
-    const { service_address_line1: line1, status, source_call_log_id: source } = asRead;
-    const other = randomUUID();
-    await trx('customers').insert({ id: other, first_name: 'Riley', last_name: 'Stone', phone: '+19415550102', active: true });
-    for (const edit of [{ service_address_line1: '77 Heron Point Dr' }, { customer_id: other }, { status: 'cancelled' }, { source_call_log_id: null }]) {
-      await trx('scheduled_services').where({ id: visitId }).update(edit);
-      expect([edit, await heldFor(lane().reuse(trx, asRead))]).toEqual([edit, 'ambiguous_existing_appointment']);
-      await trx('scheduled_services').where({ id: visitId }).update({ service_address_line1: line1, customer_id: customerId, status, source_call_log_id: source });
-    }
-    // Held until this pass is done with it, so no edit lands in between.
-    const seen = [];
-    const watch = (q) => { if (/"scheduled_services"/.test(q.sql)) seen.push(q.sql); };
+    const rows = async () => [await visit(), await trx('triage_items').where({ call_log_id: callId }).orderBy('id')];
+    const before = await rows();
+    const writes = [];
+    const watch = (q) => { if (!/^select/i.test(q.sql) || /for (no key )?update|for share/i.test(q.sql)) writes.push(q.sql); };
     trx.on('query', watch);
-    expect((await lane().reuse(trx, asRead)).id).toBe(visitId);
+    expect(await heldFor(lane().found(trx, await visit()))).toBe(booking.ALREADY_BOOKED);
     trx.removeListener('query', watch);
-    expect(seen.some((sql) => /for update/.test(sql))).toBe(true);
+    expect([writes, await rows()]).toEqual([[], before]);
+    // The booking path's own hold handler files no card for it, and its review reason does not outlive the pass.
+    const src = fs.readFileSync(path.join(__dirname, '../services/call-recording-processor.js'), 'utf8');
+    expect(src).toContain("'caller_phone_not_on_file', ALREADY_BOOKED]);");
+    const { settledCardReasons } = require('../services/call-recording-processor')._test;
+    expect(await settledCardReasons(trx, callId, [booking.ALREADY_BOOKED], [booking.ALREADY_BOOKED])).toEqual([booking.ALREADY_BOOKED]);
   });
 
   test('processing a booked call again keeps it marked booked', async () => {
-    const again = await booking.notBooked(trx, { pending: true, reason: 'held', call: { id: callId }, customerId });
-    expect(again.alreadyBooked).toEqual({ scheduledServiceId: visitId, pendingOfficeReview: false });
     const { applyZeroTriageLayers } = require('../services/call-recording-processor')._test;
-    const label = async (appointmentResult) => {
-      await applyZeroTriageLayers({ call: { id: callId, from_phone: NEW_NUMBER, direction: 'inbound', customer_id: customerId }, callSid: 'CAtest', contactPhone: NEW_NUMBER, extracted: {}, v2Result: { status: 'valid', extraction: { call_nature: 'existing_customer_scheduling' } }, appointmentResult, pendingCrmAddressLink: true });
+    const label = async (appointmentResult, pendingCrmAddressLink = true) => {
+      await applyZeroTriageLayers({ call: { id: callId, from_phone: NEW_NUMBER, direction: 'inbound', customer_id: customerId }, callSid: 'CAtest', contactPhone: NEW_NUMBER, extracted: {}, v2Result: { status: 'valid', extraction: { call_nature: 'existing_customer_scheduling' } }, appointmentResult, customerId, pendingCrmAddressLink });
       return (await trx('call_log').where({ id: callId }).first()).disposition;
     };
-    expect(await label({ scheduleCreated: false, skippedReason: again.reason })).toBe('existing_customer_routed');
-    expect(await label({ scheduleCreated: false, skippedReason: again.reason, alreadyBooked: again.alreadyBooked })).toBe('booked');
+    // Whichever way the later pass ends: held, stopped by routing, or with no time agreed at all.
+    for (const result of [{ skippedReason: booking.ALREADY_BOOKED }, { skippedReason: 'v2_routing_blocked' }, null]) expect(await label(result)).toBe('booked');
+    // A confirmed customer's call is labelled as before, and so is one whose visit is gone.
+    expect(await label({ skippedReason: 'v2_routing_blocked' }, false)).toBe('existing_customer_routed');
+    await trx('scheduled_services').where({ id: visitId }).update({ status: 'cancelled' });
+    expect(await label(null)).toBe('existing_customer_routed');
   });
 
   test('one card for the number: the general one is closed by the booking, and not opened again after Remove', async () => {
@@ -491,7 +481,9 @@ describe('what a strong link may do before the number is confirmed', () => {
     expect(await trx('triage_items').where({ call_log_id: callId, status: 'open' }).pluck('reason_code')).toEqual(expect.arrayContaining(['auto_booking_skipped_after_approval', 'new_number_booking']));
     await trx('triage_items').where({ call_log_id: callId, reason_code: 'auto_booking_skipped_after_approval' }).del();
     await skipped('pending_crm_address_link');
-    await lane().reuse(trx, await visit());
+    const next = randomUUID();
+    await trx('scheduled_services').insert({ id: next, customer_id: customerId, scheduled_date: '2027-01-12', service_type: 'Pest Control Service', status: 'pending', source_call_log_id: callId });
+    await lane().booked(trx, await visit({ id: next }));
     expect(await trx('triage_items').where({ call_log_id: callId, status: 'open' }).pluck('reason_code')).toEqual(['new_number_booking']);
     // The general card is not filed again while this one is open, nor after Remove. Another account's call still gets it.
     const asks = (who = customerId) => booking.numberCardAsks(trx, callId, who);

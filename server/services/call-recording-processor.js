@@ -61,7 +61,7 @@ const {
   stampCallSmsClearanceAndRequestCard,
   runSuppressedDeliveryCardAutoSecure,
 } = require('./call-billing-payer-guard');
-const { strongLinkMayBook, newNumberBooking, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
+const { strongLinkMayBook, visitOfCall, newNumberBooking, heldResult, numberCardAsks, notBooked, ALREADY_BOOKED } = require('./call-new-number-booking');
 const {
   REBINDABLE_PENDING_SQL,
   rethrowIfAbort,
@@ -11758,9 +11758,9 @@ async function maybeAutoFlagVerbatimRobocall({ call, callSid, customerId, spamVe
 }
 
 async function applyZeroTriageLayers({ call, callSid, contactPhone, extracted, v2Result, appointmentResult: passResult = null, customerId = null, pendingCrmAddressLink, transcript = null, procGeneration, spoofCallback }) {
-  // A visit an earlier pass of this call booked still counts as its booking.
-  const appointmentResult = { ...passResult, ...passResult?.alreadyBooked };
   try {
+    // A visit an earlier pass of this call booked still counts as its booking.
+    const appointmentResult = { ...passResult, ...await visitOfCall(db, { pending: pendingCrmAddressLink, call, customerId }) };
     const v2ForDisposition = v2Result?.status === 'valid' ? v2Result.extraction : null;
     let spamVerdictResult = null;
     let decidedDisposition = null;
@@ -21208,7 +21208,7 @@ const CallRecordingProcessor = {
     }
     if (extracted.appointment_confirmed && extracted.preferred_date_time && customerId && hasSpecificTime && !canCreateAppointmentFromCall) {
       const skip = await notBooked(db, { pending: pendingCrmLink.shouldFileSkippedBookingCard(), reason: bookingGate.skippedReason, call, customerId });
-      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: skip.reason, alreadyBooked: skip.alreadyBooked };
+      appointmentResult = { service: serviceResolution.service || extracted.matched_service || extracted.requested_service || null, dateTime: extracted.preferred_date_time, scheduleCreated: false, smsSent: false, skippedReason: skip.reason };
       logger.info(`[call-proc] Skipping appointment auto-create for ${callSid}: ${appointmentResult.skippedReason} (direction=${call.direction || 'unknown'}, service=${appointmentResult.service || 'none'})`);
       await fileSkippedBookingCard({ onlyIf: skip.askOffice, call, procToken, customerId, extraction: v2CanonicalExtraction || undefined, skippedReason: 'pending_crm_address_link', preferredDateTime: extracted.preferred_date_time, serviceType: appointmentResult.service, bridgeNeedsConfirmation, callSid });
     }
@@ -22454,7 +22454,7 @@ const CallRecordingProcessor = {
                   serviceType,
                   trx,
                 });
-                await newNumber.reuse(trx, existing);
+                await newNumber.found(trx, existing);
                 // The street-level proof binds only while it was computed against THIS customer.
                 const holdBinds = !!v2StreetLevelHold && resolveOnFileAddressAuthority({
                   usesOnFileAddress: v2UsesOnFileAddress,
@@ -22872,7 +22872,7 @@ const CallRecordingProcessor = {
                 const attachable = await findAttachableCallAppointment({
                   customerId, scheduledDate, serviceType, trx,
                 });
-                const attachMatch = await newNumber.reuse(trx, attachable.row && attachCandidateMatchesProperty(attachable.row, propertyLinkage)
+                const attachMatch = await newNumber.found(trx, attachable.row && attachCandidateMatchesProperty(attachable.row, propertyLinkage)
                   ? attachable.row : null);
                 if (attachMatch
                   && (attachMatch.status !== 'confirmed'
@@ -23676,7 +23676,7 @@ const CallRecordingProcessor = {
                   };
                 }
                 if (existingByKey) {
-                  await newNumber.reuse(trx, existingByKey);
+                  await newNumber.found(trx, existingByKey);
                   reusedExistingSchedule = true;
                   await promoteReusedRowToStreetLevelHold(trx, existingByKey, promoteArgs);
                   logger.info(`[call-proc] Idempotency conflict for ${callSid}; reusing existing scheduled service ${existingByKey.id}`);
@@ -23765,7 +23765,7 @@ const CallRecordingProcessor = {
                   } catch (alertErr) {
                     logger.warn(`[call-proc] agreed one-time job alert failed for ${maskSid(callSid)}: ${alertErr.code || alertErr.name || 'error'}`);
                   }
-                } else if (!['on_file_house_number_conflict', 'pending_crm_address_link'].includes(svc.__held.reason)) await db('triage_items')
+                } else if (!['on_file_house_number_conflict', 'pending_crm_address_link', ALREADY_BOOKED].includes(svc.__held.reason)) await db('triage_items')
                   .insert(buildTriageItem({
                     callLogId: call.id,
                     flag: svc.__held.reason,
@@ -26424,7 +26424,7 @@ const CallRecordingProcessor = {
       // …and the same for three cards filed early in the pass: the owed first name, the no-text line, and the
       // number not on file (which a new-number booking replaces). The office or the auto-resolve sweep may have
       // closed one since, and a closed card's reason must not reopen review. Judged under the lock just taken.
-      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file']);
+      const settledReasons = await settledCardReasons(trx, call.id, bridgeNeedsConfirmation, ['missing_first_name', 'text_number_differs', 'caller_phone_not_on_file', ALREADY_BOOKED]);
       const reviewReasonCount = bridgeNeedsConfirmation
         .filter((r) => (r !== 'street_level_address_review' || streetLevelStillHeld)
           && !settledReasons.includes(r)).length;

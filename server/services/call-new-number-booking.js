@@ -62,30 +62,23 @@ const visitAddress = (visit) => (visit.service_address_line1 ? {
   street_line_1: visit.service_address_line1, street_line_2: visit.service_address_line2, city: visit.service_address_city, postal_code: visit.service_address_zip,
 } : null);
 
-// Is the visit still what this pass read: on this account, from this call, live, at the same place? Its row stays locked
-// after, so staff cannot move it while this pass builds on it. (Call sites hold the card lock first, as every hold writer does.)
-const PLACE = ['property_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip'];
-async function visitUnchanged(trx, visit, { customerId, callId }) {
-  const now = await trx('scheduled_services').where({ id: visit.id, customer_id: customerId, source_call_log_id: callId })
-    .whereNotIn('status', ['cancelled', 'rescheduled']).forUpdate().first(...PLACE);
-  return Boolean(now) && PLACE.every((k) => (now[k] || '') === (visit[k] || ''));
-}
-
-// Why this pass books nothing, and whether the office is asked to book by hand. An unconfirmed caller's call that already has
-// a live visit, whoever made it, asks for no second one when it is processed again, and stays marked booked (alreadyBooked
-// is read for the call's disposition only, so nothing else a booking does is repeated).
-async function notBooked(conn, { pending, reason, call, customerId }) {
+// The live visit an unconfirmed caller's call already has, whoever made it, in the shape the call's disposition reads:
+// processed again, the call stays marked booked, whichever way that pass ends.
+async function visitOfCall(conn, { pending, call, customerId }) {
   const visit = pending && await conn('scheduled_services').where({ customer_id: customerId, source_call_log_id: call.id })
     .whereNull('parent_service_id').whereNotIn('status', ['cancelled', 'rescheduled']).first('id');
-  if (!visit) return { reason, askOffice: Boolean(pending) };
-  const pendingOfficeReview = await require('./street-level-hold').isStreetLevelHoldVisit(visit.id, conn);
-  return { reason: ALREADY_BOOKED, askOffice: false, alreadyBooked: { scheduledServiceId: visit.id, pendingOfficeReview } };
+  return visit ? { scheduledServiceId: visit.id, pendingOfficeReview: await require('./street-level-hold').isStreetLevelHoldVisit(visit.id, conn) } : null;
+}
+
+// Why this pass books nothing, and whether the office is asked to book by hand: not for a call that has its visit.
+async function notBooked(conn, { pending, reason, call, customerId }) {
+  return await visitOfCall(conn, { pending, call, customerId }) ? { reason: ALREADY_BOOKED, askOffice: false } : { reason, askOffice: Boolean(pending) };
 }
 
 // What an unconfirmed caller's booking does inside the booking transaction; nothing for anyone else. A refusal throws,
 // so the transaction leaves nothing behind, and heldResult turns it into the booking path's own office hold.
 function newNumberBooking({ pending, customerId, link, crmArgs }) {
-  if (!pending) return { recheck: async () => {}, reuse: async (_trx, visit) => visit, booked: async () => {} };
+  if (!pending) return { recheck: async () => {}, found: async (_trx, visit) => visit, booked: async () => {} };
   const { call, callerAni } = crmArgs;
   const recheck = async (trx, address = null) => {
     if (!await strongLinkMayBook(trx, { customerId, link, crmArgs, address })) throw hold('pending_crm_address_link');
@@ -106,18 +99,14 @@ function newNumberBooking({ pending, customerId, link, crmArgs }) {
   return {
     // Processing takes minutes: ask again under the number's own lock, so an unlink or a new owner since then wins.
     recheck: async (trx) => { await lockSmsPhone(trx, callerAni); await recheck(trx); },
-    // A visit found instead of made, handed back when it may be used. The card written with the visit proves this call
-    // made it; any other visit, even one staff tied to this call, is not theirs to touch or add to.
-    reuse: async (trx, visit) => {
-      const own = visit && await trx('triage_items').where({ call_log_id: call.id, reason_code: NEW_NUMBER_BOOKING_FLAG }).whereIn('status', LIVE)
+    // A visit found instead of made ends the booking step: nothing on it is changed or added to. The card written with
+    // the visit proves this call made it, and then all is done; any other visit, even one staff tied to this call, is
+    // the office's to judge.
+    found: async (trx, visit) => {
+      if (!visit) return visit;
+      const own = await trx('triage_items').where({ call_log_id: call.id, reason_code: NEW_NUMBER_BOOKING_FLAG }).whereIn('status', LIVE)
         .whereRaw("payload->>'scheduled_service_id' = ?", [String(visit.id)]).first('id');
-      if (visit && !own) throw hold('ambiguous_existing_appointment', visit);
-      if (own) {
-        await recheck(trx, visitAddress(visit));
-        await lockCall(trx);
-        if (!await visitUnchanged(trx, visit, { customerId, callId: call.id })) throw hold('ambiguous_existing_appointment', visit);
-      }
-      return visit;
+      throw hold(own ? ALREADY_BOOKED : 'ambiguous_existing_appointment', visit);
     },
     // The visit and its hold are written together (a card left by this call's earlier, cancelled visit moves to this one),
     // and only at an address that matches this one account by itself: a
@@ -210,4 +199,4 @@ async function cardNumberStillPending(conn, rawPayload) {
   return payload.unlinked !== true && await crmLink.numberStateOn(conn, await cardCustomerId(conn, { payload }), payload.caller_phone) !== 'confirmed';
 }
 
-module.exports = { NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, notBooked, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, numberCardAsks };
+module.exports = { NEW_NUMBER_BOOKING_FLAG, ALREADY_BOOKED, strongLinkMayBook, visitOfCall, notBooked, newNumberBooking, heldResult, settleNewNumberCards, settleNumberFromCard, cardNumberStillPending, numberCardAsks };
