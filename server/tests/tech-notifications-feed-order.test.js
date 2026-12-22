@@ -219,4 +219,18 @@ test('a stored text card about money is served to a technician without its words
   const note = 'A billing message. The office has it.';
   expect(await read('technician')).toEqual([[note, note], ['Text from Pat Example: The gate is open', 'The gate is open'], ['Text from Bill Example: The dog is out', 'The dog is out']]);
   expect((await read('admin'))[0][1]).toBe('I mailed a check yesterday');
+
+  // The first piece of a card number was saved before the second came; the text log holds both.
+  const at = '2026-12-22T15:01:00Z';
+  const saved = { ...card('4242'), created_at: at };
+  chain.whereBetween = jest.fn(() => chain);
+  const serve = (texts) => db.mockImplementation((table) => (table === 'sms_log'
+    ? Object.assign(Object.create(chain), { where: () => log(texts) }) : chain));
+  const log = (texts) => { const q = { select: async () => texts.map((message_body) => ({ message_body, from_phone: '+19415550101', created_at: at })) }; for (const m of ['whereIn', 'whereBetween', 'whereRaw']) q[m] = () => q; return q; };
+  chain.then = (res, rej) => Promise.resolve([saved]).then(res, rej);
+  serve(['4242', '4343']);
+  expect(await read('technician')).toEqual([[note, note]]);
+  expect((await read('admin'))[0][1]).toBe('4242');
+  serve(['4242']);
+  expect((await read('technician'))[0][1]).toBe('4242');
 });

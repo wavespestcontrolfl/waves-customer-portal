@@ -257,5 +257,10 @@ postgres('visit tech relay (real Postgres)', () => {
     await said('5353', 'SM-part-2');
     await relay.relayCustomerTextToVisitTech({ from: phone, body: '5353', messageSid: 'SM-part-2' });
     expect(sendToAdminUser).toHaveBeenLastCalledWith(hire.id, expect.objectContaining({ body: 'A billing message. The office has it.' }));
+    // The first piece's saved card, a message by its sid, another sender, and a number an hour later.
+    const { numberPieces } = require('../services/tech-visit-texts');
+    const now = new Date();
+    expect(await numberPieces(db, [{ from: phone, body: '4242', at: now }, { from: phone, body: '4242', at: now, sid: 'SM-part-1' },
+      { from: '+19415550177', body: '4242', at: now }, { from: phone, body: '4242', at: new Date(now.getTime() + 3600000) }])).toEqual([true, true, false, false]);
   });
 });

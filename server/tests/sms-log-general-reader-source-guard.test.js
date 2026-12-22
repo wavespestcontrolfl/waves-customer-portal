@@ -63,8 +63,8 @@ const WINDOW_SPAN = 15;
 const ALLOWLIST = [
   {
     file: 'services/tech-visit-texts.js',
-    snippet: "const others = await conn('sms_log').where({ direction: 'inbound', from_phone: from })",
-    reason: "isPieceOfNumber: inbound-only, and a send reservation is always an outbound row. It answers yes or no; no message is shown.",
+    snippet: "logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])",
+    reason: "numberPieces: inbound-only, and a send reservation is always an outbound row. It answers yes or no; no message is shown.",
   },
   {
     file: 'services/spoken-alerts.js',

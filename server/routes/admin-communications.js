@@ -119,9 +119,11 @@ function isTechnicianHiddenBillingMessage(row) {
   return Boolean(body) && require('../services/tech-visit-texts').isBillingBody(body);
 }
 
-function messagesForTechnician(rows) {
-  const pieces = require('../services/tech-visit-texts').numberPieceIds(rows);
-  return rows.filter((row) => !pieces.has(row.id) && !isTechnicianHiddenBillingMessage(row));
+async function messagesForTechnician(conn, rows) {
+  const shown = rows.filter((row) => !isTechnicianHiddenBillingMessage(row));
+  const pieces = await require('../services/tech-visit-texts').numberPieces(conn, shown.map((row) => ({
+    from: row.direction === 'inbound' ? row.effective_contact_phone || row.contact_phone : null, body: row.body, at: row.created_at, sid: row.twilio_sid })));
+  return shown.filter((_row, i) => !pieces[i]);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -2662,7 +2664,7 @@ router.get('/log', async (req, res, next) => {
       ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
     const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: isTechnicianRequest(req), excludePhones: ADMIN_PHONES, logger });
-    const rows = isTechnicianRequest(req) ? messagesForTechnician(rawRows) : rawRows;
+    const rows = isTechnicianRequest(req) ? await messagesForTechnician(db, rawRows) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
       if (priorOutboundBodies.has(String(row.id))) {

@@ -70,7 +70,7 @@ router.get('/', async (req, res, next) => {
       parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed, new Date(), q);
     }
     parsed = await attachCardVisits(parsed, req.technicianId, db);
-    parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
+    parsed = await sanitizeNotificationsForRole(parsed, req);
     res.json({ notifications: parsed });
   } catch (err) { next(err); }
 });
@@ -257,15 +257,22 @@ function parseRow(r) {
 
 // Keep `payload.from` in DB so POST /api/tech/line/sms can verify replyToNoticeId,
 // but strip raw sender phone digits from tech-line SMS payloads served to non-admins.
-function sanitizeNotificationForRole(row, req) {
-  if (String(req?.techRole || '').toLowerCase() === 'admin') return row;
+async function sanitizeNotificationsForRole(rows, req) {
+  if (String(req?.techRole || '').toLowerCase() === 'admin') return rows;
+  const cardWords = (row) => (row.type === 'tech_line_sms' ? { from: row.payload?.from, body: row.payload?.body, at: row.created_at } : {});
+  // The first piece of a card number sent in parts was saved before the next piece came.
+  const pieces = await require('../services/tech-visit-texts').numberPieces(db, rows.map(cardWords));
+  return rows.map((row, i) => sanitizeNotificationForTechnician(row, pieces[i]));
+}
+
+function sanitizeNotificationForTechnician(row, isPiece) {
   if (row?.type !== 'tech_line_sms' || !row.payload || typeof row.payload !== 'object') return row;
   const { from: _omitFrom, ...safePayload } = row.payload;
   // A card saved before texts were filtered still holds the words of a billing text.
   const { isBillingBody, BILLING_NOTE } = require('../services/tech-visit-texts');
   // The words only: a customer named Bill is not a billing text.
   const words = safePayload.body || String(row.message || '').replace(/^Text from [^:]*: /, '');
-  if (!isBillingBody(words)) return { ...row, payload: safePayload };
+  if (!isPiece && !isBillingBody(words)) return { ...row, payload: safePayload };
   return { ...row, message: BILLING_NOTE, payload: { ...safePayload, body: BILLING_NOTE } };
 }
 

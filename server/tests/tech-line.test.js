@@ -167,7 +167,8 @@ describe('notifyTechLineText', () => {
   describe('a card number sent in parts', () => {
     const cardFor = async (body, { earlier = [], role, fails = false } = {}) => {
       const inserted = [];
-      const read = { where: () => read, whereRaw: () => read, select: async () => { if (fails) throw new Error('pg down'); return earlier.map((message_body) => ({ message_body })); } };
+      const read = { select: async () => { if (fails) throw new Error('pg down'); return earlier.map((message_body, i) => ({ message_body, from_phone: '+19415550199', created_at: new Date(), twilio_sid: `SM-old-${i}` })); } };
+      for (const m of ['where', 'whereIn', 'whereBetween', 'whereRaw']) read[m] = () => read;
       db.mockImplementation((table) => {
         if (table === 'sms_log') return read;
         return table === 'tech_notifications' ? chain({ inserted }) : chain({ first: { ...HOLDER, ...(role ? { role } : {}) } });

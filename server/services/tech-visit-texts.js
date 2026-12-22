@@ -159,28 +159,39 @@ function isNumbersOnly(body) {
   return /^[\d\s./#*-]+$/.test(text) && text.replace(/\D/g, '').length >= 3;
 }
 
-// The incoming text, checked against the sender's other recent texts. A failed read counts as a piece.
-async function isPieceOfNumber(conn, { from, body, messageSid }) {
-  if (!isNumbersOnly(body)) return false;
+const digitsKey = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
+const phoneForms = (phone) => [String(phone), `+1${digitsKey(phone)}`];
+
+// Which of `texts` ({ from, body, at, sid }) are such pieces, as a list of true / false. Read from the text log and not from the
+// list at hand: the other pieces can be on another page, on another Waves number, or outside a search. A text with no sid counts
+// itself in the log. A failed read counts every numbers-only text as a piece.
+async function numberPieces(conn, texts) {
+  const asked = texts.filter((text) => text.from && isNumbersOnly(text.body));
+  if (!asked.length) return texts.map(() => false);
+  const times = asked.map((text) => new Date(text.at).getTime());
+  let logged;
   try {
-    const others = await conn('sms_log').where({ direction: 'inbound', from_phone: from })
-      .where('created_at', '>=', new Date(Date.now() - NUMBERS_NEAR_MS))
-      .whereRaw('twilio_sid IS DISTINCT FROM ?', [messageSid || null]).select('message_body');
-    return others.some((row) => isNumbersOnly(row.message_body));
+    logged = await conn('sms_log').where({ direction: 'inbound' }).whereIn('from_phone', [...new Set(asked.flatMap((text) => phoneForms(text.from)))])
+      .whereBetween('created_at', [new Date(Math.min(...times) - NUMBERS_NEAR_MS), new Date(Math.max(...times) + NUMBERS_NEAR_MS)])
+      .whereRaw('char_length(message_body) <= 60').select('from_phone', 'message_body', 'created_at', 'twilio_sid');
   } catch {
-    return true;
+    return texts.map((text) => asked.includes(text));
   }
+  const numbers = logged.filter((row) => isNumbersOnly(row.message_body));
+  const isPiece = (text) => numbers.filter((row) => digitsKey(row.from_phone) === digitsKey(text.from)
+    && Math.abs(new Date(row.created_at) - new Date(text.at)) <= NUMBERS_NEAR_MS
+    && !(text.sid && row.twilio_sid === text.sid)).length >= (text.sid ? 1 : 2);
+  return texts.map((text) => asked.includes(text) && isPiece(text));
+}
+
+async function isPieceOfNumber(conn, { from, body, messageSid }) {
+  // An incoming text may not be in the log yet, so it never counts itself ('none' matches no logged sid).
+  const [piece] = await numberPieces(conn, [{ from, body, at: new Date(), sid: messageSid || 'none' }]);
+  return piece;
 }
 
 async function incomingTextForTechnician(conn, text, role) {
   return role !== 'admin' && await isPieceOfNumber(conn, text) ? BILLING_NOTE : textForTechnician(text.body, role);
-}
-
-// The same rule on a list of messages: the ids of every numbers-only text with another one near it in its thread.
-function numberPieceIds(rows) {
-  const pieces = rows.filter((row) => row.direction === 'inbound' && isNumbersOnly(row.body));
-  const near = (a, b) => a !== b && a.conversation_id === b.conversation_id && Math.abs(new Date(a.created_at) - new Date(b.created_at)) <= NUMBERS_NEAR_MS;
-  return new Set(pieces.filter((row) => pieces.some((other) => near(row, other))).map((row) => row.id));
 }
 
 function parseMetadata(value) {
@@ -441,4 +452,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieceIds, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };

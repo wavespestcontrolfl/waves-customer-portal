@@ -75,10 +75,17 @@ describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
     expect(isTechnicianHiddenBillingMessage(row)).toBe(false);
   });
 
-  test('a card number sent in parts is left out of a technician\'s Messages; one gate code stays', () => {
+  test('a card number sent in parts is left out of a technician\'s Messages, also when the page holds one piece; one gate code stays', async () => {
     const { messagesForTechnician } = router._techBillingPrivacy;
-    const msg = (id, body, minute, over = {}) => ({ id, body, direction: 'inbound', message_type: 'inbound', conversation_id: 'c-1', created_at: `2026-12-22T15:${minute}:00Z`, ...over });
-    const rows = [msg(1, '4242', '01'), msg(2, '4242', '02'), msg(3, 'See you soon', '03'), msg(4, '4521', '04', { conversation_id: 'c-2' }), msg(5, '4521', '59')];
-    expect(messagesForTechnician(rows).map((row) => row.id)).toEqual([3, 4, 5]);
+    const A = '+19415550101'; const B = '+19415550102';
+    const at = (minute) => `2026-12-22T15:${minute}:00Z`;
+    const logged = [[A, '4242', '01', 'SM1'], [A, '4343', '02', 'SM2'], [B, '4521', '02', 'SM4'], [A, '4521', '59', 'SM5']]
+      .map(([from_phone, message_body, minute, twilio_sid]) => ({ from_phone, message_body, created_at: at(minute), twilio_sid }));
+    const read = { select: async () => logged };
+    for (const m of ['where', 'whereIn', 'whereBetween', 'whereRaw']) read[m] = () => read;
+    const msg = (id, from, body, minute) => ({ id, body, direction: 'inbound', message_type: 'inbound', conversation_id: `c-${id}`, effective_contact_phone: from, twilio_sid: `SM${id}`, created_at: at(minute) });
+    // The second piece (SM2) is not on this page, and it went to another Waves number.
+    const rows = [msg(1, A, '4242', '01'), msg(3, A, 'See you soon', '03'), msg(4, B, '4521', '02'), msg(5, A, '4521', '59')];
+    expect((await messagesForTechnician(() => read, rows)).map((row) => row.id)).toEqual([3, 4, 5]);
   });
 });
