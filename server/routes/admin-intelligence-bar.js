@@ -942,10 +942,10 @@ const PINNED_DISPLAY_BUILDERS = {
   book_plan_visits: (_params, preview) => (preview?.preview === true && preview.visits
     ? { customer: preview.customer_name, address: preview.address, service: `${preview.service} (${preview.cadence})`, first_visit: preview.visits[0]?.date }
     : null),
-  // quick_move: the card names the customer, the address and the old and new slot; the overlaps, the later plan visits
-  // and the text line ride the contract's curated lines (authorization-contract.js).
+  // quick_move: who and where. Every other fact (the old and new slot, overlaps, later plan visits, the text) is one
+  // of the contract's curated lines (quick-move-tools.js cardLines), so nothing is said twice.
   quick_move: (_params, preview) => (preview?.preview === true && preview.quick_move === true
-    ? { customer: preview.customer_name, address: preview.address, move: `${preview.old_slot} → ${preview.new_slot}`, text: preview.notify_customer ? 'yes, see the Message lines' : 'No text to the customer' }
+    ? { customer: [preview.customer_name, preview.address].filter(Boolean).join(', ') }
     : null),
   // The card names the invoice, what the receipt states, whether this is a
   // re-send, and who it reaches — never just the raw invoice id the model sent.

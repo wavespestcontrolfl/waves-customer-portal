@@ -110,8 +110,13 @@ describe('the card', () => {
     expect(card).toMatchObject({ preview: true, quick_move: true, customer_name: 'Robin S.', address: '1 Example Way, Bradenton', technician: 'Test Tech', notifies_customer: false, customer_text: null });
     expect(card.old_slot).toMatch(/9:00 AM to 10:00 AM/);
     expect(card.new_slot).toMatch(/10:00 AM to 11:00 AM/);
-    const lines = AuthorizationContract.buildContract({ toolName: 'quick_move', params: INPUT, preview: card }).effects.map((e) => e.text || e);
-    expect(JSON.stringify(lines)).toContain('No text to the customer.');
+    const { confirmationDisplayParams } = require('../routes/admin-intelligence-bar');
+    const displayParams = confirmationDisplayParams('quick_move', INPUT, card);
+    const lines = AuthorizationContract.buildContract({ toolName: 'quick_move', params: INPUT, displayParams, preview: card }).effects.map((e) => e.label);
+    // Each fact once: who and where, the move, the technician, the reason, the text.
+    expect(lines.filter((l) => l.includes('No text to the customer'))).toEqual(['No text to the customer.']);
+    expect(lines.filter((l) => l.includes('1 Example Way'))).toEqual(['customer: Robin S., 1 Example Way, Bradenton']);
+    expect(lines.filter((l) => l.includes(card.new_slot))).toHaveLength(1);
     expect(mockEngine.previewMovedSms).not.toHaveBeenCalled();
     expect(mockEngine.commit).not.toHaveBeenCalled();
     expect(writes).toEqual([]);
@@ -162,6 +167,7 @@ describe('the card', () => {
     expect(spy).toHaveBeenCalledWith({ appointmentId: VISIT_ID, newDate: TOMORROW, window: { start: '10:00', end: '11:00' } });
     const text = JSON.stringify(AuthorizationContract.buildContract({ toolName: 'quick_move', params: INPUT, preview: card }));
     expect(text).toContain('1 later visit moves with this one');
+    expect(text).toContain(`${card.new_slot}, and 1 later plan visit moves too`);
     expect(text).toContain(`Visit ${dayAfter(91)} 09:00-10:00 → ${dayAfter(92)} 09:00-10:00`);
     expect(text).not.toContain('No customer text is sent');
   });

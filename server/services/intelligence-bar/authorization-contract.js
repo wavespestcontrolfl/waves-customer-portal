@@ -940,7 +940,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   if (toolName === 'book_plan_visits' && preview?.preview === true && Array.isArray(preview?.visits)) {
     for (const line of require('./book-plan-visits-tools').cardLines(preview)) push(line.kind, line.text);
   }
-  // quick_move: who, the old and new slot, the technician, each overlap, the later plan visits, and the text with its
+  // quick_move: the old and new slot, the technician, each overlap, the later plan visits, and the text with its
   // words or "No text to the customer" (quick-move-tools.js cardLines).
   if (toolName === 'quick_move' && preview?.quick_move === true) {
     for (const line of require('./quick-move-tools').cardLines(preview)) push(line.kind, line.text);
@@ -1314,7 +1314,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
     if (toolName === 'remove_saved_payment_method') contactLabel = String(preview?.customer_emails?.summary || contactLabel);
     if (toolName === 'accept_estimate') contactLabel = 'Customer will be emailed (see the Message lines)';
     if (toolName === 'book_plan_visits') contactLabel = 'Customer will get the first visit\'s booking confirmation (see the Message lines)';
-    if (toolName === 'quick_move') contactLabel = 'Customer will be texted that the visit moved (see the Message lines)';
+    if (toolName === 'quick_move') contactLabel = 'Customer will be texted that the visit moved';
     if (toolName === 'cancel_appointment' && cancelCustomerNotice !== 'none') {
       // Evidence-independent wording (Codex round-3 P1, fixing a round-3
       // push finding: the FIRST draft of this line asserted precise,

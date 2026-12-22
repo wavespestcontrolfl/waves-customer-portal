@@ -315,20 +315,21 @@ async function planQuickMove(input, actionContext = {}) {
   return refusal ? { card: refusal } : { c, card: cardFor(c) };
 }
 
-// Card lines (authorization-contract.js reads these for the curated card).
+// Card lines (authorization-contract.js reads these for the curated card). The customer line is the route's display.
 function cardLines(preview) {
+  const later = (preview.series_move?.occurrences.length || 1) - 1;
+  const alsoMoves = later ? `, and ${later} later plan visit${later === 1 ? ' moves' : 's move'} too` : '';
   const lines = [
-    { kind: 'customer', text: `Quick Move for ${preview.customer_name}${preview.address ? ` at ${preview.address}` : ''}` },
-    { kind: 'operational', text: `${preview.service || 'Visit'}: ${preview.old_slot} → ${preview.new_slot}` },
+    { kind: 'operational', text: `${preview.service || 'Visit'}: ${preview.old_slot} → ${preview.new_slot}${alsoMoves}` },
     { kind: 'operational', text: `Technician: ${preview.technician || 'none assigned'} (unchanged)` },
     { kind: 'operational', text: `Reason: ${preview.reason}` },
   ];
-  for (const o of preview.overlaps || []) lines.push({ kind: 'operational', text: `⚠️ ${o}. The move still saves, as on the Quick Move sheet.` });
+  for (const o of preview.overlaps || []) lines.push({ kind: 'operational', text: `⚠️ ${o}. The move still saves.` });
   if (preview.shift_warning) lines.push({ kind: 'operational', text: `⚠️ ${preview.shift_warning}` });
   if (preview.series_move) {
     for (const l of SeriesMove.seriesCardLines(preview.series_move)) {
-      // The Quick Move texts per the line below, not per the plan move's own silent line.
-      if (!/^No customer text is sent/.test(l.text)) lines.push({ kind: 'operational', text: l.text });
+      // The Quick Move texts per the line below, not per the plan move's own silent line; its log note is not a choice.
+      if (!/^(No customer text is sent|One reschedule audit entry)/.test(l.text)) lines.push({ kind: 'operational', text: l.text });
     }
     lines.push({ kind: 'operational', text: 'If the plan cannot shift exactly as shown, nothing moves.' });
   }
