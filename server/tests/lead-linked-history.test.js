@@ -49,20 +49,36 @@ test('does not claim a canonical record beyond the shared resolver hop limit', a
   expect(await readLinkedLeadHistory(database, rows[0])).toMatchObject({ canonical: null, unresolved: true });
 });
 
-// Optional real query verification, restricted to a task-owned local synthetic DB.
-const name = process.env.LEAD_HISTORY_TEST_DATABASE;
-const pgDescribe = name ? describe : describe.skip;
+// Real query verification. It creates and drops `leads`, so it takes only a local database made for it:
+// createdb waves_qa_leadhistory_<8 hex>, never a migrated one such as waves_test.
+const databaseUrl = process.env.LEAD_HISTORY_TEST_DATABASE_URL;
+const pgDescribe = databaseUrl ? describe : describe.skip;
+function isOwnTestDatabase(value) {
+  const url = new URL(value);
+  // The driver lets ?host= and friends override the address, so no query string.
+  return ['localhost', '127.0.0.1'].includes(url.hostname) && !url.search && /^\/waves_qa_leadhistory_[a-f0-9]{8}$/.test(url.pathname);
+}
+test.each([
+  ['postgresql://waves:waves@localhost:5433/waves_qa_leadhistory_0a1b2c3d', true],
+  ['postgresql://127.0.0.1/waves_qa_leadhistory_0a1b2c3d', true],
+  ['postgresql://localhost/waves_test', false],
+  ['postgresql://localhost/railway', false],
+  ['postgresql://db.example.com/waves_qa_leadhistory_0a1b2c3d', false],
+  ['postgresql://localhost/waves_qa_leadhistory_0a1b2c3d?host=db.example.com', false],
+])('the database suite accepts only its own local database: %s', (value, ok) => expect(isOwnTestDatabase(value)).toBe(ok));
 pgDescribe('local PostgreSQL linked history', () => {
-  let pg;
+  let pg; let created = false;
   beforeAll(async () => {
-    if (!/^waves_qa_leadhistory_[a-f0-9]{8}$/.test(name)) throw new Error('Expected isolated local QA database');
-    pg = knex({ client: 'pg', connection: { host: '/tmp', database: name } });
+    if (!isOwnTestDatabase(databaseUrl)) throw new Error('Expected a local waves_qa_leadhistory_<8 hex> database');
+    pg = knex({ client: 'pg', connection: databaseUrl });
     await pg.schema.createTable('leads', t => {
       t.uuid('id').primary(); t.text('status'); t.text('first_name'); t.text('last_name');
       t.text('service_interest'); t.jsonb('extracted_data'); t.timestamp('deleted_at'); t.timestamp('created_at').defaultTo(pg.fn.now());
     });
+    created = true;
   });
-  afterAll(async () => { if (pg) { await pg.schema.dropTableIfExists('leads'); await pg.destroy(); } });
+  // Drops only the table this run created.
+  afterAll(async () => { if (created) await pg.schema.dropTable('leads'); if (pg) await pg.destroy(); });
   test('executes JSON link queries, handles malformed ancestry and excludes deleted rows', async () => {
     const records = [row(1), row(2, 'duplicate', id(1)), row(3, 'won', id(1)), { ...row(4, 'duplicate', id(1)), deleted_at: new Date() }];
     await pg('leads').insert(records);

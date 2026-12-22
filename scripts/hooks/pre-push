@@ -202,6 +202,23 @@ fi
 #   SKIP_MIGRATION_GUARD=1 git push
 MIGRATIONS_DIR="server/models/migrations"
 GUARD_BASE="origin/main"
+
+# ── Push-check log ───────────────────────────────────────────────────────
+# Which checks ran for this push: scripts/lib/check-runs.sh. Without that file
+# every check still runs and nothing is recorded. The trap covers a push a
+# check stops; the round log takes the trap over after the checks.
+CHECK_RUNS_LIB="$(dirname "${BASH_SOURCE[0]}")/../lib/check-runs.sh"
+if [ -f "$CHECK_RUNS_LIB" ]; then
+  . "$CHECK_RUNS_LIB"
+else
+  record_check() { :; }
+  record_all() { :; }
+  unrun_why() { :; }
+  flush_check_runs() { :; }
+  run_check() { shift 2; "$@" >&2; }
+fi
+trap 'flush_check_runs 2>/dev/null || true' EXIT
+
 PUSH_REMOTE="${1:-}"
 bounded_fetch() {
   # $1 = remote (name or url), $2 = refspec. Non-interactive and bounded
@@ -255,6 +272,7 @@ guard_diff() {
 }
 if [ "${SKIP_MIGRATION_GUARD:-0}" = "1" ]; then
   echo "[migration-guard] SKIP_MIGRATION_GUARD=1 set — skipping applied-migration guard." >&2
+  record_all migration-guard bypassed SKIP_MIGRATION_GUARD
 else
   GUARD_HITS=""
   GUARD_UNSEEN=""
@@ -293,6 +311,7 @@ else
       if git cat-file -e "$remote^{commit}" 2>/dev/null; then
         hits="$(guard_diff "$remote" "$pushed" MDRTC)"
       else
+        record_check migration-guard "$pushed" skipped "the destination tip could not be fetched (push stopped)"
         GUARD_UNSEEN="${GUARD_UNSEEN}  ${GUARD_LABELS[$i]} (destination tip ${remote:0:9})
 "
       fi
@@ -316,9 +335,15 @@ else
       GUARD_HITS="${GUARD_HITS}  ${GUARD_LABELS[$i]}
 ${hits}
 "
+      record_check migration-guard "$pushed" blocked "an already deployed migration is edited, renamed, deleted or copied"
     fi
     i=$((i + 1))
   done
+  if [ "$BASE_OK" = "1" ]; then
+    record_all migration-guard ran passed
+  else
+    record_all migration-guard skipped "$GUARD_BASE is not in this clone"
+  fi
   if [ -n "$GUARD_UNSEEN" ]; then
     echo "[migration-guard] BLOCKED — the destination's current tip is not fetched locally and could not be fetched, so the guard cannot tell whether this push edits, renames, deletes, or copies a migration that ref has already run:" >&2
     printf '%s' "$GUARD_UNSEEN" >&2
@@ -380,12 +405,15 @@ if [ -f "$REPO_ROOT/scripts/compat-shim-baseline.json" ] \
 fi
 if [ "${SKIP_STATIC_RATCHETS:-0}" = "1" ]; then
   echo "[static-ratchets] SKIP_STATIC_RATCHETS=1 set — skipping static ratchet check." >&2
+  record_all static-ratchets bypassed SKIP_STATIC_RATCHETS
 elif [ "$SR_APPLIES" = "1" ] && [ "${#GUARD_SHAS[@]}" -gt 0 ]; then
   if ! command -v node >/dev/null 2>&1 || [ -z "$TG_SCRIPT_DIR" ] || [ ! -f "$TG_SCRIPT_DIR/check-static-ratchets.js" ]; then
     echo "[static-ratchets] BLOCKED — node or scripts/check-static-ratchets.js is unavailable; cannot verify static ratchets (bypass: SKIP_STATIC_RATCHETS=1)." >&2
+    record_all static-ratchets skipped "node or its script is missing (push stopped)"
     exit 1
   fi
   if ! git -C "$REPO_ROOT" rev-parse --verify "$GUARD_BASE" >/dev/null 2>&1; then
+    record_all static-ratchets skipped "$GUARD_BASE is not in this clone"
     SR_HAS_REMOTE=0
     [ -n "$(git -C "$REPO_ROOT" for-each-ref --count=1 refs/remotes 2>/dev/null || true)" ] && SR_HAS_REMOTE=1
     for sr_rem in "${GUARD_REMOTE_SHAS[@]}"; do
@@ -400,7 +428,7 @@ elif [ "$SR_APPLIES" = "1" ] && [ "${#GUARD_SHAS[@]}" -gt 0 ]; then
     for sr_sha in "${GUARD_SHAS[@]}"; do
       case "$SR_SEEN" in *" $sr_sha "*) continue ;; esac
       SR_SEEN="$SR_SEEN$sr_sha "
-      node "$TG_SCRIPT_DIR/check-static-ratchets.js" --cwd "$REPO_ROOT" --base "$GUARD_BASE" --head "$sr_sha" >&2
+      run_check static-ratchets "$sr_sha" node "$TG_SCRIPT_DIR/check-static-ratchets.js" --cwd "$REPO_ROOT" --base "$GUARD_BASE" --head "$sr_sha"
       sr_rc=$?
       if [ "$sr_rc" -ne 0 ]; then
         exit 1
@@ -433,16 +461,19 @@ fi
 #   SKIP_CHANGED_COMPLEXITY=1 git push       — skip this check
 if [ "${SKIP_CHANGED_COMPLEXITY:-0}" = "1" ]; then
   echo "[changed-complexity] SKIP_CHANGED_COMPLEXITY=1 set — skipping complexity report." >&2
+  record_all changed-complexity bypassed SKIP_CHANGED_COMPLEXITY
 elif ! command -v node >/dev/null 2>&1 || [ ! -f scripts/check-changed-complexity.js ]; then
   echo "[changed-complexity] node or scripts/check-changed-complexity.js missing — skipping complexity report." >&2
+  record_all changed-complexity skipped "$(unrun_why scripts/check-changed-complexity.js)"
 elif ! git rev-parse --verify "$BASE" >/dev/null 2>&1; then
   echo "[changed-complexity] $BASE not found locally — skipping complexity report (git fetch origin to enable it)." >&2
+  record_all changed-complexity skipped "$(unrun_why scripts/check-changed-complexity.js)"
 else
   CC_SEEN=" "
   for cc_sha in "${GUARD_SHAS[@]}"; do
     case "$CC_SEEN" in *" $cc_sha "*) continue ;; esac
     CC_SEEN="$CC_SEEN$cc_sha "
-    node scripts/check-changed-complexity.js --base "$BASE" --head "$cc_sha" --block >&2
+    run_check changed-complexity "$cc_sha" node scripts/check-changed-complexity.js --base "$BASE" --head "$cc_sha" --block
     cc_rc=$?
     if [ "$cc_rc" -eq 1 ]; then
       exit 1
@@ -458,17 +489,20 @@ fi
 #   SKIP_RELATED_TESTS=1 git push   — skip this check
 if [ "${SKIP_RELATED_TESTS:-0}" = "1" ]; then
   echo "[related-tests] SKIP_RELATED_TESTS=1 set — skipping related tests." >&2
+  record_all related-tests bypassed SKIP_RELATED_TESTS
 elif command -v node >/dev/null 2>&1 && [ -f scripts/run-related-tests.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
   RT_SEEN=" "
   for rt_sha in "${GUARD_SHAS[@]}"; do
     case "$RT_SEEN" in *" $rt_sha "*) continue ;; esac
     RT_SEEN="$RT_SEEN$rt_sha "
-    node scripts/run-related-tests.js --base "$BASE" --head "$rt_sha" >&2
+    run_check related-tests "$rt_sha" node scripts/run-related-tests.js --base "$BASE" --head "$rt_sha"
     rt_rc=$?
     if [ "$rt_rc" -ne 0 ]; then
       exit 1
     fi
   done
+else
+  record_all related-tests skipped "$(unrun_why scripts/run-related-tests.js)"
 fi
 
 # ── Public route contract touch check (deterministic, no LLM) ────────────
@@ -477,17 +511,20 @@ fi
 #   SKIP_PUBLIC_CONTRACT_CHECK=1 git push   — skip this check
 if [ "${SKIP_PUBLIC_CONTRACT_CHECK:-0}" = "1" ]; then
   echo "[public-contract] SKIP_PUBLIC_CONTRACT_CHECK=1 set — skipping contract touch check." >&2
+  record_all public-contract bypassed SKIP_PUBLIC_CONTRACT_CHECK
 elif command -v node >/dev/null 2>&1 && [ -f scripts/check-public-contract-touch.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
   PC_SEEN=" "
   for pc_sha in "${GUARD_SHAS[@]}"; do
     case "$PC_SEEN" in *" $pc_sha "*) continue ;; esac
     PC_SEEN="$PC_SEEN$pc_sha "
-    node scripts/check-public-contract-touch.js --base "$BASE" --head "$pc_sha" >&2
+    run_check public-contract "$pc_sha" node scripts/check-public-contract-touch.js --base "$BASE" --head "$pc_sha"
     pc_rc=$?
     if [ "$pc_rc" -ne 0 ]; then
       exit 1
     fi
   done
+else
+  record_all public-contract skipped "$(unrun_why scripts/check-public-contract-touch.js)"
 fi
 
 # ── SQL identifier check (deterministic, no LLM) ─────────────────────────
@@ -496,17 +533,20 @@ fi
 #   SKIP_SQL_IDENTIFIER_CHECK=1 git push   — skip this check
 if [ "${SKIP_SQL_IDENTIFIER_CHECK:-0}" = "1" ]; then
   echo "[sql-identifiers] SKIP_SQL_IDENTIFIER_CHECK=1 set — skipping SQL identifier check." >&2
+  record_all sql-identifiers bypassed SKIP_SQL_IDENTIFIER_CHECK
 elif command -v node >/dev/null 2>&1 && [ -f scripts/check-sql-identifiers.js ] && git rev-parse --verify "$BASE" >/dev/null 2>&1; then
   SI_SEEN=" "
   for si_sha in "${GUARD_SHAS[@]}"; do
     case "$SI_SEEN" in *" $si_sha "*) continue ;; esac
     SI_SEEN="$SI_SEEN$si_sha "
-    node scripts/check-sql-identifiers.js --base "$BASE" --head "$si_sha" >&2
+    run_check sql-identifiers "$si_sha" node scripts/check-sql-identifiers.js --base "$BASE" --head "$si_sha"
     si_rc=$?
     if [ "$si_rc" -ne 0 ]; then
       exit 1
     fi
   done
+else
+  record_all sql-identifiers skipped "$(unrun_why scripts/check-sql-identifiers.js)"
 fi
 
 # ── Split size warn & block (deterministic, no LLM) ──────────────────────
@@ -565,13 +605,23 @@ if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
     case "$SP_SEEN" in *" $sp_key "*) continue ;; esac
     SP_SEEN="$SP_SEEN$sp_key "
     git cat-file -e "$sp_sha" 2>/dev/null || continue
-    sp_changed="$(git diff --name-only "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null || true)"
+    if ! sp_changed="$(git diff --name-only "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null)"; then
+      record_check split-cap "$sp_sha" skipped "git could not compare the commit with the base"
+    fi
     [ -n "$sp_changed" ] || continue
     sp_files="$(printf '%s\n' "$sp_changed" | wc -l | tr -d ' ')"
     sp_bytes="$(git diff --no-color "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | wc -c | tr -d ' ')"
     sp_code_lines="$(git diff --numstat "$SPLIT_CAP_BASE...$sp_sha" 2>/dev/null | count_split_code_lines)"
     evaluate_split_cap "$sp_code_lines" "$sp_is_main" "$SPLIT_BLOCK_LINES" "${SPLIT_ACCEPTED:-}"
     sp_rc=$?
+    # The cap has nothing to measure on a push to main or without code lines.
+    if [ "$sp_is_main" = "0" ] && [ "$sp_code_lines" != "0" ]; then
+      case "$sp_rc" in
+        0) record_check split-cap "$sp_sha" ran passed ;;
+        1) record_check split-cap "$sp_sha" blocked "$sp_code_lines code lines, cap $SPLIT_BLOCK_LINES" ;;
+        *) record_check split-cap "$sp_sha" ran "over the cap, accepted with SPLIT_ACCEPTED" ;;
+      esac
+    fi
     if [ "$sp_rc" -eq 1 ]; then
       echo "" >&2
       echo "[split-cap] BLOCKED — $sp_label changes $sp_code_lines non-test code lines (cap $SPLIT_BLOCK_LINES, owner 2026-12-02)." >&2
@@ -603,6 +653,8 @@ if git rev-parse --verify "$SPLIT_CAP_BASE" >/dev/null 2>&1; then
       fi
     fi
   done
+else
+  record_all split-cap skipped "$SPLIT_CAP_BASE is not in this clone"
 fi
 
 # ── AI code fences: god-file growth cap & shrink-only baseline (owner 2026-12-06) ──
@@ -611,6 +663,7 @@ fi
 # pushes to main) from increasing ai-fence-baselines.json.
 if [ "${SKIP_AI_FENCES:-0}" = "1" ]; then
   echo "[ai-fences] SKIP_AI_FENCES=1 set — skipping AI code fences." >&2
+  record_all ai-fences bypassed SKIP_AI_FENCES
 else
   AF_SEEN=" "
   for i in "${!GUARD_SHAS[@]}"; do
@@ -631,18 +684,21 @@ else
     fi
     if ! command -v node >/dev/null 2>&1 || [ -z "${TG_SCRIPT_DIR:-}" ] || [ ! -f "$TG_SCRIPT_DIR/check-ai-fences.js" ]; then
       echo "[ai-fences] BLOCKED — node or scripts/check-ai-fences.js is unavailable for a ref that requires AI code fences." >&2
+      record_check ai-fences "$af_sha" skipped "node or its script is missing (push stopped)"
       exit 1
     fi
     af_key="$af_sha:$af_ref:$af_remote"
     case "$AF_SEEN" in *" $af_key "*) continue ;; esac
     AF_SEEN="$AF_SEEN$af_key "
-    node "$TG_SCRIPT_DIR/check-ai-fences.js" "${af_args[@]}" >&2
+    run_check ai-fences "$af_sha" node "$TG_SCRIPT_DIR/check-ai-fences.js" "${af_args[@]}"
     af_rc=$?
     if [ "$af_rc" -ne 0 ]; then
       exit 1
     fi
   done
 fi
+
+flush_check_runs 2>/dev/null || true
 
 # ── Round log ────────────────────────────────────────────────────────────
 # One line for each pushed commit, in the clone's COMMON git dir, so every

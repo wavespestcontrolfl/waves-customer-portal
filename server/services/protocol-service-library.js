@@ -190,7 +190,7 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
     safetyRules: (program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
     notes: [...lines(step.notes), ...(program.notes || []).map(clean).filter(Boolean)] };
   const revision = createHash('sha256').update(JSON.stringify(body)).digest('hex').slice(0, 10);
-  return { ...body, available: true, revision, generatedDate: etDateString() };
+  return { ...body, available: true, revision, generatedDate: etDateString(), labels: pdfLabels(service, revision) };
 }
 
 function pdfFilenameForService({ service, revision, generatedDate }) {
@@ -211,8 +211,7 @@ function pdfLabels(service, revision) {
 
 function renderServiceSopPdf(detail) {
   return new Promise((resolve, reject) => {
-    const { service, revision, generatedDate } = detail;
-    const labels = pdfLabels(service, revision);
+    const { service, revision, generatedDate, labels } = detail;
     const doc = new PDFDocument({ size: 'LETTER', margins: { left: 40, right: 40, top: 46, bottom: 65 }, bufferPages: true });
     const chunks = [];
     doc.on('data', chunk => chunks.push(chunk));

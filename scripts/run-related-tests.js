@@ -16,6 +16,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { execFileSync, spawnSync } = require('child_process');
+const { reportOutcome } = require('./lib/check-outcome');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SOURCE_EXT = /\.(?:js|jsx|cjs|mjs)$/;
@@ -134,6 +135,7 @@ function findBin(candidates) {
   return null;
 }
 
+// null = Jest could not list them.
 function listJestRelated(localJest, serverDir, changedFromRepo) {
   if (!localJest || changedFromRepo.length === 0) return [];
   const absFiles = changedFromRepo.map((f) => path.join(REPO_ROOT, f));
@@ -143,7 +145,7 @@ function listJestRelated(localJest, serverDir, changedFromRepo) {
     timeout: 30000,
     maxBuffer: 16 * 1024 * 1024,
   });
-  if (res.status !== 0) return [];
+  if (res.status !== 0) return null;
   return String(res.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
@@ -218,6 +220,15 @@ function selectLocalServerSuites({
   return capSuites({ all: allSuites, edited: changedTests, byName: normalizeServerTests(byGrep, repoRoot, hasDatabaseUrl), maxSuites });
 }
 
+// What one side of the check did. Only ran and skipped let the push go on. A test
+// runner that ends with anything but 0 (passed) or 1 (a test failed) broke.
+const PASSED = { result: 'ran', why: 'passed' };
+function runnerOutcome({ status, signal }, side) {
+  if (status === 0) return PASSED;
+  if (status === 1) return { result: 'blocked', why: `${side} tests failed` };
+  return { result: 'crashed', why: `${side} test run ended with ${signal || `exit code ${status}`} (push stopped)` };
+}
+
 function runServerRelated(serverSide, allBasenames) {
   const serverDir = path.join(REPO_ROOT, 'server');
   const localJest = findBin([
@@ -228,13 +239,14 @@ function runServerRelated(serverSide, allBasenames) {
   const runner = jestSlot || localJest;
   if (!localJest || !runner) {
     console.error('[related-tests] jest or node_modules missing — skipping server related tests.');
-    return 0;
+    return { result: 'skipped', why: 'jest or node_modules is missing' };
   }
-  const byJest = listJestRelated(localJest, serverDir, serverSide);
+  const listed = listJestRelated(localJest, serverDir, serverSide);
+  const byJest = listed || [];
   const byGrep = findBasenameMatches(allBasenames, walkFiles(path.join(serverDir, 'tests'), TEST_FILE));
   const maxSuites = parseNonNegativeInt(process.env.RELATED_TESTS_MAX_SERVER_SUITES, DEFAULT_MAX_SERVER_SUITES);
   const { suites, truncated, totalMatched } = selectLocalServerSuites({ serverSide, byJest, byGrep, maxSuites });
-  if (suites.length === 0) return 0;
+  if (suites.length === 0) return listed ? PASSED : { result: 'skipped', why: 'jest could not list the related tests' };
 
   if (truncated) {
     console.error(
@@ -243,7 +255,7 @@ function runServerRelated(serverSide, allBasenames) {
   }
   console.error(`[related-tests] running ${suites.length} server suite(s) via ${path.basename(runner)} --runInBand...`);
   const res = spawnSync(runner, ['--runInBand', ...suites], { cwd: serverDir, stdio: 'inherit' });
-  return res.status === 0 ? 0 : 1;
+  return runnerOutcome(res, 'server');
 }
 
 function buildVitestRelatedArgs(clientChangedRel, maxWorkers = DEFAULT_VITEST_MAX_WORKERS) {
@@ -300,15 +312,15 @@ function resolveVitestRunner(clientDir, opts = {}) {
 }
 
 function runClientRelated(clientSide) {
-  if (clientSide.length === 0) return 0;
+  if (clientSide.length === 0) return PASSED;
   const clientDir = path.join(REPO_ROOT, 'client');
   const runner = resolveVitestRunner(clientDir);
   if (!runner) {
     console.error('[related-tests] vitest missing — skipping client related tests.');
-    return 0;
+    return { result: 'skipped', why: 'vitest is missing' };
   }
   const runVitest = (args) => (
-    spawnSync(runner.bin, [...runner.prefixArgs, ...args], { cwd: clientDir, stdio: 'inherit' }).status === 0 ? 0 : 1
+    runnerOutcome(spawnSync(runner.bin, [...runner.prefixArgs, ...args], { cwd: clientDir, stdio: 'inherit' }), 'client')
   );
   const clientChangedRel = clientSide.map((f) => f.slice('client/'.length));
   const byGrep = findBasenameMatches(extractSearchBasenames(clientSide), walkFiles(path.join(clientDir, 'src'), TEST_FILE));
@@ -327,8 +339,9 @@ function runClientRelated(clientSide) {
     return runVitest(buildVitestRunArgs(suites, maxWorkers));
   }
   console.error(`[related-tests] running client Vitest related check via ${runner.label} for ${clientChangedRel.length} file(s) (maxWorkers=${maxWorkers})...`);
-  if (runVitest(buildVitestRelatedArgs(clientChangedRel, maxWorkers)) !== 0) return 1;
-  return byGrep.length > 0 ? runVitest(buildVitestRunArgs(normalizeClientTests(byGrep), maxWorkers)) : 0;
+  const related = runVitest(buildVitestRelatedArgs(clientChangedRel, maxWorkers));
+  if (related.result !== 'ran' || byGrep.length === 0) return related;
+  return runVitest(buildVitestRunArgs(normalizeClientTests(byGrep), maxWorkers));
 }
 
 function gitStdout(args) {
@@ -341,6 +354,7 @@ function main() {
     opts = parseArgs(process.argv.slice(2));
   } catch (e) {
     console.error(`[related-tests] ${e.message}`);
+    reportOutcome('crashed', e.message);
     return 0;
   }
 
@@ -349,12 +363,14 @@ function main() {
     changed = getChangedFiles(opts.base, opts.head);
   } catch (e) {
     console.error(`[related-tests] could not diff ${opts.base}...${opts.head} (${e.message}) — skipping.`);
+    reportOutcome('skipped', 'git could not compare the commit with the base');
     return 0;
   }
 
   const { serverSide, clientSide } = splitChangedFiles(changed);
   if (serverSide.length === 0 && clientSide.length === 0) {
     console.error('[related-tests] OK: no changed server/, scripts/, or client/src/ JS files.');
+    reportOutcome('none');
     return 0;
   }
 
@@ -369,15 +385,24 @@ function main() {
     const wtCheck = checkWorktreeMatchesHead(headSha, currentHeadSha, porcelain);
     if (!wtCheck.ok) {
       console.error(`[related-tests] BLOCKED: ${wtCheck.reason} (override with SKIP_RELATED_TESTS=1).`);
+      reportOutcome('skipped', `${wtCheck.reason} (push stopped)`);
       return 1;
     }
   } catch (e) {
     console.error(`[related-tests] BLOCKED: could not verify clean worktree against ${opts.head} (${e.message}).`);
+    reportOutcome('skipped', 'git could not read the worktree (push stopped)');
     return 1;
   }
 
   const allBasenames = extractSearchBasenames([...serverSide, ...clientSide]);
-  if (runServerRelated(serverSide, allBasenames) !== 0 || runClientRelated(clientSide) !== 0) {
+  const stopped = ({ result }) => result === 'blocked' || result === 'crashed';
+  let outcome = runServerRelated(serverSide, allBasenames);
+  if (!stopped(outcome)) {
+    const client = runClientRelated(clientSide);
+    if (client.result !== 'ran') outcome = client;
+  }
+  reportOutcome(outcome.result, outcome.why);
+  if (stopped(outcome)) {
     console.error('[related-tests] FAILED — fix failing related suite(s) before pushing (skip with SKIP_RELATED_TESTS=1).');
     return 1;
   }

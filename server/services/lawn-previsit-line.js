@@ -109,10 +109,10 @@ async function wateringDayFor(knex, { customerId, home, apptTime }) {
   const weekday = wateringWeekdayForAddress(home.address_line1);
   if (!weekday) return { clash: false, before: false };
   const prefs = (await knex('property_preferences').where({ customer_id: customerId }).first('irrigation_home_changed_at', 'irrigation_confirmed_fields')) || {};
-  const turf = (await knex('customer_turf_profiles').where({ customer_id: customerId, active: true }).first('county', 'city')) || {};
+  const turf = (await knex('customer_turf_profiles').where({ customer_id: customerId, active: true }).first('county')) || {};
   const movedAt = prefs.irrigation_home_changed_at || null;
   const county = resolveRestrictionCounty({
-    county: turf.county || null, profileCity: turf.city || null, city: home.city, zip: home.zip,
+    county: turf.county || null, city: home.city, zip: home.zip,
     homeMoved: !!movedAt, movedAt, countyConfirmed: countyConfirmedAfterMove(prefs),
   });
   const isWateringDay = (instant) => {

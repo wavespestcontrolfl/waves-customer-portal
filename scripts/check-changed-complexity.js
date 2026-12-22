@@ -43,6 +43,7 @@ const {
   baseScoreMap, duplicateKeys, assertParsed, classifyViolations, countAnonymous, formatViolation,
   parseAcceptedList, isAcceptedViolation, exceedsLegacyBlockFloor,
 } = require('./lib/changed-complexity');
+const { reportOutcome } = require('./lib/check-outcome');
 
 const REPO_ROOT = path.resolve(__dirname, '..');
 
@@ -94,6 +95,12 @@ function makeSpanRule(spansByFile) {
   };
 }
 
+function couldNotRun(result, why) {
+  console.error(`[changed-complexity] ${why}`);
+  reportOutcome(result, why);
+  return 2;
+}
+
 async function main() {
   let opts;
   try { opts = parseArgs(process.argv.slice(2)); } catch (e) { console.error(`[changed-complexity] ${e.message}`); return 2; }
@@ -105,20 +112,19 @@ async function main() {
     // -M: a pure rename carries no hunks, so moving a file never re-flags its old functions.
     diff = git(['-c', 'core.quotepath=off', 'diff', '-U0', '-M', '--no-color', '--diff-filter=ACMR', mergeBase, opts.head, '--', '*.js', '*.jsx', '*.cjs', '*.mjs']);
   } catch (e) {
-    console.error(`[changed-complexity] git diff ${opts.base}...${opts.head} failed: ${String(e.stderr || e.message).trim()}`);
-    return 2;
+    return couldNotRun('skipped', `git diff ${opts.base}...${opts.head} failed: ${String(e.stderr || e.message).trim()}`);
   }
   const oldPaths = parseDiffOldPaths(diff);
   const changed = [...parseDiffRanges(diff)].filter(([file, hunks]) => isLintable(file) && hunks.length > 0);
   if (changed.length === 0) {
     console.log('[changed-complexity] no changed JS files.');
+    reportOutcome('none');
     return 0;
   }
 
   let ESLint;
   try { ({ ESLint } = require('eslint')); } catch (e) {
-    console.error(`[changed-complexity] eslint is not installed (${e.message}). Run npm ci.`);
-    return 2;
+    return couldNotRun('skipped', `eslint is not installed (${e.message}). Run npm ci.`);
   }
   const spansByFile = new Map();
   const eslint = new ESLint({
@@ -168,8 +174,7 @@ async function main() {
       fails.push(...fail);
       warns.push(...warn);
     } catch (e) {
-      console.error(`[changed-complexity] cannot check ${file}: ${e.message}`);
-      return 2;
+      return couldNotRun('crashed', `cannot check ${file}: ${e.message}`);
     }
   }
 
@@ -208,6 +213,7 @@ function report(fails, warns, linted, strict, opts = {}) {
   const blockingWarns = block ? activeWarns.filter((v) => exceedsLegacyBlockFloor(v)) : [];
   if (activeFails.length === 0 && blockingWarns.length === 0) {
     console.log(`[changed-complexity] OK: ${linted} changed file(s), no unaccepted function over complexity (15 new / 20 legacy), nesting (3 new / 4 legacy), or length (80 new)${activeWarns.length ? ` (${activeWarns.length} warning(s) above)` : ''}.`);
+    reportOutcome('ran', 'passed');
     return 0;
   }
 
@@ -223,6 +229,7 @@ function report(fails, warns, linted, strict, opts = {}) {
 
   if (block) {
     console.log('[changed-complexity] BLOCKED: simplify every blocked function over limit, or override with COMPLEXITY_ACCEPTED=<file:fn> (named in PR body) / SKIP_CHANGED_COMPLEXITY=1.');
+    reportOutcome('blocked', 'a changed function is over the limit');
     return 1;
   }
   if (!strict) {
@@ -234,6 +241,7 @@ function report(fails, warns, linted, strict, opts = {}) {
 if (require.main === module) {
   main().then((code) => process.exit(code), (e) => {
     console.error(`[changed-complexity] unexpected error: ${e && e.stack || e}`);
+    reportOutcome('crashed', (e && e.message) || e);
     process.exit(2);
   });
 }
