@@ -102,7 +102,7 @@ const analysis = (overrides = {}) => ({
     expect(row).toMatchObject({ assessment_id: assessment.id, customer_id: customerId, service_id: null, status: 'complete', provider: 'gemini', requested_model: 'gemini-3.8-flash', fallback_used: false, prompt_version: PROMPT_VERSION, tokens_in: 9000, tokens_reasoning: 1500, latency_ms: 812, reviewed_at: null });
     expect(row.photo_ids).toEqual([photo.id]);
     expect(row.findings[0].finding_id).toBe('F1');
-    expect(row.scores_raw).toEqual({ turf_density: 72, weed_coverage: 15, color_health: null });
+    expect(row.scores_raw).toBeNull();
     expect(row.raw_response).toEqual({ ok: true });
     expect(row.vision_context).toEqual({ season: 'peak', month: 9 });
     expect(row.reconciliation).toEqual({ published_observations: NO_OBSERVATIONS });

@@ -3825,3 +3825,12 @@ Owner: the dashboard shows far too much; it should open on the few numbers that 
 - Fill Open Hours moved from the dashboard to the Schedule tab, admins only, where the hours are.
 - A number that is loading, unavailable or empty says so and never shows zero. A profit month stored without the owner's pay is labelled that way. A paid source that won no plan customer leads the cost list with no bar.
 - "Where $100 went" shows the costs Waves stores by month. Marketing has no line of its own there, so it sits in "Everything else" with vehicles and insurance.
+
+## 2026-12-23: lawn and tree visits carry no score
+
+Owner, 2026-12-22: customers get no lawn or tree score of any kind, and nobody, AI or technician, gives a replacement rating.
+
+- The lawn photo read (`lawn-visit-v2`) describes photos and findings only. Its prompt and answer shape hold no score, and confirming photos writes none.
+- Scores already saved stay on their rows. Nothing is deleted or rewritten; reports leave them out when they render.
+- The words the read gives (severity, confidence, urgency) stay. Weed suggestions follow what the technician says or types in the visit note.
+- The new read was not replayed against old visits: a replay is a paid run and needs the owner's yes.
