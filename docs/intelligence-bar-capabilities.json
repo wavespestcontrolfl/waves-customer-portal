@@ -22007,9 +22007,9 @@
       "baselineFingerprint": "-wLg1vnWe55tOkBzs28xIASE2XhnJuq-KIaXbyntOj0",
       "status": "reviewed_unmapped",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "reviewedFingerprint": "2bEbQ6u3yWnAtMCldluGXvkEl7CgHuL6WfZM9WomWhY",
+      "reviewedFingerprint": "TbQLHx1kPvlLM1LhnQQd6KVcqpFxJAl8EB3MoqNepUc",
       "exception": {
-        "review": "2026-11-27 Communications audit (H01, PR #8801); useEmailEditor.reply-to.test.jsx and comms-audit-email-workspace-fixes.test.js",
+        "review": "2026-11-27 Communications audit (H01, PR #8801); useEmailEditor.reply-to.test.jsx and comms-audit-email-workspace-fixes.test.js; 2026-12-23 undo send (ten-second wait in the browser): undoSend.test.jsx",
         "reason": "Adds attempt.id as X-Idempotency-Key and idempotencyKey payload on POST /admin/email/send for server-side duplicate-send protection. Customer email send remains an operator action; no Intelligence Bar parity claimed."
       }
     },

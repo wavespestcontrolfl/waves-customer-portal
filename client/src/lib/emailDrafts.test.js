@@ -111,7 +111,7 @@ describe("local email editor recovery", () => {
     const current = store.loadEmailDrafts("fixture-owner");
     expect(store.updateEmailDrafts(oldSession, (d) => ({ ...d, replies: { a: "Late AI answer" } }))).toBeNull();
     expect(store.setEmailSending(oldSession, "compose", false)).toBe(false);
-    expect(current.sending.compose).toBe(false);
+    expect(current.sending).toEqual({});
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving); expect(leaving.defaultPrevented).toBe(false);
     expect(current.drafts.replies).toEqual({});

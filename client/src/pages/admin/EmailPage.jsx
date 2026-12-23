@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { UiSurface } from "../../components/ui/UiSurface";
@@ -12,6 +12,7 @@ import useEmailEditor from "./email/useEmailEditor";
 import { EmailSummary, EmailInbox, BlockedSenders } from "./email/EmailMailbox";
 import { useScheduledSection } from "./email/useScheduledEmails";
 import ScheduledEmails from "./email/ScheduledEmails";
+import UndoSend from "./email/UndoSend";
 
 const EMAIL_SECTIONS = [
   { key: "inbox", label: "Inbox" },
@@ -60,11 +61,15 @@ function EmailWarnings({ editor, connected, pane, mailbox }) {
   const { replies, compose } = editor.sendFeedback;
   const visibleId = connected && pane === "inbox" && !mailbox.messageState.error ? mailbox.selectedEmail?.id : null;
   const hiddenError = Object.values(replies || {}).some((reply) => reply.error && reply.messageId !== visibleId);
-  return <>
+  // The email may be far from view by the time its send fails: bring the warning to it.
+  const composeError = Boolean(compose?.error) && !editor.showCompose;
+  const warningRef = useRef(null);
+  useEffect(() => { if (hiddenError || composeError) warningRef.current?.scrollIntoView?.({ block: "center" }); }, [hiddenError, composeError]);
+  return <div ref={warningRef}>
     {compose && (!connected || !editor.showCompose) &&
       <ActionFeedback error={compose.error} className="mb-4">{compose.message}</ActionFeedback>}
     {hiddenError && <ActionFeedback error className="mb-4">{mailbox.messageState.error ? "A reply needs attention. Reopen the original email to review it." : "A reply in another conversation needs attention. Open the original email to review it."}</ActionFeedback>}
-  </>;
+  </div>;
 }
 
 function InboxWithFeedback({ active, mailbox, editor }) {
@@ -78,15 +83,18 @@ export default function EmailPage({ navigation, active }) {
   const editor = useEmailEditor(user.id);
   const mailbox = useEmailInbox(active, editor.clearDraftResult);
   const { status, statusState, actionFeedback, tab, setTab, connecting, handleConnectGmail } = mailbox;
-  const { setShowCompose, hasDrafts, hasComposeDraft, storageError, recoveryNotice } = editor;
+  const { setShowCompose, hasDrafts, hasComposeDraft, storageError, recoveryNotice, sendHeldNow } = editor;
   const connected = !statusState.error && Boolean(status?.connected);
   // Schedule send: the arrow menu and the Scheduled tab appear once the
   // Scheduled list has loaded. The list loads even
   // with Gmail disconnected, so queued emails can still be cancelled.
   const { scheduled, sections, pane, mailEditor } = useScheduledSection({ active, tab, editor, baseSections: EMAIL_SECTIONS });
+  // Another Communications tab hides Undo, so the email goes now.
+  useEffect(() => { if (!active) sendHeldNow(); }, [active]);
   const action = connected ? {
     key: "compose",
     label: hasComposeDraft ? "Resume draft" : "New email",
+    disabled: editor.composeSending,
     onClick: (event) => {
       event.currentTarget.focus({ preventScroll: true });
       setShowCompose(true);
@@ -122,5 +130,6 @@ export default function EmailPage({ navigation, active }) {
         <EmailActivityDisclosure mailbox={mailbox} pane={pane} />
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />
+    <UndoSend editor={editor} />
   </UiSurface>;
 }

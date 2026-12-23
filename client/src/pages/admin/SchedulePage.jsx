@@ -7842,7 +7842,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
           )}
         </div>
       )}
-      <TreeShrubMixSheet card={card} request={adminFetch} onSaved={onInfoChanged}>
+      <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
           Products{card.visit?.number ? ` · visit ${card.visit.number}` : ""}{card.addons?.length ? ` · + ${card.addons.map((a) => (a.visit?.number ? `${a.name} (visit ${a.visit.number})` : a.name)).join(", ")}` : ""}

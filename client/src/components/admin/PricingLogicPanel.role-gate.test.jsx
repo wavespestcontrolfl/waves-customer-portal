@@ -38,7 +38,7 @@ afterEach(cleanup);
 
 async function renderPanel() {
   render(<MemoryRouter initialEntries={["/admin/pricing-logic?service=global"]}><PricingLogicPanel /></MemoryRouter>);
-  await waitFor(() => expect(screen.getByText("Loaded Labor Rate")).toBeInTheDocument());
+  await waitFor(() => expect(screen.getByText("Labor")).toBeInTheDocument());
 }
 
 describe("PricingLogicPanel role gate", () => {

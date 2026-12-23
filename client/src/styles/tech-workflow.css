@@ -1037,3 +1037,10 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .ui-action.tech-visit-action.tech-visit-product-tile:where(.tech-product-lines *) { flex-flow: row wrap; align-items: center; justify-content: space-between; min-height: 52px; padding: 10px 14px; gap: 4px 12px; }
 .tech-product-lines .tech-visit-product-name { flex: 1 1 55%; font-size: 16px; font-weight: 600; }
 .tech-product-lines .tech-visit-product-amount { font-size: 16px; font-weight: 600; white-space: normal; text-align: left; }
+
+/* The bait station map in a visit (FastCompleteStationMap.jsx). The full form's map tool sizes its
+   buttons and its own card inline for a desk; here the buttons are finger-sized and the visit's card is the card. */
+.tech-station-map, .tech-station-map-question { display: grid; gap: 12px; min-width: 0; }
+.tech-station-map > div:first-child { margin-top: 0 !important; padding: 0 !important; border: 0 !important; background: transparent !important; }
+.tech-station-map > div:first-child button { min-width: 44px !important; min-height: 44px !important; font-size: 14px !important; }
+.tech-station-map-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
