@@ -151,14 +151,27 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     });
     await trx('invoices').insert({
       id: randomUUID(), customer_id: customerId, invoice_number: `INV-C360-${customerId.slice(0, 6)}`,
-      token: randomUUID(), status: 'sent', subtotal: 129, total: 129, amount_paid: 0, credit_applied: 0,
-      due_date: '2040-03-01', notes: 'Office invoice note',
-      line_items: JSON.stringify([{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 129, amount: 129, property_address: '1 Other Home Rd' }]),
+      token: randomUUID(), status: 'sent', subtotal: 144, total: 129, amount_paid: 0, credit_applied: 0,
+      due_date: '2040-03-01', notes: 'Office invoice note', discount_amount: 15, discount_label: 'Neighbor discount',
+      line_items: JSON.stringify([
+        { description: 'Quarterly Pest Control', quantity: 1, unit_price: 144, amount: 144, property_address: '1 Other Home Rd' },
+        { description: 'Loyalty discount', quantity: 1, unit_price: -5, amount: -5 },
+      ]),
     });
     const [payer] = await trx('payers').insert({ display_name: 'Synthetic Manager' }).returning('id');
     await trx('invoices').insert({
       id: randomUUID(), customer_id: customerId, invoice_number: `INV-PAYER-${customerId.slice(0, 6)}`, payer_id: payer.id,
       token: randomUUID(), status: 'sent', subtotal: 77, total: 77, amount_paid: 0, credit_applied: 0, due_date: '2040-03-01',
+    });
+    // The bill moved to a payer after the customer had it: only the stamp says so. Its payment is the payer's too.
+    const movedId = randomUUID();
+    await trx('invoices').insert({
+      id: movedId, customer_id: customerId, invoice_number: `INV-MOVED-${customerId.slice(0, 6)}`, scheduled_send_error: `payer_billed:${payer.id}`,
+      token: randomUUID(), status: 'sent', subtotal: 66, total: 66, amount_paid: 0, credit_applied: 0, due_date: '2040-03-01',
+    });
+    await trx('payments').insert({
+      id: randomUUID(), customer_id: customerId, amount: 66, status: 'paid', payment_date: '2040-02-02',
+      description: 'Payer payment', metadata: JSON.stringify({ invoice_id: movedId }),
     });
     await trx('payments').insert({
       id: randomUUID(), customer_id: customerId, amount: 129, status: 'paid',
@@ -213,7 +226,7 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     expect(adminRes.payload.tags).toEqual(['vip']);
     expect(adminRes.payload.accountProperties).toHaveLength(1);
     expect(adminRes.payload.addressNeighbors).toHaveLength(1);
-    expect(adminRes.payload.invoices).toHaveLength(2);
+    expect(adminRes.payload.invoices).toHaveLength(3);
     expect(adminRes.payload.billingSummary.openBalance).toBe(129);
     expect(adminRes.payload.nutrientLedger.rows).toHaveLength(2);
     expect(adminRes.payload.nutrientLedger.summary.entries).toBe(2);
@@ -241,7 +254,9 @@ postgres('Customer 360 speed loader golden parity and query reduction (PostgreSQ
     expect(billingSummary).toEqual(adminRes.payload.billingSummary);
     // The customer's own invoice, line by line; not the third party's, and no pay token, office note or other home.
     expect(invoices).toHaveLength(1);
-    expect(invoices[0]).toMatchObject({ status: 'sent', amount_due: 129, line_items: [{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 129, amount: 129 }] });
+    expect(invoices[0]).toMatchObject({ status: 'sent', amount_due: 129, line_items: [
+      { description: 'Quarterly Pest Control', amount: 144 }, { description: 'Loyalty discount', amount: -5 }, { description: 'Neighbor discount', amount: -10 },
+    ] });
     expect(Object.keys(invoices[0]).sort()).toEqual(['amount_due', 'amount_paid', 'created_at', 'credit_applied', 'due_date', 'id', 'invoice_number', 'line_items', 'status', 'subtotal', 'tax_amount', 'total']);
     expect(JSON.stringify(invoices)).not.toMatch(/Other Home|Office invoice note/);
     // No saved card for a technician who does not handle billing.
