@@ -229,11 +229,11 @@ describe('the New Appointment form for a customer with an open estimate', () => 
       { name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', serviceId: 'svc-4x', price: shrubPrice, priceRequired: true, cadence: 'quarterly', duration: 30, officeFourVisit: true },
     ],
   });
-  async function linkAndSubmit(estimates, edit = () => {}) {
+  async function submitLinked(estimates, edit = () => {}) {
     const fetcher = installFetch({ estimates });
     mount();
-    fireEvent.click(await screen.findByRole('button', { name: 'Link it' }));
-    await waitFor(() => expect(pickerValue()).toBe('est-1'));
+    // The customer's one open quote links itself.
+    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
     edit();
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -242,7 +242,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   }
 
   it('an office 4x quote books one series per cadence, so quarterly lines never ride 9-visit lawn dates', async () => {
-    const fetcher = await linkAndSubmit([officeFourVisitQuote(103.91)]);
+    const fetcher = await submitLinked([officeFourVisitQuote(103.91)]);
     await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
     const [lawn, quarterly] = posts(fetcher);
     expect(lawn).toMatchObject({ serviceId: 'svc-lawn', recurringPattern: 'custom', recurringIntervalDays: 42, estimatedPrice: 66 });
@@ -252,20 +252,20 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   });
 
   it('keeps pest on its own dates when staff remove the shrubs from an office 4x quote', async () => {
-    const fetcher = await linkAndSubmit([officeFourVisitQuote(103.91)], () => fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ }).at(-1)));
+    const fetcher = await submitLinked([officeFourVisitQuote(103.91)], () => fireEvent.click(screen.getAllByRole('button', { name: /^Remove/ }).at(-1)));
     await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
     expect(posts(fetcher).map((body) => [body.serviceId, body.recurringPattern, body.serviceAddons || []])).toEqual([['svc-lawn', 'custom', []], ['svc-pestq', 'quarterly', []]]);
   });
 
   it('does not split an office 4x quote that carries a first-visit discount', async () => {
     const discounted = officeFourVisitQuote(103.91);
-    const fetcher = await linkAndSubmit([{ ...discounted, lines: discounted.lines.map((line) => ({ ...line, oneFirstBill: true })) }]);
+    const fetcher = await submitLinked([{ ...discounted, lines: discounted.lines.map((line) => ({ ...line, oneFirstBill: true })) }]);
     expect(await screen.findByText(/first-visit discount. Have the customer accept it online/)).toBeTruthy();
     expect(posts(fetcher)).toHaveLength(0);
   });
 
   it.each([['shrub', null, 66], ['lawn', 103.91, null]])('an office 4x quote with a blank %s price is not booked until staff enter it', async (_line, shrubPrice, lawnPrice) => {
-    const fetcher = await linkAndSubmit([officeFourVisitQuote(shrubPrice, lawnPrice)]);
+    const fetcher = await submitLinked([officeFourVisitQuote(shrubPrice, lawnPrice)]);
     expect(await screen.findByText('Enter a price for every service on this quote')).toBeTruthy();
     expect(posts(fetcher)).toHaveLength(0);
   });
