@@ -830,18 +830,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       if (!next.delete(key)) next.add(key);
       return next;
     });
-  // Transcript expand/collapse per call id. Default to expanded so the
-  // operator sees the preview the moment it lands.
-  const [expandedTranscripts, setExpandedTranscripts] = useState(
-    () => new Set(),
-  );
-  const toggleTranscript = (id) =>
-    setExpandedTranscripts((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
   // Audio-synced transcript: one player handle per call id for click-to-seek,
   // and the playback position of whichever recording is currently playing.
   const playerRefs = useRef(new Map());
@@ -945,7 +933,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const jumpToQuote = (id, quote) => {
     setTranscriptHighlights((prev) => new Map(prev).set(id, quote));
     openAll(`${id}:transcript`);
-    setExpandedTranscripts((prev) => new Set(prev).add(id));
     setTimeout(() => {
       document.getElementById(`call-transcript-mark-${id}`)?.scrollIntoView({ block: "center", behavior: "smooth" });
     }, 0);
@@ -1701,7 +1688,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         keep them out of the way until the admin wants them. */}
                     {c.transcription &&
                       (() => {
-                        const open = expandedTranscripts.has(c.id);
+                        const open = opened.has(`${c.id}:transcript`);
                         const shown = displayTranscript(c);
                         const syncedSegments = syncedSegmentsById.get(c.id) || [];
                         const synced = syncedSegments.length > 0;
@@ -1714,7 +1701,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             {" "}
                             <button
                               type="button"
-                              onClick={() => toggleTranscript(c.id)}
+                              onClick={() => toggleOpen(`${c.id}:transcript`)}
                               className="w-full min-h-11 flex items-center justify-between gap-2 p-2 text-left u-focus-ring"
                               aria-expanded={open}
                             >
