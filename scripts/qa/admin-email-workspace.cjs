@@ -735,6 +735,12 @@ async function main() {
             await attach(page, [{ name: 'walkthrough.mov', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
             await page.getByText(/^Not attached: walkthrough\.mov/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
+            await page.getByRole('button', { name: 'AI draft', exact: true }).click();
+            await page.getByText(/records: \$39, Jan 2\./).waitFor();
+            await geometry(page, `AI draft ${width} ${theme}`);
+            await shot(page, `theme-ai-draft-${width}-${theme}`);
+            await page.getByRole('button', { name: 'Undo AI draft', exact: true }).click();
+            assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Hi Avery, no need to move the furniture.');
             await page.close();
           });
         }
