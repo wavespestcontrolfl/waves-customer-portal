@@ -335,6 +335,7 @@ describe('the Mac run', () => {
     expect(liveStopReason({ ...on, SITEONE_CART_ISOLATED: 'true' }, launch)).toMatch(/SITEONE_CART_ISOLATED changed/);
     // Technician ordering switched off while the Mac is at the checkout stops that order.
     expect(liveStopReason({ ...on, GATE_TECH_CART_ORDERS: 'false' }, { ...launch, GATE_TECH_CART_ORDERS: 'true' })).toMatch(/GATE_TECH_CART_ORDERS changed/);
+    expect(liveStopReason({ ...on, GATE_OFFICE_CART_ORDERS: 'false' }, { ...launch, GATE_OFFICE_CART_ORDERS: 'true' })).toMatch(/GATE_OFFICE_CART_ORDERS changed/);
     const capped = { ...launch, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     const liveCapped = { ...on, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     expect(liveStopReason(liveCapped, capped)).toBeNull();
@@ -363,7 +364,7 @@ describe('the Mac run', () => {
 
 describe("a technician's cart line (source cart_order)", () => {
   afterEach(() => { delete process.env.GATE_TECH_CART_ORDERS; });
-  const cartRequest = () => request({ source: 'cart_order', requested_quantity: '1', metadata: { vendorId: 'v-siteone', cart: { state: 'approved', maxCents: 24000 } } });
+  const cartRequest = () => request({ source: 'cart_order', requested_quantity: '1', metadata: { vendorId: 'v-siteone', cart: { state: 'approved', at: NOW.toISOString(), maxCents: 24000 } } });
   const claim = async (state, env) => {
     const registry = { siteone: { configured: () => true, quotesAtPlace: true, packagedQuantity: true, place: jest.fn() } };
     return dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: registry, now: NOW, env });
