@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Mic } from "lucide-react";
 import useModalFocus from "../../hooks/useModalFocus";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -46,10 +46,10 @@ function SentNote({ messages }) {
 const markDone = (answers) => Promise.all(answers.map((answer) => adminFetch(`/tech/office-chat/${answer.id}/got-it`, { method: "POST" })));
 
 // What the office said, each under the question it is for. Answers in a row to one question name it once.
-function OfficeAnswers({ chat }) {
+function OfficeAnswers({ chat, sending, onDone }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { messages, waiting, load, setOpen } = chat;
+  const { messages, waiting, load } = chat;
   if (!waiting.length) return null;
   const questions = new Map(messages.map((message) => [message.id, message]));
   const askedFor = (answer, i) => (waiting[i - 1]?.replyToId === answer.replyToId ? null : questions.get(answer.replyToId));
@@ -59,7 +59,7 @@ function OfficeAnswers({ chat }) {
     try {
       await markDone(waiting);
       await load();
-      setOpen(false);
+      onDone();
     } catch {
       setError("That did not save. Tap Done again.");
     } finally {
@@ -79,7 +79,7 @@ function OfficeAnswers({ chat }) {
         );
       })}
       {error && <p role="alert" className="tf-alert tf-error">{error}</p>}
-      <button type="button" className="tf-button tf-primary" disabled={busy} onClick={done}>Done</button>
+      <button type="button" className="tf-button tf-primary" disabled={busy || sending} onClick={done}>Done</button>
     </section>
   );
 }
@@ -96,9 +96,12 @@ export function MessageOfficeButton({ chat }) {
   </>;
 }
 
-function SheetBody({ chat, stopKey, onSending }) {
+function SheetBody({ chat, stopKey, sending, onSending }) {
   // With an answer to read first, the mic waits for a tap.
   const [autoListen] = useState(chat.waiting.length === 0);
+  // Done closes the sheet only when no reply is under way: closing would lose its words and photos.
+  const drafting = useRef(false);
+  const onDraft = useCallback((draft) => { drafting.current = draft; }, []);
   const sent = (message) => {
     const answered = chat.waiting;
     chat.addSent(message);
@@ -109,9 +112,9 @@ function SheetBody({ chat, stopKey, onSending }) {
   };
   return (
     <div className="tf-drawer-body">
-      <OfficeAnswers chat={chat} />
+      <OfficeAnswers chat={chat} sending={sending} onDone={() => { if (!drafting.current) chat.setOpen(false); }} />
       <SentNote messages={chat.messages} />
-      <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen={autoListen} onSending={onSending} onSent={sent} />
+      <StaffChatComposer path="/tech/office-chat" fields={{ stopKey }} autoListen={autoListen} onDraft={onDraft} onSending={onSending} onSent={sent} />
     </div>
   );
 }
@@ -129,7 +132,7 @@ export function MessageOfficeSheet({ chat, stopKey }) {
           <strong>Office</strong>
           <button type="button" className="tf-button" disabled={sending} onClick={close}>Cancel</button>
         </div>
-        <SheetBody chat={chat} stopKey={stopKey} onSending={setSending} />
+        <SheetBody chat={chat} stopKey={stopKey} sending={sending} onSending={setSending} />
       </div>
     </div>
   );

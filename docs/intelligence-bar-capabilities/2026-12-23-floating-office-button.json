@@ -24,7 +24,7 @@
     "module": "shared admin",
     "ui": {
       "file": "client/src/components/tech/MessageOffice.jsx",
-      "line": 144,
+      "line": 147,
       "handler": "MessageOffice"
     },
     "operation": {

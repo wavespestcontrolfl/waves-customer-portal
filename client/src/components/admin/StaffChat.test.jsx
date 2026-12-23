@@ -104,6 +104,24 @@ test("a reply marks the answer above it done, and the button says Sent", async (
   expect(screen.getByText("Sent")).toBeTruthy();
 });
 
+test("Done keeps the sheet open while a reply is written, and waits while one is sending", async () => {
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer] });
+  render(<Tech />);
+  fireEvent.click(await screen.findByRole("button", { name: "Office, 1 new" }));
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Which bell?" } });
+  let fail;
+  adminFetch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+  fireEvent.click(screen.getByText("Send"));
+  await waitFor(() => expect(fail).toBeTruthy());
+  expect(screen.getByText("Done").disabled).toBe(true);
+  fail(new TypeError("Load failed"));
+  await waitFor(() => expect(screen.getByText("Done").disabled).toBe(false));
+  adminFetch.mockResolvedValue({ enabled: true, messages: [question, { ...answer, gotItAt: new Date().toISOString() }] });
+  fireEvent.click(screen.getByText("Done"));
+  await waitFor(() => expect(screen.queryByText("Ring the bell")).toBeNull());
+  expect(screen.getByLabelText("Message").value).toBe("Which bell?");
+});
+
 test("an old question no longer shows as sent", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [{ ...question, createdAt: new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString() }] });
   render(<Tech />);
