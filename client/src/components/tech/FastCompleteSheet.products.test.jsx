@@ -9,6 +9,9 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteSheet, { isSendableRateUnit } from './FastCompleteSheet';
+import { mergeRowPatch, normalizeRowAmountPatch } from './FastCompleteProductSizing';
+import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
+import { productUnits } from '../../lib/fast-complete-products';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import { formatMeasuredAmount } from '../../lib/mix-amount';
 
@@ -532,6 +535,18 @@ describe('gallons sprayed on an added product', () => {
     expect(screen.getByRole('button', { name: /^Demand CS — 1½ gal · / })).toBeTruthy();
     fillVisit();
     expect(productIn(await completeBody(request), 'demand')).toMatchObject({ sprayedGallons: 1.5, totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.2, rateUnit: 'fl_oz/gal' });
+  });
+
+  test('a rate the technician types is the strength for these gallons and the next ones', () => {
+    const picked = { product: TAURUS_BY_THE_GALLON, name: 'Demand CS', ...productUnits(TAURUS_BY_THE_GALLON, { method: 'spot_treatment' }), amountUnit: 'fl_oz' };
+    const each = (row) => perGallonOf(row, 'spot_treatment');
+    const two = { ...picked, ...gallonsPatch(picked, each(picked), { sprayedGallons: 2 }) };
+    expect(two.totalAmount).toBe('0.4');
+    const typed = mergeRowPatch(two, normalizeRowAmountPatch(two, { rateInput: '0.8' }, 'spot_treatment'));
+    expect(typed).toMatchObject({ rateInput: '0.8', totalAmount: '1.6', sprayedGallons: 2 });
+    const three = { ...typed, ...gallonsPatch(typed, each(typed), { sprayedGallons: 3 }) };
+    expect(three).toMatchObject({ rateInput: '0.8', totalAmount: '2.4' });
+    expect(gallonsPatch(three, each(three), { sprayedGallons: 1 }).totalAmount).toBe('0.8');
   });
 
   test('an amount typed over it stands, with no gallons or rate recorded beside it', async () => {

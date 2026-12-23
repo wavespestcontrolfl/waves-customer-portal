@@ -25,7 +25,9 @@ export function mixRateFor(product, { cardDefaults, houseMix }) {
 export function perGallonOf(row, method) {
   if (!SPRAYED.has(method)) return null;
   const catalog = resolveRatePrefill(row.product, { serviceLine: 'pest' });
-  const amount = Number(row.mixRate ?? catalog.rate);
+  // A rate the technician typed for this way of spraying is the strength that went out.
+  const typed = !row.rateAutoSized && row.rateMethod === method && Number(row.rateInput) > 0;
+  const amount = Number(typed ? row.rateInput : row.mixRate ?? catalog.rate);
   const perGallon = isPerGallonUnit(catalog.rateUnit) && measureUnit(catalog.rateUnit, row.dimension);
   // The house mix's rates are fluid ounces whatever the catalog keeps them in.
   const unit = perGallon || (row.mixRate && houseMixKey(row.name) ? 'fl_oz' : null);
@@ -50,6 +52,7 @@ export function gallonsPatch(row, each, patch) {
   const amount = gallons && Math.round(convertAmount(each.amount * gallons, each.unit, unit, row.dimension) * 1000) / 1000;
   return {
     ...patch,
+    mixRate: String(each.amount),
     totalAmount: amount ? String(amount) : '',
     amountUnit: unit,
     rateInput: String(each.amount),

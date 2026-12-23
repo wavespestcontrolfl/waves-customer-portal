@@ -165,7 +165,10 @@ export function normalizeRowAmountPatch(row, patch, method) {
   if ('rateInput' in patch) {
     // Preserve the displayed rate unit (e.g. fl_oz/gal) when the tech edits the rate box;
     // clear only the automatic sizing flag so manual edits are never silently converted to bare oz.
-    return { ...patch, rateMethod: method, rateUnitOverride: row?.rateUnitOverride ?? null, rateAutoSized: false };
+    const typed = { ...patch, rateMethod: method, rateUnitOverride: row?.rateUnitOverride ?? null, rateAutoSized: false };
+    // A new strength for gallons already picked changes the amount that went in them.
+    const each = gallonsOf(row) && perGallonOf({ ...row, ...typed }, method);
+    return each ? { ...typed, sprayedGallons: row.sprayedGallons, totalAmount: gallonsPatch(row, each, {}).totalAmount } : typed;
   }
   if (row?.rateAutoSized && ('totalAmount' in patch || 'amountUnit' in patch)) {
     return { ...patch, rateInput: null, rateMethod: null, rateUnitOverride: null, rateAutoSized: false };

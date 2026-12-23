@@ -2,6 +2,7 @@
 // Extracted out of FastCompleteSheet.jsx to keep the main sheet within the god-file growth cap.
 
 import { submittedAmount } from '../../lib/measure-units';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
 import { SEND_LABEL, techTipsOf, submissionHolds } from './FastCompleteParts';
@@ -127,6 +128,7 @@ export function oneTapVisitCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
