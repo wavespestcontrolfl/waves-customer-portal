@@ -90,14 +90,14 @@ describe('suggestedTreeShrubDose & bait dosage', () => {
   });
 
   const mix = [
-    { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '0.3', amountUnit: 'fl_oz' },
+    { productId: 't1', name: 'Taurus SC', active: true, totalAmount: '0.292', amountUnit: 'fl_oz' },
     { productId: 'c1', name: 'LESCO Crosscheck Plus', active: true, totalAmount: '1.25', amountUnit: 'fl_oz' },
   ];
 
   it('gives Taurus and Crosscheck their own tanks, sized by the feet around the home', () => {
     const hints = { homeSqft: 2500, linearFtPerimeter: 265 };
     const sized = applyPropertySizedPestRows(mix, hints);
-    expect(sized[0]).toMatchObject({ totalAmount: '0.3', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
+    expect(sized[0]).toMatchObject({ totalAmount: '0.292', rateInput: '0.4', rateUnitOverride: 'fl_oz/gal' });
     expect(sized[1]).toMatchObject({ totalAmount: '1.4', amountUnit: 'fl_oz', rateInput: '0.625', rateUnitOverride: 'fl_oz/gal', rateAutoSized: true });
     expect(productSizingBadge({ houseMix: true, rows: sized, dosageHints: hints })).toEqual({
       text: 'Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 2,500 sq ft · 265 ft around',

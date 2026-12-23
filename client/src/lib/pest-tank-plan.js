@@ -31,6 +31,4 @@ export function pestTankPlan(card, picked = null) {
   };
 }
 
-// Under 1 fl oz goes in with measuring spoons: down to the eighth of a teaspoon (48 to the fl oz), never over the label rate.
-const spoonable = (flOz) => (flOz < 1 ? Math.floor(flOz * 48 + 1e-9) / 48 : flOz);
-export const fillAmounts = ({ perGallon }, gallons) => tankFills(gallons).map((fill) => formatMeasuredRange(spoonable(amountInTank(perGallon.amount, fill)), null, perGallon.unit));
+export const fillAmounts = ({ perGallon }, gallons) => tankFills(gallons).map((fill) => formatMeasuredRange(amountInTank(perGallon.amount, fill), null, perGallon.unit));

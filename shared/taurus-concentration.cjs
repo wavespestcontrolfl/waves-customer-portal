@@ -23,8 +23,8 @@ const TAURUS_LOW_RATE_SINCE = '2026-11-20';
 // 1.6 fl oz per 4 gal: the house concentration and the house amount.
 const LOW_RATE_MAX_FL_OZ_PER_GAL = 0.4;
 const HOUSE_TAURUS_FL_OZ = 1.6;
-// Since 2026-12-23 Taurus has its own tank, still 0.4 fl oz per gal: the close-out opens on 0.3 fl oz in ¾ gal (pest-default-mix.js).
-const HOUSE_TAURUS_TANK_FL_OZ = 0.3;
+// Since 2026-12-23 Taurus has its own tank, still 0.4 fl oz per gal: the close-out opens on 0.292 fl oz (1¾ tsp) in ¾ gal (pest-default-mix.js).
+const HOUSE_TAURUS_TANK_FL_OZ = 0.292;
 const HIGH_DILUTION_PERCENT = 0.06;
 const TSP_PER_FL_OZ = 6;
 // Float slack for converted amounts (9.6 tsp is 1.5999999999999999 fl oz).

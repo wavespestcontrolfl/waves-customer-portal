@@ -15,12 +15,14 @@ const PICKER_FEET = [150, 200, DEFAULT_HOME_FEET, 300, 400];
 
 const quarterDown = (gallons) => Math.max(0.25, Math.floor(gallons * 4 + 1e-9) / 4);
 export const tankFills = (gallons) => (gallons > FULL_TANK ? [FULL_TANK, ...tankFills(gallons - FULL_TANK)] : [gallons]);
-// Measurable, never over: 1 fl oz and up goes down to the nearest 0.05; less than that is measured in teaspoons.
+// What a technician can measure, never over: 1 fl oz and up goes down to the nearest 0.05, less than that to the eighth of a
+// teaspoon (48 to the fl oz). The Job tab shows this and the close-out records it.
 export function amountInTank(perGallon, gallons) {
   const amount = perGallon * gallons;
-  return amount >= 1 ? Math.floor(amount * 20 + 1e-9) / 20 : Math.round(amount * 1000) / 1000;
+  const steps = amount >= 1 ? 20 : 48;
+  return Math.floor(amount * steps + 1e-9) / steps;
 }
-const amountFor = (perGallon, gallons) => Math.round(tankFills(gallons).reduce((sum, fill) => sum + amountInTank(perGallon, fill), 0) * 1000) / 1000;
+const amountFor = (perGallon, gallons) => tankFills(gallons).reduce((sum, fill) => sum + amountInTank(perGallon, fill), 0);
 
 /** The gallons in each tank, and each product's total for the visit in fl oz. */
 export function pestTanks(feet) {

@@ -243,7 +243,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
-    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.3 });
+    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.292 });
   });
 
   test('the gate going off since the sheet opened (404) stops the read, and the report is still written', async () => {

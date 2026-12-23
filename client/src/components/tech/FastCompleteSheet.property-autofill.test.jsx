@@ -95,28 +95,28 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('1.8');
+    expect(screen.getByLabelText('Taurus SC').value).toBe('1.75');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.85');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
 
     // 1-tap switch to a 400 ft home keeps Taurus stamped at 0.4 fl oz/gal (still 0.03%, no false over-limit warning).
     fireEvent.click(screen.getByRole('button', { name: '400 ft' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('3');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('2.15');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.31');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.25');
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
 
     // P0: Changing unit to gal clears auto-stamped 0.4 rate (128x volume -> 0.06% warning) AND
-    // tapping the home's own size MUST reset amountUnit back to fl_oz (never 0.3 gal!).
+    // tapping the home's own size MUST reset amountUnit back to fl_oz (never 0.292 gal).
     fireEvent.change(screen.getByLabelText('Unit for Taurus SC'), { target: { value: 'gal' } });
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
     expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
     expect(screen.getByTestId('product-sizing-badge').textContent).toBe('Custom · Home 3,200 sq ft · about 250 ft around');
 
     fireEvent.click(screen.getByRole('button', { name: 'This home, 250 ft' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('0.3');
+    expect(screen.getByLabelText('Taurus SC').value).toBe('0.292');
     expect(screen.getByLabelText('Unit for Taurus SC').value).toBe('fl_oz');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
@@ -162,7 +162,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     const taurusLine = submittedPayload.products.find((p) => p.productId === 'tau');
     expect(taurusLine).toMatchObject({
       applicationMethod: 'perimeter_spray',
-      totalAmount: 0.3,
+      totalAmount: 0.292,
       amountUnit: 'fl_oz',
       rate: 0.4,
       rateUnit: 'fl_oz/gal',
@@ -229,7 +229,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
     expect(screen.queryByLabelText('Taurus SC')).toBeNull();
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.55');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.94');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.875');
   });
 
   test('Mosquito auto-fills editable Polyzone + Tekko Pro from treatable area; unknown area stays blank with clear label', async () => {

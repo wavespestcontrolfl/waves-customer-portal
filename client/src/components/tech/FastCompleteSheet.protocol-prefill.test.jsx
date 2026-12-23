@@ -141,15 +141,15 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'This home, 275 ft' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('1.8');
+    expect(screen.getByLabelText('Taurus SC').value).toBe('1.75');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.85');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
 
     fireEvent.click(screen.getByRole('button', { name: '400 ft' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('3');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.31');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.25');
   });
 
   test('Bee/Wasp shows 1-tap protocol picker pills with blank seeded products', async () => {

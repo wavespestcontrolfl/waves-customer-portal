@@ -20,10 +20,10 @@ describe('isPestDefaultMixVisit: trap-only retainer plans (owner 2026-11-19)', (
     expect(isPestDefaultMixVisit({ serviceType })).toBe(true);
   });
 
-  it('the house mix: Taurus SC 0.3, Crosscheck 1.25, surfactant 0.125: the two tanks for a home with no size on file', () => {
-    expect(PEST_DEFAULT_MIX.map((entry) => entry.totalAmount)).toEqual([0.3, 1.25, 0.125]);
+  it('the house mix: Taurus SC 0.292, Crosscheck 1.25, surfactant 0.125: the two tanks for a home with no size on file', () => {
+    expect(PEST_DEFAULT_MIX.map((entry) => entry.totalAmount)).toEqual([0.292, 1.25, 0.125]);
     const tanks = pestTanks(DEFAULT_HOME_FEET);
-    expect([tanks.taurus, tanks.crosscheck, tanks.surfactant]).toEqual([0.3, 1.25, 0.125]);
+    expect(PEST_DEFAULT_MIX.map((entry, i) => entry.totalAmount - [tanks.taurus, tanks.crosscheck, tanks.surfactant][i]).every((gap) => Math.abs(gap) < 0.0005)).toBe(true);
   });
 
   // Crosscheck Plus label (EPA 10404-120): at most 1 fl oz per 1,000 sq ft. The tank goes out at the Taurus label's volume,

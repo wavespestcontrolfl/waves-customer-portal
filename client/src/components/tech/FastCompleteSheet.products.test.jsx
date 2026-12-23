@@ -286,7 +286,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     ]);
 
     const body = await completeBody(request);
-    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', targets: ['Ants'] });
+    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz', targets: ['Ants'] });
   });
 
   // Owner 2026-10-20, "dont block": /complete takes the stock below zero instead.
@@ -298,7 +298,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     expect(screen.queryByText(/Update inventory or remove it/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
     const body = await completeBody(request);
-    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz' });
+    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz' });
   });
 
   test('a stock the amount can\'t be counted against is flagged but never holds Complete', async () => {
@@ -393,7 +393,7 @@ describe('FastCompleteSheet added product amounts', () => {
   });
 
   test('the house mix keeps its own units: a usual unit never relabels a house total', async () => {
-    // Taurus usually logged in gal: its house 0.3 fl oz must not open as 0.3 gal.
+    // Taurus usually logged in gal: its house 0.292 fl oz must not open as 0.292 gal.
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
     expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
     // The surfactant's 0.125 fl oz is ¾ tsp on its tile and in Edit amounts.
@@ -403,7 +403,7 @@ describe('FastCompleteSheet added product amounts', () => {
 
     fillVisit();
     const body = await completeBody(request);
-    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz' });
+    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz' });
     expect(productIn(body, 'lesco')).toMatchObject({ totalAmount: 0.125, amountUnit: 'fl_oz' });
   });
 
@@ -477,7 +477,7 @@ describe('FastCompleteSheet added product amounts', () => {
     expectNoRate(productIn(body, 'gentrol'));
     expect(productIn(body, 'advion')).toMatchObject({ rate: 0.5, rateUnit: 'g/spot', totalAmount: 2, amountUnit: 'g' });
     // The house mix still starts at the rate the full form seeds.
-    expect(productIn(body, 'taurus')).toMatchObject({ rate: 0.3, rateUnit: 'oz' });
+    expect(productIn(body, 'taurus')).toMatchObject({ rate: 0.292, rateUnit: 'oz' });
   });
 
   test('a label rate kept in mL is neither shown nor recorded', async () => {
@@ -489,7 +489,7 @@ describe('FastCompleteSheet added product amounts', () => {
     expect(screen.queryByLabelText('Taurus SC rate')).toBeNull();
     fillVisit();
     const taurus = productIn(await completeBody(request), 'taurus');
-    expect(taurus).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz' });
+    expect(taurus).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz' });
     expectNoRate(taurus);
   });
 

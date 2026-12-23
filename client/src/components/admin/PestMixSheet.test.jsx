@@ -4,6 +4,7 @@ import React from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import protocols from "../../../../server/config/protocols.json";
+import { pestTankPatches } from "../../lib/fast-complete-dosage";
 import { fillAmounts } from "../../lib/pest-tank-plan";
 import { pestTanks } from "../../lib/pest-tanks";
 import { visitProtocolForAsk } from "../../lib/visit-product-rates";
@@ -109,13 +110,16 @@ describe("the pest mix sheet", () => {
     }
   });
 
-  it("puts in what the close-out records for the same home", () => {
-    const [crosscheck, taurus] = HOUSE;
-    for (const feet of [150, 220, 300, 400]) {
+  it("has the close-out record what the tab tells the technician to measure", () => {
+    const [crosscheck, taurus, surfactant] = HOUSE;
+    const rows = [["t", taurus], ["c", crosscheck], ["s", surfactant]].map(([productId, row]) => ({ productId, name: row.product, active: true, amountUnit: "fl_oz" }));
+    for (const feet of [150, 200, 220, 300, 400]) {
       const tanks = pestTanks(feet);
-      const same = (row, gallons, total) => expect(fillAmounts(row, gallons)).toEqual(fillAmounts({ perGallon: { amount: total, unit: "fl oz" } }, 1));
-      same(taurus, tanks.taurusGal, tanks.taurus);
-      same(crosscheck, tanks.crosscheckGal, tanks.crosscheck);
+      const recorded = pestTankPatches(rows, feet);
+      const told = (row, gallons) => Number(fillAmounts(row, gallons)[0].replace(/ (tsp|fl oz)$/, "").replace(/([½¼¾⅛⅜⅝⅞])$/, (mark) => `.${{ "½": 5, "¼": 25, "¾": 75, "⅛": 125, "⅜": 375, "⅝": 625, "⅞": 875 }[mark]}`)) / (/tsp$/.test(fillAmounts(row, gallons)[0]) ? 6 : 1);
+      expect(Math.abs(Number(recorded.t.totalAmount) - told(taurus, tanks.taurusGal))).toBeLessThan(0.0006); // saved to 3 decimals
+      expect(Math.abs(Number(recorded.c.totalAmount) - told(crosscheck, tanks.crosscheckGal))).toBeLessThan(0.0006); // saved to 3 decimals
+      expect(Math.abs(Number(recorded.s.totalAmount) - told(surfactant, tanks.crosscheckGal))).toBeLessThan(0.0006); // saved to 3 decimals
     }
   });
 

@@ -139,9 +139,9 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 140, areaUnit: 'linear_ft', applicationArea: 'Outside' });
     // At perimeter spray the shared resolver gives the house mix's own rate
-    // for Taurus (0.3 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
+    // for Taurus (0.292 oz, the mix's total) — what the full form seeds. The amount keeps the fl oz the tile
     // showed: a liquid is never recorded in a bare oz.
-    expect(taurus).toMatchObject({ rate: 0.3, rateUnit: 'oz', amountUnit: 'fl_oz' });
+    expect(taurus).toMatchObject({ rate: 0.292, rateUnit: 'oz', amountUnit: 'fl_oz' });
     expect(taurus.targets).toEqual(['Ants', 'Palmetto bugs']);
     expect(body.products.map((p) => p.productId).sort()).toEqual(['surfactant', 'talstar', 'taurus']);
   }, 15000);
@@ -198,7 +198,7 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     // The unit follows the method, as the full form's resolver seeds it: at
     // spot treatment Taurus's per-basis label (fl oz/gal) records fl oz.
-    expect(taurus).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+    expect(taurus).toMatchObject({ totalAmount: 0.292, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // The rate is resolved at the method actually sent, in the label's own
     // unit; the house Taurus row is the house mix's concentration (1.6 fl oz
     // in 4 gal = 0.4 fl oz/gal), not the label band's low end.
@@ -464,9 +464,9 @@ describe('FastCompleteSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
-    // The house default is the mix's 0.3 oz in the tank, not Taurus's 0.2-0.8
+    // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
     // fl oz per gallon label, so there is no label maximum to be over.
-    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.3');
+    expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.292');
     expect(screen.queryByText(/label max/)).toBeNull();
   });
 

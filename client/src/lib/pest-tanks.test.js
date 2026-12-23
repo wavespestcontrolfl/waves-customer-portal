@@ -14,9 +14,9 @@ describe('pest tanks', () => {
     }
   });
 
-  it('works out each tank from the feet around the home', () => {
-    expect(pestTanks(200)).toEqual({ taurusGal: 0.5, crosscheckGal: 1.75, taurus: 0.2, crosscheck: 1.05, surfactant: 0.109 });
-    expect(pestTanks(500)).toMatchObject({ taurusGal: 1.5, crosscheckGal: 4.5, crosscheck: 2.813 });
+  it('works out each tank from the feet around the home, in amounts a spoon measures', () => {
+    expect(pestTanks(200)).toEqual({ taurusGal: 0.5, crosscheckGal: 1.75, taurus: 9 / 48, crosscheck: 1.05, surfactant: 5 / 48 });
+    expect(pestTanks(500)).toMatchObject({ taurusGal: 1.5, crosscheckGal: 4.5, crosscheck: 2.8125 });
   });
 
   it('uses measured feet first, then the square feet, then a typical home', () => {

@@ -230,8 +230,7 @@ export function suggestedStationBaitDose(row, stationBait, servicedOrActiveCount
 }
 
 function formatMixAmountForUnit(flOz, amountUnit) {
-  if (amountUnit === 'tsp') return String(Math.round(flOz * TSP_PER_FL_OZ * 100) / 100);
-  return String(flOz);
+  return String(Math.round(flOz * (amountUnit === 'tsp' ? TSP_PER_FL_OZ : 1) * 1000) / 1000);
 }
 
 const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
