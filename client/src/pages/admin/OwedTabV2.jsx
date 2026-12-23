@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 // client/src/pages/admin/OwedTabV2.jsx
 // Communications → Owed: every open promise across calls, overdue first.
@@ -464,7 +465,7 @@ export default function OwedTabV2({ navigation }) {
               <div className="text-ink-primary">{row.description}</div>
               <div className="text-ink-secondary flex flex-wrap items-center gap-x-2">
                 {row.customer_id ? (
-                  <a className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>{whoLabel(row)}</a>
+                  <AdminLink className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>{whoLabel(row)}</AdminLink>
                 ) : (
                   <span className="font-mono u-nums">{whoLabel(row)}</span>
                 )}

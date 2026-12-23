@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { OpenRecordForAsk } from "../../hooks/useIntelligenceBarPageData";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -359,9 +360,9 @@ function LeadOwedPromises({ leadId }) {
       {rows.length > LEAD_OWED_LIMIT && (
         <div className="text-ink-secondary text-ui-body">
           More promises are owed on this lead —{" "}
-          <a href="/admin/communications#tab=owed" className="text-zinc-900">
+          <AdminLink href="/admin/communications#tab=owed" className="text-zinc-900">
             open the Owed tab
-          </a>{" "}
+          </AdminLink>{" "}
           for the full queue.
         </div>
       )}

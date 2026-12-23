@@ -722,11 +722,19 @@ const PALM_LISTS = {
   lethalBronzing: ['Palm Lethal Bronzing Injection'],
   treeAge: ['Palm Tree-Age Injection'],
 };
+const PROPIZOL_LIST = 'Palm Fusarium Wilt Injection';
+// Beside the fungal list when the quote did not save which product was picked: no rows, only a warning.
+const FUNGAL_PRODUCT_NOT_SAVED = 'Palm Fungal Injection: product not saved';
+
+function fungalPalmLists(selectedProduct) {
+  if (selectedProduct === 'Propizol') return [PROPIZOL_LIST];
+  return selectedProduct ? PALM_LISTS.fungal : [...PALM_LISTS.fungal, FUNGAL_PRODUCT_NOT_SAVED];
+}
 
 // Lists that hold the product for ONE station or ONE palm: a visit costs the list times the count on the quote.
 const PER_COUNT_TYPES = new Map([
   ['Rodent Bait', 'station'], ['Commercial Rodent Bait', 'station'],
-  ...Object.values(PALM_LISTS).flat().map((type) => [type, 'palm']),
+  ...[...Object.values(PALM_LISTS).flat(), PROPIZOL_LIST].map((type) => [type, 'palm']),
 ]);
 
 function inventoryCostFromRows(serviceKey, dimensions, inventory, serviceTypesOverride = null, serviceTypeFixedMultipliers = {}) {
@@ -745,7 +753,7 @@ function inventoryCostFromRows(serviceKey, dimensions, inventory, serviceTypesOv
   if (!rows.length) return { status: 'missing_cogs', totalPerVisit: 0, annualCost: 0, lines: [], warnings: ['No inventory COGS rows mapped'] };
 
   const areaSqFt = Number(dimensions[map.areaField] || 0);
-  const warnings = [];
+  const warnings = serviceTypes.includes(FUNGAL_PRODUCT_NOT_SAVED) ? ['Fungal product not saved, so the cost uses PHOSPHO-jet'] : [];
   let totalPerVisit = 0;
   let fixedCost = 0;
   const lines = rows.map((row) => {
@@ -1196,7 +1204,8 @@ function withPalmLists(lines, container) {
   if (palmLines.length !== 1 || !row) return lines;
   const { treatments } = require('./pricing-engine/constants').PALM;
   const labels = { ...treatments, combo: { label: 'Nutrition + Insecticide' } };
-  const lists = PALM_LISTS[row.treatmentType || Object.keys(labels).find((key) => labels[key].label === row.treatmentLabel)];
+  const treatment = row.treatmentType || Object.keys(labels).find((key) => labels[key].label === row.treatmentLabel);
+  const lists = treatment === 'fungal' ? fungalPalmLists(row.selectedProduct) : PALM_LISTS[treatment];
   if (!lists) return lines;
   const palms = Number(row.palmCount ?? row.palms);
   Object.assign(palmLines[0], {

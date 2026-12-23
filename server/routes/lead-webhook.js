@@ -40,6 +40,7 @@ const {
   formatSmsUnavailableSentence,
   normalizeWalkupTechId,
   resolveWalkupTech,
+  resolveFormTech,
   resolveWalkupLeadSourceId,
   walkupBellSource,
   resolveLeadCityAndLocation,
@@ -291,7 +292,7 @@ async function resolveLeadSourceId(leadSource, utmContent) {
  * Returns true if the response was already sent (either 400 out_of_area or
  * 200 held); returns false so the caller falls through to the 403 refusal.
  */
-async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
+async function handleUnverifiedTokenlessHold(req, res, body, turnstile, receivedAt) {
   if (turnstile.reason !== 'missing_token' || !isEnabled('leadUnverifiedHold') || !isHoldableTokenlessPost(req)) {
     return false;
   }
@@ -307,7 +308,7 @@ async function handleUnverifiedTokenlessHold(req, res, body, turnstile) {
     })) {
       return true;
     }
-    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake);
+    const holdAttr = await resolveUnverifiedHoldAttribution(heldIntake, receivedAt);
     const held = await holdUnverifiedLead({
       intake: heldIntake,
       commercialFields: commercialLeadFields(evaluateLeadEstimateAutomationReadiness({
@@ -403,7 +404,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
           `(enforced=${turnstile.enforced}, gate=${isEnabled('leadTurnstile')})`
       );
       if (isEnabled('leadTurnstile') && turnstile.enforced) {
-        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile)) return;
+        if (await handleUnverifiedTokenlessHold(req, res, body, turnstile, leadReceivedAt)) return;
         return res.status(403).json({ error: 'Verification failed. Please try again.' });
       }
     }
@@ -469,7 +470,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     const signHostNote = signHost
       ? `Saw our yard sign at: ${signHost} (neighbor page; that home gets a $25 thank-you credit after a new customer's first service)`
       : '';
-    const walkupTech = await resolveWalkupTech(walkupTechId);
+    const walkupTech = await resolveFormTech(intake, { receivedAt: leadReceivedAt });
     const walkupTechNote = walkupScanNote(walkupTech);
     // The quiz pages' three tap answers (services/lead-quiz.js): fixed tokens,
     // never typed text. They ride on the lead's extracted_data, both Customer
@@ -1757,8 +1758,8 @@ function normalizeSignHost(value) {
   return Array.from(cleaned).slice(0, SIGN_HOST_MAX_LENGTH).join('').trim();
 }
 
-async function resolveUnverifiedHoldAttribution(heldIntake) {
-  const walkupTech = await resolveWalkupTech(heldIntake.walkupTechId);
+async function resolveUnverifiedHoldAttribution(heldIntake, receivedAt) {
+  const walkupTech = await resolveFormTech(heldIntake, { receivedAt });
   const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
   const leadSourceId = await resolveWalkupLeadSourceId({
     walkupTech,
@@ -1884,7 +1885,7 @@ function buildLeadWebhookIntake(body = {}) {
     additionalProperties,
     ...attribution,
     formId: body.form_id || body['Form Id'] || '',
-    formName: body.form_name || body['Form Name'] || body.source || '',
+    formName: body.form_name || body['Form Name'] || body.source || '', formSource: body.source,
     firstName,
     lastName,
     serviceInterest,
@@ -1902,7 +1903,7 @@ function buildLeadWebhookIntake(body = {}) {
     heardAboutPrompt: sanitizeHeardAboutPrompt(body.heard_about_prompt, heardAbout),
     // Exact key only, like `message` below — and kept OUT of `message`.
     signHost: normalizeSignHost(body.sign_host),
-    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id),
+    walkupTechId: normalizeWalkupTechId(body.walkup_tech_id), walkupCode: body.walkup_tech_id,
     // Free-prose message body — the readiness gate's commercial-signal scan
     // reads it (a residential form whose own words describe a commercial
     // premises must park, not auto-price).
@@ -2386,7 +2387,7 @@ module.exports._test = {
   ringCustomerQuoteFormAlert,
   attachVoicemailPrefillLead,
   attachOpenCallLeadByPhone,
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   quizHandoffFor,
   submitsServiceKey,
   normalizeSignHost,
