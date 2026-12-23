@@ -1,0 +1,99 @@
+/**
+ * Contacted leads whose customer booked (owner 2026-12-23).
+ *
+ * Booking wins a lead only when it is the customer's first deal (lead-estimate-link.js). Any other lead of that
+ * customer stayed 'contacted' for good. This closes those as 'handled': the customer booked, so nobody has to work the
+ * lead, and it counts as neither won nor lost, so no win rate or ad report moves (lead-statuses.js).
+ *
+ * It closes a lead only when ALL of these hold:
+ *   - it is 'contacted', linked to a customer, with no follow-up scheduled ahead and no open quote of its own;
+ *   - that customer booked a real visit after the lead came in: on the calendar or done, not a free callback, not a
+ *     Waves Assessment, not the time-less placeholder an accepted quote leaves, not a later visit of an older plan;
+ *   - the visit is not clearly for another service than the lead asked about;
+ *   - nothing the customer asked us is still waiting for an answer (the staleness sweep's own rule);
+ *   - no later event can still win it: the conversion resolver refuses this customer's leads for good.
+ *
+ * Runs with the 6:35 AM staleness sweep. Sends nothing. Staff can reopen a closed lead from its status menu.
+ */
+const db = require('../models/db');
+const logger = require('./logger');
+const { excludeAssessmentBookings } = require('./assessment-booking');
+const { TERMINAL_UNBOOKED_STATUSES } = require('./accepted-unscheduled-estimates');
+const { linesOfServiceName, serviceLinesConflict } = require('./call-estimate-service-match');
+const { whereCustomerAskUnanswered } = require('./lead-staleness');
+
+// The resolver's refusals that never change: the customer already had their first close, or has no lead it could win.
+const NEVER_WON = new Set(['customer_link_established', 'customer_link_not_originating', 'no_open_lead']);
+
+// One row per (lead, visit booked after it).
+function bookedLeadRows(now) {
+  return excludeAssessmentBookings(
+    db('leads')
+      .join('scheduled_services as ss', 'ss.customer_id', 'leads.customer_id')
+      .leftJoin('services as sv', 'sv.id', 'ss.service_id')
+      .leftJoin('scheduled_services as series', 'series.id', 'ss.recurring_parent_id')
+      .where('leads.status', 'contacted')
+      .whereNull('leads.converted_at')
+      .whereNull('leads.deleted_at')
+      .where((q) => q.whereNull('leads.next_follow_up_at').orWhere('leads.next_follow_up_at', '<=', now))
+      .whereNotIn('ss.status', TERMINAL_UNBOOKED_STATUSES)
+      .where((q) => q.whereNot('ss.status', 'pending').orWhereNotNull('ss.window_start'))
+      .whereRaw('ss.is_callback IS NOT TRUE')
+      .whereRaw('COALESCE(series.created_at, ss.created_at) > leads.created_at')
+      .whereNotExists(function openQuote() {
+        this.select(1).from('estimates as le')
+          .whereRaw("(le.id = leads.estimate_id OR le.estimate_data->>'lead_id' = leads.id::text)")
+          .whereIn('le.status', ['sent', 'viewed'])
+          .whereNull('le.archived_at')
+          .where((q) => q.whereNull('le.expires_at').orWhere('le.expires_at', '>', now));
+      })
+      .modify((q) => whereCustomerAskUnanswered(q, { now })),
+    'ss',
+    'sv',
+  ).select('leads.id', 'leads.customer_id', 'leads.service_interest', 'ss.id as visit_id', 'ss.service_type');
+}
+
+// Can nothing still win a lead of this customer? With several open leads the resolver only says "ambiguous"; a deal
+// already won settles it. Anything else, a failed lookup included, leaves the lead open.
+async function neverWon(customerId) {
+  const { invoiceSentConversionTargets, customerHasWonLead } = require('./lead-estimate-link');
+  const { reason } = await invoiceSentConversionTargets(customerId);
+  return NEVER_WON.has(reason) || (reason === 'ambiguous_customer_link' && customerHasWonLead(db, customerId));
+}
+
+async function closeLead(row, now) {
+  return db.transaction(async (trx) => {
+    const closed = await trx('leads')
+      .where({ id: row.id, customer_id: row.customer_id, status: 'contacted' })
+      .whereNull('deleted_at')
+      .update({ status: 'handled', updated_at: now });
+    if (!closed) return 0;
+    await trx('lead_activities').insert({
+      lead_id: row.id,
+      activity_type: 'status_change',
+      description: 'Closed on its own: the customer booked a visit',
+      performed_by: 'system',
+      metadata: JSON.stringify({ auto: true, reason: 'customer_booked', scheduled_service_id: row.visit_id }),
+    });
+    return 1;
+  });
+}
+
+// Never throws: the staleness sweep runs after it. Returns how many leads it closed.
+async function closeBookedLeads({ now = new Date() } = {}) {
+  let closed = 0;
+  try {
+    const rows = (await bookedLeadRows(now))
+      .filter((row) => !serviceLinesConflict(linesOfServiceName(row.service_interest), linesOfServiceName(row.service_type)));
+    for (const row of new Map(rows.map((r) => [r.id, r])).values()) {
+      if (await neverWon(row.customer_id)) closed += await closeLead(row, now);
+    }
+  } catch (err) {
+    // Never err.message: a Knex error carries the SQL with its bindings.
+    logger.error(`[lead-booked-close] failed (${err?.code || 'no code'})`);
+  }
+  logger.info(`[lead-booked-close] closed=${closed}`);
+  return closed;
+}
+
+module.exports = { closeBookedLeads };

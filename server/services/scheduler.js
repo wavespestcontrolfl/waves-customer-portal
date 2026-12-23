@@ -9495,12 +9495,13 @@ function initScheduledJobs() {
   // Flips `new` leads to unresponsive after LEAD_STALENESS_DAYS (default 21)
   // with no activity, no future follow-up, and no booked service, so funnel
   // metrics stop counting dead leads as open pipeline. Env 0/empty disables.
+  // First closes contacted leads whose customer booked (lead-booked-close.js).
   // =========================================================================
   cron.schedule('35 6 * * *', async () => {
     logger.info('Running: Lead staleness sweep');
     try {
-      const { runLeadStalenessSweep } = require('./lead-staleness');
-      await runLeadStalenessSweep();
+      await require('./lead-booked-close').closeBookedLeads();
+      await require('./lead-staleness').runLeadStalenessSweep();
     } catch (err) {
       logger.error(`Lead staleness sweep failed: ${err.message}`);
     }
