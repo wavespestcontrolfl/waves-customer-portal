@@ -17230,16 +17230,6 @@ export function CompletionPanel({
     }
     const payload = {
       scheduledServiceId: service.id || null,
-      // The CURRENTLY confirmed assessment: an id grounds exactly that row,
-      // null means a retake is pending, and the field is OMITTED while the
-      // block's existing-assessment lookup is still in flight (the server
-      // then falls back to the visit-linked row) or for non-lawn visits.
-      // Tri-state: true = lookup succeeded (send id or explicit null);
-      // "failed"/false = omit the field so the server grounds from its own
-      // visit-linked lookup (DB truth) instead of trusting a blind client.
-      ...(isLawn && lawnAssessmentReady === true
-        ? { lawnAssessmentId: lawnAssessmentId || null }
-        : {}),
       customerName: service.customerName,
       serviceType: service.serviceType,
       serviceLine: service.serviceLine || service.service_line || undefined,
@@ -17308,9 +17298,6 @@ export function CompletionPanel({
       Boolean(concern) ||
       payload.pestActivityRating !== null ||
       typedHasFindingInput ||
-      // A confirmed photo-scored assessment is substantive visit detail on
-      // its own — a scores-only lawn visit can still generate.
-      Boolean(payload.lawnAssessmentId) ||
       // Reviewed photo captions do NOT open Generate on their own here
       // (pre-push P2, Codex #5145 r1) — GATE_REPORT_PHOTO_CONTENT is a
       // deploy-wide GATE_* flag, not a per-user flag `useFeatureFlag` can
@@ -17322,10 +17309,6 @@ export function CompletionPanel({
       // still RIDE ALONG in the payload above whenever some other input
       // already opens Generate — this only removes them as an independent
       // opener; the server stays the sole authority on whether they count.
-      // The omitted-field fallback state must REACH the server — after a
-      // failed lookup the client can't know whether a visit-linked confirmed
-      // row exists; the server's validated gate decides.
-      (isLawn && lawnAssessmentReady === "failed") ||
       // A marked promise is visit detail the report can speak to (Codex #5516).
       promiseMarksForRequest.length > 0;
     return { payload, hasReportInput };
