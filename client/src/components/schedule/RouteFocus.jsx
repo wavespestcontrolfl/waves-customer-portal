@@ -290,8 +290,10 @@ function PhoneStopFacts({ focus, services, onProtocol }) {
   return (
     <>
       <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
-      {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
-      <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
+      <div className="route-focus-facts">
+        <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
+        {Number.isFinite(rain) && rain >= 40 && <span className="route-focus-rain">{rain}% rain<RainCloud rain={rain} /></span>}
+      </div>
       <DispatchReadinessStrip readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} className="mt-2" />
     </>
   );
