@@ -223,7 +223,7 @@ function deriveLawnLead(reportV2, { sinceLast = null, copyV6 = null, rainfastWat
   const v6 = v6CopyOf(copyV6);
   const lead = {
     headline: pick([v6 && v6.headline, snapshot.statusHeadline], bannerPresent),
-    why: pick([snapshot.rootCause, snapshot.scoreExplanation], bannerPresent),
+    why: pick([snapshot.rootCause], bannerPresent),
     // What Waves applied is a statement of record, not watering advice: a
     // product summary that says "watered in" keeps its place in the lead.
     // With the v6 copy the applied line is ONLY its fixed sentence: the
