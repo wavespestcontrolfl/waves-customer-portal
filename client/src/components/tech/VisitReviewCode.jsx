@@ -10,18 +10,17 @@ import { ReviewTextCompose, useReviewTextOn } from './ReviewTextPanel';
 // answer: nothing shows, because the visit is saved either way.
 // `texting` lives in the saved screen, so its own button can step back while a text is being written.
 function useVisitReviewCode(visitId) {
-  const [url, setUrl] = useState('');
+  const [code, setCode] = useState({ visitId: null, url: '' });
   useEffect(() => {
     let live = true;
-    setUrl('');
     if (visitId) {
       Promise.resolve().then(() => adminFetch(`/tech/visit-review-code/${encodeURIComponent(visitId)}`, { method: 'POST' }))
-        .then((answer) => { if (live) setUrl(answer?.url || ''); })
+        .then((answer) => { if (live) setCode({ visitId, url: answer?.url || '' }); })
         .catch(() => {});
     }
     return () => { live = false; };
   }, [visitId]);
-  return url;
+  return code.visitId === visitId ? code.url : ''; // the code belongs to its visit, from the first render after a change
 }
 
 export default function VisitReviewCode({ visitId, texting, setTexting }) {

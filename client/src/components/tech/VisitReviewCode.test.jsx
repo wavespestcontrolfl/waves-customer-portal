@@ -84,6 +84,18 @@ it('paid after the finish: the code opens by itself, and Close closes it', async
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+it('Close clears the visit on the page behind it, which stays up; the next visit never shows the last one\'s code', async () => {
+  const { container, rerender } = render(<TapPaidReviewCode visit={{ id: 'visit-1' }} onClose={() => {}} />);
+  await screen.findByRole('img', { name: NAME });
+  rerender(<TapPaidReviewCode visit={{ id: 'visit-cash' }} onClose={() => {}} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  rerender(<TapPaidReviewCode visit={{ id: 'visit-1' }} onClose={() => {}} />);
+  await screen.findByRole('img', { name: NAME });
+  rerender(<TapPaidReviewCode visit={null} onClose={() => {}} />);
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(container).toBeEmptyDOMElement();
+});
+
 it.each([['no visit', null], ['paid another way', { id: 'visit-cash' }]])('no code opens: %s', async (_label, visit) => {
   const { container } = render(<TapPaidReviewCode visit={visit} onClose={() => {}} />);
   await settle();
