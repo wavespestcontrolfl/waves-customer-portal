@@ -16,6 +16,7 @@
 //   - Pest/disease rows say "signals", never "infestation"/"diseased".
 //   - Charts hide themselves when inputs are missing, rather than drawing empty.
 
+import { outsideSlider } from '../../../lib/lawn-slider';
 import { useRef, useState, useEffect, createContext, useContext } from 'react';
 import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
@@ -551,7 +552,7 @@ export function TreeShrubTreatmentCard({ treatment = {} }) {
 // ── 6. Photos with AI/tech captions ─────────────────────────────────────────────
 export function TreeShrubPhotoCards({ photos = [], summary = null }) {
   const print = usePrint();
-  const pics = (photos || []).filter((p) => p && p.url);
+  const pics = outsideSlider(photos);
   if (!pics.length && !summary) return null;
   return (
     <Card>

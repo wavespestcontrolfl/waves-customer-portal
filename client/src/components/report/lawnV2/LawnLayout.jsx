@@ -31,7 +31,6 @@ import {
   LawnPhotoFindings,
   LawnPhotoStrip,
   LawnProgramLine,
-  LawnProgressionSlider,
   LawnTrends,
   LawnWateringBanner,
   MowingHeightGauge,
@@ -230,8 +229,6 @@ function StoryWhatWeDid({ data, slots }) {
   );
 }
 
-const isBaselineLawnPhotos = (v2) => !v2.beforeAfter && !(v2.progression?.length >= 2);
-
 // ── (d) photos + findings ───────────────────────────────────────────────────
 function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const v2 = data.reportV2;
@@ -240,8 +237,7 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const insights = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing });
   return (
     <>
-      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead baselineNote={isBaselineLawnPhotos(v2)} /> : null}
-      <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} />
+      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
       {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
       {insights.length ? <LawnInsightCards insights={insights} lead={lead} /> : null}

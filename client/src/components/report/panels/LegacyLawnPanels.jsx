@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { FileCheck2 } from 'lucide-react';
+import { outsideSlider } from '../../../lib/lawn-slider';
 import {
   CALIBRATION_STATUS_LABELS,
   formatDate,
@@ -153,7 +154,7 @@ export function LawnAssessmentCard({ assessment, mode, token, embedded = false }
   const overwateringObserved = assessment.overwateringSignal === true
     || (Number.isFinite(fungusControl) && fungusControl > 0 && fungusControl <= 50);
   const metricRows = lawnMetricRows(assessment);
-  const visiblePhotos = (assessment.photos || []).filter((photo) => photo.url).slice(0, 3);
+  const visiblePhotos = outsideSlider(assessment.photos).slice(0, 3);
   const trendPoints = (assessment.trend || []).filter((point) => point.overallScore != null);
   const hasTrend = trendPoints.length >= 2;
 

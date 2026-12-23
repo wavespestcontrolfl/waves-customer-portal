@@ -11,9 +11,7 @@
 //   - Charts hide themselves when their inputs are missing, rather than drawing empty.
 
 import { useRef, useState, useEffect, useContext } from 'react';
-import { flushSync } from 'react-dom';
-import { formatFrameMeta, resolveProgressionSelection } from '../../../lib/lawn-slider';
-import LawnSliderControls from '../../lawn/LawnSliderControls';
+import { outsideSlider } from '../../../lib/lawn-slider';
 import { COLORS, FONTS } from '../../../theme-brand';
 import { CUSTOMER_SURFACE } from '../../../theme-customer';
 import { FS, LH } from '../../../theme-doc';
@@ -616,24 +614,16 @@ export function LawnPhotoFindings({ findings = [] }) {
   );
 }
 
-function BaselinePhotoCaption({ show, count }) {
-  if (!show || !count) return null;
-  return (
-    <p data-testid="lawn-baseline-photo-note" style={{ margin: '10px 0 0', fontSize: 14, color: MUTED, lineHeight: 1.45 }}>
-      These photos are your starting point. Your before-and-after starts next visit.
-    </p>
-  );
-}
-
-export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, photoSet = null, baselineNote }) {
+export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, photoSet = null }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
   const printRequested = usePrintRequested();
   const printOpen = print || printRequested;
-  const set = (Array.isArray(photoSet) ? photoSet : []).filter((p) => p && p.url);
+  // The slider at the top of the page already shows this visit's front photo.
+  const set = outsideSlider(photoSet);
   // A photo set replaces the strip; without one the strip below is unchanged.
-  const pics = set.length ? [] : (photos || []).filter((p) => p && p.url);
+  const pics = photoSet?.some((p) => p?.url) ? [] : outsideSlider(photos);
   const scroller = useRef(null);
   const [idx, setIdx] = useState(0);
   if (!pics.length && !set.length && !summary) return null;
@@ -700,7 +690,6 @@ export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, 
       {summary ? (
         <p className="sr-v2-body lawn-photo-summary" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p>
       ) : null}
-      <BaselinePhotoCaption show={baselineNote} count={set.length + pics.length} />
     </Frame>
   );
 }
@@ -1675,223 +1664,6 @@ export function LawnVisitTimeline({ timeline = {} }) {
       </div>
       {timeline.footnote || timeline.disclaimer ? (
         <div style={{ fontSize: 14, color: MUTED, marginTop: 12, lineHeight: 1.45 }}>{timeline.footnote || timeline.disclaimer}</div>
-      ) : null}
-    </Card>
-  );
-}
-
-// Score badge overlaid on a corner of the comparison image.
-function ScoreBadge({ score, side }) {
-  if (!Number.isFinite(toScore(score))) return null;
-  return (
-    <div className="lawn-photo-score" style={{
-      position: 'absolute', bottom: 10, [side]: 10, zIndex: 3,
-      background: 'rgba(4,57,94,0.86)', color: '#fff', borderRadius: 999, padding: '3px 10px',
-      fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, lineHeight: 1,
-    }}>{Math.round(toScore(score))}</div>
-  );
-}
-function CornerLabel({ text, side }) {
-  return (
-    <div style={{
-      position: 'absolute', top: 10, [side]: 10, zIndex: 3, boxSizing: 'border-box',
-      background: 'rgba(0,0,0,0.56)', color: '#fff', borderRadius: 6, padding: '3px 8px',
-      fontSize: 14, fontWeight: 600, lineHeight: 1.25, maxWidth: 'calc(50% - 18px)',
-      whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
-    }}>{text}</div>
-  );
-}
-
-// Same-lawn BEFORE/AFTER wipe slider — drag the divider to reveal the first vs the
-// latest treatment of the same lawn (with each photo's score). One image slides into
-function ProgressionMetaFooter({ view, print }) {
-  const showMetaRow = !print && Boolean(view.before.timeEt || view.before.lightLabel || view.after.timeEt || view.after.lightLabel);
-  const delta = Math.round(toScore(view.after.score)) - Math.round(toScore(view.before.score));
-  return (
-    <>
-      {showMetaRow ? (
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 6, marginTop: 8, fontSize: 14, color: MUTED }}>
-          <span>Left: {formatFrameMeta(view.before, true)}</span>
-          <span>Right: {formatFrameMeta(view.after, true)}</span>
-        </div>
-      ) : null}
-      {Number.isFinite(delta) && delta !== 0 ? (
-        <div style={{ marginTop: 12, fontSize: 14.5, color: BODY }}>
-          <strong style={{ color: COLORS.glassNavy }}>{delta > 0 ? '+' : ''}{delta} points</strong> overall since {view.activeIdx === 0 ? 'your first assessment' : (view.before.label || 'that visit')}.
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-// Transient browser print lifecycle: switches synchronously on beforeprint so
-// the printed snapshot uses untouched originals, then restores the slider on afterprint.
-function useActiveBrowserPrint() {
-  const [printing, setPrinting] = useState(false);
-  useEffect(() => {
-    if (typeof window === 'undefined') return undefined;
-    const onBefore = () => flushSync(() => setPrinting(true));
-    const onAfter = () => setPrinting(false);
-    const mql = window.matchMedia?.('print');
-    const onMedia = (e) => setPrinting(Boolean(e.matches));
-    window.addEventListener('beforeprint', onBefore);
-    window.addEventListener('afterprint', onAfter);
-    mql?.addEventListener?.('change', onMedia);
-    return () => {
-      window.removeEventListener('beforeprint', onBefore);
-      window.removeEventListener('afterprint', onAfter);
-      mql?.removeEventListener?.('change', onMedia);
-    };
-  }, []);
-  return printing;
-}
-
-function ProgressionSliderOverlay({ pos, interacted }) {
-  return (
-    <>
-      <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${pos}%`, width: 2, background: '#fff', boxShadow: '0 0 4px rgba(0,0,0,0.5)', zIndex: 4 }} />
-      <div
-        data-testid="lawn-slider-handle"
-        aria-hidden="true"
-        style={{
-          position: 'absolute', top: '50%', left: `${pos}%`, transform: 'translate(-50%,-50%)', zIndex: 5,
-          minWidth: 44, height: 44, padding: '0 10px', borderRadius: 999,
-          background: '#fff', border: `2px solid ${COLORS.glassNavy}`,
-          boxShadow: '0 2px 10px rgba(4,57,94,0.34)',
-          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-          color: COLORS.glassNavy, fontSize: 16, fontWeight: 700, pointerEvents: 'none',
-        }}
-      >
-        <span>‹</span>
-        <span style={{ width: 2, height: 14, borderRadius: 1, background: 'rgba(4,57,94,0.3)' }} />
-        <span>›</span>
-      </div>
-      {!interacted ? (
-        <div
-          data-testid="lawn-slider-hint"
-          aria-hidden="true"
-          style={{
-            position: 'absolute', bottom: 10, left: '50%', transform: 'translateX(-50%)', zIndex: 5,
-            background: 'rgba(4,57,94,0.84)', color: '#fff', borderRadius: 999,
-            padding: '4px 12px', fontSize: 14, fontWeight: 600, lineHeight: 1.2,
-            whiteSpace: 'nowrap', pointerEvents: 'none',
-          }}
-        >
-          Drag to compare
-        </div>
-      ) : null}
-    </>
-  );
-}
-
-// the other. In print it falls back to a side-by-side pair (no drag in a PDF).
-export function LawnProgressionSlider({ frames = [], note = null }) {
-  const printStatic = usePrint();
-  const printActive = useActiveBrowserPrint();
-  const print = printStatic || printActive;
-  const [pos, setPos] = useState(50);
-  const [interacted, setInteracted] = useState(false);
-  const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
-  const [showLightMatched, setShowLightMatched] = useState(true);
-  useEffect(() => { setSelectedBeforeIdx(null); setInteracted(false); }, [frames]);
-  const ref = useRef(null);
-  const dragging = useRef(false);
-  const pendingPos = useRef(50);
-  const rafId = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(rafId.current), []);
-
-  const view = resolveProgressionSelection(frames, { selectedBeforeIdx, showLightMatched, print });
-  if (!view) return null;
-  const beforeTag = view.activeIdx === 0 ? 'First visit' : 'Earlier visit';
-
-  const setFromX = (clientX) => {
-    const el = ref.current;
-    if (!el) return;
-    const r = el.getBoundingClientRect();
-    pendingPos.current = Math.max(0, Math.min(100, ((clientX - r.left) / r.width) * 100));
-    if (!rafId.current) {
-      rafId.current = requestAnimationFrame(() => {
-        rafId.current = 0;
-        setPos(pendingPos.current);
-      });
-    }
-  };
-  const onDown = (e) => { dragging.current = true; setInteracted(true); try { ref.current.setPointerCapture(e.pointerId); } catch (err) { /* noop */ } setFromX(e.clientX); };
-  const onMove = (e) => { if (dragging.current) setFromX(e.clientX); };
-  const onUp = () => { dragging.current = false; };
-  const onKeyDown = (e) => {
-    const map = { ArrowLeft: -5, ArrowRight: 5 };
-    if (e.key in map) { e.preventDefault(); setInteracted(true); setPos((p) => Math.max(0, Math.min(100, p + map[e.key]))); }
-    else if (e.key === 'Home') { e.preventDefault(); setInteracted(true); setPos(0); }
-    else if (e.key === 'End') { e.preventDefault(); setInteracted(true); setPos(100); }
-  };
-
-  return (
-    <Card>
-      <CardTitle sub={print ? 'The first and latest look at the same lawn.' : 'Drag the slider to compare your lawn across visits.'}>Your progress</CardTitle>
-
-      {!print ? (
-        <LawnSliderControls
-          priors={view.priors}
-          activeIdx={view.activeIdx}
-          onSelectIdx={setSelectedBeforeIdx}
-          formatLabel={(frame, idx) => (idx === 0 ? `Visit 1${frame.label ? ` · ${frame.label}` : ''}` : (frame.label || `Visit ${idx + 1}`))}
-          hasLightMatch={view.hasLightMatch}
-          showLightMatched={showLightMatched}
-          onToggleLightMatch={() => setShowLightMatched((v) => !v)}
-          accentColor={COLORS.glassNavy}
-          borderColor={BORDER}
-          textColor={TEXT}
-          mutedColor={MUTED}
-          showPrefix
-        />
-      ) : null}
-
-      {print ? (
-        <div className="report-template-stack report-template-photos" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-          {[['First visit', view.before], ['Now', view.after]].map(([lbl, f], i) => (
-            <figure key={i} style={{ margin: 0, position: 'relative' }}>
-              <img src={f.originalUrl || f.url} alt={lbl} style={{ width: '100%', height: 180, objectFit: 'cover', borderRadius: 10, border: `1px solid ${BORDER}`, display: 'block' }} />
-              <figcaption style={{ display: 'flex', justifyContent: 'space-between', fontSize: 14, color: MUTED, marginTop: 6 }}>
-                <span>{lbl}{f.label ? ` · ${f.label}` : ''}</span>
-                {Number.isFinite(toScore(f.score)) ? <span style={{ fontWeight: 700, color: statusMeta(scoreStatus(f.score)).color }}>{Math.round(toScore(f.score))}</span> : null}
-              </figcaption>
-            </figure>
-          ))}
-        </div>
-      ) : (
-        <div
-          ref={ref}
-          role="slider"
-          tabIndex={0}
-          aria-label="Earlier visit vs now photo comparison divider"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(pos)}
-          onPointerDown={onDown}
-          onPointerMove={onMove}
-          onPointerUp={onUp}
-          onPointerCancel={onUp}
-          onPointerLeave={onUp}
-          onKeyDown={onKeyDown}
-          /* touchAction pan-y (not none): keeps vertical page scroll on phones */
-          style={{ position: 'relative', width: '100%', aspectRatio: '4 / 3', minHeight: 240, maxHeight: 420, borderRadius: 12, overflow: 'hidden', border: `1px solid ${BORDER}`, cursor: 'ew-resize', touchAction: 'pan-y', userSelect: 'none' }}
-        >
-          <img src={view.afterSrc} alt="Now" draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }} />
-          <img src={view.beforeSrc} alt={beforeTag} draggable={false} style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover', clipPath: `inset(0 ${100 - pos}% 0 0)` }} />
-
-          <CornerLabel text={view.before.label || beforeTag} side="left" />
-          <CornerLabel text={view.after.label || 'Now'} side="right" />
-          <ScoreBadge score={view.before.score} side="left" />
-          <ScoreBadge score={view.after.score} side="right" />
-
-          <ProgressionSliderOverlay pos={pos} interacted={interacted} />
-        </div>
-      )}
-
-      <ProgressionMetaFooter view={view} print={print} />
-      {note ? (
-        <div style={{ marginTop: 10, padding: '9px 12px', background: COLORS.sand, border: `1px solid ${BORDER}`, borderRadius: 8, fontSize: 14, color: BODY, lineHeight: 1.5 }}>{note}</div>
       ) : null}
     </Card>
   );

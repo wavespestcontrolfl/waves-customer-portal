@@ -19,7 +19,6 @@ import {
   LawnInsightCards,
   LawnPhotoStrip,
   LawnPhotoFindings,
-  LawnProgressionSlider,
   VisualDiagnosisCards,
   WaterIntakeBar,
   RainLast7DaysChart,
@@ -51,7 +50,6 @@ function LawnReportV2LeadSection({ data, print }) {
       {data.followUp?.scheduled && data.followUp.reason && !data.lead.next ? <LawnFollowUpCard followUp={data.followUp} showYourPart={false} /> : null}
       {data.insights?.length ? <LawnInsightCards insights={data.insights} lead={data.lead} /> : null}
       {data.water ? <WaterIntakeBar water={data.water} aftercare={data.aftercare} lead coverageCardShown={(data.insights || []).some((card) => card && card.kind === 'coverage_watch')} /> : null}
-      {data.progression?.length >= 2 ? <LawnProgressionSlider frames={data.progression} note={data.progressionNote} /> : null}
       {data.diagnosis?.length ? <VisualDiagnosisCards categories={data.diagnosis} lead scoreExplanation={data.snapshot?.scoreExplanation && data.snapshot.scoreExplanation !== data.lead.why ? data.snapshot.scoreExplanation : null} /> : null}
       {data.rain7d?.length ? <RainLast7DaysChart days={data.rain7d} confidence={data.rain7dConfidence} source={data.rain7dSource} /> : null}
       {data.mowing ? <MowingHeightGauge mowing={data.mowing} /> : null}
@@ -76,7 +74,6 @@ export default function LawnReportV2Section({ data, print = false }) {
       {data.insights?.length ? <LawnInsightCards insights={data.insights} /> : null}
       {!data.snapshot && (data.photos?.length || data.photoSet?.length || data.photoSummary) ? <LawnPhotoStrip photos={data.photos} photoSet={data.photoSet} summary={data.photoSummary} /> : null}
       {!data.snapshot && data.photoSet?.length && data.photoFindings?.length ? <LawnPhotoFindings findings={data.photoFindings} /> : null}
-      {data.progression?.length >= 2 ? <LawnProgressionSlider frames={data.progression} note={data.progressionNote} /> : null}
       {data.diagnosis?.length ? <VisualDiagnosisCards categories={data.diagnosis} /> : null}
       {data.water ? <WaterIntakeBar water={data.water} aftercare={data.aftercare} /> : null}
       {data.rain7d?.length ? <RainLast7DaysChart days={data.rain7d} confidence={data.rain7dConfidence} source={data.rain7dSource} /> : null}
