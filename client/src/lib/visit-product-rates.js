@@ -8,12 +8,12 @@ const TANK_GALLONS = { bg: 1, flowzone: 4, rig: 110, ...Object.fromEntries(SPRAY
 
 const rowsOf = (procedure) => procedure?.fieldGuide?.mixRates || procedure?.mixRates || [];
 
-// An add-on's product reads its own service's rows, never the main service's.
+// A chemical area add-on's product reads its own service's rows. Any other card can carry the visit's product and an added
+// service's at once (job-card.js mergeProductLines), so it reads both and names the added one.
 function rowsForProduct(protocol, product) {
-  const procedures = product.addOnKey
-    ? (protocol?.addons || []).filter((addon) => !product.source || addon.name === product.source).map((addon) => addon.procedure)
-    : [protocol?.procedure];
-  return procedures.flatMap((procedure) => rowsOf(procedure).map((row) => ({ row, procedure })))
+  const addons = (protocol?.addons || []).filter((addon) => (product.addOnKey ? !product.source || addon.name === product.source : !/^area_addon_/.test(addon.serviceKey || "")));
+  return [...(product.addOnKey ? [] : [{ procedure: protocol?.procedure }]), ...addons]
+    .flatMap(({ name, procedure }) => rowsOf(procedure).map((row) => ({ row, procedure, service: name })))
     .filter(({ row }) => row.productId != null && String(row.productId) === String(product.id));
 }
 
@@ -38,7 +38,7 @@ export function visitProductRates(protocol, product, gallons = null) {
   const found = rowsForProduct(protocol, product);
   // One product at two strengths (TriTek 1% and 1.5%): each line names its strength and when to use it.
   const mixed = new Set(found.map(({ row }) => `${row.product}|${row.condition}`)).size > 1;
-  return found.map(({ row, procedure }) => {
+  return found.map(({ row, procedure, service }) => {
     const { amount, amountMax, unit } = row.perGallon || {};
     const allowed = amount > 0 && unit ? (row.sprayers || []).map((key) => TANK_GALLONS[key]).filter(Boolean) : [];
     const picked = allowed.includes(gallons) ? [gallons] : allowed;
@@ -46,7 +46,7 @@ export function visitProductRates(protocol, product, gallons = null) {
     const amounts = tanks.length ? tanks : [shortDose({ row, procedure }, found.length === 1)].filter(Boolean);
     const condition = (row.condition || "").replace(/^(Routine when due|If you find): /, "") || null;
     return {
-      where: (mixed ? [row.product, condition, row.where] : [row.where]).filter(Boolean).join(" · ") || null,
+      where: [service, ...(mixed ? [row.product, condition] : []), row.where].filter(Boolean).join(" · ") || null,
       condition,
       tank: tanks.length > 0,
       dose: row.dose || null,

@@ -62,7 +62,7 @@ function rateLines(product, rows, gallons) {
   if (rows.length === 0 || (rows.length === 1 && (product.mix || !rows[0].perGallon))) return single;
   const lines = rows.filter(row => row.dose || (row.perGallon && !product.mix)).map(row => ({
     where: row.where,
-    text: row.dose || formatMeasuredRange(row.perGallon.amount * gallons, row.perGallon.amountMax ? row.perGallon.amountMax * gallons : null, row.perGallon.unit, { truckMeasures: true }),
+    text: row.dose || formatMeasuredRange(row.perGallon.amount * gallons, row.perGallon.amountMax ? row.perGallon.amountMax * gallons : null, row.perGallon.unit, { truckMeasures: Boolean(row.perGallon.amountMax) }),
   }));
   return product.mix ? [...single, ...lines] : lines;
 }

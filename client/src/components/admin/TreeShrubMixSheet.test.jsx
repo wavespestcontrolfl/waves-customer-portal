@@ -77,6 +77,16 @@ describe("the tree & shrub mix sheet", () => {
     expect(seen.queryByText("Live crawlers")).toBeNull();
   });
 
+  it("lists an added service's own work apart from what is only treated when seen", () => {
+    const pest = { name: "Pest Control", serviceKey: "pest_quarterly", procedure: { mixRates: [{ product: "Demand CS", productId: "demand", where: "Outside walls", perGallon: { amount: 0.4, unit: "fl oz" }, sprayers: ["bg", "rig"] }] } };
+    render(<TreeShrubMixSheet card={{ serviceId: "visit-1", treeShrubPlan: { ...PLAN, doses: [] }, protocol: { procedure: { mixRates: [] }, addons: [pest] },
+      products: [product("demand", "Demand CS", { service: "Pest Control", conditional: false, line: "Pest Control: outside walls" })] }} />);
+    const added = within(section("Added services"));
+    expect(added.getByText("Demand CS")).toBeInTheDocument();
+    expect(added.getByText(/in 110 gal/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Only if you see it" })).toBeNull();
+  });
+
   it("without sizes tells what each palm gets, and saves the sizes once", async () => {
     const request = vi.fn().mockResolvedValue({ saved: true });
     const onSaved = vi.fn();

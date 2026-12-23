@@ -6,8 +6,7 @@ import { visitProductRates } from "../../lib/visit-product-rates";
 // down, what to skip and why, and what to mix only when a problem is seen. The server works out every amount
 // (tree-shrub-dose-plan.js). The full product cards (`children`) stay one tap below.
 
-// Past this the bag is quicker than the scoop.
-const SCOOP_MAX_LB = 10;
+const SCOOP_MAX_LB = 10; // past this the bag is quicker
 const MUTED = { fontSize: 14, color: "var(--text-secondary)" };
 const RED = { fontSize: 14, color: "var(--waves-ring-alert)", marginTop: 4 };
 const BIG = { fontSize: 20, fontWeight: 700, whiteSpace: "nowrap" };
@@ -77,8 +76,8 @@ function IfSeenRow({ product, dose, protocol, gallons }) {
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
   return (
     <Row>
-      <div style={{ fontWeight: 500 }}>{condition || product.line || product.name}</div>
-      {condition && <div style={MUTED}>{product.name}</div>}
+      <div style={{ fontWeight: 500 }}>{condition || product.name}</div>
+      <div style={MUTED}>{condition ? product.name : product.line}</div>
       {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
       {rates.map((rate, i) => (
         <div key={i}>
@@ -160,15 +159,7 @@ function TankPicker({ gallons, onPick }) {
   return (
     <div role="group" aria-label="Tank size" style={{ display: "flex", gap: 8, marginBottom: 8 }}>
       {[1, 4, 110].map((tank) => (
-        <button
-          key={tank}
-          type="button"
-          aria-pressed={tank === gallons}
-          onClick={() => onPick(tank)}
-          style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}
-        >
-          {tank} gal
-        </button>
+        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank} gal</button>
       ))}
     </div>
   );
@@ -187,13 +178,16 @@ function SoldRow({ product }) {
 function sortProducts(card) {
   const doses = new Map(card.treeShrubPlan.doses.map((dose) => [dose.productId, dose]));
   const rows = card.products.map((product) => ({ product, dose: product.addOnKey ? null : doses.get(String(product.id)) || null }));
+  const rest = rows.filter((row) => !row.dose && !row.product.governed);
   const noPalms = card.treeShrubPlan.palms && !Object.values(card.treeShrubPlan.palms).some(Boolean);
   const due = rows.filter((row) => row.dose && !row.dose.skip && !(noPalms && row.dose.basis === "palms"));
   return {
     putDown: due.filter((row) => !row.dose.ifNeeded),
     sold: rows.filter((row) => row.product.governed),
     skip: rows.filter((row) => row.dose?.skip),
-    ifSeen: [...rows.filter((row) => !row.dose && !row.product.governed), ...due.filter((row) => row.dose.ifNeeded)],
+    // Another service's own work on this stop (pest on a tree & shrub visit) is done, not looked for.
+    added: rest.filter(({ product }) => product.service && !product.conditional),
+    ifSeen: [...rest.filter(({ product }) => !product.service || product.conditional), ...due.filter((row) => row.dose.ifNeeded)],
   };
 }
 
@@ -202,7 +196,7 @@ export default function TreeShrubMixSheet({ card, request, onSaved, children }) 
   const [details, setDetails] = useState(false);
   const plan = card.treeShrubPlan;
   if (!plan) return children;
-  const { putDown, sold, skip, ifSeen } = sortProducts(card);
+  const { putDown, sold, skip, added, ifSeen } = sortProducts(card);
   const mixes = ifSeen.some(({ product }) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
   return (
     <UiSurface density="touch" style={{ fontSize: 16, color: "var(--text-primary)", marginTop: 14 }}>
@@ -216,6 +210,9 @@ export default function TreeShrubMixSheet({ card, request, onSaved, children }) 
         <Section title="Skip today">
           {skip.map(({ product, dose }) => <Row key={product.id}><div style={{ fontWeight: 500 }}>{product.name}</div><div style={MUTED}>{dose.skip}</div></Row>)}
         </Section>
+      )}
+      {added.length > 0 && (
+        <Section title="Added services">{added.map(({ product }) => <IfSeenRow key={product.rowId || product.id} product={product} protocol={card.protocol} />)}</Section>
       )}
       {ifSeen.length > 0 && (
         <Section title="Only if you see it" above={mixes && <TankPicker gallons={gallons} onPick={setGallons} />}>

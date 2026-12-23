@@ -49,9 +49,18 @@ it('adds no second number to a product the plan has sized or that has a governed
 });
 
 it('reads an add-on product from its own service only', () => {
-  const protocol = { procedure, addons: [{ name: 'Fire ant', procedure: { mixRates: [{ product: 'Snapshot 2.5TG', productId: 'p-snap', where: 'Lawn', dose: '9 lb' }] } }] };
+  const protocol = { procedure, addons: [{ name: 'Fire ant', serviceKey: 'area_addon_fire_ant', procedure: { mixRates: [{ product: 'Snapshot 2.5TG', productId: 'p-snap', where: 'Lawn', dose: '9 lb' }] } }] };
   expect(visitProductRates(protocol, { id: 'p-snap', addOnKey: 'fire_ant', source: 'Fire ant' })[0].amounts).toEqual(['9 lb']);
   expect(visitProductRates(protocol, { id: 'p-snap' })[0].amounts).toEqual(['2.3–4.6 lb / 1,000 sq ft']);
+});
+
+it('shows an ordinary added service its own rates, and names it when the visit uses the product too', () => {
+  const pest = { name: 'Pest Control', serviceKey: 'pest_quarterly', procedure: { mixRates: [{ product: 'Demand CS', productId: 'p-demand', where: 'Outside walls', dose: '0.4 oz per gal' }, { product: 'Snapshot 2.5TG', productId: 'p-snap', where: 'Gravel', dose: '3 lb' }] } };
+  expect(visitProductRates({ procedure, addons: [pest] }, { id: 'p-demand', addOnKey: null })).toMatchObject([{ where: 'Pest Control · Outside walls', amounts: ['0.4 oz per gal'] }]);
+  const shared = visitProductRates({ procedure, addons: [pest] }, { id: 'p-snap', addOnKey: null });
+  expect(shared).toHaveLength(2);
+  expect(shared[0].where).not.toContain('Pest Control');
+  expect(shared[1]).toMatchObject({ where: expect.stringContaining('Pest Control'), amounts: ['3 lb'] });
 });
 
 it('sends Waves AI the open card with its warnings, and nothing when the card is off', () => {

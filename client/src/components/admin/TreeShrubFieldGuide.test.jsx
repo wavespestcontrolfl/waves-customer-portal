@@ -171,3 +171,10 @@ test('a stop card names each place Zylam goes with its own dose', () => {
   expect(within(zylam).getByText(/0\.18 to 0\.4 fl oz per foot of height/)).toBeTruthy();
   expect(within(zylam).getByText(/0\.18 to 0\.8 fl oz per inch DBH/)).toBeTruthy();
 });
+
+test('on a stop, a single rate for the rig is never rounded under the label (TriStar aphids 4.4 fl oz)', () => {
+  render(<TreeShrubFieldGuide guide={monthGuide(0)} mode="tech" />);
+  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
+  expect(document.body.textContent).toContain('4.4 fl oz');
+  expect(document.body.textContent).not.toContain('4¼ fl oz');
+});
