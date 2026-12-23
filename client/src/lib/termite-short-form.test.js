@@ -89,9 +89,18 @@ describe('the note', () => {
     expect(read('No live termites, found frass, treated the garage.')).toMatchObject({ evidence: ['Frass / pellets'], areas: ['Garage / slab edge'] });
   });
 
+  test.each([
+    'Recommend treating the attic.', 'Recommended the attic be treated, garage too.', 'Attic should be treated.', 'Will treat the attic next visit.',
+    'Attic needs to be foamed.', 'Attic was previously treated.', 'Treated the attic last year.', 'Quoted attic to be sprayed.',
+  ])('advice, plans and earlier work are not this visit: %j', (extra) => {
+    expect(read(`Trenched the foundation. ${extra}`).areas).toEqual(['Foundation perimeter']);
+    expect(read(`Trenched the foundation, ${extra}`).areas).toEqual(['Foundation perimeter']);
+  });
+
   test('rodding counts only when it was plainly done', () => {
     expect(read('Preventive treatment. No rodding needed.').rodding).toBe(false);
     expect(read('Might need rodding next visit.').rodding).toBe(false);
+    expect(read('Should be rodded.').rodding).toBe(false);
     expect(read('Rodded the slab edge.').rodding).toBe(true);
   });
 

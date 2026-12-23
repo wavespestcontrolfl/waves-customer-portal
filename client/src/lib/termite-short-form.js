@@ -150,13 +150,16 @@ const AREAS = [
   ['Exposed wood framing', /\b(?:exposed|bare)\s+(?:wood|framing)\b/i],
 ];
 const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
+// Work advised, planned or done on another day is not this visit's.
+const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
-const TREATED = /\b(?:treat(?:ed|ing)?|trench(?:ed|ing)?|rod(?:ded|ding)?|drill(?:ed|ing)?|foam(?:ed|ing)?|inject(?:ed|ing)?|spray(?:ed|ing)?|appl(?:ied|y|ying))\b/i;
+// Past tense only: "treating the attic" may be advice.
+const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
 const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
-const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treat|trench|rod|drill|foam|inject|spray|appl(?:ied|y)|saw|found|noted|noticed|prevent)/i;
+const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
 
 // "No live termites, frass, or wood damage" denies all three: a denial carries
 // along the commas until "but" or a new statement. A doubtful one stays blank.
@@ -184,7 +187,8 @@ function treatedClauses(note) {
   return sentencesOf(note).flatMap((sentence) => {
     let treating = false;
     return clausesOf(sentence).filter((clause) => {
-      treating = treating || TREATED.test(clause);
+      if (OTHER_DAY.test(clause)) treating = false;
+      else treating = treating || TREATED.test(clause);
       return treating && !OBSERVED.test(clause);
     });
   });
@@ -211,6 +215,6 @@ export function readTermiteNote(note, off = new Set()) {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
     areas: namesStated(treatedClauses(text), AREAS).filter((name) => !off.has(name)),
-    rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
+    rodding: clauses.some((clause) => !OTHER_DAY.test(clause) && states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
   };
 }
