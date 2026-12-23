@@ -107,6 +107,8 @@ describe("lead source read feedback", () => {
       vi.fn((url) => {
         const path = String(url);
         calls.push(path);
+        // The comparison panels under the table read for themselves.
+        if (path.includes("/analytics/quote-paths")) return Promise.resolve(response({ rows: [] }));
         return route(path);
       }),
     );
@@ -163,6 +165,23 @@ describe("lead source read feedback", () => {
       expect(screen.getByText("25.0%")).toBeInTheDocument();
     });
     expect(roiAttempt).toBe(2);
+  });
+
+  it("says the ROI matrix failed to load, not that there is no data, without the feedback flag", async () => {
+    let fail = true;
+    route = async (path) => {
+      if (path.includes("/analytics/by-source") && fail) throw new Error("synthetic ROI failure");
+      return path.endsWith("/admin/leads/sources")
+        ? response({ sources: [SOURCE_A] })
+        : response({ leads: [], total: 0, sources: [] });
+    };
+    mount("?leadsTab=sources");
+    expect(await screen.findByText("Revenue and ROI by source failed to load.")).toBeInTheDocument();
+    expect(screen.queryByText("No source data with leads yet")).not.toBeInTheDocument();
+    expect(screen.getByText("Synthetic Search")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No source data with leads yet")).toBeInTheDocument();
   });
 
   it("retries the expanded source in the same scope and renders recovered totals", async () => {
