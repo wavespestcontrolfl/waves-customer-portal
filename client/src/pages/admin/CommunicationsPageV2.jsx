@@ -98,11 +98,6 @@ import {
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
-const LINK_SHEET_GROUP_CAPTIONS = {
-  partners: "Local pros you refer out — inserts name, phone, and optional link",
-  howto: HOW_TO_CAPTION,
-  website: "Every wavespestcontrol.com page, synced nightly from the sitemap",
-};
 import "./staffInbox.css";
 import React, {
   Suspense,
@@ -115,14 +110,13 @@ import React, {
 import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
+import { QuickLinksButton, RewriteButton } from "../../components/admin/TextBoxButtons";
+import { CUSTOMER_COMPOSER_LINKS, LINK_SHEET_GROUP_CAPTIONS, describeCustomerLink, quickLinkRows } from "../../lib/customerComposerLinks";
+import { appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines } from "../../lib/composerLinks";
 import {
   Bot,
-  Loader2,
-  Link2,
   MessageSquare,
   ScanSearch,
-  Sparkles,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import OwnLineMissedCalls from "./OwnLineMissedCalls";
@@ -155,8 +149,7 @@ const Customer360ProfileV2 = lazyPanel(
   () => import("../../components/admin/Customer360ProfileV2"),
   { dialog: "Customer profile" },
 );
-import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
-import { PRICE_LINK_KEYS, customerLinkForCode } from "../../lib/quickLinkCodes";
+import { customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
@@ -1187,87 +1180,6 @@ function ConversationViewV2({
 }
 
 // ── SMS tab ───────────────────────────────────────────────────
-
-// Personalized compose prefill for the link-insert buttons. Only used when
-// the composer is EMPTY — an operator-typed draft gets the bare server
-// clause appended instead, so the greeting never lands mid-message. Returns
-// null when there is no first name to greet with (fall back to the clause).
-// The TEMPLATE copy stays plain ASCII on purpose — an em dash or curly
-// quote silently flips the SMS to UCS-2 and cuts each segment from 160 to
-// 70 chars. Dynamic values (name, service type) pass through untouched: a
-// customer named José still gets greeted correctly, and the operator sees
-// the resulting body (and char count) before sending.
-// Say "Waves" once (owner ruling 2026-09-28). These bodies send as custom
-// copy, so the server's template brand dedupe never sees them: a service
-// name that itself starts with "Waves " (the catalog's "Waves Assessment")
-// drops the prefix, and a clause that already names Waves skips the
-// "it's Waves." intro (buildCustomerLinkPrefill, lib/composerLinks.js).
-function withoutBrandPrefix(value) {
-  return String(value || "").replace(/^Waves\s+/, "");
-}
-
-export function buildReschedulePrefill({ firstName, day, serviceType, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  const service = withoutBrandPrefix(serviceType);
-  return `Hi ${first}, it's Waves. Reschedule your ${day}${
-    service ? ` ${service}` : ""
-  } visit here: ${url}`;
-}
-
-export function buildReservicePrefill({ firstName, laneLabel, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  const lane = withoutBrandPrefix(laneLabel);
-  return `Hi ${first}, it's Waves. Book your free${
-    lane ? ` ${lane}` : ""
-  } re-service here: ${url}`;
-}
-
-// Moving link text (owner 2026-11-02): fixed words, no price.
-export function buildMovingPrefill({ firstName, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  return `Hi ${first}, it's Waves. Moving? Tell us your new address and move dates here: ${url}`;
-}
-
-// The Quick Links sheet's "For this customer" rows. reschedule/reservice
-// keep their dedicated endpoints; the other minted kinds go through
-// POST /admin/communications/customer-link. portal_login is the one static
-// row in the group — same link for everyone, scheme-less per the SMS
-// link policy for portal hosts. Keywords feed the sheet's search.
-export const CUSTOMER_COMPOSER_LINKS = [
-  { key: "reschedule", name: "Reschedule link", keywords: "appointment move change visit time", dynamic: true },
-  { key: "reservice", name: "Re-service link", keywords: "free callback between visit retreat", dynamic: true },
-  { key: "moving", name: "Moving link", keywords: "moving move relocating new address new home moved", dynamic: true },
-  // Review requests send by SMS only (owner ruling 2026-12-21): 1-tap inserts the personal link.
-  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google", dynamic: true },
-  { key: "pay_balance", name: "Pay balance link", keywords: "pay payment invoice bill billing owe money", dynamic: true },
-  { key: "estimate", name: "Latest estimate link", keywords: "estimate proposal open pending price quote", dynamic: true },
-  { key: "referral", name: "Referral link", keywords: "refer friend neighbor share reward", dynamic: true },
-  { key: "consultation", name: "Free consultation", description: "Pick a time page for this lead. 14-day link.", keywords: "consultation inspection lead book adam free visit assessment", dynamic: true },
-  { key: "autopay_setup", name: "Auto Pay setup link", keywords: "autopay auto pay card on file save payment method bank ach enroll secure", dynamic: true },
-  { key: "appointment", name: "Appointment page link", keywords: "appointment visit details confirm calendar upcoming next", dynamic: true },
-  { key: "card_request", name: "Card request link", keywords: "card request secure appointment hold card on file first visit", dynamic: true },
-  { key: "prep_guide", name: "Upcoming visit prep link", category: "guides", description: "Insert the prep link for this customer's upcoming visit", keywords: "prep prepare checklist flea bed bug cockroach roach treatment", dynamic: true },
-  { key: "service_report", name: "Latest service report link", keywords: "report service report visit summary last recap", dynamic: true },
-  { key: "contract", name: "Contract signing link", keywords: "contract sign signature agreement document esign", dynamic: true },
-  { key: "statement", name: "Statement pay link", keywords: "statement payer bill-to property manager builder net30 pay", dynamic: true },
-  { key: "receipt", name: "Latest receipt link", keywords: "receipt paid payment record proof bookkeeping refund", dynamic: true },
-  { key: "project_report", name: "Project report link", keywords: "project report wdo termite inspection specialty findings pdf", dynamic: true },
-  ...STATIC_COMPOSER_LINKS,
-].map((l) => ({ category: "customer", ...l }));
-
-// The customer rows this login can use now. The office needs a recipient; a technician needs a customer record (the
-// server makes a link only for a customer on their own route), never gets a page that shows prices, and has only the
-// codes until texting is switched on for technicians.
-export function customerLinkRows({ isAdmin, recipient, customerId, techTexts, receiptLinks, consultationLinks }) {
-  const canMake = isAdmin ? Boolean(recipient) : Boolean(recipient && customerId);
-  const hidden = { receipt: !receiptLinks, consultation: !consultationLinks };
-  return CUSTOMER_COMPOSER_LINKS.filter((l) => !l.dynamic || (canMake && !hidden[l.key] && (isAdmin || !PRICE_LINK_KEYS.includes(l.key))))
-    .map((l) => (l.dynamic ? { ...l, noCode: PRICE_LINK_KEYS.includes(l.key), codeOnly: !isAdmin && !techTexts } : l));
-}
-
 
 const ANALYZE_PHOTOS_MAX = 5;
 // Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
@@ -2966,25 +2878,10 @@ export function SmsTab({
         }),
       });
       if (rescheduleContextChanged()) return;
-      const clause = (d.line || "").trim() || `Reschedule online: ${d.url}`;
-      // Noon anchor keeps the Y-M-D string on its own calendar day in every
-      // US zone (same idiom as the server's reschedule confirmation copy).
-      const day = new Date(
-        `${d.appointment.scheduledDate}T12:00:00`,
-      ).toLocaleDateString("en-US", {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-      });
       // Empty composer → prefill a full greeting message (recipient first
       // name + the visit the link points to); anything already typed keeps
       // the bare clause-append behavior.
-      const prefill = buildReschedulePrefill({
-        firstName: d.firstName,
-        day,
-        serviceType: d.appointment.serviceType,
-        url: d.url,
-      });
+      const { clause, prefill, note } = describeCustomerLink("reschedule", d);
       // Replace-don't-stack: every lookup mints a FRESH short code, and the
       // strip-on-recipient-change effect only knows the one tracked URL — a
       // second click stacking a second clause would leave the first link
@@ -3013,12 +2910,7 @@ export function SmsTab({
         // The visit the link points at: the send carries it so a street-level address hold blocks the text.
         visitId: d.appointment?.id || null,
       });
-      setSendResult({
-        ok: true,
-        text: `Reschedule link added — points to the ${day}${
-          d.appointment.serviceType ? ` ${d.appointment.serviceType}` : ""
-        } visit.`,
-      });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!rescheduleContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3097,20 +2989,9 @@ export function SmsTab({
         }),
       });
       if (reserviceContextChanged()) return;
-      const clause = (d.line || "").trim() || `Book your free re-service: ${d.url}`;
-      const laneLabel =
-        Array.isArray(d.lanes) && d.lanes.length
-          ? d.lanes
-              .map((l) => (l === "pest" ? "pest" : l === "lawn" ? "lawn" : l))
-              .join(" + ")
-          : null;
       // Empty composer → full greeting message; typed draft → clause append
       // (same contract as the reschedule insert).
-      const prefill = buildReservicePrefill({
-        firstName: d.firstName,
-        laneLabel,
-        url: d.url,
-      });
+      const { clause, prefill, note } = describeCustomerLink("reservice", d);
       // Replace-don't-stack, same as the reschedule insert: drop any line
       // carrying the previously tracked URL before appending the fresh one.
       const prevUrl = insertedReservice?.url || null;
@@ -3132,10 +3013,7 @@ export function SmsTab({
         recipientKey: requestRecipientKey,
         customerId: requestCustomerId,
       });
-      setSendResult({
-        ok: true,
-        text: `Re-service link added${laneLabel ? ` — covers the ${laneLabel} plan` : ""}.`,
-      });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!reserviceContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3215,8 +3093,7 @@ export function SmsTab({
       // A new text by phone has no selected customer: take the one the server
       // resolved (same as the other minted links).
       adoptResolvedOwner(d, requestCustomerId, requestRecipientKey);
-      const clause = `Moving? Tell us your new address and move dates here: ${d.url}`;
-      const prefill = buildMovingPrefill({ firstName: d.firstName, url: d.url });
+      const { clause, prefill, note } = describeCustomerLink("moving", d);
       const prevUrl = insertedMoving?.url || null;
       setMsgBody((b) => {
         const base = prevUrl
@@ -3236,7 +3113,7 @@ export function SmsTab({
         recipientKey: requestRecipientKey,
         customerId: d.customerId || requestCustomerId,
       });
-      setSendResult({ ok: true, text: "Moving link added." });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!movingContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3348,8 +3225,7 @@ export function SmsTab({
   // insertedCustomerLinks so an edit that makes bodyHasLink(url) false
   // doesn't lose the memory needed to find and replace it.
   const insertCustomerLinkLine = ({ kind, channel, d, requestRecipientKey, linkCustomerId }) => {
-    const clause = String(d.line || "").trim() || `${d.url}`;
-    const prefill = d.standalone ? clause : buildCustomerLinkPrefill({ firstName: d.firstName, clause });
+    const { clause, prefill, note } = describeCustomerLink(kind, d, channel);
     if (kind === "consultation") {
       const addition = prefill || clause;
       const remembered = consultationLineRef.current
@@ -3392,7 +3268,7 @@ export function SmsTab({
         immediateOnly: !!d.immediateOnly,
       },
     }));
-    setSendResult({ ok: true, text: (CUSTOMER_LINK_NOTES[kind] || (() => "Link added."))({ ...d, channel }) });
+    setSendResult({ ok: true, text: note });
   };
 
   const handleInsertCustomerLink = async (kind, channel = null, extra = null) => {
@@ -3513,16 +3389,9 @@ export function SmsTab({
     }
   }, [msgBody, toNumber, selectedCustomerId, sending]);
 
-  // The sheet's full list: the customer group first, then the rows that are the same for everyone.
   const insertSheetLinks = useMemo(
-    () => [
-      ...customerLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, techTexts: techLinkTextsEnabled,
-        receiptLinks: receiptLinksEnabled, consultationLinks: consultationLinksEnabled }),
-      ...referralPartners,
-      ...STATIC_BOOKING_LINKS,
-      ...HOW_TO_GUIDE_LINKS, ...labelLinks,
-      ...(libraryLinks || []),
-    ],
+    () => quickLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, library: {
+      links: libraryLinks, labels: labelLinks, referralPartners, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled } }),
     [libraryLinks, labelLinks, referralPartners, smsIsAdminRole, toNumber, selectedCustomerId, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled],
   );
 
@@ -4286,50 +4155,13 @@ export function SmsTab({
             // Photo upload is office-only (the upload route answers a technician 403).
             addAttachments={smsIsTechnicianRole ? undefined : handleUpload}
             extra={<>
-              <button
-                type="button"
-                onClick={handleRewriteSms}
-                disabled={
-                  rewritingSms ||
-                  hearing ||
-                  sending ||
-                  uploading ||
-                  !msgBody.trim()
-                }
-                aria-label="Rewrite message in Waves tone"
-                title="Rewrite in Waves tone"
-                className="ui-mic u-focus-ring"
-                style={{ "--mic-size": "38px" }}
-              >
-                {rewritingSms ? (
-                  <Loader2 size={18} strokeWidth={2.2} className="animate-spin" />
-                ) : (
-                  <Sparkles size={18} strokeWidth={2.2} />
-                )}
-              </button>
+              <RewriteButton onClick={handleRewriteSms} busy={rewritingSms}
+                disabled={rewritingSms || hearing || sending || uploading || !msgBody.trim()} />
               {/* Insert Link — opens the searchable link library sheet: the
                   per-customer minted links, per-office review links, the whole
                   website, app stores, and socials. */}
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  openLinkSheet();
-                }}
-                disabled={linkBusy || insertingMoving}
-                title="Quick Links — insert a link or send a prep guide"
-                aria-label="Quick Links"
-                className="ui-mic u-focus-ring"
-                style={{ "--mic-size": "38px" }}
-                aria-haspopup="dialog"
-                aria-expanded={showLinkSheet}
-              >
-                {insertingResched || insertingReservice || insertingMoving || insertingCustomerLink ? (
-                  <Loader2 size={18} strokeWidth={2.2} className="animate-spin" aria-hidden />
-                ) : (
-                  <Link2 size={18} strokeWidth={2.2} aria-hidden />
-                )}
-              </button>
+              <QuickLinksButton open={showLinkSheet} onOpen={openLinkSheet} disabled={linkBusy || insertingMoving}
+                busy={insertingResched || insertingReservice || insertingMoving || insertingCustomerLink} />
               {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
                   which renders nothing for a technician or a photo-less thread. */}
               <AnalyzePhotosAction

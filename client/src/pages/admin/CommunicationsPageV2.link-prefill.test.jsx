@@ -10,7 +10,7 @@ import {
   buildReservicePrefill,
   buildMovingPrefill,
   CUSTOMER_COMPOSER_LINKS,
-} from "./CommunicationsPageV2";
+} from "../../lib/customerComposerLinks";
 
 const URL = "https://portal.wavespestcontrol.com/l/abc123";
 
