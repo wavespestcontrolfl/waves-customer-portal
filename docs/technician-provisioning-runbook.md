@@ -256,7 +256,9 @@ is retired and redirects there. What the role may reach is an allow-list in
 `server/middleware/technician-scope.js`: their own schedule and visits,
 timesheet and mileage, texts with customers on their own visits, promises,
 protocols, the knowledge base, equipment and inventory stock reads, and the
-job-card restock request. With **Can handle billing** ticked on the Team tab
+job-card restock request. On the profile of a customer on their route, the Billing
+tab shows the balance, prepaid plans, invoices with their lines, payments and the
+monthly rate, to read (owner 2026-12-23). With **Can handle billing** ticked on the Team tab
 (and `GATE_TECH_BILLING` on) they may also switch a customer on their route to
 annual prepay, record a cash or check payment, void an invoice and refund a payment
 (customer profile, Billing tab); the admins

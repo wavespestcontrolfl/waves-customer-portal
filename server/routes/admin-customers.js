@@ -18,7 +18,7 @@ const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('..
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
-const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -144,6 +144,8 @@ function techSafeSort(sort) {
 
 // 360 payload keys a technician token never receives: payment instruments,
 // billing/consent/contract records, comms history, and CRM/marketing state.
+// The billing they do read is added after the strip, field by field
+// (services/customers/tech-customer-billing.js).
 // /comms and /timeline are requireAdmin — the 360 endpoint must not
 // re-expose the same data to an assigned tech.
 const TECH_360_STRIPPED_KEYS = [
@@ -164,12 +166,11 @@ const TECH_360_STRIPPED_KEYS = [
   'estimates',
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
-  'payerId', 'billingMode', 'billingLane', 'monthlyRate', 'annualValue', 'lifetimeRevenue',
+  'payerId', 'billingLane', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
-  // Billing pause: a failed-autopay state and its reason. Same class as
-  // monthlyRate/billingMode — office-only. A technician opening Customer 360
+  // Billing pause: a failed-autopay state and its reason, office-only. A technician opening Customer 360
   // for a visit they're assigned must not see "autopay failed three times"
   // (and the Resume control is admin-gated in the client anyway, so the
   // fields would only render an alert they cannot act on).
@@ -3994,8 +3995,8 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    if (techHandlesBilling(req)) techPayload.payments = await techPaymentHistory(c.id);
-    res.json(techPayload);
+    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    res.json({ ...techPayload, ...billing });
   } catch (err) { next(err); }
 });
 
