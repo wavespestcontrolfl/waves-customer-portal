@@ -2844,8 +2844,11 @@ async function officeTextWaiting(req, res, next) {
     const { conversationIds: reached, peerMessageIds } = await require('../services/sms-inbox-triage').resolvePeerInboundTargets(db, {
       conversationIds: threads, phone: typeof req.body?.contactPhone === 'string' ? req.body.contactPhone : null, readBefore: new Date(),
     });
+    // Done also marks the texts the caller names, so those count whoever sent them.
+    const named = idList(req.body?.messageIds).filter((id) => UUID_RE.test(id));
     const rows = threads.length ? await db('messages')
-      .whereIn(...(peerMessageIds ? ['messages.id', peerMessageIds] : ['messages.conversation_id', reached]))
+      .where((touched) => touched.whereIn('messages.id', [...named, ...(peerMessageIds || [])])
+        .orWhereIn('messages.conversation_id', peerMessageIds ? [] : reached))
       .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
       .where((waiting) => waiting.where('messages.is_read', false).orWhereNull('messages.is_read')
         .orWhereRaw(`messages.created_at > COALESCE((SELECT max(o.created_at) FROM messages o

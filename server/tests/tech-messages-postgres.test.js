@@ -159,7 +159,8 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const theirs = { conversationIds: [both.conv.id], action: 'done', readBefore: new Date().toISOString() };
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: payer })).status).toBe(409);
     expect((await hit('on', 'POST', '/comms/conversations/triage', theirs)).status).toBe(409);
-    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor })).status).toBe(200);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[0].id] })).status).toBe(409);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[1].id] })).status).toBe(200);
     expect(await Promise.all(both.rows.map(isRead))).toEqual([false, true]);
 
     const read = await hit('on', 'POST', '/comms/messages/read', { conversationIds: [at.billThread.conv.id], readBefore: new Date().toISOString() });
