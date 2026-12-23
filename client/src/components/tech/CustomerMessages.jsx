@@ -4,6 +4,7 @@
 // the customer reported, one line each with the place, then their texts and emails, one line each, opened in full with a
 // tap. The server reads and screens them (server/services/customer-messages.js).
 import React, { useEffect, useId, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import '../../styles/tech-workflow.css';
 
 const SHOWN_MESSAGES = 3;
@@ -43,8 +44,11 @@ function MessageRow({ message }) {
   return (
     <li>
       <button type="button" className="tech-brief-row tech-brief-message" aria-expanded={open} onClick={() => setOpen((was) => !was)}>
-        <span className="tech-brief-source">{sourceLabel(message)}</span>
-        <span className={open ? 'tech-brief-words' : 'tech-brief-words is-cut'}>{message.text}</span>
+        <span className="tech-brief-text">
+          <span className="tech-brief-source">{sourceLabel(message)}</span>
+          <span className={open ? 'tech-brief-words' : 'tech-brief-words is-cut'}>{message.text}</span>
+        </span>
+        <ChevronDown size={18} aria-hidden="true" className="tech-brief-chevron" />
       </button>
     </li>
   );
