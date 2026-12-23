@@ -67,6 +67,10 @@ html.admin-app .route-focus .phone-drive-line { margin-top: 4px; padding: 0; bor
 html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: #ffffff; }
 html.admin-app .route-focus .phone-drive-line[data-drive-late="true"] { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--surface-primary); }
 
+/* The dark theme's tints are see-through: they need the page's own surface under them, not the blue. */
+html.admin-app .route-focus .waves-tint-alert { background: linear-gradient(var(--waves-tint-alert-bg), var(--waves-tint-alert-bg)), var(--surface-primary); }
+html.admin-app .route-focus .waves-tint-success { background: linear-gradient(var(--waves-tint-success-bg), var(--waves-tint-success-bg)), var(--surface-primary); }
+
 .route-focus-team { display: flex; flex-direction: column; gap: 8px; }
 .route-focus-team-row {
   display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 9px 12px; text-align: left;

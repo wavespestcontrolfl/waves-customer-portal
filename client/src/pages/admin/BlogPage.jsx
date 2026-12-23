@@ -1,7 +1,7 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
   Newspaper,
@@ -2334,10 +2334,8 @@ function AuditTab() {
 // =========================================================================
 // MAIN PAGE
 // =========================================================================
-const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
   { key: "posts", label: "Posts" },
-  { key: "calendar", label: "Calendar", hiddenFromNav: true },
   { key: "audit", label: "Audit", hiddenFromNav: true },
   { key: "autopilot", label: "Autopilot" },
 ];
@@ -2365,7 +2363,16 @@ const LEGACY_POST_TAB = {
   ideas: "draft",
 };
 
-export default function BlogPage() {
+// The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
+export default function BlogRoute() {
+  const [searchParams] = useSearchParams();
+  if (searchParams.get("tab") === "calendar" && !searchParams.get("post")) {
+    return <Navigate to="/admin/social-media?tab=calendar" replace />;
+  }
+  return <BlogPage />;
+}
+
+function BlogPage() {
   // Tab lives in the URL (?tab=) so the retired /admin/content-engine and
   // /admin/content-registry routes can redirect straight to the right tab
   // and individual surfaces stay deep-linkable.
@@ -2548,16 +2555,6 @@ export default function BlogPage() {
       />
       {tab === "audit" ? (
         <AuditTab />
-      ) : tab === "calendar" ? (
-        <Suspense
-          fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading calendar...
-            </div>
-          }
-        >
-          <ContentCalendar />
-        </Suspense>
       ) : tab === "autopilot" ? (
         <Suspense
           fallback={

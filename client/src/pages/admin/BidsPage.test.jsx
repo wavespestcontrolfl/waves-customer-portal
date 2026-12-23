@@ -64,20 +64,20 @@ it("opens on Open bids when there is no tab param", () => {
   expect(screen.getByRole("heading", { level: 1, name: "Bids" })).toBeInTheDocument();
   expect(screen.getByTestId("desk")).toHaveAttribute("data-embedded", "true");
   expect(screen.queryByTestId("kit")).toBeNull();
-  expect(screen.getByRole("button", { name: "Open bids" })).toHaveAttribute("aria-current", "page");
-  expect(screen.getByRole("button", { name: "Bid kit" })).not.toHaveAttribute("aria-current");
+  expect(screen.getByRole("button", { name: "Open" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Kit" })).not.toHaveAttribute("aria-current");
 });
 
 it("opens the Bid kit tab for ?tab=kit", () => {
   renderAt("/admin/bids?tab=kit");
   expect(screen.getByTestId("kit")).toHaveAttribute("data-embedded", "true");
   expect(screen.queryByTestId("desk")).toBeNull();
-  expect(screen.getByRole("button", { name: "Bid kit" })).toHaveAttribute("aria-current", "page");
+  expect(screen.getByRole("button", { name: "Kit" })).toHaveAttribute("aria-current", "page");
 });
 
 it("switching tabs updates the URL and keeps the other params", () => {
   renderAt("/admin/bids?bid=b1&x=1");
-  fireEvent.click(screen.getByRole("button", { name: "Bid kit" }));
+  fireEvent.click(screen.getByRole("button", { name: "Kit" }));
   const where = screen.getByTestId("where").textContent;
   expect(where.startsWith("/admin/bids?")).toBe(true);
   const params = new URLSearchParams(where.split("?")[1]);
@@ -85,7 +85,7 @@ it("switching tabs updates the URL and keeps the other params", () => {
   expect(params.get("bid")).toBe("b1");
   expect(params.get("x")).toBe("1");
   expect(screen.getByTestId("kit")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Open bids" }));
+  fireEvent.click(screen.getByRole("button", { name: "Open" }));
   const back = new URLSearchParams(screen.getByTestId("where").textContent.split("?")[1]);
   expect(back.has("tab")).toBe(false);
   expect(back.get("bid")).toBe("b1");
@@ -165,12 +165,12 @@ it("checks the active leave guard before switching Bids workspace tabs", () => {
   const unregister = registerLeaveGuard(guard);
   try {
     renderAt("/admin/bids");
-    fireEvent.click(screen.getByRole("button", { name: "Bid kit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kit" }));
     expect(guard).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("desk")).toBeInTheDocument();
     expect(screen.queryByTestId("kit")).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Bid kit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Kit" }));
     expect(guard).toHaveBeenCalledTimes(2);
     expect(screen.getByTestId("kit")).toBeInTheDocument();
   } finally {

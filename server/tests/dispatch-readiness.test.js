@@ -136,3 +136,20 @@ test('the rig is never a readiness issue; only a missing carrier from BOTH sourc
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, noCarrier).issues).toContainEqual({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   expect(summary({ ...dilution, planMix: { ratePer1000: 2 } }, { calibrated: true, source: 'protocol_default' }).issues.some(issue => issue.kind === 'carrier')).toBe(false);
 });
+
+describe('the phone row gets each low product by itself (owner 2026-12-22)', () => {
+  const jug = (name, onHand, change = {}) => ({ selected: true, planMix: null, product: { ...product, id: name, name, inventory_on_hand: onHand, inventory_unit: 'fl_oz', low_stock_threshold: 128 }, ...change });
+  const tiles = (...lines) => dispatchReadiness({ ...base, lines }).stock.map((tile) => [tile.name, tile.status, tile.note]);
+
+  test('out and short come first and red, low says what is left, and enough is left out', () => {
+    expect(tiles(jug('Crosscheck', 128), jug('Celsius', 10, { planMix: { amount: 25.25, amountUnit: 'fl_oz' } }), jug('Taurus', 0), jug('Plenty', 900))).toEqual([
+      ['Celsius', 'hold', '10 fl oz left, needs 25.25'], ['Taurus', 'hold', 'Out of stock'], ['Crosscheck', 'low', '128 fl oz left'],
+    ]);
+  });
+
+  test('an "if needed" product is never red, and one the visit also plans is said once', () => {
+    expect(tiles(jug('Blindside', 0, { selected: false }))).toEqual([['Blindside', 'low', 'If needed: out of stock']]);
+    expect(tiles(jug('Snapshot', 20), jug('Snapshot', 20, { hosted: true, addOnKey: 'area_addon_bed', selected: false }))).toEqual([['Snapshot', 'low', '20 fl oz left']]);
+    expect(tiles(jug('Snapshot', 0), jug('Snapshot', 0, { hosted: true, addOnKey: 'area_addon_bed' }))).toEqual([['Snapshot', 'hold', 'Out of stock']]);
+  });
+});

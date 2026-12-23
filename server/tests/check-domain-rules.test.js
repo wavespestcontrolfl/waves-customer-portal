@@ -81,6 +81,25 @@ describe('check-domain-rules promoted AST gates', () => {
     });
   });
 
+  describe('no-reloading-admin-link', () => {
+    const file = 'client/src/pages/admin/SamplePage.jsx';
+
+    test.each([
+      ['a fixed address', '<a className="x" href="/admin/alerts?tab=dispatch">All</a>'],
+      ['an address with an id', '<a onClick={() => go()}\n  href={`/admin/customers?customerId=${id}`}>Open</a>'],
+    ])('flags a plain link to a staff page: %s', (_, jsx) => {
+      expect(ruleIds(file, `export default () => ${jsx};`)).toEqual(['no-reloading-admin-link']);
+    });
+
+    test.each([
+      ['a new tab', '<a href="/admin/alerts" target="_blank" rel="noreferrer">All</a>'],
+      ['the shared link', '<AdminLink href="/admin/alerts">All</AdminLink>'],
+      ['another address', '<a href="/administrators">All</a>'],
+    ])('allows %s', (_, jsx) => {
+      expect(ruleIds(file, `export default () => ${jsx};`)).toEqual([]);
+    });
+  });
+
   describe('retired-company-name', () => {
     test('flags retired company names in string literals, templates, and JSX text', () => {
       expect(ruleIds('server/services/mailer.js', `const s = 'Welcome to Waves Pest Control & Lawn Care';`)).toEqual([

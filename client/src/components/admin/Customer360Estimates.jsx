@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useState } from "react";
 import { ArrowUpRight } from "lucide-react";
+import AdminLink from "./AdminLink";
 import { buttonStyles, Badge, Card, SearchInput } from "../ui";
 import { formatETDate } from "../../lib/timezone";
 
@@ -28,7 +29,7 @@ export default function Customer360Estimates({ estimates }) {
       {matches.map((estimate) => <Card key={estimate.id} className="c360-estimate-card">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
-            <a className="c360-estimate-reference u-focus-ring" href={`/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`}>#{estimate.estimate_slug || estimate.id.slice(0, 8)}<ArrowUpRight size={17} aria-hidden="true" /></a>
+            <AdminLink className="c360-estimate-reference u-focus-ring" href={`/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`}>#{estimate.estimate_slug || estimate.id.slice(0, 8)}<ArrowUpRight size={17} aria-hidden="true" /></AdminLink>
             <p className="mt-2 text-14 text-ink-secondary">{estimate.service_interest || "Estimate"}</p>
           </div>
           <Badge className="!h-auto !min-h-6 !py-1 normal-case"><span className="inline-block first-letter:uppercase">{estimate.status || "Unknown status"}</span>{estimate.archived_at && " · Archived"}</Badge>
@@ -51,7 +52,7 @@ export default function Customer360Estimates({ estimates }) {
         </div>
         <div className="flex flex-wrap items-center justify-between gap-3 text-14 text-ink-secondary">
           <span>{estimate.created_at ? formatETDate(estimate.created_at, { month: "short", day: "numeric", year: "numeric" }) : "No creation date"}</span>
-          <a className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })} href={`/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`}>Open estimate<ArrowUpRight size={15} aria-hidden="true" /></a>
+          <AdminLink className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })} href={`/admin/estimates?estimateId=${encodeURIComponent(estimate.id)}`}>Open estimate<ArrowUpRight size={15} aria-hidden="true" /></AdminLink>
         </div>
       </Card>)}
       {matches.length === 0 && <Card className="p-4 text-14 text-ink-secondary">{query ? "No matching estimates." : "No estimates linked to this customer."}</Card>}

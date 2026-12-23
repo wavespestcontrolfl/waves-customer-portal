@@ -24,8 +24,8 @@ import { HealthCheck } from "./knowledge/KnowledgeReader";
 
 const ALL_TABS = [
   { key: "articles", label: "Articles" },
-  { key: "company-facts", label: "Company facts" },
-  { key: "health", label: "Health & Gaps" },
+  { key: "company-facts", label: "Facts" },
+  { key: "health", label: "Health" },
 ];
 
 const OWNER_ONLY_TABS = new Set(["company-facts", "health"]);

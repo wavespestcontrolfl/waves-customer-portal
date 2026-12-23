@@ -173,7 +173,7 @@ router.post('/:id/flag', requireAdmin, async (req, res, next) => {
 // audit cron/endpoint with $0 deterministic Health & Gaps + Mac stale-facts Check H).
 router.post('/audit/run', requireAdmin, (req, res) => {
   res.status(410).json({
-    error: 'Paid AI knowledge base audit has been retired. Use Health & Gaps for free deterministic checks.',
+    error: 'Paid AI knowledge base audit has been retired. Use Knowledge › Health for free deterministic checks.',
   });
 });
 

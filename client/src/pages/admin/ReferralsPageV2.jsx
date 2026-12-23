@@ -7,7 +7,6 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { ActionFeedback, Button, SearchInput, cn } from "../../components/ui";
 import { getAdminUser } from "../../lib/adminAuth";
 import { formatETDate } from "../../lib/timezone";
-import { AnalyticsTab } from "./referrals/AnalyticsTab";
 import { ConvertDialog, EnrollDialog, customerDisplayName } from "./referrals/CustomerDialogs";
 import { DashboardTab } from "./referrals/DashboardTab";
 import { ErrorRow, LINK, PageFrame, ROW, Section, fd } from "./referrals/parts";
@@ -39,22 +38,21 @@ function af(path, opts = {}) {
   });
 }
 
-// The flat 6-tab bar is grouped into parent sections, each revealing its leaf
+// The flat tab bar is grouped into parent sections, each revealing its leaf
 // tabs in a sub-row. `tab` still holds the LEAF key, so every {tab === "..."}
 // render block below is unchanged.
 const REFERRALS_TAB_LEAVES = [
-  { key: "dashboard", label: "Dashboard" },
+  { key: "dashboard", label: "Overview" },
   { key: "queue", label: "Queue" },
   { key: "promoters", label: "Promoters" },
   { key: "payouts", label: "Payouts" },
-  { key: "analytics", label: "Analytics" },
   { key: "settings", label: "Settings" },
 ];
 const REFERRALS_TAB_GROUPS = [
   {
     key: "overview",
     label: "Overview",
-    tabs: ["dashboard", "analytics"],
+    tabs: ["dashboard"],
   },
   { key: "queue", label: "Queue", tabs: ["queue"] },
   {
@@ -417,7 +415,8 @@ function QueueTab({ inbound, queue, errors, isAdmin, onRetry, flash, onStatus, o
 const PROMOTERS_PAGE_SIZE = 50;
 
 export default function ReferralsPageV2() {
-  // `?tab=queue` (the new-referral bell row's link) opens that tab on first render.
+  // `?tab=queue` (the new-referral bell row's link) opens that tab on first render. An old `?tab=analytics` link opens
+  // Overview, which now holds those figures.
   const [searchParams] = useSearchParams();
   const [tab, setTab] = useState(() => {
     const wanted = searchParams.get("tab");
@@ -435,7 +434,7 @@ export default function ReferralsPageV2() {
   // A failed read is tracked apart from an empty result, per section.
   const [loadErrors, setLoadErrors] = useState({});
   // Promoters tab rows. `promoters` stays the unsearched first page (the
-  // Dashboard's Top Promoters reads it); `promoterRows` follows the search box
+  // Overview's Top promoters reads it); `promoterRows` follows the search box
   // and "Load more".
   const [promoterRows, setPromoterRows] = useState([]);
   const [promoterPage, setPromoterPage] = useState(1);
@@ -486,7 +485,15 @@ export default function ReferralsPageV2() {
     setCustSearch("");
     setCustResults([]);
   };
+  const [analyticsError, setAnalyticsError] = useState(false);
+  const loadAnalytics = useCallback(() => {
+    setAnalyticsError(false);
+    af("/admin/referrals/analytics")
+      .then((r) => setAnalytics(r))
+      .catch(() => setAnalyticsError(true));
+  }, []);
   const load = useCallback(() => {
+    loadAnalytics();
     setLoading(true);
     const FAILED = Symbol("failed");
     const read = (path) => af(path).catch(() => FAILED);
@@ -501,7 +508,7 @@ export default function ReferralsPageV2() {
         stats: s === FAILED,
         promoters: p === FAILED,
         // The Promoters tab's copy of the first-page failure; a later
-        // successful search or page clears it (the Dashboard keeps its own).
+        // successful search or page clears it (Overview keeps its own).
         promotersTab: p === FAILED,
         queue: q === FAILED,
         payouts: pay === FAILED,
@@ -523,7 +530,7 @@ export default function ReferralsPageV2() {
       setInbound({ items: inb === FAILED ? [] : inb.items || [], step2: inb.step2 === true });
       setLoading(false);
     });
-  }, []);
+  }, [loadAnalytics]);
 
   useEffect(() => {
     load();
@@ -570,7 +577,6 @@ export default function ReferralsPageV2() {
   }, [search, fetchPromoters]);
 
   const [settingsError, setSettingsError] = useState(false);
-  const [analyticsError, setAnalyticsError] = useState(false);
   const [settingsStep2, setSettingsStep2] = useState(false);
   const loadSettings = useCallback(() => {
     setSettingsError(false);
@@ -581,16 +587,9 @@ export default function ReferralsPageV2() {
       })
       .catch(() => setSettingsError(true));
   }, []);
-  const loadAnalytics = useCallback(() => {
-    setAnalyticsError(false);
-    af("/admin/referrals/analytics")
-      .then((r) => setAnalytics(r))
-      .catch(() => setAnalyticsError(true));
-  }, []);
 
   useEffect(() => {
     if (tab === "settings" && !settings) loadSettings();
-    if (tab === "analytics" && !analytics) loadAnalytics();
   }, [tab]);
 
   // Editing the text also drops the convert dialog's picked customer, so the
@@ -813,7 +812,8 @@ export default function ReferralsPageV2() {
         {msg && <ActionFeedback error={msg.includes("Error")}>{msg}</ActionFeedback>}
         {tab === "queue" && <SubmitAction onClick={() => setSubmitOpen(true)} />}
         {{
-          dashboard: () => <DashboardTab stats={stats} queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />,
+          dashboard: () => <DashboardTab stats={stats} month={analytics} monthFailed={analyticsError} onRetryMonth={loadAnalytics}
+            queue={queue} promoters={promoters} errors={loadErrors} onRetry={load} />,
           queue: () => <QueueTab inbound={inbound} queue={queue} errors={loadErrors} isAdmin={isAdmin} onRetry={load} flash={flash}
             onStatus={handleStatusChange}
             onConvert={(r) => setConvertModal({ id: r.id, name: r.referee_name || r.referral_first_name, customerId: "", tier: "", monthlyValue: "" })} />,
@@ -826,7 +826,6 @@ export default function ReferralsPageV2() {
             error={payoutError} onApprove={handleApprovePayout} />,
           settings: () => <SettingsTab settings={settings} step2={settingsStep2} draft={settingsEditing} onDraft={setSettingsEditing}
             onSave={handleSaveSettings} failed={settingsError} onRetry={loadSettings} />,
-          analytics: () => <AnalyticsTab analytics={analytics} failed={analyticsError} onRetry={loadAnalytics} />,
         }[tab]()}
       </div>
       {convertModal && <ConvertDialog draft={convertModal} onDraft={(change) => setConvertModal((m) => ({ ...m, ...change }))}

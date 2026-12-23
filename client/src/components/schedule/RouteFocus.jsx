@@ -9,7 +9,7 @@ import { accessLinesOf } from '../../lib/schedule-access';
 import { stopDirectionsHref } from '../../lib/directionsHref';
 import { groupServicesIntoStops } from '../../pages/tech/routeStops';
 import { shortAddress } from '../../pages/tech/visitBrief';
-import DispatchReadinessStrip from './DispatchReadinessStrip';
+import StockOrderRow from './StockOrderRow';
 import { ScheduleAccessLine } from './ScheduleAccess';
 import VisitNotes, { visitNoteRows } from './VisitNotes';
 import { customerMessageHref } from './customerMessageHref';
@@ -291,7 +291,7 @@ function PhoneStopFacts({ focus, services, onProtocol }) {
       <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
       {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
       <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
-      <DispatchReadinessStrip readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} className="mt-2" />
+      <StockOrderRow readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} />
     </>
   );
 }

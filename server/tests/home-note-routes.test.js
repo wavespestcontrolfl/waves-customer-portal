@@ -28,8 +28,17 @@ jest.mock('../services/home-note', () => ({
   readHomeNote: (...args) => mockRead(...args),
   saveHomeNote: (...args) => mockSave(...args),
 }));
+const mockAdd = jest.fn();
+const mockRemove = jest.fn();
+const PHOTOS = [{ id: 'photo-a', url: 'https://fixture.invalid/a.jpg' }];
+jest.mock('../services/home-note-photos', () => ({
+  withPhotos: jest.fn(async (out) => out),
+  addPhoto: (...args) => mockAdd(...args),
+  removePhoto: (...args) => mockRemove(...args),
+}));
 
 const express = require('express');
+const { withPhotos } = require('../services/home-note-photos');
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const scheduleRouter = require('../routes/admin-schedule');
@@ -42,7 +51,7 @@ const VISIT_ROW = { id: VISIT, customer_id: CUSTOMER, technician_id: 'tech-1', s
 // ownsVisit false = the visit exists but is not the technician's (or was reassigned): the ownership-scoped read finds nothing.
 // ownsVisit as an array answers the visit reads in order (the fetch, then each later recheck), so a test can reassign the
 // visit between the first read and the answer: [true, false].
-function stubDb({ ownsVisit = true, customerExists = true } = {}) {
+function stubDb({ ownsVisit = true, customerExists = true, visit = VISIT_ROW } = {}) {
   const visitReads = [].concat(ownsVisit);
   const table = (name) => {
     const q = {};
@@ -60,7 +69,7 @@ function stubDb({ ownsVisit = true, customerExists = true } = {}) {
       if (name === 'property_preferences') return undefined;
       const owns = visitReads.length > 1 ? visitReads.shift() : visitReads[0];
       if (owns === 'throw') throw new Error('connection lost');
-      return owns ? VISIT_ROW : undefined;
+      return owns ? visit : undefined;
     });
     return q;
   };
@@ -303,5 +312,54 @@ describe('office routes', () => {
       expect((await call(base, `/admin/customers/${CUSTOMER}/home-note`)).status).toBe(404);
       expect((await call(base, `/admin/customers/${CUSTOMER}/home-note`, { method: 'PUT', body: { body: 'x' } })).status).toBe(404);
     });
+  });
+});
+
+describe('photos beside the note', () => {
+  const PHOTO = `/home-note/photos`;
+  beforeEach(() => {
+    mockAdd.mockImplementation(async (input, authorize) => authorize(async (_trx, row) => ({ status: 200, photos: PHOTOS, seen: row.customer_id })));
+    mockRemove.mockImplementation(async (input, authorize) => authorize(async () => ({ status: 200, photos: [] })));
+  });
+
+  test('a technician adds and removes a photo on their own visit; the office does it on the customer', async () => {
+    stubDb();
+    await withServer(async (base) => {
+      const post = await call(base, `/admin/schedule/${VISIT}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA', expectedCustomerId: CUSTOMER } });
+      expect(await post.json()).toMatchObject({ photos: PHOTOS, seen: CUSTOMER });
+      expect(mockAdd.mock.calls[0][0]).toMatchObject({ data: 'AAAA', expectedCustomerId: CUSTOMER, actor: { type: 'technician', id: 'tech-1' } });
+      expect((await call(base, `/admin/schedule/${VISIT}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' })).status).toBe(200);
+      expect(mockRemove.mock.calls[0][0]).toMatchObject({ photoId: 'photo-a' });
+      expect(await (await call(base, `/admin/customers/${CUSTOMER}${PHOTO}`, { method: 'POST', body: { data: 'AAAA' } })).json()).toMatchObject({ seen: CUSTOMER });
+      expect((await call(base, `/admin/customers/${CUSTOMER}${PHOTO}/photo-a`, { method: 'DELETE' })).status).toBe(200);
+    });
+  });
+
+  test('a technician without the visit, or on the office routes, is 403', async () => {
+    stubDb({ ownsVisit: false });
+    await withServer(async (base) => {
+      const answers = await Promise.all([
+        call(base, `/admin/schedule/${VISIT}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } }),
+        call(base, `/admin/schedule/${VISIT}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' }),
+        call(base, `/admin/customers/${CUSTOMER}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } }),
+        call(base, `/admin/customers/${CUSTOMER}${PHOTO}/photo-a`, { method: 'DELETE', role: 'technician' }),
+      ]);
+      expect(answers.map((r) => r.status)).toEqual([403, 403, 403, 403]);
+    });
+  });
+
+  test('a technician who may not see the access codes gets no photos and cannot add one; an admin still sees them', async () => {
+    stubDb({ visit: { ...VISIT_ROW, status: 'completed' } });
+    withPhotos.mockImplementation(async (out) => ({ ...out, photos: PHOTOS }));
+    try {
+      await withServer(async (base) => {
+        const read = async (path, role) => (await call(base, `/admin/schedule/${VISIT}/${path}`, { role })).json();
+        expect(await read('home-note', 'technician')).not.toHaveProperty('photos');
+        expect((await read('visit-brief', 'technician')).homeNote).toEqual({ note: NOTE, customerId: CUSTOMER });
+        expect(await read('home-note', 'admin')).toMatchObject({ photos: PHOTOS });
+        expect((await read('visit-brief', 'admin')).homeNote).toMatchObject({ photos: PHOTOS });
+        expect((await call(base, `/admin/schedule/${VISIT}${PHOTO}`, { method: 'POST', role: 'technician', body: { data: 'AAAA' } })).status).toBe(403);
+      });
+    } finally { withPhotos.mockImplementation(async (out) => out); }
   });
 });

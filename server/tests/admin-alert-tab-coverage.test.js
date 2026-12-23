@@ -27,7 +27,7 @@ const ACCEPTED_PAGE_TABS = {
   customers: new Set(['directory', 'map', 'intelligence', 'comms', 'billing']),
   dispatch: new Set(['scoreboard', 'board', 'schedule', 'protocols', 'gate-codes']),
   equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage']),
-  inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
+  inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'price-match', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
   'lawn-assessments': new Set(['funnel', 'field']),
   newsletter: new Set(['dashboard', 'history', 'subscribers', 'events', 'automations']),
@@ -39,7 +39,7 @@ const ACCEPTED_PAGE_TABS = {
   'service-library': new Set(['catalog', 'protocols', 'discounts']),
   settings: new Set(['general', 'integrations', 'gates', 'link-library', 'service-reports', 'blackout-days', 'day-start', 'kpi-targets', 'operating-costs', 'system', 'usage']),
   tax: new Set(['overview', 'rates', 'services', 'exemptions', 'equipment', 'expenses', 'bankimport', 'ledger', 'return', 'salestax', 'form1099', 'mileage', 'pnl', 'filings', 'advisor', 'exports']),
-  timetracking: new Set(['dashboard', 'timesheet', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard-preview']),
+  timetracking: new Set(['dashboard', 'recruiting', 'approvals', 'entries', 'analytics', 'team', 'documents', 'protocol-audit', 'payroll', 'pay-stubs', 'scoreboard-preview']),
 };
 
 // Tabs permanently deleted from the UI must never be emitted by server code.
@@ -58,6 +58,7 @@ const RETIRED_PAGE_TABS = new Set([
   'inventory:margins',
   'inventory:scrape',
   'timetracking:scoreboard',
+  'timetracking:timesheet',
 ]);
 
 const TAB_LINK_RE = /[`'"](?:https?:\/\/[^/\s`'"]+)?\/admin\/([a-z0-9-]+)(?:[^`'"\s]*?)(?:[?#&])tab=([a-z0-9_-]+)/gi;

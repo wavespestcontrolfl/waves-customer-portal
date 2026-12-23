@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import AdminLink from "../../components/admin/AdminLink";
 import { Button, Card, Select, buttonStyles } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -998,12 +999,12 @@ export default function LiveCallPanelV2() {
         <Card key={call.id} className="p-4">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-14 text-zinc-900">
             {call.customer && (
-              <a
+              <AdminLink
                 className="inline-flex min-h-11 items-center font-medium text-zinc-900 underline"
                 href={`/admin/customers?customerId=${encodeURIComponent(call.customer.id)}`}
               >
                 {call.customer.name}
-              </a>
+              </AdminLink>
             )}
             <a
               className={call.customer ? "inline-flex min-h-11 items-center text-zinc-600 underline hover:text-zinc-900" : "inline-flex min-h-11 items-center font-medium text-zinc-900 underline"}
