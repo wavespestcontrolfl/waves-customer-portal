@@ -13,7 +13,7 @@ const db = require('../../models/db');
 const { techCartOrdersLive } = require('../../config/feature-gates');
 const { etWeekStart } = require('../../utils/datetime-et');
 const { restockMeta } = require('../inventory-restock-queue');
-const { SOURCE_CART_ORDER, canAutoOrder } = require('./order-dispatch');
+const { SOURCE_CART_ORDER, canAutoOrder, cartAdapters } = require('./order-dispatch');
 const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./live-restock-request');
 const { readCartLines } = require('./order-cart');
 
@@ -106,7 +106,7 @@ async function orderCart({ requestIds, techId, techName, now = new Date() }) {
     await lockProducts(trx, lines);
     const shown = await lockShown(trx, { lines, scope });
     const spent = (await spentThisWeek(trx, { techId, now })).get(String(techId)) || 0;
-    const storeOrders = await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store?.id, cart: true });
+    const storeOrders = await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store?.id, adapters: cartAdapters() });
     const why = whyAsk({ lines: shown.lines, spent, storeOrders, coming: await comingFrom(trx, shown.lines) });
     if (!why) {
       await save(trx, shown, (line) => approvedCart(line, techId), SOURCE_CART_ORDER);
@@ -132,7 +132,7 @@ async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
       return { state: 'declined' };
     }
     const byPortal = shown.lines.every(isBuyable) && !(await comingFrom(trx, shown.lines)).size
-      && await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store.id, cart: true });
+      && await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store.id, adapters: cartAdapters() });
     await save(trx, shown, (line) => approvedCart(line, adminId), byPortal ? SOURCE_CART_ORDER : 'tech_order_ask');
     return { state: 'approved', byPortal };
   });
@@ -160,7 +160,7 @@ async function readTechCart({ techId, now = new Date() }) {
   const known = new Set(rows.map((row) => row.id));
   const mineNow = withState(lines.filter((line) => known.has(line.requestId)), rows);
   const storeIds = [...new Set(lines.map((line) => line.store?.id).filter(Boolean))];
-  const orders = new Map(await Promise.all(storeIds.map(async (id) => [id, await canAutoOrder({ vendorId: id, cart: true })])));
+  const orders = new Map(await Promise.all(storeIds.map(async (id) => [id, await canAutoOrder({ vendorId: id, adapters: cartAdapters() })])));
   const coming = await comingFrom(db, mineNow);
   return {
     readAt: now.toISOString(),
