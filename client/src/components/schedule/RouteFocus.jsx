@@ -40,6 +40,15 @@ function isUnambiguousSingleTech(sorted, remaining) {
   return techIds.size === 1;
 }
 
+// When a visit got its current status. One just tapped may not have its time yet, so no time counts as now.
+const activeSince = (s) => Date.parse(normStatus(s) === 'en_route' ? s.enRouteAt : onSiteTimeOf(s)) || Infinity;
+
+// Where a tech is: the active stop tapped last, or the first one still to do. `b` comes later in the day than `a`.
+function currentStop(a, b) {
+  if (!a || !ACTIVE_STATUSES.has(normStatus(b))) return a || b;
+  return !ACTIVE_STATUSES.has(normStatus(a)) || activeSince(b) >= activeSince(a) ? b : a;
+}
+
 // One row per technician on a mixed phone day, the unassigned stops last.
 function teamRows(sorted) {
   const rows = new Map();
@@ -51,7 +60,7 @@ function teamRows(sorted) {
     const row = rows.get(id);
     row.total += 1;
     if (st === 'completed') row.done += 1;
-    else if (!row.stop || (ACTIVE_STATUSES.has(st) && !ACTIVE_STATUSES.has(normStatus(row.stop)))) row.stop = s;
+    else row.stop = currentStop(row.stop, s);
   }
   return [...rows.values()].sort((a, b) => Number(!a.id) - Number(!b.id));
 }
@@ -62,9 +71,6 @@ function membersOf(stop, services) {
   const live = (group?.services || []).filter((s) => s !== stop && !NOT_OCCUPYING.has(normStatus(s)));
   return [stop, ...live];
 }
-
-// When a visit got its current status. One just tapped may not have its time yet, so no time counts as now.
-const activeSince = (s) => Date.parse(normStatus(s) === 'en_route' ? s.enRouteAt : onSiteTimeOf(s)) || Infinity;
 
 export function selectRouteFocus(params) {
   if (!isSafeTodayFeed(params)) return null;
@@ -81,7 +87,7 @@ export function selectRouteFocus(params) {
   }
   // A tech who drove on before closing the last stop is at the one tapped last; the others stay under Needs attention.
   if (activeStops.length === 1 || (params.isMobile && oneTech && activeStops.length)) {
-    const stop = activeStops.reduce((a, b) => (activeSince(b) >= activeSince(a) ? b : a));
+    const stop = activeStops.reduce(currentStop);
     const members = membersOf(stop, sorted);
     return { kind: 'active', stop, members, unclosed: activeStops.filter((s) => !members.includes(s)), ...counts };
   }
