@@ -1566,22 +1566,22 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             >
                               Text
                             </Button>
+                            {isUnknown && (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() =>
+                                  handleCreateLead(
+                                    target,
+                                    c.direction === "outbound" ? "" : c.caller_city,
+                                    c.direction === "outbound" ? "" : c.caller_state,
+                                  )
+                                }
+                              >
+                                Create Lead
+                              </Button>
+                            )}
                           </>
-                        )}
-                        {isUnknown && target && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() =>
-                              handleCreateLead(
-                                target,
-                                c.direction === "outbound" ? "" : c.caller_city,
-                                c.direction === "outbound" ? "" : c.caller_state,
-                              )
-                            }
-                          >
-                            Create Lead
-                          </Button>
                         )}
                         {!finished && processButton}
                       </div>
@@ -1719,7 +1719,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                       refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
                     >
                       {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
-                      {finished && c.twilio_call_sid && processButton}
+                      {finished && processButton}
                       {noteInside && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
                     </CallIntelligencePanel>
                   </div>

@@ -150,7 +150,7 @@ export function commitmentStatusTone(c) {
 // panel reloads with it, so its summary, commitments and next action never
 // lag the transcript beside them (Codex r9 P1).
 // `children` are the call row's own controls, shown first once the panel is open.
-export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false, children = null }) {
+export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt, onCallChanged, refreshKey = null, defaultOpen = false, children }) {
   const [open, setOpen] = useState(defaultOpen);
   // A deep link that lands on an already-mounted list (the hash changed to
   // another call) must still open this panel; useState only reads the prop
@@ -227,13 +227,11 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
         <span aria-hidden className="text-14 text-ink-tertiary">{open ? "▾" : "▸"}</span>
       </button>
 
-      {open && <div className="px-2 pb-2 space-y-2 empty:hidden">{children}</div>}
-
-      {open && state.status === "loading" && (
-        <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>
-      )}
-      {open && state.status === "error" && (
-        <ActionFeedback error onRetry={load} className="px-2 pb-2">{state.error}</ActionFeedback>
+      {open && (
+        <><div className="px-2 pb-2 space-y-2 empty:hidden">{children}</div>
+          {state.status === "loading" && <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>}
+          {state.status === "error" && <ActionFeedback error onRetry={load} className="px-2 pb-2">{state.error}</ActionFeedback>}
+        </>
       )}
 
       {open && view && (
