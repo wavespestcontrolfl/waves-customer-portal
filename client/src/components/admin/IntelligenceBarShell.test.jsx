@@ -188,7 +188,9 @@ it('answer text and controls are at least 14px', async () => {
   expect(small()).toEqual([]);
   ask('Fixture question');
   await screen.findByText('Fixture heading');
-  expect(screen.getByRole('textbox', { name: 'Follow-up question' })).toBeInTheDocument();
+  // One box: the follow-up is typed where the question was.
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  expect(screen.getByPlaceholderText('Follow up…')).toBeInTheDocument();
   expect(small()).toEqual([]);
 });
 
