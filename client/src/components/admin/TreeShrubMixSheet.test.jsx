@@ -20,7 +20,7 @@ const PLAN = {
   doses: [dose("snap", "beds", { lb: 4.1, scoops: 4 }), dose("palm", "palms", { lb: 4.5, scoops: 4.5 }), dose("f13013", "beds", { ifNeeded: true, lb: 9, scoops: 9 })],
 };
 const show = (plan, props = {}) => render(
-  <TreeShrubMixSheet card={{ serviceId: "visit-1", products, protocol: { procedure: { fieldGuide: { products: {}, mixRates } }, addons: [] }, treeShrubPlan: plan && { ...PLAN, ...plan } }} {...props}><p>Full cards</p></TreeShrubMixSheet>,
+  <TreeShrubMixSheet colors={{}} card={{ serviceId: "visit-1", products, protocol: { procedure: { fieldGuide: { products: {}, mixRates } }, addons: [] }, treeShrubPlan: plan && { ...PLAN, ...plan } }} {...props}><p>Full cards</p></TreeShrubMixSheet>,
 );
 const section = (title) => screen.getByRole("heading", { name: title }).closest("section");
 
@@ -69,7 +69,7 @@ describe("the tree & shrub mix sheet", () => {
 
   it("names each strength of one product instead of heading both with the first one's problem", () => {
     const oil = (product, amount, condition) => ({ product, productId: "oil", where: "Shrubs", condition: `If you find: ${condition}`, perGallon: { amount, unit: "fl oz" }, sprayers: ["bg", "flowzone"] });
-    render(<TreeShrubMixSheet card={{ serviceId: "visit-1", products: [product("oil", "TriTek")], treeShrubPlan: { ...PLAN, doses: [] },
+    render(<TreeShrubMixSheet colors={{}} card={{ serviceId: "visit-1", products: [product("oil", "TriTek")], treeShrubPlan: { ...PLAN, doses: [] },
       protocol: { procedure: { fieldGuide: { products: {}, mixRates: [oil("TriTek 1%", 1.28, "Live crawlers"), oil("TriTek 1.5%", 1.92, "Heavy scale")] } }, addons: [] } }} />);
     const seen = within(section("Only if you see it"));
     expect(seen.getByText("TriTek 1% · Live crawlers · Shrubs").parentElement).toHaveTextContent("5.12 fl oz in 4 gal");
@@ -79,7 +79,7 @@ describe("the tree & shrub mix sheet", () => {
 
   it("lists an added service's own work apart from what is only treated when seen", () => {
     const pest = { name: "Pest Control", serviceKey: "pest_quarterly", procedure: { mixRates: [{ product: "Demand CS", productId: "demand", where: "Outside walls", perGallon: { amount: 0.4, unit: "fl oz" }, sprayers: ["bg", "rig"] }] } };
-    render(<TreeShrubMixSheet card={{ serviceId: "visit-1", treeShrubPlan: { ...PLAN, doses: [] }, protocol: { procedure: { mixRates: [] }, addons: [pest] },
+    render(<TreeShrubMixSheet colors={{}} card={{ serviceId: "visit-1", treeShrubPlan: { ...PLAN, doses: [] }, protocol: { procedure: { mixRates: [] }, addons: [pest] },
       products: [product("demand", "Demand CS", { service: "Pest Control", conditional: false, line: "Pest Control: outside walls" })] }} />);
     const added = within(section("Added services"));
     expect(added.getByText("Demand CS")).toBeInTheDocument();
