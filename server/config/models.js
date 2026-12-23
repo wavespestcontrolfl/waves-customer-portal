@@ -1129,10 +1129,12 @@ module.exports = {
 // output shape) that do not map cleanly onto the app's LLM reasoning
 // tiers. Listed here only as a breadcrumb so they're discoverable:
 //
-//   OPENAI_TRANSCRIPTION_MODEL     primary call transcription/diarization
-//                                  default: gpt-4o-transcribe-diarize (production sets
-//                                  gpt-transcribe, no diarization: the Agent/Caller labels
-//                                  then come from OPENAI_TRANSCRIPT_LABEL_MODEL)
+//   OPENAI_TRANSCRIPTION_MODEL     primary call transcription
+//                                  default: gpt-transcribe (no diarization: the Agent/Caller
+//                                  labels come from OPENAI_TRANSCRIPT_LABEL_MODEL)
+//   OPENAI_CONTACT_PASS_MODEL      second listen for spelled emails, addresses and names
+//                                  (services/call-contact-pass.js)
+//                                  default: gemini-transcribe-1, then gpt-transcribe
 //   GEMINI_TRANSCRIPTION_MODEL     long-call verifier / transcription fallback
 //                                  default: gemini-3.5-flash (call-recording-processor.js)
 //   OPENAI_VOICE_FILL_TRANSCRIBE_MODEL  Fast Complete voice fill speech-to-text

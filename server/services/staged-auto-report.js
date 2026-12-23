@@ -158,7 +158,6 @@ async function loadDeterministicApps({ knex, svc, products, serviceType, writerR
   try {
     const ctx = await buildReportCopyContext({
       customerId: svc.customer_id || null,
-      scheduledServiceId: svc.id || null,
       serviceType,
       serviceLine: null,
       products,

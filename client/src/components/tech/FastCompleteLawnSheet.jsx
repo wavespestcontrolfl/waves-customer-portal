@@ -6,11 +6,9 @@
 // takes the photos, the planned products are already on, and one tap completes.
 // The screen, top to bottom:
 //  1. "Tell me about the visit": the note with the mic (shared VisitNote);
-//  2. Lawn photos: the shot list and Analyze lawn; after the read, the four
-//     scores in one row (each one the technician may change until Confirm),
-//     Confirm assessment and Retake (the shared LawnAssessmentCompletionBlock
-//     in its compact mode: no Fungus control / Thatch condition tiles, no lawn
-//     evidence review; four named photo slots; the optional Lawn length box
+//  2. Lawn photos: the shot list beside last visit's photos, Confirm photos and
+//     Retake (the shared LawnAssessmentCompletionBlock in its compact mode: no
+//     score, no lawn evidence review; three named photo slots; the optional Lawn length box
 //     under the photos when the server asks for it). Confirm sends the default keep-all
 //     review, as the full form's button does;
 //  3. Products used: the plan's products, each with its method and amount
@@ -71,8 +69,8 @@
 //  5. Blog post for the customer (optional, GATE_REPORT_BLOG_POST);
 //  6. Treatment zone map (optional, a closed row that opens the tracer);
 //  7. one Complete lawn visit button. While it is off, its label says the one
-//     thing missing: Add a photo, Analyze the photos, Confirm the assessment,
-//     Add the products applied. The first three it does itself (the photo
+//     thing missing: Add a photo, Confirm photos, Add the products applied.
+//     The confirm it does itself (the photo
 //     step's own handlers, same disabled rules); the rest wait on the tech.
 // No Full form button, watering preview, findings picker or
 // evidence review: the report prints its own watering instructions, and
@@ -88,7 +86,7 @@
 // flags.
 //
 // What blocks Complete is only what the server enforces, said in plain words:
-//  - a CONFIRMED lawn assessment (photos, Analyze lawn, Confirm assessment);
+//  - a CONFIRMED lawn assessment (photos, then Confirm photos);
 //  - at least one product, a rule of this sheet (Add the products applied);
 //  - the lawn area for a sprayed or spread product (the server refuses a
 //    broadcast row without square feet; the planned row's own area, else the
@@ -218,7 +216,7 @@ const REFUSAL_MESSAGES = {
   lawn_fast_not_eligible: NOT_ON_THIS_SHEET_MESSAGE,
   visit_identity_changed: 'This visit changed since you opened it. Close it and open it again from the schedule.',
   lawn_fast_expected_visit_required: 'Close this sheet and open the visit again from the schedule. The sheet must confirm it is the same visit.',
-  lawn_fast_assessment_required: 'Analyze the lawn photos and confirm the assessment first.',
+  lawn_fast_assessment_required: 'Add the lawn photos and confirm them first.',
   lawn_assessment_unconfirmed: 'Confirm the lawn assessment, then tap Complete again.',
   completion_profile_lookup_failed: 'We could not check this visit type.',
   lawn_fast_visit_type_unavailable: 'We could not check this visit type.',
@@ -1264,11 +1262,10 @@ function useProductRows(ctx, catalog, initialDraft = null) {
 
 // The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
 export const ADD_PHOTO = 'Add Front & Close-up photos';
-export const SCORE_LAWN = 'Score the lawn';
-export const CONFIRM_ASSESSMENT = 'Confirm the assessment';
+export const CONFIRM_ASSESSMENT = 'Confirm photos';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', SCORE_LAWN, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.
@@ -1288,7 +1285,7 @@ function footerFor({ barAction, missingReason, submission, submit }) {
   const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: 'Complete service', onSubmit: submit };
   if (!barAction || !missingReason || submission.failure || submission.retryPending) return complete;
   if (barAction.disabled) return { ...complete, missingReason: barAction.label, reasonInButton: true };
-  // The bar's own step (Analyze, Confirm, ...), not the completion: never relabelled as a save.
+  // The bar's own step (Confirm photos), not the completion: never relabelled as a save.
   return { missingReason: null, reasonInButton: false, label: barAction.label, onSubmit: barAction.onClick, isAction: true };
 }
 
@@ -1377,7 +1374,7 @@ const spotAsk = (row) => {
   return isWeedSpot(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
 };
 
-function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
+function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
   // GATE_LAWN_TROUBLE_AREAS: a spot row names its place. A missing place holds Complete; a place the maps do not take (a take-all
@@ -1393,7 +1390,6 @@ function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, fo
     [assessmentReady === false, 'Wait for the lawn check to finish.'],
     [unusable, unusableMessage(ctx.assessment?.unusableReason)],
     [!assessmentId && !assessed && !photosReady, missingPhotoLabel],
-    [!assessmentId && !canConfirm, SCORE_LAWN],
     [!assessmentId, CONFIRM_ASSESSMENT],
     // The server says the new sod holds every planned product, so an empty list is honest.
     [!rows.length && !noProductOk, ADD_PRODUCTS],
@@ -2591,7 +2587,7 @@ function AddOnLine({ item, sod, onSheet, waiting, unreadableNote = '', locked, o
 }
 
 // What a guide-governed tap (and a held search row) says until the fresh guide has answered (the sheet's order is assessment first).
-const CONFIRM_FIRST = 'Confirm the assessment first.';
+const CONFIRM_FIRST = 'Confirm the photos first.';
 const NO_WAITING = [];
 
 // "Weed spots": the server's one entry for the weed mix (lib: lawn-weed-mix.js). One tap

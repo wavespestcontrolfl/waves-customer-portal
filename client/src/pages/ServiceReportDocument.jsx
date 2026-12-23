@@ -712,13 +712,13 @@ export default function ServiceReportDocument({ data, token }) {
   if (reservice) {
     // Same precedence as the web hero (smartStatusSummary): an honest
     // warning — cockroach/termite V2 status, a Pest V2 "recommended"/
-    // "action" status, or a lawn/T&S needs_attention/watch/urgent snapshot
+    // "action" status, or a lawn/T&S report that is watching something
     // — leads and the re-service framing follows it. Otherwise the
     // re-service sentence leads the summary.
     const pestStatus = data.pestReportV2?.status;
     const pestAttention = ['recommended', 'action'].includes(String(pestStatus?.key || ''));
     const snapshot = data.reportV2?.snapshot;
-    const snapshotAttention = ['needs_attention', 'watch', 'urgent'].includes(String(snapshot?.status || ''));
+    const snapshotAttention = Boolean(snapshot?.watching?.length);
     const lines = [reservice.result, reservice.expectation].filter((line) => typeof line === 'string' && line.trim());
     const fresh = lines.filter((line) => !summaryParagraphs.includes(line));
     if (reserviceNoApplication) {
@@ -761,7 +761,7 @@ export default function ServiceReportDocument({ data, token }) {
   // termite bait-station dashboard (termite-report-v2.js) — same status /
   // defense / primaryMove contract as pest and mosquito.
   const termiteV2 = suppressProgramDashboards ? null : (data.termiteReportV2 || null);
-  // reportV2 serves BOTH lawn and tree_shrub (same snapshot/diagnosis/insights).
+  // reportV2 serves BOTH lawn and tree_shrub (same snapshot/insights).
   const v2 = data.reportV2 || null;
   // Only lawn payloads ever carry `lead` (the server
   // derives it for lawn alone); tree & shrub is excluded here too, so it
@@ -783,30 +783,16 @@ export default function ServiceReportDocument({ data, token }) {
   const v2StatusLine = (() => {
     if (pestV2?.status?.label) return { label: 'Protection status', value: pestV2.status.label, detail: pestV2.statusSummary };
     if (mosquitoV2?.status?.label) return { label: 'Yard usability', value: mosquitoV2.status.label, detail: mosquitoV2.statusSummary };
-    if (v2?.snapshot?.statusHeadline) {
-      return {
-        label: 'Overall',
-        // The lead's headline when it has one: with the v6 copy
-        // that is the FROZEN headline the live report replays, which a later
-        // assessment correction must not make the PDF contradict. Without the
-        // v6 copy the lead headline is this same statusHeadline (or null).
-        value: (v2Lead && v2Lead.headline) || v2.snapshot.statusHeadline,
-        // The PDF has no word budget: a lead "why" the web dropped for its
-        // budget or watering wording falls back to the score explanation
-        // (Fable P2 #5517).
-        detail: v2Lead ? (v2Lead.why || v2.snapshot.scoreExplanation) : (v2.snapshot.rootCause || v2.snapshot.scoreExplanation),
-        score: v2.snapshot.overallScore,
-      };
-    }
+    // The findings below carry the headline; only the cause behind them is not
+    // printed anywhere else. No score or rating prints (owner 2026-12-22).
+    const cause = v2Lead?.why || v2?.snapshot?.rootCause;
+    if (cause) return { label: 'Main cause', value: cause };
     return null;
   })();
 
-  // insights are already confidence-gated by the V2 builders; diagnosis rows
-  // carry the per-category customer explanation.
+  // insights are already confidence-gated by the V2 builders.
   const v2Insights = (Array.isArray(v2?.insights) ? v2.insights : [])
     .filter((insight) => insight && (insight.headline || insight.whatWeSaw));
-  const v2Diagnosis = (Array.isArray(v2?.diagnosis) ? v2.diagnosis : [])
-    .filter((row) => row && row.customerExplanation);
   // buildBugFilesContext sets confirmedByTech:false for cards that exist only
   // because a product LISTS that pest as a target — no sighting was recorded
   // (premium-experience.js:540). Printing those plain under "What we found"
@@ -1028,30 +1014,14 @@ export default function ServiceReportDocument({ data, token }) {
 
   // When reportV2 exists the live report renders LawnReportV2Section INSTEAD of
   // LawnAssessmentCard, so the raw assessment paragraph would duplicate the
-  // governed diagnosis/insights above. Legacy (no V2) reports still show it.
+  // governed insights above. Legacy (no V2) reports still show it.
   const lawnObservations = data.reportV2
     ? null
     : (String(data.lawnAssessment?.observations || '').trim() || null);
   // Legacy lawn reports (no reportV2 — historical payloads and the fail-soft
-  // V2 build path) carry the visit's principal lawn-health result in
-  // lawnAssessment.scores + its customer summary. Reducing that to the
-  // observations string dropped it from the permanent record (codex P1 r2).
+  // V2 build path) print their customer summary; their scores never print.
   const legacyLawn = !data.reportV2 && data.lawnAssessment ? data.lawnAssessment : null;
-  const legacyLawnScores = legacyLawn?.scores || null;
   const legacyLawnSummary = legacyLawn?.recommendations?.summary || legacyLawn?.aiSummary || null;
-  const LEGACY_LAWN_SCORE_LABELS = [
-    ['turfDensity', 'Turf density'],
-    ['colorHealth', 'Color & vigor'],
-    ['weedSuppression', 'Weed control'],
-    ['stressDamage', 'Stress / damage'],
-    ['fungusControl', 'Fungus control'],
-    ['thatchScore', 'Thatch'],
-  ];
-  const legacyLawnRows = legacyLawnScores
-    ? LEGACY_LAWN_SCORE_LABELS
-      .filter(([key]) => legacyLawnScores[key] != null)
-      .map(([key, label]) => `${label} ${legacyLawnScores[key]}`)
-    : [];
   const mowing = data.mowingHeight || null;
   const interaction = interactionLabel(data.customerInteraction);
 
@@ -1309,8 +1279,8 @@ export default function ServiceReportDocument({ data, token }) {
         {/* Findings — avoid outer doc-keep so long multi-item findings paginate
             cleanly across pages instead of clipping or leaving blank pages. */}
         {(findingsForStandardList(typed, findings).length > 0 || recordFindings.length > 0 || activity || lawnObservations
-          || mowing?.heightIn != null || v2StatusLine || v2Insights.length > 0 || v2Diagnosis.length > 0 || pestBugFiles.length > 0
-          || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || pressure || legacyLawnScores?.overallScore != null) && (
+          || mowing?.heightIn != null || v2StatusLine || v2Insights.length > 0 || pestBugFiles.length > 0
+          || defenseItems.length > 0 || termiteStatusLine || termiteDefenseItems.length > 0 || pressure || legacyLawnSummary) && (
           <div>
             <SectionHeader>What we found</SectionHeader>
             {pressure && (
@@ -1323,23 +1293,16 @@ export default function ServiceReportDocument({ data, token }) {
             {v2StatusLine && (
               <Bullet>
                 <strong>{v2StatusLine.label}:</strong> {v2StatusLine.value}
-                {v2StatusLine.score != null ? ` (${v2StatusLine.score}/100)` : ''}
                 {v2StatusLine.detail ? ` — ${v2StatusLine.detail}` : ''}
               </Bullet>
             )}
             {/* Lawn v6 copy: the approved expectation sentences the web
-                lead prints. Its headline is the Overall line above, and its
-                watching line names insights this list already prints in full. */}
+                lead prints. Its watching line names insights this list already prints in full. */}
             {v2Lead?.whatToExpect ? (
               <Bullet>
                 <strong>What to expect:</strong> {v2Lead.whatToExpect}
               </Bullet>
             ) : null}
-            {v2Diagnosis.map((row) => (
-              <Bullet key={row.key || row.label}>
-                <strong>{row.label}{row.score != null ? ` (${row.score})` : ''}:</strong> {row.customerExplanation}
-              </Bullet>
-            ))}
             {v2Insights.map((insight, i) => (
               <Bullet key={insight.category ? `${insight.category}-${i}` : i}>
                 <strong>{insight.headline}{insight.headline ? ':' : ''}</strong> {(v2Lead
@@ -1374,12 +1337,6 @@ export default function ServiceReportDocument({ data, token }) {
                 {[bug.whereSeen ? `Seen at ${bug.whereSeen}.` : '', bug.whyItMatters, bug.whatWeDid].filter(Boolean).join(' ')}
               </Bullet>
             ))}
-            {legacyLawnScores?.overallScore != null && (
-              <Bullet>
-                <strong>Lawn health:</strong> {legacyLawnScores.overallScore}/100
-                {legacyLawnRows.length ? ` — ${legacyLawnRows.join(' · ')}` : ''}
-              </Bullet>
-            )}
             {legacyLawnSummary && <Bullet>{legacyLawnSummary}</Bullet>}
             {lawnObservations && <Bullet>{lawnObservations}</Bullet>}
             {mowing && mowing.heightIn != null && (

@@ -50,7 +50,7 @@ const BASE_CONTEXT = {
 const CONTEXT = { ...BASE_CONTEXT, watchList: WATCH_LIST };
 
 const PREVIEW = {
-  scores: { foliageFullness: 80 },
+  signs: { foliageFullness: 'minor' },
   observations: 'Some thin foliage.',
   scoredCount: 2,
   photoCount: 2,
@@ -58,7 +58,6 @@ const PREVIEW = {
   aiSummary: 'AI flagged 1 item to review.',
   findings: [{ key: 'pest_activity', label: 'Pest-pressure signals', detail: 'Possible pest-pressure signals on foliage.', defaultAction: 'monitor' }],
   watchSignals: ['scale', 'trunk_conk_base'],
-  suggestedCondition: 'Fair',
   status: 'complete',
 };
 

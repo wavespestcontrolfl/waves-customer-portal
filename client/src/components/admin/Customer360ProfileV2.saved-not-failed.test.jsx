@@ -130,7 +130,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     const state = installFetch({ routes: { 'POST /charge-now': () => { state.refreshFails = true; return response({ payment: { status: 'paid', amount: '55.00' } }); } } });
     await openRecord('billing');
     const before = state.reads().length;
-    fireEvent.click(await screen.findByRole('button', { name: /Charge now/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Charge( |$)/ }));
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Charge now?' })).getByRole('button', { name: /^Charge \$55\.00/ }));
     expect(await screen.findByText('Payment $55.00 completed')).toBeInTheDocument();
     expect(await screen.findByText(SAVED)).toBeInTheDocument();
@@ -239,7 +239,6 @@ describe('Saved work on the customer record never reads as failed', () => {
   it('shows the billing arrangement the server works out, not a guess from the plan name', async () => {
     installFetch({ record: { customer: { billingMode: null, tier: 'One-Time', billingLane: 'per_visit' } } });
     await openRecord('billing');
-    expect(await screen.findByText('Per visit', { selector: 'span' })).toBeInTheDocument();
-    expect(screen.queryByText('Monthly membership', { selector: 'span' })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Per visit (not set)');
   });
 });

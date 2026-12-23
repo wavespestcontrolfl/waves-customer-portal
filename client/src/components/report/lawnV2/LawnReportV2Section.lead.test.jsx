@@ -151,10 +151,12 @@ describe('LawnLeadCard layout', () => {
     expect(region).not.toHaveTextContent(/No action is needed/i);
   });
 
-  it('falls back to the status label when the lead has no headline', () => {
+  it('prints a plain title, never a rating, when the lead has no headline', () => {
     renderLead({ lead: { ...LEAD, headline: null } });
     const region = screen.getByTestId('lawn-lead-region');
-    expect(within(region).getByRole('heading', { level: 2 })).toHaveTextContent(/watch/i);
+    expect(within(region).getByRole('heading', { level: 2 })).toHaveTextContent('What we found today');
+    expect(within(region).queryByRole('img')).toBeNull();
+    expect(region.textContent).not.toMatch(/\b68\b|Overall/);
   });
 
   it('stays inside the 250 visible-word budget for a realistic payload (banner lines included)', () => {
@@ -318,14 +320,14 @@ describe('LawnReportV2Section lead mode', () => {
     expect(screen.getByText(INSIGHT.customerAction)).toBeInTheDocument();
   });
 
-  it('renders the water card above the score breakdown', () => {
+  it('renders the water card under the findings, with no score breakdown', () => {
     const { container } = render(<LawnReportV2Section data={payload({
       water: { rainInches: 0.9, irrigationInches: 0.7, totalInches: 1.6, targetInches: 1.25, status: 'balanced', scheduleOnFile: true },
       diagnosis: [{ key: 'turf_density', label: 'Turf Density', score: 73, status: 'watch' }],
     })} />);
     const text = container.textContent;
     expect(text.indexOf('Water This Week')).toBeGreaterThan(text.indexOf('Priority findings'));
-    expect(text.indexOf('Turf Density')).toBeGreaterThan(text.indexOf('Water This Week'));
+    expect(text).not.toMatch(/Turf Density|\b73\b/);
   });
 });
 
@@ -382,7 +384,7 @@ describe('legacy layout without a lead', () => {
   it('still renders the hero, the follow-up card and the full findings rows', () => {
     render(<LawnReportV2Section data={payload({ lead: undefined })} />);
     expect(screen.queryByTestId('lawn-lead-region')).toBeNull();
-    expect(screen.getByText('Overall Lawn Status')).toBeInTheDocument();
+    expect(screen.getByText('What we found today')).toBeInTheDocument();
     expect(screen.getByText(/Today.s focus/)).toBeInTheDocument();
     expect(screen.getByText('Main things we’re watching')).toBeInTheDocument();
     expect(screen.getByText('What Waves will do next')).toBeInTheDocument();

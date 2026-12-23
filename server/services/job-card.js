@@ -69,6 +69,7 @@ const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
 const { loadLawnGrass } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
+const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -1539,7 +1540,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
         planMix: item.mix || null,
         substitutedFor: item.substitution?.originalProductName || null,
         // The plan's own per-line state: a v13 line it marks unavailable (no linked row) gets no spreader number.
-        planUnavailable: Boolean(item.unavailable),
+        planUnavailable: Boolean(item.unavailable), unavailable: item.unavailable, gateNotes: item.gateNotes,
         // A spot row's own staged rate (the plan gives it no mix): the spreader number reads it before any fallback.
         planSpot: item.spot,
         // Only the primary lawn plan's lines take the "Use" tick: the ids ride to the plan engine, never to an add-on's protocol.
@@ -2178,6 +2179,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       forecastGap: verdict.forecastGap,
       ...(verdict.action ? { verdictAction: verdict.action } : {}),
       planned,
+      ...lawnDoseForCard(facts, line, isTankMixable),
       // A chemical area add-on's label text (rate, area, limit, safety).
       governed,
       // The plan's requirement for the shortage line — never an actionable
@@ -2458,12 +2460,13 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
 
   // The spray-check limits are judged from the appointment start.
   const serviceInstant = serviceDayInstant(facts.scheduledDate, now, facts.windowStart);
-  const [paragraph, catalog, calibrations, systems, { isToday, hourly }] = await Promise.all([
+  const [paragraph, catalog, calibrations, systems, { isToday, hourly }, pestSizing] = await Promise.all([
     readinessOnly ? null : paragraphForVisit(facts),
     loadCatalog(dbh),
     loadRigCalibrations(dbh),
     loadRigSystems(dbh),
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
+    require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);
   const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
@@ -2542,7 +2545,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: cards,
-    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)),
+    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)), ...pestSizing,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,
