@@ -6,10 +6,8 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
   Newspaper,
 } from "lucide-react";
-import { WavesFace } from "../../components/WavesIcons";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import MobileListFilters from "../../components/admin/MobileListFilters";
-import useIsMobile from "../../hooks/useIsMobile";
+import PostList from "./blog/PostList";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -70,7 +68,7 @@ const BLOG_TOKEN_STYLES = `
     }
   }
 `;
-const TOKEN_SCOPED_TABS = new Set(["posts", "generate", "audit"]);
+const TOKEN_SCOPED_TABS = new Set(["audit"]);
 
 function blogTokenScopeClass(tab) {
   return TOKEN_SCOPED_TABS.has(tab) ? "admin-blog-token-scope" : undefined;
@@ -142,13 +140,6 @@ const BLOG_POST_TYPES = [
 
 const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
 
-// blog_posts.publish_date is a pg DATE: knex hydrates it as a JS Date and the
-// API serializes a full ISO string ("2026-07-15T00:00:00.000Z"), while seeded
-// or legacy rows can carry a bare "YYYY-MM-DD". Appending "T12:00:00" to the
-// ISO form made every dated row render "Invalid Date" — take the stored date
-// part for either shape (same defense as ContentCalendar's calendarDateKey).
-const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
-
 // Fields only the server changes: lifecycle status, Astro state and the hero
 // URL. Image, status-refresh and merge responses merge just these into the
 // editor, so a title or body the operator has not saved yet survives them.
@@ -178,20 +169,6 @@ const SAVE_STOPS_AT_PORTAL = {
     "Saved edits do not reach the site. This post is being removed.",
 };
 
-function publishDateLabel(value) {
-  if (!value) return "";
-  const text = String(value);
-  const dateOnly = DATE_ONLY.test(text) ? text : text.slice(0, 10);
-  const parsed = new Date(dateOnly + "T12:00:00");
-  return Number.isNaN(parsed.getTime())
-    ? ""
-    : parsed.toLocaleDateString("en-US", {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-      });
-}
-
 function Card({ children, style }) {
   return (
     <div
@@ -212,303 +189,6 @@ function Card({ children, style }) {
 function seoColor(score) {
   if (!score) return D.muted;
   return score < 50 ? D.red : D.text;
-}
-
-// =========================================================================
-// POST LIST COMPONENT (shared between Published, Drafts, Calendar, Ideas)
-// =========================================================================
-// One page of the Posts list. The API caps a response at 500 rows, so the
-// list pages by offset instead of trusting one response to hold every match.
-const POSTS_PAGE_SIZE = 200;
-
-function postRangeLabel({ offset, shown, total }) {
-  if (total == null || total <= shown) return `${shown} posts`;
-  if (shown === 0) return `${total} posts`;
-  return `${offset + 1}–${offset + shown} of ${total} posts`;
-}
-
-function PostPager({ offset, shown, total, onPage }) {
-  if (total == null || (offset === 0 && shown >= total)) return null;
-  const buttonStyle = { ...btnQuiet, color: D.teal };
-  return (
-    <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-      <button
-        type="button"
-        disabled={offset === 0}
-        onClick={() => onPage(Math.max(0, offset - POSTS_PAGE_SIZE))}
-        style={buttonStyle}
-      >
-        Previous
-      </button>
-      <button
-        type="button"
-        disabled={offset + shown >= total}
-        onClick={() => onPage(offset + shown)}
-        style={buttonStyle}
-      >
-        Next
-      </button>
-    </div>
-  );
-}
-
-function PostListFilters({
-  search, onSearchChange, filterTag, onTagChange, filterCity, onCityChange,
-  tags, cities, onClearFilters, statusText,
-}) {
-  const isMobile = useIsMobile();
-  const selectStyle = {
-    padding: "6px 10px",
-    borderRadius: 6,
-    border: `1px solid ${D.border}`,
-    background: D.bg,
-    color: D.text,
-    fontSize: isMobile ? 16 : 14,
-    ...(isMobile ? { width: "100%", minHeight: 44 } : {}),
-  };
-  const topicSelect = (
-    <select aria-label="Topic" value={filterTag} onChange={(e) => onTagChange(e.target.value)} style={selectStyle}>
-      <option value="">All Topics</option>
-      {tags.map((t) => <option key={t} value={t}>{t}</option>)}
-    </select>
-  );
-  const citySelect = (
-    <select aria-label="City" value={filterCity} onChange={(e) => onCityChange(e.target.value)} style={selectStyle}>
-      <option value="">All Cities</option>
-      {cities.map((c) => <option key={c} value={c}>{c}</option>)}
-    </select>
-  );
-  if (isMobile) {
-    const labelStyle = { display: "grid", gap: 4, fontSize: 14, fontWeight: 500, color: D.text };
-    return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-        <MobileListFilters
-          search={search}
-          onSearchChange={onSearchChange}
-          searchLabel="Search posts"
-          activeFilterCount={Number(Boolean(filterTag)) + Number(Boolean(filterCity))}
-          onClearFilters={onClearFilters}
-        >
-          <label style={labelStyle}><span>Topic</span>{topicSelect}</label>
-          <label style={labelStyle}><span>City</span>{citySelect}</label>
-        </MobileListFilters>
-        <span style={{ fontSize: 14, color: D.muted }}>{statusText}</span>
-      </div>
-    );
-  }
-  return (
-    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-      <span className="relative block min-w-0 w-full sm:w-64">
-        <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-        <input
-          value={search}
-          onChange={(e) => onSearchChange(e.target.value)}
-          type="search"
-          aria-label="Search posts"
-          enterKeyHint="search"
-          autoComplete="off"
-          style={{
-            padding: "8px 40px",
-            minHeight: 44,
-            borderRadius: 10,
-            border: `1px solid ${D.inputBorder}`,
-            background: D.card,
-            color: D.text,
-            fontSize: 16,
-            width: "100%",
-          }}
-        />
-      </span>
-      {topicSelect}
-      {citySelect}
-      <span style={{ fontSize: 14, color: D.muted, marginLeft: "auto" }}>{statusText}</span>
-    </div>
-  );
-}
-
-function PostList({ status, onSelectPost }) {
-  const [posts, setPosts] = useState([]);
-  const [counts, setCounts] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [retry, setRetry] = useState(0);
-  const [filterTag, setFilterTag] = useState("");
-  const [filterCity, setFilterCity] = useState("");
-  const [search, setSearch] = useState("");
-  const [offset, setOffset] = useState(0);
-  const [total, setTotal] = useState(null);
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
-    setError("");
-    let url = `/admin/content/blog?status=${status}&limit=${POSTS_PAGE_SIZE}`;
-    if (offset) url += `&offset=${offset}`;
-    if (filterTag) url += `&tag=${encodeURIComponent(filterTag)}`;
-    if (filterCity) url += `&city=${encodeURIComponent(filterCity)}`;
-    if (search) url += `&search=${encodeURIComponent(search)}`;
-    if (status === "published") url += "&sort=seo_score&order=asc";
-    adminFetch(url)
-      .then((d) => {
-        if (!active) return;
-        setPosts(d.posts || []);
-        setCounts(d.counts || {});
-        setTotal(Number.isFinite(d.total) ? d.total : null);
-        setLoading(false);
-      })
-      .catch((requestError) => {
-        if (!active) return;
-        setError(requestError.message || "Request failed");
-        setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [status, filterTag, filterCity, search, retry, offset]);
-
-  const tags = [...new Set(posts.map((p) => p.tag).filter(Boolean))].sort();
-  const cities = [...new Set(posts.map((p) => p.city).filter(Boolean))].sort();
-  // A filter change starts again from the first page.
-  const refilterValue = (setter) => (value) => {
-    setter(value);
-    setOffset(0);
-  };
-  const statusText = error
-    ? "Posts unavailable"
-    : loading
-      ? "Loading…"
-      : postRangeLabel({ offset, shown: posts.length, total });
-
-  // The filter bar stays mounted while a request is in flight: unmounting
-  // it took keyboard focus out of Search after the first letter (BLOG-08).
-  return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-      {/* Filters */}
-      <PostListFilters
-        search={search}
-        onSearchChange={refilterValue(setSearch)}
-        filterTag={filterTag}
-        onTagChange={refilterValue(setFilterTag)}
-        filterCity={filterCity}
-        onCityChange={refilterValue(setFilterCity)}
-        tags={tags}
-        cities={cities}
-        onClearFilters={() => {
-          setFilterTag("");
-          setFilterCity("");
-          setOffset(0);
-        }}
-        statusText={statusText}
-      />
-      {/* Post Cards */}
-      {loading ? (
-        <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-          Loading posts...
-        </div>
-      ) : error ? (
-        <div role="alert" style={{ color: D.red, padding: 16, fontSize: 14 }}>
-          <p>Couldn't load posts — {error}</p>
-          <button
-            type="button"
-            onClick={() => setRetry((value) => value + 1)}
-            style={btnAction}
-          >
-            Retry
-          </button>
-        </div>
-      ) : posts.length === 0 ? (
-        <Card style={{ textAlign: "center", padding: 40 }}>
-          {" "}
-          <div style={{ color: D.muted }}>No posts found</div>{" "}
-        </Card>
-      ) : (
-        posts.map((p) => (
-          <div
-            key={p.id}
-            onClick={() => onSelectPost(p)}
-            style={{
-              background: D.card,
-              border: `1px solid ${D.border}`,
-              borderRadius: 14,
-              boxShadow: "var(--waves-shadow-panel)",
-              padding: "14px 18px",
-              cursor: "pointer",
-              transition: "border-color 0.15s",
-              borderLeft: `3px solid ${p.seo_score ? seoColor(p.seo_score) : D.border}`,
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "flex-start",
-                gap: 12,
-              }}
-            >
-              {" "}
-              <div style={{ flex: 1 }}>
-                {" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    fontWeight: 500,
-                    color: D.heading,
-                    marginBottom: 4,
-                  }}
-                >
-                  {p.seo_score != null && (
-                    <span
-                      style={{ marginRight: 6, color: seoColor(p.seo_score) }}
-                    >
-                      {p.seo_score}/100
-                    </span>
-                  )}
-                  {p.title}
-                </div>
-                {p.seo_score != null && p.seo_score < 50 && (
-                  <div
-                    style={{
-                      fontSize: 14,
-                      color: D.red,
-                      fontWeight: 500,
-                      marginBottom: 4,
-                    }}
-                  >
-                    CRITICAL — needs optimization
-                  </div>
-                )}
-                <div
-                  style={{
-                    display: "flex",
-                    gap: 12,
-                    fontSize: 14,
-                    color: D.muted,
-                    flexWrap: "wrap",
-                  }}
-                >
-                  {p.tag && <span>{p.tag}</span>}
-                  {p.city && <span>{p.city}</span>}
-                  {p.keyword && <span>{p.keyword}</span>}
-                  {publishDateLabel(p.publish_date) && (
-                    <span>{publishDateLabel(p.publish_date)}</span>
-                  )}
-                  {p.word_count > 0 && <span>{p.word_count} words</span>}
-                </div>{" "}
-              </div>{" "}
-            </div>{" "}
-          </div>
-        ))
-      )}
-      {!loading && !error && (
-        <PostPager
-          offset={offset}
-          shown={posts.length}
-          total={total}
-          onPage={setOffset}
-        />
-      )}
-    </div>
-  );
 }
 
 // =========================================================================
