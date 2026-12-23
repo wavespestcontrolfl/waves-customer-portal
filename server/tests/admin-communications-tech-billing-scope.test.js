@@ -1,75 +1,27 @@
-process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+// What a technician reads in Messages (owner 2026-12-23: "I think we need to show them prices collectively").
+const { isTechnicianHiddenText } = require('../services/tech-visit-texts');
 
-jest.mock('twilio', () => jest.fn(() => ({ calls: { create: jest.fn() } })));
-jest.mock('../models/db', () => jest.fn());
-jest.mock('../services/twilio', () => ({}));
-jest.mock('../config', () => ({ twilio: { accountSid: 'AC_test', authToken: 'auth_test' } }));
-jest.mock('../config/feature-gates', () => ({ isEnabled: jest.fn(() => true) }));
-jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-
-const router = require('../routes/admin-communications');
-
-describe('technician billing-SMS privacy filter (owner 2026-11-29)', () => {
-  const { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage } = router._techBillingPrivacy;
-
-  test('applyTechnicianBillingSmsFilter leaves admin queries untouched', () => {
-    const q = { whereRaw: jest.fn(() => q) };
-    const out = applyTechnicianBillingSmsFilter(q, { techRole: 'admin' });
-    expect(out).toBe(q);
-    expect(q.whereRaw).not.toHaveBeenCalled();
-  });
-
-  test('applyTechnicianBillingSmsFilter constrains message_type, metadata, and body for technicians', () => {
-    const q = { whereRaw: jest.fn(() => q), where: jest.fn((fn) => { if (typeof fn === 'function') fn.call(q); return q; }), whereNull: jest.fn(() => q), orWhere: jest.fn(() => q) };
-    applyTechnicianBillingSmsFilter(q, { techRole: 'technician', technicianId: 'tech-1' });
-    expect(q.whereRaw.mock.calls.length).toBeGreaterThanOrEqual(4);
-    const sqls = q.whereRaw.mock.calls.map(([sql]) => sql).join('\n');
-    expect(sqls).toContain('messages.message_type');
-    expect(sqls).toContain('original_message_type');
-    expect(sqls).toContain('billingDeliveryCategory');
-    expect(sqls).toContain('messages.body');
+describe('texts a technician reads', () => {
+  test.each([
+    ['a text to a third party who pays', { message_type: 'payer_invoice', body: 'Hello there' }],
+    ['the same text sent later', { message_type: 'manual', metadata: { original_message_type: 'payer_invoice' }, body: 'Hi' }],
+    ['a card number', { message_type: 'inbound', body: 'Use 4242 4242 4242 4242 for my balance' }],
+    ['card details', { message_type: 'inbound', body: 'CVV 482 exp 09/28' }],
+    ['a bank account', { message_type: 'inbound', body: 'My routing is 021000021' }],
+    ['a sign-in code', { message_type: 'inbound', body: 'Your verification code is 482913' }],
+  ])('keeps %s with the office', (_label, row) => {
+    expect(isTechnicianHiddenText(row)).toBe(true);
   });
 
   test.each([
-    ['invoice message_type', { message_type: 'invoice', body: 'Hello there' }],
-    ['autopay original_message_type', { message_type: 'manual', metadata: { original_message_type: 'autopay_failed' }, body: 'Hi' }],
-    ['billingDeliveryCategory metadata', { message_type: 'manual', metadata: { billingDeliveryCategory: 'payment_issue' }, body: 'Update' }],
-    ['dollar amount in body', { message_type: 'inbound', body: 'Can you confirm why it was $117?' }],
-    ['billing word in body', { message_type: 'inbound', body: 'Please update my autopay card on file.' }],
-    ['refund word in body', { message_type: 'inbound', body: 'Still waiting on my refund from last week.' }],
-    ['card credential in body', { message_type: 'inbound', body: 'CVV 482 exp 09/28' }],
-    ['mailed check payment', { message_type: 'inbound', body: 'I mailed a check yesterday.' }],
-    ['check received question', { message_type: 'inbound', body: 'Did you get my check?' }],
-    ['takes checks question', { message_type: 'inbound', body: 'Do you take checks?' }],
-    ['give a check question', { message_type: 'inbound', body: 'Can I give you a check?' }],
-    ['check in the mailbox', { message_type: 'inbound', body: 'I put my check in the mailbox' }],
-    ['receive the check', { message_type: 'inbound', body: 'Did you receive the check?' }],
-    ['check next time', { message_type: 'inbound', body: 'Can I give a check next time?' }],
-    ['pay by check', { message_type: 'inbound', body: 'I will do it by check, under the mat' }],
-    ['check given for an amount', { message_type: 'inbound', body: 'I gave him a check for 125.00' }],
-    ['accepts checks question', { message_type: 'inbound', body: 'Do you accept checks for lawn service?' }],
-    ['PayPal question', { message_type: 'inbound', body: 'Can I use PayPal?' }],
-    ['check in the mail', { message_type: 'inbound', body: 'My check is in the mail.' }],
-    ['past due ACH transfer', { message_type: 'inbound', body: 'Account is past due, sending ACH transfer today.' }],
-    ['Spanish billing text', { message_type: 'inbound', body: 'Ya hice el pago de la factura.' }],
-  ])('hides %s from technicians', (_label, row) => {
-    expect(isTechnicianHiddenBillingMessage(row)).toBe(true);
-  });
-
-  test.each([
-    ['gate and dog note', { message_type: 'inbound', body: 'Back gate is unlocked and the dogs are inside.' }],
-    ['bait station check request', { message_type: 'inbound', body: 'Please check the bait station by the back gate.' }],
-    ['check-in request', { message_type: 'inbound', body: 'Can we move my check in to noon and have you check the attic?' }],
-    ['have him check request', { message_type: 'inbound', body: 'Can you have him check for ants today?' }],
-    ['give it a check', { message_type: 'inbound', body: 'Please give the garage a check for ants, and take a look with the check valve open' }],
-    ['get the check done', { message_type: 'inbound', body: 'Did you get the check done? Please swing by, check the trap' }],
-    ['stop by and check', { message_type: 'inbound', body: 'Could he stop by check on the wasps and get a check of the attic' }],
-    ['yard check request', { message_type: 'inbound', body: 'Can you check my yard and do my check-up early?' }],
-    ['ant photo receipt question', { message_type: 'inbound', body: 'I sent a photo of the ants, did you get it?' }],
-    ['schedule confirmation', { message_type: 'appointment_rescheduled', body: 'Thursday morning works great, thanks!' }],
-    ['ant sighting', { message_type: 'inbound', body: 'We are seeing ghost ants near the kitchen sink.' }],
-    ['empty photo caption', { message_type: 'inbound', body: '' }],
-  ])('keeps non-billing operational text (%s) visible to technicians', (_label, row) => {
-    expect(isTechnicianHiddenBillingMessage(row)).toBe(false);
+    ['an invoice', { message_type: 'invoice', body: 'Your invoice for $187.25 is ready: https://portal.wavespestcontrol.com/l/aB3xY9' }],
+    ['a failed payment', { message_type: 'manual', metadata: { original_message_type: 'autopay_failed', billingDeliveryCategory: 'payment_issue' }, body: 'Your payment of $49 did not go through.' }],
+    ['a question about a price', { message_type: 'inbound', body: 'Can you confirm why it was $117?' }],
+    ['a refund question', { message_type: 'inbound', body: 'Still waiting on my refund, I paid by check.' }],
+    ['a Spanish payment text', { message_type: 'inbound', body: 'Ya hice el pago de la factura.' }],
+    ['a bait station request', { message_type: 'inbound', body: 'Please check the bait station by the back gate.' }],
+    ['an empty photo caption', { message_type: 'inbound', body: '' }],
+  ])('shows %s', (_label, row) => {
+    expect(isTechnicianHiddenText(row)).toBe(false);
   });
 });
