@@ -108,7 +108,7 @@ test("the owner opens a thread from the list, reads it and answers with a photo"
   expect(screen.getByText("Take photo")).toBeTruthy();
   fireEvent.change(screen.getByTestId("staff-chat-library"), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await screen.findByText(/1 attached/);
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(posts().at(-1)[0]).toBe("/admin/staff-chat/threads/t1/reply"));
   expect(posts().at(-1)[1].body.getAll("photos")).toHaveLength(1);
 });
@@ -245,7 +245,7 @@ test("the owner cannot leave a thread during a send", async () => {
   render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
   fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the bell" } });
   adminFetch.mockReturnValueOnce(new Promise(() => {}));
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(screen.getByText("Back").disabled).toBe(true));
 });
 
@@ -435,9 +435,9 @@ test("an answer goes to the question it was begun for, unless the owner moves it
   const send = async () => {
     const before = posts().length;
     adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
-    fireEvent.click(screen.getByText("Send"));
+    fireEvent.click(screen.getByText("Send answer"));
     await waitFor(() => expect(posts().length).toBe(before + 1));
-    await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
+    await waitFor(() => expect(screen.getByText("Send answer").disabled).toBe(false));
     return posts().at(-1)[1].body;
   };
   fireEvent.change(box, { target: { value: "Ring the bell" } });
@@ -493,7 +493,7 @@ test("a sent answer shows at once, even when the refresh after it fails", async 
   render(<MemoryRouter initialEntries={["/admin/communications#tab=sms&staff=t1"]}><Inbox /></MemoryRouter>);
   fireEvent.change(await screen.findByLabelText("Message"), { target: { value: "Ring the bell" } });
   adminFetch.mockImplementation(async (_path, options) => { if (options?.method === "POST") return { message: answer }; throw new TypeError("Load failed"); });
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(document.getElementById("sms-message-a1")).toBeTruthy());
   expect(screen.getByLabelText("Message").value).toBe("");
 });
@@ -562,14 +562,14 @@ test("with every question answered, the thread sends a new message", async () =>
 test("picked from the button, an open question stays open until the owner answers it", async () => {
   officeWith([question]);
   openOffice("#tab=sms&staff=t1&new=1");
-  await screen.findByText("New message. Still waiting: Side gate is locked");
+  await screen.findByText("Not an answer to: Side gate is locked");
   type("Truck wash at 4");
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send new message"));
   // The message sent under the waiting question says it is not its answer, and the next words are for the question.
   await screen.findByText("Answering: Side gate is locked");
   expect(screen.getAllByText("New message").some((node) => node.closest("#sms-message-s1"))).toBe(true);
   type("Ring the bell");
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send answer"));
   await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null], ["reply", "Ring the bell", "q1"]]));
 });
 
@@ -578,11 +578,11 @@ test("the owner can switch words already typed between the question and a new me
   openOffice("#tab=sms&staff=t1");
   await screen.findByText("Answering: Side gate is locked");
   type("Truck wash at 4");
-  fireEvent.click(screen.getByText("New message"));
+  fireEvent.click(screen.getByText("Write new"));
   fireEvent.click(await screen.findByText("Answer"));
-  fireEvent.click(await screen.findByText("New message"));
+  fireEvent.click(await screen.findByText("Write new"));
   expect(screen.getByLabelText("Message").value).toBe("Truck wash at 4");
-  fireEvent.click(screen.getByText("Send"));
+  fireEvent.click(screen.getByText("Send new message"));
   await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null]]));
 });
 
@@ -593,8 +593,8 @@ test("a question that lands during a new message does not turn it into the answe
   type("Truck wash at 4");
   thread.messages = [question];
   poll();
-  await screen.findByText("New message. Still waiting: Side gate is locked");
-  fireEvent.click(screen.getByText("Send"));
+  await screen.findByText("Not an answer to: Side gate is locked");
+  fireEvent.click(screen.getByText("Send new message"));
   await waitFor(() => expect(sends()).toEqual([["message", "Truck wash at 4", null]]));
 });
 
@@ -602,7 +602,7 @@ test("a technician who left: a waiting question can be answered, and no new mess
   const thread = officeWith([question], { name: "Matt Tester", canMessage: false });
   openOffice("#tab=sms&staff=t1");
   await screen.findByText("Answering: Side gate is locked");
-  expect(screen.queryByText("New message")).toBeNull();
+  expect(screen.queryByText("Write new")).toBeNull();
   thread.messages = [question, answer];
   poll();
   await screen.findByText("Matt Tester is not an active technician, so a new message cannot be sent.");

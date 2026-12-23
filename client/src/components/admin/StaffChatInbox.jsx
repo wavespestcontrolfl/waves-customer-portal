@@ -201,26 +201,27 @@ function AddresseeNote({ addressee, canMessage, disabled }) {
   const { question, waiting, toWaiting, toNew } = addressee;
   if (!question && !waiting) return null;
   const moves = waiting && question?.id !== waiting.id;
-  const words = question ? `Answering: ${wordsOf(question)}` : `New message. Still waiting: ${wordsOf(waiting)}`;
+  const words = question ? `Answering: ${wordsOf(question)}` : `Not an answer to: ${wordsOf(waiting)}`;
   return (
-    <div role="status" className="mb-2 flex items-center gap-2 text-14 text-ink-secondary">
+    <div role="status" className="mb-2 flex items-center gap-2 text-14 text-ink-primary">
       <span className="line-clamp-2 min-w-0 flex-1 break-words">{words}</span>
       {moves && <Button size="sm" variant="primary" className="min-h-11" disabled={disabled} onClick={toWaiting}>{question ? "Answer the new one" : "Answer"}</Button>}
-      {!moves && canMessage && <Button size="sm" className="min-h-11" disabled={disabled} onClick={toNew}>New message</Button>}
+      {!moves && canMessage && <Button size="sm" className="min-h-11" disabled={disabled} onClick={toNew}>Write new</Button>}
     </div>
   );
 }
 
 function ThreadComposer({ base, addressee, technician, active, sending, onSending, onSent }) {
   const canMessage = technician.canMessage !== false;
-  const { question } = addressee;
+  const { question, waiting } = addressee;
+  const kind = question ? "Send answer" : "Send new message";
   if (!canMessage && !question && !addressee.drafting) {
     return <p className="text-14 text-ink-secondary">{technician.name} is not an active technician, so a new message cannot be sent.</p>;
   }
   return <>
     <AddresseeNote addressee={addressee} canMessage={canMessage} disabled={sending} />
     <StaffChatComposer
-      path={`${base}/${question ? "reply" : "message"}`} fields={{ replyToId: question?.id }} active={active} paragraphBreak
+      path={`${base}/${question ? "reply" : "message"}`} fields={{ replyToId: question?.id }} active={active} paragraphBreak sendLabel={question || waiting ? kind : "Send"}
       onDraft={addressee.onDraft} onSending={onSending} onSent={(message) => { addressee.onSent(); onSent(message); }}
     />
   </>;
