@@ -8,7 +8,7 @@
  */
 const db = require('../models/db');
 const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
-const { membershipDuesCoverVisit } = require('./billing-lane');
+const { ANNUAL_PREPAY_PREPAID_METHOD, membershipDuesCoverVisit } = require('./billing-lane');
 const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
 const { verifyCommissionPlan } = require('./verified-commission-plan');
 const { etDateString } = require('../utils/datetime-et');
@@ -80,7 +80,10 @@ async function readOpenSales(conn, today) {
   return rows;
 }
 
-// The first two service days on record for each plan, and the day the second one was paid. Offered, never saved alone.
+// The first two service days on record for each plan, and the day each was paid: its own invoice, the shared invoice of a
+// same-day visit or first application, or money taken ahead that covers the whole price (complete-scheduled-service.js
+// prepaidCovered; a yearly prepay stamp is judged by its plan instead). Monthly dues come after, in addDuesPayments.
+// Offered to the admin, never saved alone.
 async function readVisitDays(conn, estimateIds) {
   if (!estimateIds.length) return new Map();
   const { rows } = await conn.raw(`
@@ -88,9 +91,14 @@ async function readVisitDays(conn, estimateIds) {
       SELECT COALESCE(ss.source_estimate_id, parent.source_estimate_id) AS estimate_id,
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
              ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
-             (SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
-               WHERE i.scheduled_service_id = ss.id AND i.status IN ('paid', 'prepaid')) AS paid_on
+             COALESCE((SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
+               WHERE i.status IN ('paid', 'prepaid') AND (i.scheduled_service_id = ss.id OR i.id = ss.first_application_invoice_id
+                 OR i.id IN (SELECT k.invoice_id FROM visit_completion_packet_items k WHERE k.scheduled_service_id = ss.id))),
+               CASE WHEN COALESCE(ss.payer_id, c.payer_id) IS NULL AND ss.prepaid_method IS DISTINCT FROM ?
+                 AND ss.estimated_price > 0 AND ss.prepaid_amount >= ss.estimated_price
+                 THEN (ss.prepaid_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date END) AS paid_on
         FROM scheduled_services ss
+        JOIN customers c ON c.id = ss.customer_id
         LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
        WHERE ss.status = 'completed' AND ss.is_callback IS NOT TRUE
          AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
@@ -101,7 +109,7 @@ async function readVisitDays(conn, estimateIds) {
     )
     SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
            paid_on IS NOT NULL AS paid, is_recurring, payer_id, priced
-      FROM days WHERE n <= 2`, [estimateIds]);
+      FROM days WHERE n <= 2`, [ANNUAL_PREPAY_PREPAID_METHOD, estimateIds]);
   const byEstimate = new Map();
   for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
   return byEstimate;
@@ -143,7 +151,7 @@ function nextStep(row, visits, today) {
   if (!row.first_on) return { step: 'first', due: Boolean(first), suggestedOn: first?.done_on || null };
   if (!row.second_on) {
     const settled = second && (second.paid || row.is_annual_prepay) ? second.settled_on : null;
-    return { step: 'second', due: Boolean(settled), suggestedOn: settled };
+    return { step: 'second', due: Boolean(settled), suggestedOn: settled, doneOn: second?.done_on || null };
   }
   const ready = today >= row.day_180_on;
   return { step: 'day180', due: ready, suggestedOn: ready ? today : null, dueOn: row.day_180_on };

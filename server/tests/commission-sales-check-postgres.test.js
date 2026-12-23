@@ -147,7 +147,7 @@ postgres('sales check', () => {
 
     // The second visit is a child of the first and carries no estimate of its own. Done is not enough: it must be paid.
     const second = await visit(id, '2027-04-13', { source_estimate_id: null, recurring_parent_id: first.id });
-    expect(await itemFor('2027-04-20', id)).toMatchObject({ step: 'second', due: false, suggestedOn: null });
+    expect(await itemFor('2027-04-20', id)).toMatchObject({ step: 'second', due: false, suggestedOn: null, doneOn: '2027-04-13' });
     await trx('invoices').insert({
       customer_id: second.customerId, scheduled_service_id: second.id, invoice_number: 'SAMPLE-SC-1', token: randomUUID(),
       status: 'paid', paid_at: '2027-04-16T16:00:00Z', subtotal: '100.00', total: '100.00', line_items: '[]',
@@ -162,6 +162,30 @@ postgres('sales check', () => {
     setToday('2027-07-08');
     await step(id, { day180ActiveVerifiedOn: '2027-07-08' });
     expect(await itemFor('2027-07-08', id)).toBeUndefined();
+  });
+
+  it('counts a visit paid ahead in full or on a shared invoice, never a part payment or a yearly stamp', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11');
+    const second = await visit(id, '2027-01-14', { estimated_price: '80.00', prepaid_amount: '40.00', prepaid_method: 'cash', prepaid_at: '2027-01-13T16:00:00Z' });
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    const change = (patch) => trx('scheduled_services').where({ id: second.id }).update(patch);
+    const waiting = { step: 'second', due: false, suggestedOn: null, doneOn: '2027-01-14' };
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await change({ prepaid_amount: '80.00', prepaid_method: 'annual_prepay_invoice' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await change({ prepaid_method: 'cash' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-14' });
+
+    await change({ prepaid_amount: null, prepaid_method: null, prepaid_at: null });
+    const invoiceId = idOf((await trx('invoices').insert({
+      customer_id: second.customerId, invoice_number: 'SAMPLE-SC-3', token: randomUUID(), status: 'paid', paid_at: '2027-01-15T16:00:00Z',
+      subtotal: '80.00', total: '80.00', line_items: '[]',
+    }).returning('id'))[0]);
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await change({ first_application_invoice_id: invoiceId });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-15' });
   });
 
   it('counts settled monthly dues as paying for a member visit, never a card on file or money still processing', async () => {

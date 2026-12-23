@@ -48,6 +48,7 @@ function rowFact(item) {
   if (item.step === 'check') return `Sold ${dayLabel(item.soldOn)}`;
   if (item.step === 'day180') return `Day 180 ${item.due ? 'was' : 'is'} ${dayLabel(item.dueOn)}`;
   if (item.due) return `${STEPS[item.step].label} ${dayLabel(item.suggestedOn)}`;
+  if (item.doneOn) return `Second visit done ${dayLabel(item.doneOn)}, no payment found`;
   return item.step === 'first' ? 'Waiting for the first visit' : 'Waiting for the second paid visit';
 }
 

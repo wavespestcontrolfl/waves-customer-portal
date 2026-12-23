@@ -106,6 +106,12 @@ describe('SalesCheck', () => {
     expect(posts()[1][1]).toEqual({ kind: 'step', cancelledOn: '2027-04-18', cancelReason: 'home_sold', evidenceRef: 'WPC-7', apply: false });
   });
 
+  it('says when the second visit is done but no payment is on record', async () => {
+    items = [{ ...PLAN, due: false, suggestedOn: null, doneOn: '2027-04-13' }];
+    render(<SalesCheck />);
+    expect(await screen.findByText(/Second visit done Apr 13, 2027, no payment found/)).toBeInTheDocument();
+  });
+
   it('warns to check an older sale first, and gives a locked-out sale no button', async () => {
     items = [
       { ...SALE, estimateId: 'e0', customerName: 'Late Sample', soldOn: '2027-01-05', tooLate: true },
