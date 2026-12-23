@@ -459,7 +459,7 @@ const DETAIL_RE = new RegExp([
   String.raw`\b(?:(?<isoYear>\d{4})-(?=\d\d-))?(?<monthNumber>0?[1-9]|1[0-2])(?:/|(?<=\d{4}-\d\d)-)(?<dayNumber>0?[1-9]|[12]\d|3[01])(?:/(?<slashYear>(?:20)?\d{2}))?\b`,
 ].join('|'), 'gi');
 function detailKey({ money, hour, minute = '00', half, clock, weekday, month, day, year, monthNumber, dayNumber, isoYear, slashYear }) {
-  if (money) return Number(money.replace(/,/g, ''));
+  if (money) return `price ${Number(money.replace(/,/g, ''))}`;
   if (hour) return `${(hour % 12) + (/p/i.test(half) ? 12 : 0)}:${minute}`;
   if (clock) return clock.replace(/^0(?=\d)/, '');
   if (weekday) return weekday.toLowerCase();
@@ -468,7 +468,7 @@ function detailKey({ money, hour, minute = '00', half, clock, weekday, month, da
 }
 const detailsIn = (text) => new Map([...String(text).matchAll(DETAIL_RE)].map((found) => [detailKey(found.groups), found[0]]));
 // A day written without its year agrees with the same day of any year that was mentioned.
-const isKnown = (known, key) => known.has(key) || [...known.keys()].some((other) => String(other).startsWith(`${key}/`));
+const isKnown = (known, key) => known.has(key) || [...known.keys()].some((other) => other.startsWith(`${key}/`));
 
 // What the draft may state: the same company facts, records and rules as the automatic reply drafts.
 async function draftFactsFor(email) {
