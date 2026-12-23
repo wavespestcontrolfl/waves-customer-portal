@@ -87,6 +87,28 @@ jest.setTimeout(30000);
     expect(await add()).toMatchObject({ status: 409, code: 'too_many_photos' });
   });
 
+  test('two uploads at once cannot pass the limit together', async () => {
+    await database('home_note_photos').insert(Array.from({ length: MAX_PHOTOS - 1 }, (_, i) => ({ customer_id: customerId, s3_key: `k${i}`, added_by_type: 'admin' })));
+    // As the visit route does: the customer row is already shared when the photo is counted.
+    const shared = (work) => database.transaction(async (trx) => {
+      await trx('customers').where({ id: customerId }).forShare().first('id');
+      return work(trx, { customer_id: customerId });
+    });
+    const outs = await Promise.all([add({}, shared), add({}, shared), add({}, shared)]);
+    expect(outs.map((out) => out.status).sort()).toEqual([200, 409, 409]);
+    expect(await rows()).toHaveLength(MAX_PHOTOS);
+    expect(mockStore.size).toBe(1);
+  });
+
+  test('a refused upload whose stored object cannot be deleted is queued for the clean-up job', async () => {
+    require('../services/photos').deletePhoto.mockRejectedValueOnce(new Error('fixture storage down'));
+    let calls = 0;
+    await add({}, (work) => { calls += 1; return calls === 1 ? authorize(work) : Promise.resolve({ status: 403, error: 'Reassigned' }); });
+    expect(await database('activity_log').select('action', 'metadata')).toEqual([
+      { action: 'project_photo_delete_orphaned', metadata: { s3_key: [...mockStore.keys()][0] } },
+    ]);
+  });
+
   test('removing a photo queues its stored object for deletion, and never reaches another customer\'s photo', async () => {
     const { photos: [photo] } = await add();
     const [{ id: other }] = await database('customers').insert({}).returning('id');

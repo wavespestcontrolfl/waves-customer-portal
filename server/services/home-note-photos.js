@@ -49,6 +49,11 @@ const audit = (trx, action, photoId, customerId, actor) => recordAuditEvent({
   user_agent: actor.userAgent || null,
 });
 
+// services/photo-orphan-reclaim.js deletes the stored object from this note, and retries it.
+const queueObjectDeletion = (conn, key) => conn('activity_log').insert({
+  action: 'project_photo_delete_orphaned', description: 'Home photo storage object pending deletion', metadata: { s3_key: key },
+});
+
 // The upload as a clean JPEG: turned upright, at most 1600px, and with the phone's location data dropped. null = not an image.
 async function toJpeg(data) {
   const bytes = typeof data === 'string' ? Buffer.from(data, 'base64') : Buffer.alloc(0);
@@ -75,6 +80,8 @@ async function addPhoto({ data, expectedCustomerId, actor }, authorize) {
     }
     const live = await trx('customers').where({ id: row.customer_id }).whereNull('deleted_at').forShare().first('id');
     if (!live) return refusal(404, 'Customer not found', 'not_found');
+    // One upload counts at a time for a home. Not a stronger lock on the customer row: callers already share that one, so two would deadlock.
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`home_note_photos:${row.customer_id}`]);
     const { count } = await trx('home_note_photos').where({ customer_id: row.customer_id }).count('* as count').first();
     return Number(count) < MAX_PHOTOS ? { status: 200 } : refusal(409, `A home can have ${MAX_PHOTOS} photos. Remove one first.`, 'too_many_photos');
   };
@@ -83,9 +90,9 @@ async function addPhoto({ data, expectedCustomerId, actor }, authorize) {
   const jpeg = await toJpeg(data);
   if (!jpeg) return refusal(400, 'That photo could not be read. Try another one.', 'bad_photo');
   const key = `${config.s3.photoPrefix || ''}home-notes/${randomUUID()}.jpg`;
-  await PhotoService.putPhotoBuffer(key, jpeg);
   let out = null;
   try {
+    await PhotoService.putPhotoBuffer(key, jpeg);
     out = await authorize(async (trx, row) => {
       const still = await check(trx, row);
       if (still.status !== 200) return still;
@@ -98,7 +105,8 @@ async function addPhoto({ data, expectedCustomerId, actor }, authorize) {
     return out;
   } finally {
     // Refused or failed after the upload: the object has no row, so it goes too.
-    if (out?.status !== 200) await PhotoService.deletePhoto(key).catch(() => {});
+    if (out?.status !== 200) await PhotoService.deletePhoto(key).catch(() => queueObjectDeletion(db, key))
+      .catch((err) => logger.warn(`[home-note-photos] clean-up not queued (${err?.code || err?.name || 'unknown'})`));
   }
 }
 
@@ -108,10 +116,7 @@ async function removePhoto({ photoId, actor }, authorize) {
     const photo = row.customer_id && await trx('home_note_photos').where({ id: photoId, customer_id: row.customer_id }).forUpdate().first('id', 's3_key');
     if (!photo) return refusal(404, 'Photo not found', 'not_found');
     await trx('home_note_photos').where({ id: photo.id }).del();
-    // services/photo-orphan-reclaim.js deletes the stored object from this note, and retries it.
-    await trx('activity_log').insert({
-      action: 'project_photo_delete_orphaned', description: 'Home photo storage object pending deletion', metadata: { s3_key: photo.s3_key },
-    });
+    await queueObjectDeletion(trx, photo.s3_key);
     await audit(trx, 'home_note_photo.delete', photo.id, row.customer_id, actor);
     return { status: 200, photos: await listPhotos(row.customer_id, trx) };
   });
