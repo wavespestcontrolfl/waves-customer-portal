@@ -428,3 +428,33 @@ describe('buildTreeShrubReportV2 — aggregator', () => {
     expect(v2.smsSummary).toMatch(/tree & shrub report/i);
   });
 });
+
+describe('findings keep their words after the category rows left the report (owner 2026-12-22)', () => {
+  const cardsFor = (scores, water = {}) => buildTreeShrubInsightCards({
+    categories: buildTreeShrubVisualCategories({
+      scores: { foliageFullness: 90, leafColorVigor: 90, pestActivity: 95, diseaseLeafSpot: 95, waterHeatStress: 95, ...scores },
+    }),
+    water,
+  });
+
+  test('thin and uneven foliage at the watch level gets a card, not "in good shape"', () => {
+    const cards = cardsFor({ foliageFullness: 60, leafColorVigor: 60 });
+    expect(cards.map((c) => c.category)).toEqual(['color_vigor']);
+    expect(cards[0]).toMatchObject({
+      status: 'watch',
+      whatWeSaw: 'Some thin or sparse areas are starting to show in the canopy. Color is a little uneven, pale, or off in places.',
+      wavesAction: 'Documented the areas for comparison next visit.',
+    });
+  });
+
+  test('only the flagged part is described', () => {
+    expect(cardsFor({ leafColorVigor: 40 })[0].whatWeSaw).toBe('Yellowing, bronzing, or leaf scorch that needs support.');
+  });
+
+  test('plant stress is still named when the beds are also too wet', () => {
+    const [card] = cardsFor({ waterHeatStress: 60 }, { status: 'surplus' });
+    expect(card.category).toBe('water_stress');
+    expect(card.whatWeSaw).toContain('Some dry margins, wilt, or pruning stress worth watching.');
+    expect(cardsFor({}, { status: 'surplus' })[0].whatWeSaw).toBe('Wet-bed clues with the weekly water running above what the planting needs.');
+  });
+});
