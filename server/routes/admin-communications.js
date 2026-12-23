@@ -10,6 +10,7 @@ const { sendCustomerMessage } = require('../services/messaging/send-customer-mes
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('../services/technician-visit-scope');
 const { technicianLinkStep, technicianTextLinkRefusal, ownRouteCustomerIds, productLabelLinks } = require('../services/tech-quick-links');
+const { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft } = require('../services/tech-visit-texts');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -94,9 +95,7 @@ async function technicianTextGuard(req, res, customerId, text) {
 // Communications -> Log. SQL filters before pagination/search; JS provides
 // defense-in-depth for PANs/card credentials, financial checks, and billing phrasing
 // without hiding operational requests ("check the bait station", "sent a photo").
-const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
 const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
-const TECH_HIDDEN_BILLING_TYPE_JS_RE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
 
 function applyTechnicianBillingSmsFilter(query, req) {
   if (!isTechnicianRequest(req)) return query;
@@ -106,17 +105,6 @@ function applyTechnicianBillingSmsFilter(query, req) {
     .whereRaw("COALESCE(messages.metadata->>'original_message_type', '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
     .whereRaw("COALESCE(messages.metadata->>'billingDeliveryCategory', '') = ''")
     .whereRaw("COALESCE(messages.body, '') !~* ?", [TECH_HIDDEN_BILLING_BODY_RE]);
-}
-
-function isTechnicianHiddenBillingMessage(row) {
-  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
-  if (TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(row?.message_type || ''))
-    || TECH_HIDDEN_BILLING_TYPE_JS_RE.test(String(meta.original_message_type || ''))) {
-    return true;
-  }
-  if (meta.billingDeliveryCategory) return true;
-  const body = String(row?.body || '');
-  return Boolean(body) && require('../services/tech-visit-texts').isBillingBody(body);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -2732,6 +2720,16 @@ router.get('/log', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The composer's suggestions without a reply about money, or the translation of a text about it.
+function suggestionsForLogin(req, answer) {
+  if (!isTechnicianRequest(req)) return answer;
+  return {
+    ...answer,
+    draft: isBillingDraft(answer.draft, answer.draft?.detectedIntent) ? null : answer.draft,
+    translation: isBillingDraft(answer.translation) ? null : answer.translation,
+  };
+}
+
 // GET /api/admin/communications/agent-draft — latest pending Agent Review draft for composer
 router.get('/agent-draft', async (req, res, next) => {
   try {
@@ -2804,7 +2802,7 @@ router.get('/agent-draft', async (req, res, next) => {
       logger,
     });
     const resolved = await richLead.resolveVisibleAgentDraft({ row, phone: req.query.phone, customerId, pendingDrafts, parseJson });
-    res.json({ translation, threadContext, ...resolved });
+    res.json(suggestionsForLogin(req, { translation, threadContext, ...resolved }));
   } catch (err) { next(err); }
 });
 
