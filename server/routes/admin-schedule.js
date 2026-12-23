@@ -15428,25 +15428,28 @@ function retiredGateInputsForVisitEdit({
 // quote — refuses the retired 4x T&S plan, so an accepted quote that still
 // carries it predates the retirement or belongs to the customer already on
 // it: booking its visits is honoring that sale, not making a new one. An
-// open (sent/viewed) quote vouches for nothing.
+// open (sent/viewed) quote vouches for nothing, except an office 4x shrub sale
+// (four_x, owner 2026-12-22): that program is sold today, and its visits use
+// the same quarterly catalog row.
 const VOUCHED_ESTIMATE_FAMILY_PREFIX = {
   tree_shrub: 'tree & shrub',
   lawn_care: 'lawn care',
 };
 
 function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
-  if (!linkedEstimate || linkedEstimate.status !== 'accepted') return new Set();
+  if (!linkedEstimate) return new Set();
   let data = linkedEstimate.estimate_data || {};
   if (typeof data === 'string') { try { data = JSON.parse(data); } catch { data = {}; } }
   // The exact retired row the quote carries (codex r22): the shared label
   // matcher over each recurring T&S or Lawn row's identity fields, so an
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
-  const { acceptanceServiceLists, recurringServiceKey } = require('./estimate-public');
+  const { acceptanceServiceLists, recurringServiceKey, isOfficeFourVisitTreeShrubRow } = require('./estimate-public');
   const { retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
-  for (const svc of acceptanceServiceLists(data).recurringSvcList || []) {
+  const rows = acceptanceServiceLists(data).recurringSvcList || [];
+  for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter(isOfficeFourVisitTreeShrubRow)) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
     for (const key of [svc?.service, svc?.serviceKey, svc?.service_key]) {

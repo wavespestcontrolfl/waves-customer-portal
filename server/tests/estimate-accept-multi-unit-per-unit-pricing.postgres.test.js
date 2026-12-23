@@ -108,6 +108,7 @@ jest.mock('../services/estimate-card-holds', () => ({
   cardHoldCancelWindowHours: jest.fn(() => 24),
 }));
 jest.mock('../services/estimate-membership-context', () => ({
+  ...jest.requireActual('../services/estimate-membership-context'),
   buildEstimateMembershipContext: jest.fn(async () => ({})),
 }));
 // NOT mocked: '../services/payer' — DB-only (no network side effects), and
@@ -301,6 +302,104 @@ suite('multi-program no-slot accept — per-unit follow-up pricing + office aler
     const customer = await customerForEstimate(estimateId);
     expect(Number(customer.per_application_fee)).toBe(PEST_PER_VISIT);
     expect(unresolvedAlertCalls(estimateId)).toHaveLength(0);
+  });
+
+  // Owner 2026-12-22: the office sells 4 shrub visits a year (four_x). Real staff
+  // quote, real page, real accept: 4 visits booked and one price everywhere.
+  describe('an office 4x tree & shrub quote, accepted online', () => {
+    const { TREE_SHRUB } = require('../services/pricing-engine/constants');
+    const palmRate = { ...TREE_SHRUB.routinePalmCareReserve };
+    beforeAll(() => { Object.assign(TREE_SHRUB.routinePalmCareReserve, { perPalmAnnual: 9, minutesPerPalmVisit: 1.5 }); });
+    afterAll(() => { Object.assign(TREE_SHRUB.routinePalmCareReserve, palmRate); });
+
+    async function staffQuote(selectedServices, linkedCustomer = null) {
+      const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+      const { generateEstimate } = require('../services/pricing-engine');
+      const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+      const profile = {
+        address: '123 Synthetic Ave', propertyType: 'single_family', category: 'residential', homeSqFt: 2000, lotSqFt: 9000, stories: 1, footprint: 2000,
+        serviceZone: 'A', shrubDensity: 'MODERATE', treeDensity: 'MODERATE', landscapeComplexity: 'MODERATE', pool: 'NO', poolCage: 'NO',
+        hasLargeDriveway: false, nearWater: 'NO', estimatedBedAreaSf: 1400, bedAreaSource: 'manual', estimatedTreeCount: 3, estimatedPalmCount: 4,
+      };
+      const engineRequest = { profile, selectedServices, options: { treeShrubTier: 'four_x', treeCount: 3, palmCount: 4, lawnFreq: 9 } };
+      const result = mapV1ToLegacyShape(generateEstimate(translateV2CallToV1Input(profile, selectedServices, engineRequest.options)));
+      return estimateFixture(mockTransaction, {
+        linkedCustomer,
+        estimateData: { engineRequest, result, setupFeeQuote: { amount: 0, waived: true } },
+        monthly: result.recurring.grandTotal, annual: result.recurring.annualAfterDiscount,
+      });
+    }
+
+    async function shrubVisits(estimateId) {
+      const quarterly = await mockTransaction('services').where({ service_key: 'tree_shrub_quarterly' }).first('id');
+      const rows = await mockTransaction('scheduled_services').where({ source_estimate_id: estimateId, service_id: quarterly.id }).orderBy('scheduled_date');
+      const days = rows.map((row) => new Date(row.scheduled_date).getTime() / 86400000);
+      return { rows, gaps: days.slice(1).map((day, i) => Math.round(day - days[i])) };
+    }
+
+    async function acceptOnline(selectedServices, pestCadence) {
+      const { estimateId, token } = await staffQuote(selectedServices);
+      const page = await (await fetch(`${baseUrl}/api/estimates/${token}/data`)).json();
+      // What the page sends: its pest cadence, and each picker's own default program.
+      const [combo] = page.pricing.serviceCadenceCombos || [];
+      const serviceCadences = combo && Object.fromEntries(Object.keys(combo.selection).filter((key) => key !== 'pest_control')
+        .map((key) => [key, page.pricing.services.find((section) => section.key === key).defaultFrequencyKey]));
+      const res = await putAccept(token, { ...(pestCadence ? { selectedFrequency: pestCadence } : {}), ...(serviceCadences ? { serviceCadences } : {}) });
+      const body = await res.json();
+      expect([res.status, body.error]).toEqual([200, undefined]);
+      const customer = await customerForEstimate(estimateId);
+      return { page, body, customer, estimateId, invoices: await mockTransaction('invoices').where({ customer_id: customer.id }) };
+    }
+
+    // $489.00 a year before the bundle discount; 10% off with lawn is $440.10, 15% off with pest too is $415.65.
+    test.each([
+      ['shrubs alone', ['TREE_SHRUB'], undefined, 122.25],
+      ['lawn + shrubs', ['LAWN', 'TREE_SHRUB'], undefined, 110.03],
+      ['pest + lawn + shrubs', ['PEST', 'LAWN', 'TREE_SHRUB'], 'quarterly', 103.91],
+      ['pest every 2 months + lawn + shrubs', ['PEST', 'LAWN', 'TREE_SHRUB'], 'bi_monthly', 103.91],
+    ])('%s: the page price, the 4 booked visits and the first bill agree', async (_name, selected, pestCadence, perVisit) => {
+      const { page, body, customer, estimateId, invoices } = await acceptOnline(selected, pestCadence);
+
+      // The page: one shrub program, 4 visits, no other shrub choice.
+      const section = page.pricing.services.find((entry) => entry.key === 'tree_shrub');
+      expect(section.frequencies.map((entry) => [entry.key, entry.label, entry.visitsPerYear, entry.perTreatment]))
+        .toEqual([['four_x', 'Quarterly (4 visits)', 4, perVisit]]);
+
+      // The schedule: 4 visits, about 90 days apart, whatever the pest cadence is.
+      const { rows, gaps } = await shrubVisits(estimateId);
+      expect(rows).toHaveLength(4);
+      for (const gap of gaps) expect(Math.abs(gap - 91)).toBeLessThanOrEqual(7);
+      expect(rows.slice(1).map((row) => Number(row.estimated_price))).toEqual([perVisit, perVisit, perVisit]);
+
+      // The first bill: shrubs alone bill when the first visit is completed; a bundle gets one first-visit invoice now.
+      if (selected.length === 1) {
+        const { completionInvoiceAmount } = require('../services/billing-lane');
+        expect(completionInvoiceAmount({
+          estimatedPrice: rows[0].estimated_price, isCallback: false, perApplicationBilling: true,
+          perApplicationFee: customer.per_application_fee, monthlyRate: customer.monthly_rate, billingMode: customer.billing_mode,
+        })).toBe(perVisit);
+      } else {
+        const chosen = page.pricing.frequencies.find((entry) => entry.key === (pestCadence || 'quarterly'));
+        const firstVisit = chosen.perServiceTreatments.map((line) => [line.service, line.displayPrice]);
+        expect(firstVisit).toContainEqual(['tree_shrub', perVisit]);
+        const shown = Math.round(firstVisit.reduce((sum, [, price]) => sum + price * 100, 0)) / 100;
+        expect(invoices.map((invoice) => Number(invoice.total))).toEqual([shown]);
+        expect(body.invoiceAmount).toBe(shown);
+      }
+    });
+
+    // "Mark won" never books visits itself: the office books them next, and the accepted quote vouches for the quarterly row.
+    test('the office marks it won: accepted, and it vouches for the quarterly service the visits are booked on', async () => {
+      const customer = perAppCustomer({ billing_mode: null, per_application_fee: null, pipeline_stage: 'lead' });
+      const { estimateId } = await staffQuote(['LAWN', 'TREE_SHRUB'], customer);
+      await require('../services/estimate-manual-acceptance').markEstimateManuallyAccepted({
+        estimateId, database: mockTransaction, leadLinkService: { markLinkedLeadEstimateAccepted: jest.fn(), resolveLinkedLeadWon: jest.fn() },
+      });
+      const accepted = await mockTransaction('estimates').where({ id: estimateId }).first();
+      expect(accepted.status).toBe('accepted');
+      const { retiredSaleKeysVouchedByAcceptedEstimate } = require('../routes/admin-schedule')._test;
+      expect([...retiredSaleKeysVouchedByAcceptedEstimate(accepted)]).toEqual(['tree_shrub_quarterly']);
+    });
   });
 
   describe('converter: amounts that cannot be matched one-to-one price nothing and alert the office once', () => {

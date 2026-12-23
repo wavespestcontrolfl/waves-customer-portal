@@ -698,13 +698,17 @@ function serviceLine(row = {}) {
   return parts.filter(Boolean).join(' - ');
 }
 
+// four_x: the office 4x tree & shrub program (owner 2026-12-22).
+const PROGRAM_TIER_KEYS = new Set(['light', 'standard', 'enhanced', 'four_x']);
+
 function normalizeFrequencyKey(value) {
   const raw = cleanText(value).toLowerCase().replace(/[_\s-]+/g, '_');
   if (!raw) return null;
-  if (raw === 'light' || raw.includes('tree_shrub_light')) return 'light';
-  if (raw === 'standard' || raw.includes('tree_shrub_standard')) return 'standard';
+  if (PROGRAM_TIER_KEYS.has(raw)) return raw;
+  if (raw.includes('tree_shrub_light')) return 'light';
+  if (raw.includes('tree_shrub_standard')) return 'standard';
   // 'enhanced' is still a live Lawn tier (and a retired T&S tier kept for old data).
-  if (raw === 'enhanced' || raw.includes('tree_shrub_enhanced')) return 'enhanced';
+  if (raw.includes('tree_shrub_enhanced')) return 'enhanced';
   if (raw === '6' || raw.includes('bi_month') || raw.includes('bimonth')) return 'bi_monthly';
   if (raw === '12' || raw.includes('monthly') || raw === 'month') return 'monthly';
   if (raw === '4' || raw.includes('quarter')) return 'quarterly';
@@ -735,7 +739,7 @@ function selectedFrequencyKeyFromEstimateData(estData = {}) {
   ];
   for (const candidate of serviceTierCandidates) {
     const key = normalizeFrequencyKey(candidate);
-    if (key === 'light' || key === 'standard' || key === 'enhanced') return key;
+    if (['light', 'standard', 'enhanced', 'four_x'].includes(key)) return key;
   }
   const directCandidates = [
     customerSelection.frequencyKey,

@@ -1728,9 +1728,10 @@ export function appointmentDiscountSpansLine(group, svc) {
 // A service line in this modal is a retired-for-sale plan (quarterly T&S)
 // by its search-result flag, its catalog key, or its name plus the cadence it
 // is set to run at — the server write gate's own reading. Quote-derived lines
-// carry no flag (codex r35 on #4786), so the flag alone is not enough.
+// carry no flag (codex r35 on #4786), so the flag alone is not enough. The
+// office 4x shrub program (owner 2026-12-22) uses that row and is not retired.
 export function lineIsRetiredSale(line) {
-  if (!line) return false;
+  if (!line || line.officeFourVisit) return false;
   if (line.retiredForSale) return true;
   if (retiredSaleServiceKeys().has(line.serviceKey || line.service_key)) return true;
   const name = String(line.name || '');
@@ -2931,7 +2932,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         duration: line.duration ?? 30,
         default_duration_minutes: line.duration ?? 30,
         estimatedOnSiteMinutes: line.estimatedOnSiteMinutes || null,
-        multiDay: line.multiDay === true,
+        multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit,
         priceMin: line.price,
         priceMax: line.price,
         base_price: line.price,

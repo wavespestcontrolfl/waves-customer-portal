@@ -826,6 +826,12 @@ function isSchedulableOneTimeEstimateLine(line) {
   return !(text.includes('waveguard') && (text.includes('setup') || text.includes('membership')));
 }
 
+// The office 4x shrub program uses the quarterly catalog row, which is retired for
+// every other sale: the booking window keeps its line by this mark.
+function officeFourVisitMark(line) {
+  return require('./estimate-public').isOfficeFourVisitTreeShrubRow(line || {}) ? { officeFourVisit: true } : {};
+}
+
 function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurringDiscounted = false, includeSourceLines = false, durationState = null }) {
   const name = String(line?.displayName || line?.label || line?.name || line?.serviceName || line?.service || '').trim();
   if (!name) return null;
@@ -912,7 +918,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
     price,
     cadence: schedulerCadence,
     intervalDays: cadence === 'every_6_weeks' ? 42 : null,
-    source: kind,
+    source: kind, ...officeFourVisitMark(line),
     estimateId: estimate.id,
     ...(monthlyFallbackPrice != null ? { derived: 'estimate_totals_fallback' } : {}),
     // Accepted NET one-time price (Codex #3173 r4): a manual discount
