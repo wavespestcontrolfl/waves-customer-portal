@@ -11,12 +11,13 @@ export function defaultDesktopOpen() {
 
 const CALL_FILTERS = [["all", "All"], ["missed", "Missed"], ["answered", "Answered"], ["voicemail", "Voicemail"]];
 
-export function CallLogFilterBars({ value, onChange, missed }) {
+export function CallLogFilterBars({ view, callFilter, onChange, missed, unavailable }) {
+  const value = view === "voicemail" ? view : callFilter;
   return (
     <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Filter calls">
       {CALL_FILTERS.map(([key, label]) => (
         <Button key={key} aria-pressed={value === key} onClick={() => onChange(key)}>
-          {label}{key === "missed" && missed != null && <span className="ml-1.5 font-mono u-nums">{missed}</span>}
+          {label}{key === "missed" && <span className="ml-1.5 font-mono u-nums">{unavailable ? "—" : missed}</span>}
         </Button>
       ))}
     </div>

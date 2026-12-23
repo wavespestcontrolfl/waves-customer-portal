@@ -1234,12 +1234,12 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
       </div>
     );
   return (
-    <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-hidden">
+    <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-clip">
       {dialog}
       {pinnedError && (
         <ActionFeedback error onRetry={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>{pinnedError}</ActionFeedback>
       )}
-      <CallLogFilterBars value={view === "voicemail" ? "voicemail" : callFilter} missed={callsError && calls.length === 0 ? "—" : missed} onChange={(key) => {
+      <CallLogFilterBars view={view} callFilter={callFilter} missed={missed} unavailable={callsError && calls.length === 0} onChange={(key) => {
         if (key !== "voicemail") setCallFilter(key);
         onView?.(key === "voicemail" ? "voicemail" : "calls");
       }} />
@@ -1496,7 +1496,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                   : "--";
                 const displayName = getCallDisplayName(c);
                 const contactNumber = formatPhone(c.direction === "inbound" ? c.from_phone : c.to_phone);
-                const target = getCallBackTarget(c);
                 const finished = isFinishedCall(c);
                 const processNote = processResult && processResult.callSid === c.twilio_call_sid ? processResult : null;
                 const noteInside = finished && processNote?.forced;
@@ -1565,18 +1564,14 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                     {/* Recording — proxy through the admin audio endpoint so
                         the browser gets past Twilio's Basic-auth gate. */}
                     {c.recording_available && (
-                      <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                        {" "}
-                        <div className="text-14 text-ink-tertiary font-medium mb-1">
-                          Recording
-                          {recordingLength(c.recording_duration_seconds)}
-                        </div>{" "}
+                      <div className="mt-2 md:ml-8">
                         <AuthenticatedCallAudio
                           ref={playerRefFor(c.id)}
                           active={active}
                           recordingId={c.recording_sid || c.id}
                           playOnLoad
                           className="w-full"
+                          loadLabel={`Listen${recordingLength(c.recording_duration_seconds)}`}
                           onTimeUpdate={syncedSegmentsById.has(c.id) ? (seconds) => setPlaybackById((prev) => ({ ...prev, [c.id]: seconds * 1000 })) : undefined}
                         />{" "}
                       </div>

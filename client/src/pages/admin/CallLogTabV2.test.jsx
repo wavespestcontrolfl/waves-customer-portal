@@ -536,7 +536,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
       expect(await screen.findByText("Missed Caller")).toBeInTheDocument();
       const filterGroup = screen.getByRole("group", { name: "Filter calls" });
       const missedPill = filterGroup.querySelectorAll("button")[1];
-      expect([...filterGroup.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["All", "Missed1", "Answered"]);
+      expect([...filterGroup.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["All", "Missed1", "Answered", "Voicemail"]);
       expect(missedPill).toHaveAttribute("aria-pressed", "false");
       fireEvent.click(missedPill);
       expect(missedPill).toHaveAttribute("aria-pressed", "true");

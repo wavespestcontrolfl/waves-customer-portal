@@ -218,9 +218,9 @@ describe("CallLogTabV2 voicemail view", () => {
     await waitFor(() => expect(counts()).toBe("Open1 Done1"));
     expect(filter("Voicemail")).toHaveAttribute("aria-pressed", "true");
     expect(filter("All")).toHaveAttribute("aria-pressed", "false");
-    fireEvent.click(filter("Missed"));
+    fireEvent.click(filter(/^Missed/));
     expect(onView).toHaveBeenLastCalledWith("calls");
     rerender(<MemoryRouter><CallLogTabV2 active view="calls" onView={onView} /></MemoryRouter>);
-    expect(filter("Missed")).toHaveAttribute("aria-pressed", "true");
+    expect(filter(/^Missed/)).toHaveAttribute("aria-pressed", "true");
   });
 });

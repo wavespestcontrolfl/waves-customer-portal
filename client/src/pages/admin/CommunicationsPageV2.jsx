@@ -432,6 +432,7 @@ const TABS = [
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
 // Can use office messages switch is on (owner 2026-12-22) also gets Needs you, calls, voicemail and the Portal tab.
+const NAV_KEYS = Object.fromEntries(TABS.map(({ key, within = key }) => [key, within])); // the tab lit in the row
 const tabsNamed = (keys) => TABS.filter((tab) => keys.includes(tab.key));
 const TECH_TABS = tabsNamed(["sms", "emergency", "owed"]);
 const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["need", "sms", "calls", "voicemail", "portal", "owed", "emergency"]);
@@ -4181,7 +4182,7 @@ export default function CommunicationsPageV2() {
     title: "Messages", workspaceKey: "communications",
     icon: MessageSquare,
     sections: tabs.filter((t) => !t.hiddenFromNav),
-    activeKey: tabs.find((t) => t.key === activeTab)?.within || activeTab,
+    activeKey: NAV_KEYS[activeTab],
     onSectionChange: (key) => selectTab(key),
     ariaLabel: "Messages section",
     ...templateNavigation(activeTab, location.hash, selectTab),
