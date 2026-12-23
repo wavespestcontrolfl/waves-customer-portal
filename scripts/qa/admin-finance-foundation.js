@@ -663,7 +663,7 @@ async function views(page, server, state, report, device) {
     .getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true })
     .waitFor();
   await waitForFonts(page);
-  for (const section of ["Payouts", "Cash", "Exports"]) {
+  for (const section of ["Payouts", "Cashflow", "Exports"]) {
     await bankSection(page, section);
     await widths(page, state, `Banking ${section}`);
     await shot(

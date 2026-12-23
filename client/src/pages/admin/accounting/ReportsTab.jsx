@@ -25,7 +25,7 @@ function BasisField({ basis, onChange }) {
       <Select value={basis} onChange={(e) => onChange(e.target.value)}>
         <option value="accrual">Accrual</option>
         <option value="cash">Cash</option>
-        <option value="tax">Tax</option>
+        <option value="tax">Tax worksheet</option>
       </Select>
     </Field>
   );
@@ -98,7 +98,7 @@ export default function ReportsTab({ reportType = "pnl", basis = "accrual", onBa
   if (reportType === "pnl" && basis === "tax") {
     return (
       <TaxIncome
-        note="Tax adds up payments, expenses and the equipment list, not the journal, so its totals can differ from Accrual and Cash."
+        note="The tax worksheet adds up payments, expenses and the equipment list, not the journal, so its totals can differ from Accrual and Cash."
         basisField={<BasisField basis={basis} onChange={onBasisChange} />}
       />
     );

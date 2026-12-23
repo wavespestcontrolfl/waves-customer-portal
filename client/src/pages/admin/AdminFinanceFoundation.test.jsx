@@ -519,7 +519,7 @@ describe("Finance workflow preservation", () => {
     fireEvent.click(
       within(
         screen.getByRole("navigation", { name: "Banking section" }),
-      ).getByRole("button", { name: "Cash" }),
+      ).getByRole("button", { name: "Cashflow" }),
     );
     await screen.findByText(/Couldn't load cash flow \(the cash-flow read failed\)/);
     expect(screen.queryByText("Revenue in")).toBeNull();
@@ -999,7 +999,7 @@ describe("Banking: Cash today card", () => {
     const nav = within(screen.getByRole("navigation", { name: "Banking section" }));
     const summary = await screen.findByText("Cash today");
     expect(summary).toBeVisible();
-    fireEvent.click(nav.getByRole("button", { name: "Cash" }));
+    fireEvent.click(nav.getByRole("button", { name: "Cashflow" }));
     expect(await screen.findByText("Revenue in")).toBeVisible();
     expect(summary).not.toBeVisible();
     expect(screen.queryAllByRole("button", { name: /^(Standard|Instant) payout$/ })).toHaveLength(0);
@@ -1103,7 +1103,7 @@ describe("Banking: Cash forecast tab", () => {
       lowest: { booked: null, expected: null, booked_with_hire: null, expected_with_hire: null }, method: {}, missing: [],
     }));
     open(BankingPage);
-    fireEvent.click(nav().getByRole("button", { name: "Cash" }));
+    fireEvent.click(nav().getByRole("button", { name: "Cashflow" }));
     fireEvent.click((await views()).getByRole("button", { name: "Forecast" }));
     expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
     expect(screen.getByText("$4,321")).toBeInTheDocument();
@@ -1122,7 +1122,7 @@ describe("Banking: Cash forecast tab", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText("Cash today (both checking accounts)")).toBeInTheDocument();
-    expect(nav().getByRole("button", { name: "Cash" })).toHaveAttribute("aria-current", "page");
+    expect(nav().getByRole("button", { name: "Cashflow" })).toHaveAttribute("aria-current", "page");
     expect((await views()).getByRole("button", { name: "Forecast" })).toHaveAttribute("aria-current", "page");
   });
 
@@ -1130,7 +1130,7 @@ describe("Banking: Cash forecast tab", () => {
     overrides.set(inputsKey, () => response({ error: "no" }, 403));
     open(BankingPage);
     await waitFor(() => expect(requests.some((r) => r.key === inputsKey)).toBe(true));
-    fireEvent.click(nav().getByRole("button", { name: "Cash" }));
+    fireEvent.click(nav().getByRole("button", { name: "Cashflow" }));
     expect(await screen.findByText("Revenue in")).toBeInTheDocument();
     expect(screen.queryByRole("navigation", { name: "Cash view" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Forecast" })).not.toBeInTheDocument();

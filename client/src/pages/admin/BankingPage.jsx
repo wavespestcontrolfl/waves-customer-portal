@@ -148,7 +148,7 @@ function payoutStartAmount(attempts, method, limit) {
 }
 const BANKING_SECTIONS = [
   { key: "payouts", label: "Payouts" },
-  { key: "cashflow", label: "Cash" },
+  { key: "cashflow", label: "Cashflow" },
   { key: "exports", label: "Exports" },
 ];
 // Cash has two views. Forecast is owner only (useCashForecastAvailable).

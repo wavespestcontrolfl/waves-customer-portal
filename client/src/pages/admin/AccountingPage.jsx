@@ -30,7 +30,7 @@ const SECTIONS = [
 const STATEMENTS = [
   { key: "pnl", label: "Income" },
   { key: "balance-sheet", label: "Balance" },
-  { key: "cash-flow", label: "Cash" },
+  { key: "cash-flow", label: "Cashflow" },
   { key: "sales-tax", label: "Tax" },
   { key: "trial-balance", label: "Trial" },
 ];
