@@ -249,7 +249,8 @@ async function syncWeeklyBuyAlerts({ list, io, notify }) {
   const over = standing.filter((k) => !k.endsWith(`:${list.weekStart}`));
   const spent = standing.filter((k) => k.endsWith(`:${list.weekStart}`) && !(live && k === key));
   if (over.length) result.closed += Number(await io.close(over, 'week_over', 'Cleared: that week is over')) || 0;
-  if (spent.length) result.closed += Number(await io.close(spent, 'count_zero', live ? 'Cleared: now part of the one buy list' : 'Cleared: nothing is short for this week now')) || 0;
+  // This week's old alerts stay up until the one that replaces them has landed.
+  if (spent.length && !failed) result.closed += Number(await io.close(spent, 'count_zero', live ? 'Cleared: now part of the one buy list' : 'Cleared: nothing is short for this week now')) || 0;
   if (failed) throw Object.assign(new Error(`Weekly buy list: ${failed}`), { result });
   return result;
 }

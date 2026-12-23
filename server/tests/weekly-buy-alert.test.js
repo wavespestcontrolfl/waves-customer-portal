@@ -473,6 +473,10 @@ describe('failures surface', () => {
 
   test('a notifier that throws fails the run', async () => {
     await expect(runWeeklyBuyList({ list: listOf([entry()]), io: fakeIo(), notify: jest.fn(async () => { throw new Error('notify down'); }) })).rejects.toThrow(/notify down/);
+    // The per-technician alerts it would have replaced stay up.
+    const old = fakeIo({ open: ['weekly-buy:tech-a:2026-12-07'] });
+    await expect(runWeeklyBuyList({ list: listOf([entry()]), io: old, notify: jest.fn(async () => null) })).rejects.toThrow(/not persisted/);
+    expect(old.close).not.toHaveBeenCalled();
   });
 });
 
