@@ -11,6 +11,13 @@ Roll out Tech #2 switches in three stages instead of flipping everything on one 
    - `GATE_AUTO_DISPATCH_FULL_DAY_REPACK=shadow`
    - `GATE_SHARED_ARRIVAL_WINDOWS=shadow`
 
+## Before the First Sign-In (Access Limits, `$0/mo`)
+Set these before Tech #2 gets a working login, even if that is before Jan 1. Both are off unless set to exactly `true`, and both change only in Railway (Settings -> Advanced -> Features shows them but cannot flip them). Follow the blackout windows in Stage B.
+1. **Create the login with the `technician` role.** An `admin` login skips every limit below.
+2. **Review [the technician route list](technician-reachable-routes.md), then set `GATE_STAFF_DEFAULT_DENY=true`.** A technician login then reaches only the approved list and gets a 403 on every other staff route. While it is off, the list only logs what it would have refused.
+3. **Set `GATE_TECH_LOGIN_PRIVACY=true`.** Customer alerts and promises then reach a technician only for customers on their own route. While it is off, they can include other customers.
+4. **Check it:** sign in as the technician (or use Field view on an admin phone) and confirm Schedule, Messages, Customers, Inventory and Today load.
+
 ## Stage B — Jan 1 (Tech #2 Start Day, `$0/mo`)
 Flip routing, capacity, and multi-tech conflict switches together in one Railway update outside production blackout windows (`3:50–4:20 AM ET`, `8:40–9:40 AM ET`, Mon `6:40–7:15 AM ET`):
 - `GATE_SERVICE_LINE_MAP=live` (routes Pest/Termite/Mosquito to Tech #2 Mon–Thu first; keeps Lawn/T&S/Exclusion/1st Rodent/Palm with the owner / lawn technician).
