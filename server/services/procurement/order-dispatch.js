@@ -838,7 +838,7 @@ async function deliverBell(conn, { notify, ledgerId, requestId, productName, ven
 
 /** Re-ring every terminal ledger row whose persisted bell never landed. */
 async function reringPendingBells({ conn = db, notify = null, now = new Date() } = {}) {
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const rows = await conn('vendor_orders as vo')
     .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
     .leftJoin('products_catalog as pc', 'pc.id', 'prr.product_id')
@@ -860,7 +860,7 @@ async function reringPendingBells({ conn = db, notify = null, now = new Date() }
     .whereRaw(`(${maybePlacedSql('vo')} OR prr.status = 'open')`)
     .whereRaw("jsonb_exists(vo.evidence, 'bell')")
     .whereRaw("NULLIF(vo.evidence->>'bellAt', '') IS NULL")
-    .select('vo.id', 'vo.evidence', 'vo.placed_at', 'vo.error', 'prr.id as request_id', 'pc.name as product_name', 'v.name as vendor_name', ...FERTILIZER_COLUMNS.map((c) => `pc.${c}`));
+    .select('vo.id', 'vo.evidence', 'vo.placed_at', 'vo.error', 'prr.id as request_id', 'prr.source', 'pc.name as product_name', 'v.name as vendor_name', ...FERTILIZER_COLUMNS.map((c) => `pc.${c}`));
   const rung = [];
   const pending = [];
   const held = [];
@@ -870,7 +870,7 @@ async function reringPendingBells({ conn = db, notify = null, now = new Date() }
     // June 1 - Sept 30: a pre-submit park's "order manually" for N/P
     // fertilizer waits (unsent) for the first run after Sept 30. A dispatched
     // order's reconciliation bell (placed_at set) still goes out.
-    if (!isMaybePlaced(row) && fertilizerBlackoutHold({ name: row.product_name, ...row }, now)) { held.push(row.id); continue; }
+    if (!isMaybePlaced(row) && heldForBlackout(row, { name: row.product_name, ...row }, now)) { held.push(row.id); continue; }
     const ok = await deliverBell(conn, { notify, ledgerId: row.id, requestId: row.request_id, productName: row.product_name || '?', vendorName: row.vendor_name || '?', title: bell.title, body: bell.body || '', v: bell.v || null });
     (ok ? rung : pending).push(row.id);
   }
@@ -1039,6 +1039,10 @@ function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
   return null;
 }
 
+// The summer hold is for automatic buying; what a technician ordered is not held (owner 2026-12-23: skip it for now).
+const heldForBlackout = (request, product, now) => request.source !== SOURCE_CART_ORDER
+  && require('./fertilizer-blackout').fertilizerBlackoutHold(product, now);
+
 function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env }) {
   if (onlyAdapters && !onlyAdapters.includes(adapterKey)) return 'out_of_scope';
   const autoSkip = autoInventoryVendorSkip({ request, adapterKey, registry, env });
@@ -1160,7 +1164,11 @@ async function cancelAtClaim(trx, { request, product, m, ineligible }) {
  * the reconciliation.
  */
 async function lockedProductGuards(trx, { request }) {
-  const sibling = await exceptDrafts(trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered'])).whereNot('id', request.id).first('id', 'source', 'status');
+  const siblings = exceptDrafts(trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered'])).whereNot('id', request.id);
+  // A second technician asking for the product, before or after the office decides, does not stop the order already approved:
+  // that one never goes through the portal beside this one (tech-cart.js comingFrom).
+  if (request.source === SOURCE_CART_ORDER) siblings.whereRaw("metadata->'cart' IS NULL");
+  const sibling = await siblings.first('id', 'source', 'status');
   if (sibling) return { skipped: 'sibling_live_request', sibling };
   const unreconciled = await trx('vendor_orders as vo')
     .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
@@ -1251,7 +1259,7 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   const resolved = await resolveClaimVendor(trx, { request, registry, deadAdapters, login, onlyAdapters, env });
   if (resolved.skipped) return resolved;
   const { vendor, adapterKey, m, credentials = null } = resolved;
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await trx('products_catalog').where({ id: request.product_id }).forUpdate().first('id', 'name', 'active', 'auto_reorder_enabled', 'inventory_on_hand', 'low_stock_threshold', 'auto_reorder_vendor_id', 'reorder_quantity', 'inventory_unit', ...FERTILIZER_COLUMNS);
   if (!product) return { skipped: 'no_product' };
   const ineligible = claimIneligibility({ product, request, vendor, env });
@@ -1261,7 +1269,7 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   // June 1 - Sept 30: order no N/P fertilizer. Checked after the cancel
   // checks, so only a still-valid request waits (open, unclaimed, no hand-off
   // bell) for the first run after Sept 30.
-  if (fertilizerBlackoutHold(product, now)) return { skipped: 'fertilizer_blackout' };
+  if (heldForBlackout(request, product, now)) return { skipped: 'fertilizer_blackout' };
   const quantity = Number(request.requested_quantity);
   if (!Number.isFinite(quantity) || quantity <= 0) return { skipped: 'no_quantity' };
   // A manual-order bell an earlier (gated) sweep rang for this request is
@@ -1951,20 +1959,22 @@ const withAdapterDown = (result, err) => (err.adapterDown ? { ...result, adapter
 // the run goes red, re-rung next run), or { requestClosed } — the request
 // was received or cancelled since it was scanned / claimed, so no bell:
 // staff must never be told to buy a closed need (Codex r26 P2).
+const HANDOFF_SOURCES = ['auto_reorder', SOURCE_CART_ORDER];
+const handsOff = (request) => request?.status === 'open' && HANDOFF_SOURCES.includes(request.source);
 const HANDOFF_SKIPS = new Set(['no_adapter', 'vendor_gated', 'adapter_unconfigured']);
 async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   const request = await conn('product_restock_requests').where({ id: requestId }).first();
-  if (!request || request.status !== 'open' || request.source !== 'auto_reorder') return { requestClosed: true };
+  if (!handsOff(request)) return { requestClosed: true };
   // An automatic order already out for the product (this request's own
   // ambiguous / stale park, or a late order on a received sibling): the
   // ledger bell says do-not-reorder; a gate closed since must not hand the
   // office an "order manually" bell beside it (hook r27 P0/P1).
   if (await findLiveAutoOrder(conn, request.product_id) || await hasLiveSkuOrderForRequest(conn, requestId, request)) return { autoOrderLive: true };
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await conn('products_catalog').where({ id: request.product_id }).first('id', 'name', 'inventory_unit', 'inventory_on_hand', ...FERTILIZER_COLUMNS);
   if (!product) return { bellLost: true };
   // June 1 - Sept 30: no "order manually" hand-off for N/P fertilizer (owner 2026-11-24).
-  if (fertilizerBlackoutHold(product, now)) return { held: 'fertilizer_blackout' };
+  if (heldForBlackout(request, product, now)) return { held: 'fertilizer_blackout' };
   // notifyAdmin resolves null when it could not persist the row: a null
   // hand-off is NOT a delivered bell (Codex r17 P2).
   const rung = await require('./auto-reorder').ringRestockBell({ notify, product, request });
@@ -1976,7 +1986,7 @@ async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   // Closed while the bell was being written (received / cancelled): retire
   // what was just rung — staff must not be told to buy it (Codex r27 P2).
   const after = await conn('product_restock_requests').where({ id: requestId }).first('status', 'source');
-  if (!after || after.status !== 'open' || after.source !== 'auto_reorder') {
+  if (!handsOff(after)) {
     await retireRequestBell(conn, requestId);
     return { requestClosed: true };
   }
@@ -2013,14 +2023,14 @@ const isDryRunPark = (ledger) => !!ledger && ledger.status === 'needs_review' &&
 // request after the hold ends). Runs on every pass, a request already handed off included.
 async function macHandOffBlocker(trx, { request, m, now }) {
   const vendor = m.vendorId ? await trx('vendors').where({ id: m.vendorId }).forUpdate().first('id', 'name', 'code', 'active', 'updated_at') : null;
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await trx('products_catalog').where({ id: request.product_id }).forUpdate().first('id', 'name', 'active', 'auto_reorder_enabled', 'inventory_on_hand', 'low_stock_threshold', 'auto_reorder_vendor_id', 'reorder_quantity', 'inventory_unit', ...FERTILIZER_COLUMNS);
   if (!product || !vendor) return { hold: {} };
   const ineligible = claimIneligibility({ product, request, vendor });
   if (ineligible) return { hold: await cancelAtClaim(trx, { request, product, m, ineligible }) };
   const guarded = await lockedProductGuards(trx, { request });
   if (guarded) return { hold: guarded };
-  if (fertilizerBlackoutHold(product, now)) return { hold: { held: 'fertilizer_blackout' } };
+  if (heldForBlackout(request, product, now)) return { hold: { held: 'fertilizer_blackout' } };
   if (await findLiveAutoOrder(trx, request.product_id)) return { hold: { autoOrderLive: true } };
   return null;
 }
@@ -2031,7 +2041,7 @@ async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = fals
   await require('./auto-reorder').lockProductPricing(trx, peek.product_id);
   const ledger = await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id', 'status', 'error', 'updated_at');
   const request = await trx('product_restock_requests').where({ id: requestId }).forUpdate().first();
-  if (!request || request.status !== 'open' || request.source !== 'auto_reorder') return {};
+  if (!handsOff(request)) return {};
   const m = meta(request.metadata);
   let lastTouch = null;
   if (!m.macHandedOffAt) {

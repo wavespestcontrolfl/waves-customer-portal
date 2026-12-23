@@ -920,6 +920,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   return db.transaction(async trx => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
     const request = await loadRequest(requestId, trx, true);
+    options.assertRequest?.(request);
     await assertAsShown(trx, request, input.expectedQuantity);
     const dispatch = require('./procurement/order-dispatch');
     const guard = await dispatch.assertManualActionAllowed(trx, requestId, input.action);
@@ -1001,6 +1002,7 @@ async function changeRestockCount(requestId, raw, options = {}) {
   return db.transaction(async (trx) => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
     const request = await loadRequest(requestId, trx, true);
+    options.assertRequest?.(request);
     await assertAsShown(trx, request, input.expectedQuantity);
     const product = await loadProduct(request.product_id, trx, true);
     const packSizes = await loadVerifiedPackSizes(trx, [product.id]);
