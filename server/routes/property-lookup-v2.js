@@ -6499,7 +6499,18 @@ async function resolveCalculateQualifyingEvidence(options = {}, resolver = null)
   };
 }
 
-router.post('/calculate-estimate', async (req, res) => {
+// The technician walk-up wrapper refuses the office-only 4x shrub program before it calls the handler below; this
+// refuses it for a technician who posts here directly.
+function refuseOfficeOnlyProgramForTechnician(req, res, next) {
+  try {
+    if (req.techRole !== 'admin') require('../services/pricing-engine/operator-price-adjustments').assertNoOfficeOnlyProgram(req.body);
+    return next();
+  } catch (err) {
+    return res.status(err.status || 403).json({ error: err.message, code: err.code });
+  }
+}
+
+router.post('/calculate-estimate', refuseOfficeOnlyProgramForTechnician, async (req, res) => {
   try {
     const { profile, selectedServices, options, lead, operatorSetupFeeWaiver, operatorFirstVisitDiscount } = req.body;
     if (!profile) return res.status(400).json({ error: 'Profile required' });

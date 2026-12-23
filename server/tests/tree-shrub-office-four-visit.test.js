@@ -16,8 +16,8 @@ const PROFILE = {
   stories: 1, footprint: 2000, serviceZone: 'A', shrubDensity: 'MODERATE', treeDensity: 'MODERATE', landscapeComplexity: 'MODERATE',
   pool: 'NO', poolCage: 'NO', hasLargeDriveway: false, nearWater: 'NO', estimatedBedAreaSf: 1400, bedAreaSource: 'manual', treeCount: 3, estimatedTreeCount: 3,
 };
-const staffQuote = (treeShrubTier) => ({
-  result: mapV1ToLegacyShape(generateEstimate(translateV2CallToV1Input(PROFILE, ['LAWN', 'TREE_SHRUB'], { treeShrubTier, lawnFreq: 9 }))),
+const staffQuote = (treeShrubTier, options = {}) => ({
+  result: mapV1ToLegacyShape(generateEstimate(translateV2CallToV1Input(PROFILE, ['LAWN', 'TREE_SHRUB'], { treeShrubTier, lawnFreq: 9, ...options }))),
 });
 const shrubRow = (quote) => quote.result.recurring.services.find((svc) => svc.service === 'tree_shrub');
 
@@ -46,6 +46,11 @@ describe('a staff 4x quote', () => {
     ]);
     const line = (q) => scheduleLinesFromEstimate({ id: 'est-1', status: 'sent', estimate_data: q }, index).find((entry) => /shrub/i.test(entry.name));
     expect(line(quote)).toMatchObject({ serviceId: 'svc-4', cadence: 'quarterly', visitsPerYear: 4, officeFourVisit: true });
+    // $101.50 before the bundle discount; the customer was quoted, and must be booked at, $91.35.
+    expect(line(quote).price).toBe(91.35);
+    const staffDiscount = staffQuote('four_x', { manualDiscount: { type: 'FIXED', value: 50 } });
+    expect(shrubRow(staffDiscount).manualFinalAnnual).toBeLessThan(365.40);
+    expect(line(staffDiscount).price).toBeCloseTo(shrubRow(staffDiscount).manualFinalAnnual / 4, 2);
     expect(line(staffQuote('standard'))).not.toHaveProperty('officeFourVisit');
   });
 
@@ -88,6 +93,18 @@ describe('everything else is unchanged', () => {
     expect(caught({ estimateData: { engineInputs: { services: { treeShrub: { tier: 'four_x' } } } } })).toEqual(refused);
     expect(caught({ options: { treeShrubTier: 'enhanced' } })).toBeNull();
   });
+
+  test.each([['technician', 'four_x', 403], ['admin', 'four_x', 200], ['technician', 'enhanced', 200]])(
+    'posting straight to the estimate route as %s with %s answers %i', async (techRole, treeShrubTier, status) => {
+      const { route } = require('../routes/property-lookup-v2').stack.find((layer) => layer.route?.path === '/calculate-estimate');
+      const res = { statusCode: 200, status(code) { this.statusCode = code; return this; }, json: jest.fn() };
+      const [guard] = route.stack.map((layer) => layer.handle);
+      const next = jest.fn();
+      guard({ techRole, body: { profile: PROFILE, selectedServices: ['TREE_SHRUB'], options: { treeShrubTier } } }, res, next);
+      expect(res.statusCode).toBe(status);
+      expect(next).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+      if (status === 403) expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ code: 'TECH_OFFICE_ONLY_PROGRAM' }));
+    });
 
   test('the website quote and the Intelligence Bar refuse four_x', () => {
     const { publicQuoteTreeShrubTierRejection } = require('../routes/public-quote')._internals;

@@ -826,12 +826,6 @@ function isSchedulableOneTimeEstimateLine(line) {
   return !(text.includes('waveguard') && (text.includes('setup') || text.includes('membership')));
 }
 
-// The office 4x shrub program uses the quarterly catalog row, which is retired for
-// every other sale: the booking window keeps its line by this mark.
-function officeFourVisitMark(line) {
-  return require('./estimate-public').isOfficeFourVisitTreeShrubRow(line || {}) ? { officeFourVisit: true } : {};
-}
-
 function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurringDiscounted = false, includeSourceLines = false, durationState = null }) {
   const name = String(line?.displayName || line?.label || line?.name || line?.serviceName || line?.service || '').trim();
   if (!name) return null;
@@ -918,7 +912,7 @@ function formatEstimateLine(line, { kind, estimate, serviceIndex, parentRecurrin
     price,
     cadence: schedulerCadence,
     intervalDays: cadence === 'every_6_weeks' ? 42 : null,
-    source: kind, ...officeFourVisitMark(line),
+    source: kind,
     estimateId: estimate.id,
     ...(monthlyFallbackPrice != null ? { derived: 'estimate_totals_fallback' } : {}),
     // Accepted NET one-time price (Codex #3173 r4): a manual discount
@@ -1124,6 +1118,14 @@ function authoredProposalScheduleLines(estimate) {
   return lines;
 }
 
+// The office 4x shrub program uses the quarterly catalog row, which is retired for every
+// other sale: the booking window keeps its line by this mark. The line books at the price
+// the quote shows (after discounts). With no provable quoted price it stays blank for staff.
+function officeFourVisitLine(line, formatted) {
+  if (!formatted || !require('./estimate-public').isOfficeFourVisitTreeShrubRow(line)) return formatted;
+  return { ...formatted, officeFourVisit: true, price: formatted.perApplicationPrice ?? null };
+}
+
 function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines = false } = {}) {
   const authoredLines = authoredProposalScheduleLines(estimate);
   if (authoredLines) return authoredLines;
@@ -1177,7 +1179,7 @@ function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines 
   const durationState = { exclusionAllocated: false };
   const lines = [
     ...recurringSvcList.map((line, index) => {
-      const formatted = formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines, durationState });
+      const formatted = officeFourVisitLine(line, formatEstimateLine(line, { kind: 'recurring', estimate, serviceIndex, parentRecurringDiscounted, includeSourceLines, durationState }));
       return formatted && includeSourceLines
         ? { ...formatted, sourceLine: line, sourceLineKey: `recurring:${index}`, parentRecurringDiscounted }
         : formatted;

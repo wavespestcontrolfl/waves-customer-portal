@@ -615,6 +615,7 @@ module.exports = {
   ENGINE_PRICE_ADJUSTMENT_KEYS,
   DISALLOWED_OPERATOR_INPUT_KEYS,
   findActiveOperatorPriceAdjustment,
+  assertNoOfficeOnlyProgram,
   assertNoOperatorPriceAdjustments,
   enforceEstimateSavePolicy,
   assertResolvedSavePolicy,
