@@ -5869,7 +5869,7 @@ function buildFactsBlock(context, extras = {}) {
   const lawnLine = lawn && lawn.unavailable
     ? realAnswersWording('records unavailable right now — say nothing about past lawn checks, and promise no confirmation', "records unavailable right now — defer questions about past lawn checks and say you'll confirm")
     : lawn && lawn.latest
-    ? `last checked ${formatEtDate(lawn.latest.date)}; first checked ${formatEtDate(lawn.baseline?.date)}. We do not score lawns: never give or estimate a score.`
+    ? `last checked ${formatEtDate(lawn.latest.date)}. We do not score lawns: never give or estimate a score.`
     : null;
 
   // v10: pending estimate as a fact, not just a flag. NO amounts (standing

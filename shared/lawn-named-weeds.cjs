@@ -22,35 +22,32 @@ const WEEDS = [
   ['florida_pusley', 'Florida pusley', /\bpus(?:ley|ly)\b/],
   ['beggarweed', 'beggarweed', /\bbeggar[\s-]?weeds?\b/],
   ['artillery', 'artillery weed', /\bartillery[\s-]?(?:weeds?|ferns?|plants?)\b/],
-  ['weeds', 'weeds', /\b(?:broad[\s-]?lea(?:f|ves)\s+)?weeds?\b/],
+  // The plural only: "weed & feed", "weed control" and "weed spray" are products.
+  ['weeds', 'weeds', /\bweeds\b/],
 ];
 const LABELS = Object.freeze(Object.fromEntries(WEEDS.map(([key, label]) => [key, label])));
+// Any of these anywhere in a sentence and the whole sentence names nothing.
 const DOUBT = new RegExp([
-  /\b(?:no|not|none|never|without|zero|gone|cleared|dead|died|dying|free|clear of)\b|n['’]t\b/, // absent
+  /\b(?:no|not|none|nothing|never|without|zero|gone|cleared|clear|free|dead|died|dying)\b|n['’]t\b/, // absent
   /\b(?:ask(?:s|ed|ing)?|wants?|wonder(?:s|ed|ing)?|worried)\b/, // the customer's question
   /\b(?:last|previous|prior|next)\s+(?:visit|time|week|month|year|service)\b/, // another visit
-  /\b(?:prevent\w*|pre-?\s?emerge\w*|barrier)\b|\bweed\s*-?\s*(?:control|spray|killer|eat|whack|wack|trimm|mix|treatment|product)/, // a product or tool
+  /\b(?:prevent\w*|pre-?\s?emerge\w*|barrier|killer|control)\b/, // a product
 ].map((part) => part.source).join('|'));
-// A doubt covers the rest of its sentence, so "No dollarweed, crabgrass or sedge" and
-// "Last visit: clover" name nothing; "but" starts over.
-const SENTENCE_END = /[.;!?\n]+|\bbut\b|\bhowever\b|\bexcept\b/;
-// "Asked about dollarweed, none found": the next clause takes it back.
-const TAKEN_BACK = /^\s*(?:none|not|nothing|gone|cleared|no longer|no sign|all (?:gone|dead|clear)|did(?:n['’]t| not))\b/;
+// The "no" that is about something else: "Dollarweed by the drive, no bugs".
+const OTHER_NO = /\bno\s+(?:signs? of\s+)?(?:chinch bugs?|bugs?|pests?|insects?|ants?|grubs?|fungus|disease|dry spots?|damage|issues?|problems?|concerns?)\b/g;
+// "Dollarweed? None." and "Clover. Not seen today.": the next sentence takes it back.
+const TAKEN_BACK = /^\s*(?:no\s*$|none|not|nothing|gone|cleared|all (?:gone|dead|clear)|did(?:n['’]t| not))\b/;
 // Grasses the Weed spots products are not offered for: "Weeds: torpedograss" is not a weed-spot find.
 const NOT_OFFERED = /\b(?:goose|torpedo|cogon|guinea|vasey|bermuda|bahia)[\s-]?grass\b|\bbermuda\b|\bbahia\b/;
 
 function namedWeedKeys(note) {
-  const text = String(note || '').toLowerCase();
+  const text = String(note || '').toLowerCase().replace(OTHER_NO, '');
+  const sentences = text.split(/[.;!?\n]+|\bbut\b|\bhowever\b|\bexcept\b/);
   const found = new Set();
-  for (const sentence of text.split(SENTENCE_END)) {
-    const clauses = sentence.split(/[,:]+/);
-    const doubtAt = clauses.findIndex((clause) => DOUBT.test(clause));
-    const sure = clauses.slice(0, doubtAt === -1 ? clauses.length : doubtAt);
-    sure.forEach((clause, index) => {
-      if (TAKEN_BACK.test(clauses[index + 1] || '')) return;
-      for (const [key, , pattern] of WEEDS) if (pattern.test(clause)) found.add(key);
-    });
-  }
+  sentences.forEach((sentence, index) => {
+    if (DOUBT.test(sentence) || TAKEN_BACK.test(sentences[index + 1] || '')) return;
+    for (const [key, , pattern] of WEEDS) if (pattern.test(sentence)) found.add(key);
+  });
   // The bare word gives way to a named weed, and names nothing beside a grass left out above.
   if (found.size > 1 || NOT_OFFERED.test(text)) found.delete('weeds');
   return WEEDS.map(([key]) => key).filter((key) => found.has(key));

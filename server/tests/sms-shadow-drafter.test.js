@@ -619,13 +619,11 @@ describe('v10 — full-account grounding', () => {
         cardOnFile: { type: 'card', brand: 'Visa', last4: '4242', expMonth: 12, expYear: 2027, isAutopayCard: true },
       },
       lawnHealth: {
-        baseline: { date: '2026-03-01' },
         latest: { date: '2026-07-15' },
-        assessments: 4,
       },
     });
     expect(block).toContain('Payment method on file: Visa ending 4242, exp 12/2027 (autopay card)');
-    expect(block).toMatch(/LAWN HEALTH: last checked .*first checked .*never give or estimate a score/);
+    expect(block).toMatch(/LAWN HEALTH: last checked .*never give or estimate a score/);
     expect(block).not.toMatch(/LAWN HEALTH:.*(overall|baseline|turf \d|weeds \d)/);
 
     const bank = buildFactsBlock({

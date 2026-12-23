@@ -1838,7 +1838,7 @@ class ContextAggregator {
         if (lawnAssessments === null) return { unavailable: true };
         const rows = (lawnAssessments || []).filter((r) => r && r.service_date);
         if (!rows.length) return null;
-        return { baseline: { date: rows[0].service_date }, latest: { date: rows[rows.length - 1].service_date }, assessments: rows.length };
+        return { latest: { date: rows[rows.length - 1].service_date } };
       })(),
       // v10: pending estimate as a first-class fact (was only a flag detail).
       pendingEstimate: pendingEstimate ? {

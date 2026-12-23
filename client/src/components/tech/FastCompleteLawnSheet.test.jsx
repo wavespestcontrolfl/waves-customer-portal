@@ -2795,7 +2795,7 @@ describe('suggested from this lawn', () => {
     await analyze();
     await suggested();
     answer([CARDS.weeds(), CARDS.fungus()]);
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Gate code 4411. Dollarweed by the driveway, no crabgrass' } });
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Gate code 4411. Dollarweed by the driveway, no bugs' } });
     expect(screen.getByText('Photos show minor fungus activity.')).toBeTruthy();
     await screen.findByText('Your note names dollarweed.');
     expect(guideCalls().map((call) => call.path.split('?')[1])).toEqual(['assessmentId=assessment-1', 'assessmentId=assessment-1&weeds=dollarweed']);
