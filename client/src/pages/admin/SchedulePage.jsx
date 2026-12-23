@@ -10169,10 +10169,6 @@ export function TypedFindingsSection({
 }
 
 function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onReload, loading, error, disabled, hideArea = false }) {
-  const history = defaults.history;
-  const score = (row) => row?.overall_score == null ? "—" : `${Math.round(Number(row.overall_score))}/100`;
-  const delta = history.progress.baselineDelta;
-  const latest = history?.current || history?.previous;
   return (
     <section aria-label="Lawn visit plan" style={{ margin: "16px 0", padding: 16, background: CP_DESKTOP.card, border: `1px solid ${CP_DESKTOP.border}`, borderRadius: "var(--cp-card-radius, 12px)", color: CP_DESKTOP.heading }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12 }}>
@@ -10189,25 +10185,6 @@ function LawnVisitPlanSummary({ defaults, protocol, areaValue, onAreaChange, onR
       {loading && <p role="status" style={{ fontSize: 14 }}>Updating plan suggestions…</p>}
       {error && <p role="status" style={{ fontSize: 14 }}>Plan could not be refreshed. Enter actual amounts or retry.</p>}
       {defaults.message && <p style={{ fontSize: 14 }}>{defaults.message}</p>}
-      <div style={{ borderTop: `1px solid ${CP_DESKTOP.border}`, paddingTop: 14, marginTop: 14 }}>
-        <div style={{ fontSize: 16, fontWeight: 500 }}>Property progress</div>
-        {!history?.available ? <p style={{ fontSize: 14 }}>The service property could not be resolved. Earlier scores are unavailable.</p>
-          : !latest ? <p style={{ fontSize: 14 }}>No installed assessment in the current baseline period.</p>
-            : <>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 12, marginTop: 12, fontSize: 14 }}>
-                <div>{history.current ? "This visit’s confirmed score" : "Previous visit"}<div style={{ fontSize: 20, marginTop: 4 }}>{score(latest)}</div><div>{formatETDateOnly(latest.date)}</div></div>
-                <div>Baseline<div style={{ fontSize: 20, marginTop: 4 }}>{score(history.baseline)}</div><div>{history.baseline?.date && formatETDateOnly(history.baseline.date)}</div></div>
-              </div>
-              {delta != null && <p style={{ fontSize: 14 }}>{delta > 0 ? "+" : ""}{Math.round(delta)} points from baseline</p>}
-              <details style={{ marginTop: 12, fontSize: 14 }}>
-                <summary style={{ cursor: "pointer", padding: "8px 0" }}>Confirmed visit history</summary>
-                <ol style={{ margin: "8px 0 0", paddingLeft: 20 }}>
-                  {history.rows.map(row => <li key={row.id} style={{ padding: "6px 0" }}>{formatETDateOnly(row.date)} · {score(row)}</li>)}
-                </ol>
-                <p style={{ color: CP_DESKTOP.muted, lineHeight: 1.5 }}>Scores reflect the photos and conditions recorded at each visit. Seasons and assessment models can affect comparisons.</p>
-              </details>
-            </>}
-      </div>
     </section>
   );
 }

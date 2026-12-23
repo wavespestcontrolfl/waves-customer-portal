@@ -177,11 +177,8 @@ async function confirmAssessment() {
     },
   });
   await screen.findByLabelText('Slot for photo 2');
-  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
-  }
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm assessment' }));
-  await screen.findByText('Assessment confirmed');
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Confirm photos' }))[0]);
+  await screen.findByText('Photos confirmed');
 }
 
 async function analyzeAndComplete() {
