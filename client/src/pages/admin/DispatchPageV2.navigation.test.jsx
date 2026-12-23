@@ -112,9 +112,9 @@ it('retries a generic schedule load failure when feedback=1 and recovers', async
   );
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load schedule: Network unavailable');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Loading schedule…')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 
   await act(async () => finishRetry(schedulePayload('2026-09-30', 'Recovered visit')));
   expect(await screen.findByText(/Recovered visit/)).toBeInTheDocument();
@@ -135,7 +135,7 @@ it.each(['', '&feedback=0'])(
     );
 
     expect(await screen.findByText('Failed to load schedule: Network unavailable')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   },
 );
 
@@ -392,7 +392,7 @@ it('shows missing report fields and retries in place without closing the editor'
     .mockResolvedValueOnce({ types: {} })
     .mockResolvedValueOnce({ types: { wdo_inspection: { name: 'Inspection' } } });
   const editor = await openSavedReport(loadTypes);
-  const retry = async () => fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+  const retry = async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Could not load report fields.')).toBeInTheDocument();
   await retry();
   await waitFor(() => expect(loadTypes).toHaveBeenCalledTimes(2));

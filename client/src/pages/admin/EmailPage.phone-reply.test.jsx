@@ -64,7 +64,7 @@ it("adds spoken words to the text as it is when they arrive, and sends them", as
   fireEvent.change(box, { target: { value: "Hi Avery, yes." } });
   act(() => spokenBeforeTyping("See you tomorrow."));
   expect(box).toHaveValue("Hi Avery, yes. See you tomorrow.");
-  fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(await screen.findByText("Reply sent.")).toBeInTheDocument();
   expect(sends.map((sent) => sent.body)).toEqual(["Hi Avery, yes. See you tomorrow."]);
@@ -74,11 +74,11 @@ it("holds Send, Close, Discard and AI draft while spoken words are on their way"
   const dialog = within(await openReply());
   fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Typed first" } });
   act(() => setDictationPending("fixture", true));
-  for (const name of ["Send reply", "Close reply", "Discard reply", "AI draft"]) expect(dialog.getByRole("button", { name })).toBeDisabled();
+  for (const name of ["Send", "Close reply", "Discard", "AI draft"]) expect(dialog.getByRole("button", { name })).toBeDisabled();
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.getByRole("dialog")).toBeInTheDocument();
   act(() => setDictationPending("fixture", false));
-  expect(dialog.getByRole("button", { name: "Send reply" })).toBeEnabled();
+  expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
 });
 
 it("keeps the reply when the screen is closed, and offers to resume it", async () => {
@@ -95,7 +95,7 @@ it("keeps the reply open with its text when the send is refused", async () => {
   const dialog = within(await openReply());
   fireEvent.change(dialog.getByRole("textbox", { name: "Reply" }), { target: { value: "Keep me" } });
   fetch.mockImplementationOnce(() => response({ status: "failed", error: "Fixture refused" }, 502));
-  fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Send" }));
   expect(await dialog.findByText(/Fixture refused/)).toBeInTheDocument();
   expect(dialog.getByRole("textbox", { name: "Reply" })).toHaveValue("Keep me");
 });
@@ -161,7 +161,7 @@ it("stays open after a send that left newer words behind", async () => {
   fireEvent.change(box, { target: { value: "First" } });
   let accept;
   fetch.mockImplementationOnce(() => new Promise((resolve) => { accept = () => resolve({ ok: true, status: 200, json: async () => ({ success: true, messageId: "fixture-sent" }) }); }));
-  fireEvent.click(dialog.getByRole("button", { name: "Send reply" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Send" }));
   await waitFor(() => expect(accept).toBeTruthy());
   fireEvent.change(box, { target: { value: "First and more" } });
   await act(async () => accept());

@@ -79,7 +79,7 @@ it('filters, sorts and clears from the Filters panel, keeping the search', async
   fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-09-01' } });
   await waitFor(() => expect(Object.fromEntries(lastListUrl().searchParams)).toMatchObject({ status: 'pending', from: '2026-09-01', search: 'Syn' }));
   expect(screen.getByRole('button', { name: 'Filters 2' })).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
   await waitFor(() => expect(lastListUrl().searchParams.has('status')).toBe(false));
   expect(Object.fromEntries(lastListUrl().searchParams)).toMatchObject({ from: defaultFrom, search: 'Syn' });
 });

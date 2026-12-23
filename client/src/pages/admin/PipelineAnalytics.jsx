@@ -719,7 +719,7 @@ export default function PipelineAnalytics({
             size="sm"
             onClick={() => onFilterChange("all")}
           >
-            Clear filter
+            Clear
           </Button>
         )}
         <Button

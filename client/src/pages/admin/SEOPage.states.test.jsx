@@ -220,7 +220,7 @@ describe("SEO Actions workflow", () => {
     ).not.toBeInTheDocument();
 
     failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
       await screen.findByText("No pending actions. Run the pipeline to generate."),
     ).toBeInTheDocument();
@@ -244,7 +244,7 @@ describe("SEO read views", () => {
     if (empty) expect(screen.queryByText(empty)).not.toBeInTheDocument();
 
     failing = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() =>
       expect(screen.queryByText(`${failure}: Synthetic outage`)).not.toBeInTheDocument(),
     );

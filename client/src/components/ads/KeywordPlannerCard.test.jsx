@@ -153,12 +153,12 @@ describe("KeywordPlannerCard", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check SWFL search volume" }));
 
     expect(await screen.findByText("lawn care sarasota")).toBeInTheDocument();
-    const loadNextBtn = screen.getByRole("button", { name: "Load next page" });
+    const loadNextBtn = screen.getByRole("button", { name: "Load" });
     fireEvent.click(loadNextBtn);
 
     expect(await screen.findByText("lawn pest control sarasota")).toBeInTheDocument();
     expect(screen.getByText("lawn care sarasota")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Load next page" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][0]).toBe(

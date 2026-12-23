@@ -107,7 +107,7 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.queryByText("No open voicemails.")).not.toBeInTheDocument();
     expect(screen.queryByText(/open · .* done/)).not.toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
     expect(screen.queryByText("Could not load voicemail.")).not.toBeInTheDocument();
   });
@@ -191,7 +191,7 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     expect(await screen.findByText("Could not load all voicemail. Some shown as open may already be done.")).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load all voicemail/)).not.toBeInTheDocument();
   });

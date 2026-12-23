@@ -108,7 +108,7 @@ it("renders a retryable error state on fetch failure without crashing the tab", 
   expect(
     await screen.findByText("Couldn't load consultation stats: offline"),
   ).toBeInTheDocument();
-  screen.getByRole("button", { name: "Try again" }).click();
+  screen.getByRole("button", { name: "Retry" }).click();
   await waitFor(() => expect(screen.getByText("20")).toBeInTheDocument());
   expect(adminFetch).toHaveBeenCalledTimes(2);
 });

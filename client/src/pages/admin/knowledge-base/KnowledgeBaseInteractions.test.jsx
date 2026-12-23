@@ -67,7 +67,7 @@ describe("Unified Knowledge interactions", () => {
       .toBeInTheDocument();
 
     adminFetch.mockResolvedValueOnce({ entries: [ENTRY], total: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }))
       .toBeInTheDocument();
@@ -396,7 +396,7 @@ describe("Unified Knowledge interactions", () => {
       expect(last).toContain("status=flagged");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(search).toHaveValue("rodent");
     expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
     await waitFor(() => {

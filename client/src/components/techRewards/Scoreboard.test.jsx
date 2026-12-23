@@ -248,7 +248,7 @@ describe('Personal scoreboard', () => {
       .mockImplementationOnce(() => reply({ scoreboard: { ...BOARD_V2, leanV3: { fieldPaused: true } } }))
       .mockImplementationOnce(() => reply({ scoreboard: BOARD_V2 }));
     render(<Scoreboard />);
-    fireEvent.click(await screen.findByText('Try again'));
+    fireEvent.click(await screen.findByText('Retry'));
     fireEvent.click(await screen.findByText('Check again'));
     await screen.findByRole('button', { name: 'Earnings' });
     expect(document.body.textContent).not.toMatch(/\$/);

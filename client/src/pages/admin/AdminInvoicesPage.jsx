@@ -2284,7 +2284,7 @@ function InvoiceList({
                 onClick={reload}
                 style={{ marginTop: 12 }}
               >
-                Try again
+                Retry
               </TapButton>
             </>
           ) : listLoading ? (
@@ -2294,7 +2294,7 @@ function InvoiceList({
               <div>{query ? "No invoices match" : "No invoices here"}</div>
               {query && (
                 <Button className="mt-3" onClick={() => setQuery("")}>
-                  Clear search
+                  Clear
                 </Button>
               )}
             </>
@@ -6776,7 +6776,7 @@ function CreateInvoice({
     onCreated();
   };
   const primaryActionLabel = editMode
-    ? "Save changes"
+    ? "Save"
     : sendTiming === "now"
       ? "Send invoice"
       : sendTiming === "draft"

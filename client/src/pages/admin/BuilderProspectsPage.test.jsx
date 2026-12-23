@@ -99,7 +99,7 @@ it("shows a plain error with Try again when the list fails, and recovers", async
   route({ "/admin/prospects/builders?kind=pool": () => (++calls === 1 ? reply({ error: "Could not load the builders list." }, { ok: false, status: 500 }) : reply(POOL)) });
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the builders list.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("SAMPLE POOLS LLC")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -110,7 +110,7 @@ it("a success answer whose body cannot be read shows Try again, and recovers", a
   route({ "/admin/prospects/builders?kind=pool": () => (++calls === 1 ? cutOff() : reply(POOL)) });
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("The answer could not be read.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("SAMPLE POOLS LLC")).toBeInTheDocument();
 });
 
@@ -139,7 +139,7 @@ it("a failed job-site read shows its error on that row and can be retried", asyn
   fireEvent.click(await screen.findByRole("button", { name: "FRESH POOLS INC" }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Could not load that builder’s permits.");
-  fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+  fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(screen.getByRole("table", { name: "Newest job sites" })).toBeInTheDocument());
 });
 

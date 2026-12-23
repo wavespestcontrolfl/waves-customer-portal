@@ -407,7 +407,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     };
     render(<ComposerHarness />);
     expect(screen.getByTestId('dictation-retry-bar')).toHaveTextContent('Not transcribed — The words did not come back.');
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(retryFailedClip).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     expect(discardFailedClip).toHaveBeenCalledTimes(1);

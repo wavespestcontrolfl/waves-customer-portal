@@ -162,7 +162,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(field).toHaveFocus();
     expect(controls.queryByText('1 result')).toBeNull();
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
-    expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(controls.queryByRole('button', { name: 'Clear' })).toBeNull();
     vi.stubGlobal('innerWidth', 1200);
     fireEvent(window, new Event('resize'));
     expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
@@ -214,7 +214,7 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
 
-    fireEvent.click(controls.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(controls.getByRole('button', { name: 'Clear' }));
     await waitFor(() => {
       const lastUrl = String(reads().at(-1)[0]);
       expect(lastUrl).toContain('search=Avery');
@@ -224,7 +224,7 @@ describe('CustomersPageV2 workflow state', () => {
     });
     expect(field).toHaveValue('Avery');
     expect(filterBtn).not.toHaveTextContent('2');
-    expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(controls.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
 
   it('opens the directory next tick once and still debounces typing', async () => {
@@ -650,7 +650,7 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
     fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
     expect(screen.getByLabelText('Health grade')).toHaveValue('A');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(requests.at(-1).has('healthGrade')).toBe(false));
     expect(requests.at(-1).get('search')).toBe('Avery');
     expect(requests.at(-1).has('retention')).toBe(false);
@@ -691,8 +691,8 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
     // On a phone the footer keeps the lowest 140 px clear (tab bar and Safari).
-    expect(dialog.getByRole('button', { name: 'Clear all' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
-    fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }));
+    expect(dialog.getByRole('button', { name: 'Clear' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
+    fireEvent.click(dialog.getByRole('button', { name: 'Clear' }));
     await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
     expect(requestedPages).toEqual([1, 2, 1, 2, 1]);
   });

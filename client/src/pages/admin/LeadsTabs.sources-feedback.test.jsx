@@ -156,7 +156,7 @@ describe("lead source read feedback", () => {
       await screen.findByText(/Source ROI is unavailable/),
     ).toBeInTheDocument();
     expect(screen.getByText("Synthetic Search")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => {
       expect(
@@ -180,7 +180,7 @@ describe("lead source read feedback", () => {
     expect(screen.queryByText("No source data with leads yet")).not.toBeInTheDocument();
     expect(screen.getByText("Synthetic Search")).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No source data with leads yet")).toBeInTheDocument();
   });
 
@@ -216,7 +216,7 @@ describe("lead source read feedback", () => {
     expect(
       await screen.findByText("Source funnel and ROI details are unavailable."),
     ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => {
       expect(
@@ -371,7 +371,7 @@ describe("lead source read feedback", () => {
     expect(
       await screen.findByText("Source funnel and ROI details are unavailable."),
     ).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it.each(["", "?feedback=0", "?feedback=true", "?feedback=01"])(

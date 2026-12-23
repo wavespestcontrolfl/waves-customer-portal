@@ -113,7 +113,7 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
       ))}
       {nextOffset !== null && (
         <Button className="w-full sm:w-auto" variant="primary" disabled={loading || !!busyId} onClick={() => load(nextOffset)}>
-          {loading ? "Loading…" : "Show more"}
+          {loading ? "Loading…" : "Load"}
         </Button>
       )}
     </div>

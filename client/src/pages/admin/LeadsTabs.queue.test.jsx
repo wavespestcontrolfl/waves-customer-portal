@@ -470,7 +470,7 @@ describe('Actions on an open lead', () => {
     const buttons = within(row).getAllByRole('button');
     expect(buttons.map((button) => button.textContent)).toEqual([
       'Message', 'Call', 'Create estimate', 'Send consultation link', 'Add appointment', 'Schedule callback',
-      'Convert to customer', 'Assign', 'Mark lost', 'Delete lead',
+      'Convert to customer', 'Assign', 'Lost', 'Delete lead',
     ]);
     expect(row).toHaveClass('u-mobile-slider');
     expect(buttons.slice(0, -1).every((button) => button.classList.contains('ui-btn-primary'))).toBe(true);

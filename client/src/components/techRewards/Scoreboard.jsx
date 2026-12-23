@@ -263,7 +263,7 @@ export default function Scoreboard() {
   return <UiSurface density="touch" aria-label="Scoreboard">
     {board.status === 'loading' && <p role="status">Loading…</p>}
     {board.status === 'error' && <div><p role="alert" className="text-alert-fg">{board.error}</p>
-      <Button type="button" className="w-full" onClick={reload}>Try again</Button></div>}
+      <Button type="button" className="w-full" onClick={reload}>Retry</Button></div>}
     {board.status === 'ready' && <PersonalScorecard
       key={`${data.technician.id}:${data.month}`} board={data} onMonthChange={setSelectedMonth} onRefresh={reload}
       parts={<PartsCard parts={data.monthly.parts || []} />}

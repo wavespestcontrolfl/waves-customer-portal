@@ -79,7 +79,7 @@ it("shows a recoverable load error instead of an empty inbox", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
   expect(screen.queryByText("No conversations found.")).not.toBeInTheDocument();
   failLog = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" })); await tick();
   expect(screen.getByText("Please check the gate")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
@@ -1985,7 +1985,7 @@ it.each(["filter", "search"])("waits for the phone reply %s before offering Done
   expect(screen.getByRole("alert")).toHaveTextContent("Messages could not be refreshed");
   expect(done()).toBeNull();
   loadLog = () => response({ messages: [older], page: 1 });
-  fireEvent.click(phoneButton("Try again")); await tick();
+  fireEvent.click(phoneButton("Retry")); await tick();
   expect(done()).toBeEnabled();
 });
 
@@ -2021,7 +2021,7 @@ it("offers Done for older chats in phone Needs reply from the list and reader, n
   expect(phoneButton("Mark Office 1 done")).toBeEnabled();
   fireEvent.click(screen.getByText("Question 1")); await tick();
   fireEvent.click(phoneButton("Done")); await tick();
-  expect(phoneButton("Keep on top")).toBeVisible();
+  expect(phoneButton("Pin")).toBeVisible();
   const action = fetch.mock.calls.find(([url]) => String(url).endsWith("/conversations/triage"));
   expect(JSON.parse(action[1].body)).toMatchObject({ action: "done", conversationIds: ["conv-1"] });
 });
@@ -2278,7 +2278,7 @@ it("ignores a delayed phone detail after Back and searches full history", async 
   };
   phoneInbox(); await tick();
   fireEvent.click(screen.getByText("Short preview")); await tick();
-  fireEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   resolve(response({ inboxRows: [{ ...inbound("a", "Late text"), isRead: false }] }));
   await tick();
   expect(screen.getByText("Short preview")).toBeVisible();

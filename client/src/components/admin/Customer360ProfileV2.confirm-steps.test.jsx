@@ -105,7 +105,7 @@ describe('Customer record confirm steps', () => {
     ['a texted Auto Pay link', 'contracts', () => tap('Text Auto Pay link'), 'Text Auto Pay link', 'Text the link', [], 'POST /autopay-setup-link'],
     ['an emailed Auto Pay link', 'contracts', () => tap('Email Auto Pay link'), 'Email Auto Pay link', 'Email the link', [], 'POST /autopay-setup-link'],
     ['a cancelled contract', 'contracts', () => tap('Cancel contract'), 'Cancel contract', 'Cancel contract', [], 'POST /api/admin/contracts/contract-1/cancel'],
-    ['a deleted customer', 'overview', async () => { await tap('Edit customer'); await tap('Delete customer'); }, 'Delete customer', 'Delete customer', [], 'DELETE '],
+    ['a deleted customer', 'overview', async () => { await tap('Edit'); await tap('Delete customer'); }, 'Delete customer', 'Delete customer', [], 'DELETE '],
     ['a setup fee on a recorded prepay', 'billing', recordPayment, 'Include bait station setup', 'Record with setup', ['POST /annual-prepay'], 'POST /annual-prepay', SETUP_FEE],
     ['a setup fee on a prepay invoice', 'billing', sendInvoice, 'Add bait station setup', 'Add $99.00 setup', ['POST /annual-prepay-invoice'], 'POST /annual-prepay-invoice', SETUP_FEE],
     ['a changed renewal amount on a recorded prepay', 'billing', recordPayment, 'Confirm renewal amount', 'Record this amount', ['POST /annual-prepay'], 'POST /annual-prepay', NOTICED],
@@ -173,7 +173,7 @@ describe('Customer record confirm steps', () => {
   it('closes only the question on Escape: the form and the record stay open', async () => {
     installFetch();
     const onClose = await openRecord('overview');
-    await tap('Edit customer');
+    await tap('Edit');
     await tap('Delete customer');
     const step = await question('Delete customer');
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });

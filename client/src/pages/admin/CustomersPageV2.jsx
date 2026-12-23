@@ -181,7 +181,7 @@ function PhoneDirectoryControls({
       </div>
       <div className="flex items-center justify-between gap-2">
         <span className="u-nums">{count}</span>
-        {onClearFilters && <Button variant="primary" onClick={onClearFilters}>Clear filters</Button>}
+        {onClearFilters && <Button variant="primary" onClick={onClearFilters}>Clear</Button>}
         {onAdd && <DuplicatesLink />}
       </div>
     </section>
@@ -567,7 +567,7 @@ function CustomerFiltersDialog({
       <DialogFooter>
         {" "}
         <Button variant="primary" onClick={onClearFilters}>
-          Clear all
+          Clear
         </Button>{" "}
         <Button variant="primary" onClick={() => setShowFilters(false)}>
           Done

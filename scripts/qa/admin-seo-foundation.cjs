@@ -238,7 +238,7 @@ async function main() {
     await mobile.getByRole('navigation', { name: 'SEO section' }).getByRole('button', { name: 'Authority', exact: true }).click();
     await mobile.getByRole('button', { name: 'Outreach', exact: true }).click();
     await mobile.getByText('publisher.example', { exact: true }).waitFor();
-    await mobile.getByRole('button', { name: 'Edit draft', exact: true }).click();
+    await mobile.getByRole('button', { name: 'Edit', exact: true }).click();
     const dialog = mobile.getByRole('dialog', { name: /Outreach draft/ });
     await dialog.waitFor();
     assert.equal(await dialog.getByPlaceholder('editor@example.com').inputValue(), 'editor@publisher.example');

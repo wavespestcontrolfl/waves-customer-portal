@@ -1040,7 +1040,7 @@ function ContactEditor({ contact, onSave, onCancel }) {
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={saving}>
-          {saving ? "Saving…" : "Save contact"}
+          {saving ? "Saving…" : "Save"}
         </Button>
       </div>
     </form>
@@ -1200,7 +1200,7 @@ function ApplicationDetailContent({
               ),
             )}
             <Button size="sm" className="shrink-0" onClick={() => setEditingContact(true)}>
-              Edit contact
+              Edit
             </Button>
           </div>
         )}

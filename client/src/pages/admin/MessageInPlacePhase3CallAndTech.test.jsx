@@ -183,7 +183,7 @@ describe("Phase 3 PR 2: Call Log text-back, Technician home Message, and helper 
 
     // Sending carries fromNumber + customerId.
     fireEvent.change(within(dialog).getByLabelText("Message to Jordan Rivera"), { target: { value: "Hi Jordan, calling you shortly." } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Send text" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Send" }));
     await waitFor(() => {
       const sendReq = fetchCalls.find((c) => c.url.includes("/admin/communications/sms"));
       expect(sendReq).toBeTruthy();

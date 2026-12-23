@@ -943,7 +943,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Try again</Button>
+          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );

@@ -95,7 +95,7 @@ function UnavailableBriefDisplay({ brief, canRetake, onRetake }) {
       {canRetake && (
         <div style={{ marginTop: 8 }}>
           <button type="button" className="tf-button" onClick={onRetake} style={{ fontSize: 14, padding: '6px 10px' }}>
-            Retry photo check
+            Retry
           </button>
         </div>
       )}

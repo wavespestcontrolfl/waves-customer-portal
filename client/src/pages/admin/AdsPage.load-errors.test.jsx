@@ -131,6 +131,6 @@ it("Services: a failed read says so, keeps the period buttons, and retries", asy
   expect(screen.queryByText(/No leads in this period/)).not.toBeInTheDocument();
 
   fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText(/No leads in this period/)).toBeInTheDocument();
 });

@@ -238,7 +238,7 @@ function TechNoteBoxPhotoFooter({ readFailed, removing, error, disabled, onRetry
           <p className="tech-visit-muted">Remove this photo? It’s deleted from the visit for good.</p>
           <div className="tech-note-photo-confirm-actions">
             <Button type="button" variant="secondary" className="tech-visit-action" onClick={onConfirmRemove}>
-              Remove photo
+              Remove
             </Button>
             <Button type="button" variant="secondary" className="tech-visit-action" onClick={onKeep}>Keep</Button>
           </div>

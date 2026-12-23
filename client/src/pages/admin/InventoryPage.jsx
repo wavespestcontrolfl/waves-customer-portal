@@ -1134,7 +1134,7 @@ function PriceSyncTab({ showToast }) {
           {csvPreview && (
             <>
               <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
-              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy CSV</Button>
+              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy</Button>
             </>
           )}
           <div>

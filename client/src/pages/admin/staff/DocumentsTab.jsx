@@ -209,8 +209,8 @@ function DocumentsTab({
   );
   // On a phone the button moves to the header slot; elsewhere it stays in the toolbar.
   const uploadAction = !showArchived && (
-    <AdminMobileAction target={mobileActionTarget} label="Upload document" onClick={openUpload}>
-      <Button onClick={openUpload}>Upload document</Button>
+    <AdminMobileAction target={mobileActionTarget} label="Upload" onClick={openUpload}>
+      <Button onClick={openUpload}>Upload</Button>
     </AdminMobileAction>
   );
 

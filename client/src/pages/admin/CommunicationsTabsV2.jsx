@@ -424,7 +424,7 @@ export function SmsTemplatesTabV2({ onUnsaved }) {
         {selected ? (
           <div className="flex min-w-0 flex-col items-start gap-2 lg:sticky lg:top-40 lg:max-h-[calc(100vh-11rem)] lg:overflow-y-auto [&>*]:w-full">
             {/* Below desktop width, focus brings the top of the opened template into view. */}
-            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:scroll-mt-40 lg:!hidden" onClick={backToList}>Back to text templates</Button>
+            <Button autoFocus variant="ghost" className="!w-auto scroll-mt-20 md:scroll-mt-40 lg:!hidden" onClick={backToList}>Back</Button>
             <SmsTemplateEditor
               template={selected}
               draft={drafts[selected.id]}
@@ -855,7 +855,7 @@ export function CSRCoachTabV2() {
                 size="sm"
                 onClick={() => setShowAllTasks(true)}
               >
-                Show all
+                Load
               </Button>
             </div>
           )}

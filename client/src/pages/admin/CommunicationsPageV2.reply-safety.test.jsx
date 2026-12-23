@@ -211,7 +211,7 @@ it.each(["fails", "is left with Back"])("reads nothing when the whole chat from 
   fireEvent.click(screen.getByText("Please check the gate")); await tick();
   if (how === "fails") late.release(response({ error: "Unavailable" }, 503));
   else {
-    fireEvent.click(screen.getByRole("button", { name: "Back to conversations" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     late.release(response({ messages: whole(), hasMore: false, page: 1 }));
   }
   await tick();

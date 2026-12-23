@@ -88,7 +88,7 @@ it('retries the same failed photo with its original caption and type, and protec
   expect(close).not.toHaveBeenCalled();
   release();
   await screen.findByText('Example upload failed.');
-  fireEvent.click(screen.getByRole('button', { name: 'Retry upload', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
   await screen.findByText(/Photo saved — it will attach/);
   await waitFor(() => expect(writes).toHaveLength(2));
   for (const body of writes) {
@@ -192,7 +192,7 @@ it('does not report an empty photo list after a load failure and can retry the r
   await screen.findByText('Example photo list unavailable.');
   expect(screen.queryByText('No photos yet.')).not.toBeInTheDocument();
   expect(screen.queryByText('Attached (0)')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry photos', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry', exact: true }));
   await screen.findByText('Attached (1)');
   expect(screen.getByText('Existing example photo')).toBeInTheDocument();
 });

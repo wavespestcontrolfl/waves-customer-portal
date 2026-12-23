@@ -62,13 +62,13 @@ it('keeps loaded fleet data visible when a post-save refresh fails', async () =>
  const input = screen.getByText('Task Name *').parentElement.querySelector('input');
  fireEvent.change(input, { target: { value: 'Blade sharpening' } });
  failReads = true;
- fireEvent.click(screen.getByRole('button', { name: 'Save Record' }));
+ fireEvent.click(screen.getByRole('button', { name: 'Save' }));
  const fleetNotice = (await screen.findByText(/Could not refresh fleet/)).closest('[role="alert"]');
  expect(screen.getByText(eq.name)).toBeInTheDocument();
  expect(screen.getByText(/4 Active Alerts/)).toBeInTheDocument();
  failReads = false;
- // The expanded card's own detail retry also renders 'Try again'; scope to the fleet notice.
- fireEvent.click(within(fleetNotice).getByRole('button', { name: 'Try again' }));
+ // The expanded card's own detail retry also renders 'Retry'; scope to the fleet notice.
+ fireEvent.click(within(fleetNotice).getByRole('button', { name: 'Retry' }));
  await waitFor(() => expect(screen.queryByText(/Could not refresh fleet/)).not.toBeInTheDocument());
  expect(screen.getByText(eq.name)).toBeInTheDocument();
 });

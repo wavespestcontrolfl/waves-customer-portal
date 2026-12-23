@@ -367,7 +367,7 @@ describe("CallLogTabV2 call history load failure", () => {
 
     callsUp = true;
     const before = callsRequests;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Create Lead" })).toBeInTheDocument();
     expect(callsRequests).toBeGreaterThan(before);
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();

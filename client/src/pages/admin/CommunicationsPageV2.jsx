@@ -1011,7 +1011,7 @@ function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSp
           title="Tag this number as spam: its texts stay here, marked read, with no alerts"
           onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
         >
-          Mark spam
+          Spam
         </Button>
       ) : null}
     </>
@@ -1632,7 +1632,7 @@ function OpeningConversation({ thread, active, route, onBack }) {
   const inbound = thread.lastDirection === "inbound";
   return (
     <div className="space-y-3">
-      <Button variant="ghost" onClick={onBack}>Back to conversations</Button>
+      <Button variant="ghost" onClick={onBack}>Back</Button>
       <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
         <div className="flex items-center gap-3">
           <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>

@@ -145,7 +145,7 @@ function EntryRow({ entry, busyKey, editing, formError, onAction, onEdit, onCanc
       <EntryForm
         idPrefix={`edit-${entry.id}`}
         initial={formFromEntry(entry)}
-        submitLabel="Save changes"
+        submitLabel="Save"
         busy={busy}
         error={formError}
         onSubmit={(body) => onSaveEdit(entry, body)}

@@ -319,7 +319,7 @@ async function main() {
     await mobile.goto(`${server.baseUrl}/admin/invoices`);
     await mobile.waitForURL(/\/admin\/dispatch/);
     check('An office page is closed in Field view', true);
-    await strip.getByRole('button', { name: 'Back to admin', exact: true }).click();
+    await strip.getByRole('button', { name: 'Back', exact: true }).click();
     await mobileTabs.getByRole('link', { name: 'Quotes', exact: true }).waitFor();
     await mobile.waitForURL(/\/admin\/dispatch\?tab=schedule|\/admin\/schedule/);
     check('One tap goes back to admin, on the admin landing page', await strip.count() === 0);

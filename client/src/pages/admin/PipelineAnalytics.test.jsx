@@ -714,7 +714,7 @@ describe("PipelineAnalytics", () => {
       activeFilter: "won",
     });
 
-    fireEvent.click(screen.getByRole("button", { name: /Clear filter/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }));
     fireEvent.click(screen.getByRole("button", { name: /Won/i }));
 
     expect(onFilterChange).toHaveBeenNthCalledWith(1, "all");

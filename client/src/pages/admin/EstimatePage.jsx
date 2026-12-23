@@ -494,7 +494,7 @@ function DeclineModal({ estimate, onClose, onSaved }) {
               opacity: saving || !reason ? 0.5 : 1,
             }}
           >
-            {saving ? "Saving..." : "Mark as Lost"}
+            {saving ? "Saving..." : "Lost"}
           </button>{" "}
         </div>{" "}
       </div>{" "}

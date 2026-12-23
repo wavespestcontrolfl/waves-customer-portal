@@ -25,11 +25,11 @@ describe('EquipmentMaintenancePage forms surface a failed save', () => {
     const onDone = vi.fn();
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={onDone} />);
     fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Record' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(/Save failed: HTTP 500/);
     expect(onDone).not.toHaveBeenCalled();
     expect(inputAfter('Task Name *')).toHaveValue('Oil change');
-    expect(screen.getByRole('button', { name: 'Save Record' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled();
   });
 
   it('maintenance record: a successful save calls onDone', async () => {
@@ -37,7 +37,7 @@ describe('EquipmentMaintenancePage forms surface a failed save', () => {
     const onDone = vi.fn();
     render(<MaintenanceForm equipmentId="eq-1" schedules={[]} onDone={onDone} />);
     fireEvent.change(inputAfter('Task Name *'), { target: { value: 'Oil change' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Record' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });

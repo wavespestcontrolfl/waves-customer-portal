@@ -131,7 +131,7 @@ it("shows no empty lists when the first load fails, and loads on Try again", asy
   expect(await screen.findByRole("alert")).toHaveTextContent("Database is down");
   expect(screen.queryByText("Hot Clicks")).not.toBeInTheDocument();
   delete replies[""];
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByTestId(`hot-click-row-${ID_HOT}`)).toBeInTheDocument();
 });
 

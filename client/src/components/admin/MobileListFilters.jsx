@@ -63,7 +63,7 @@ export default function MobileListFilters({
             disabled={disabled}
             onClick={onClearFilters}
           >
-            Clear filters
+            Clear
           </Button>
         </div>
       ) : null}

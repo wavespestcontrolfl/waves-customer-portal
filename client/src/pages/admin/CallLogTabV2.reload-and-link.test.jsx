@@ -141,7 +141,7 @@ describe("A link to one call", () => {
     show({}, "#tab=calls&call=call-gone");
     expect(await screen.findByText("The linked call is not in the call log.")).toBeInTheDocument();
     found = [row({ id: "call-gone" })];
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(document.getElementById("call-intel-call-gone")).not.toBeNull());
     expect(screen.queryByText("The linked call is not in the call log.")).not.toBeInTheDocument();
   });

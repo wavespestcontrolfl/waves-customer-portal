@@ -99,14 +99,14 @@ const follows = (first, second) => Boolean(first.compareDocumentPosition(second)
 
 function typeNameAndSave(name) {
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
-  return tap("Save Changes");
+  return tap("Save");
 }
 
 async function renameAndSave() {
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
     target: { value: "Renamed Service" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(puts.some((p) => p.name === "Renamed Service")).toBe(true));
   return puts.find((p) => p.name === "Renamed Service");
 }
@@ -160,7 +160,7 @@ describe("ServiceLibraryPage status sync", () => {
     expect(screen.queryByRole("checkbox", { name: "Active" })).not.toBeInTheDocument();
 
     fireEvent.click(booking);
-    await tap("Save Changes");
+    await tap("Save");
     await waitFor(() => expect(puts).toEqual([{ booking_enabled: false }]));
 
     await tap("Restore service");
@@ -177,11 +177,11 @@ describe("ServiceLibraryPage status sync", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Renamed Service" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(STALE);
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
-    expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
     await waitFor(() =>
@@ -205,7 +205,7 @@ describe("ServiceLibraryPage status sync", () => {
     await waitFor(() =>
       expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked(),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(puts).toEqual([{ is_active: false }, { name: "Renamed Service" }]));
   });
 
@@ -283,7 +283,7 @@ describe("ServiceLibraryPage status sync", () => {
     await requests[3].release();
 
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(rows[0]).toMatchObject({ name: "Renamed Service", is_active: false });
   });
 
@@ -334,7 +334,7 @@ describe("ServiceLibraryPage status sync", () => {
 
     for (const next of [2, 3]) await requests[next].release();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Second");
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
   it.each([
@@ -485,7 +485,7 @@ describe("ServiceLibraryPage status sync", () => {
     expect(await screen.findByText("The latest values did not load. Try again.")).toBeInTheDocument();
     expect(screen.queryByText("Latest values loaded")).not.toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
-    expect(screen.queryByRole("button", { name: "Save Changes" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
 
     vi.stubGlobal("fetch", catalogFetch);
     await waitFor(() => expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled());
@@ -516,7 +516,7 @@ describe("ServiceLibraryPage status sync", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Renamed Service" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByRole("alert");
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
 
@@ -537,10 +537,10 @@ describe("ServiceLibraryPage status sync", () => {
     const duration = screen.getByRole("spinbutton", { name: "Duration (min)" });
     for (const [count, minutes] of [[1, 45], [2, 60]]) {
       fireEvent.change(duration, { target: { value: String(minutes) } });
-      fireEvent.click(await screen.findByRole("button", { name: "Save Changes" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Save" }));
       await waitFor(() => expect(puts).toHaveLength(count));
       await waitFor(() =>
-        expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled(),
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled(),
       );
     }
     expect(puts).toEqual([
@@ -555,9 +555,9 @@ describe("ServiceLibraryPage status sync", () => {
     const notice = screen.getByRole("checkbox", { name: "Customer notice" });
     fireEvent.click(notice);
     fireEvent.click(notice);
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(notice);
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(puts).toEqual([{ requires_customer_notice: true }]));
   });
 
@@ -594,7 +594,7 @@ describe("ServiceLibraryPage status sync", () => {
     await requests[1].release();
     expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
 
-    await tap("Save Changes");
+    await tap("Save");
     await requests[2].release();
     expect(puts).toEqual([{ name: "Renamed Service" }, { is_active: false }]);
   });

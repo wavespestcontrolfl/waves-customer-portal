@@ -39,7 +39,7 @@ export function withVisitProducts(Panel, field = "products") {
         </DialogBody>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={props.onClose}>Cancel</Button>
-          {failed && <Button type="button" onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Try again</Button>}
+          {failed && <Button type="button" onClick={() => { setFailed(false); setAttempt((n) => n + 1); }}>Retry</Button>}
         </DialogFooter>
       </Dialog>
     );

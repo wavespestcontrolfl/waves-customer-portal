@@ -82,7 +82,7 @@ const READ_ERRORS = { __proto__: null, reference_mismatch: "This estimate belong
 const PROBLEM_COPY = {
   no_image: "No county photo for this spot, so nothing was read. No charge.",
   model_failed: "The photo was found but the read failed. Try again in a minute.",
-  in_progress: "Another read of this roof is still running. Wait a few seconds, then tap Try again.",
+  in_progress: "Another read of this roof is still running. Wait a few seconds, then tap Retry.",
 };
 
 function techFlagsFrom(read) {
@@ -233,7 +233,7 @@ function RoofImage({ url, imageKey, imageState, onImageLoad, onImageError, onRet
       {imageState === "error" && (
         <div className="flex items-center gap-3" data-testid="roof-read-image-error">
           <p className="text-14 text-zinc-600" role="alert">The roof photo did not load.</p>
-          <Button size="sm" onClick={onRetry} data-testid="roof-read-image-retry">Try again</Button>
+          <Button size="sm" onClick={onRetry} data-testid="roof-read-image-retry">Retry</Button>
         </div>
       )}
     </div>
@@ -676,7 +676,7 @@ export default function RoofReadPanel({ spot, address, addressDoubt = false, est
       {spot && !addressDoubt && phase !== "ok" && (
         <div>
           <Button size="sm" onClick={readRoof} loading={phase === "loading"} disabled={phase === "loading"} data-testid="roof-read-button">
-            {phase === "idle" ? "Read the roof" : phase === "loading" ? "Reading" : "Try again"}
+            {phase === "idle" ? "Read the roof" : phase === "loading" ? "Reading" : "Retry"}
           </Button>
         </div>
       )}

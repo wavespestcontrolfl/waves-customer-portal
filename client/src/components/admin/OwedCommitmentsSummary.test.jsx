@@ -52,7 +52,7 @@ describe.each(["call", "sms"])("OwedCommitmentsSummary %s", (source) => {
     fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "Server busy" }), { status: 503 }));
     render(<OwedCommitmentsSummary customerId="A" source={source} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Server busy");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     pending.A();
     expect(await screen.findByText("Call A back")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -102,10 +102,10 @@ describe("SMS follow-up controls", () => {
         : { commitments: [{ ...report, id: "later", description: "Send the revised paperwork" }], enabled: true, has_more: false });
     }));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
     await screen.findByText("Send the revised paperwork");
     expect(screen.getByText("Send the inspection report")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
   });
 
   it("keeps a rejected closure visible with the server's reason", async () => {

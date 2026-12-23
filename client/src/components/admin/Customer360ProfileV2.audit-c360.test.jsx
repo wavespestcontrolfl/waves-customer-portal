@@ -140,7 +140,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes the edit form and says the change was saved when the refresh fails, with one write (C06)', async () => {
     const { calls, state } = installFetch();
     await openOverlay('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     const first = within(dialog).getByDisplayValue('Avery');
     fireEvent.change(first, { target: { value: 'Averi' } });
@@ -236,7 +236,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes the popup when one of its links opens a page, and only then', async () => {
     installFetch();
     const onClose = await openOverlay('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('link', { name: 'Create estimate' }));
@@ -253,7 +253,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
   it('closes only the top nested dialog on Escape, then the overlay on the next Escape (C08)', async () => {
     installFetch();
     const onClose = await openOverlay('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await screen.findByRole('dialog', { name: 'Edit customer' });
 
     fireEvent.keyDown(document.activeElement, { key: 'Escape' });
@@ -270,7 +270,7 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     await openOverlay('overview');
     const dialog = screen.getByRole('dialog', { name: /Avery Customer/ });
     expect(dialog.closest('[data-ui-density]')).toHaveAttribute('data-ui-density', 'comfortable');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const edit = await screen.findByRole('dialog', { name: 'Edit customer' });
     expect(edit).toHaveAttribute('data-ui-density', 'comfortable');
   });

@@ -113,7 +113,7 @@ describe('search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filters' }));
     fireEvent.change(screen.getByLabelText('Truck'), { target: { value: 'v1' } });
     expect(names()).toEqual([METER.name]);
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(names()).toEqual([TRUCK.name, METER.name, DUSTER.name]);
   });
 

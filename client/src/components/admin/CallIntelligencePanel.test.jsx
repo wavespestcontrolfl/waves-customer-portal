@@ -224,7 +224,7 @@ describe("CallIntelligencePanel", () => {
     render(<CallIntelligencePanel callId={CALL_ID} />);
     fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("boom"));
-    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it("edits show the due time as Eastern wall clock and send an instant, never a naive string", async () => {

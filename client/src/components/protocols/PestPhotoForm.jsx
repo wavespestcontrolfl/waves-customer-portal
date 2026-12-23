@@ -60,7 +60,7 @@ export default function PestPhotoForm({ file = null, name = "", onClose, onSaved
       </DialogBody>
       <DialogFooter>
         <Button variant="ghost" density="touch" onClick={onClose}>Cancel</Button>
-        <Button type="submit" density="touch" disabled={state.saving || !confirmed || !subject}>{state.saving ? "Saving…" : "Save photo"}</Button>
+        <Button type="submit" density="touch" disabled={state.saving || !confirmed || !subject}>{state.saving ? "Saving…" : "Save"}</Button>
       </DialogFooter>
     </form>
   </Dialog>;

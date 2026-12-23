@@ -533,7 +533,7 @@ describe("Email schedule send", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Scheduled (1)" }, { timeout: 3000 }));
     fireEvent.click(await screen.findByRole("button", { name: "Cancel send" }));
     expect(await screen.findByText(/tap Show text to see it/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   });
 
   it("does not schedule when the tab cannot save the safety key", async () => {

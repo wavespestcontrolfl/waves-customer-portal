@@ -210,7 +210,7 @@ function AutoClosedList({ hidden, rows, canReopen, busyId, onReopen, hasMore, lo
           </li>
         ))}
       </ul>
-      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>}
+      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>}
     </section>
   );
 }
@@ -276,7 +276,7 @@ function NothingOwed({ ready, count, query, onClear }) {
   return (
     <div className="flex flex-col items-start gap-2 text-ink-secondary">
       No open promise matches this search.
-      <Button variant="ghost" size="sm" onClick={onClear}>Clear search</Button>
+      <Button variant="ghost" size="sm" onClick={onClear}>Clear</Button>
     </div>
   );
 }
@@ -488,7 +488,7 @@ export default function OwedTabV2({ navigation }) {
         })}
       </ul>
       {state.status === "ready" && state.hasMore && (
-        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>
+        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>
       )}
       <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />
