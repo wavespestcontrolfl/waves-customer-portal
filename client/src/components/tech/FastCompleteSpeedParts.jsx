@@ -226,12 +226,13 @@ function shouldAutoCloseStage({ oneTapClose, stagedInSession, staged, closedId, 
   );
 }
 
-const isAutoCloseEnabled = (ctx, oneTapClose) => Boolean(oneTapClose || (ctx && ctx.undoSend && ctx.undoSend.oneTapSend === true));
+// `closeOnHold`: the Schedule shows the held send itself (useScheduleHolds).
+const isAutoCloseEnabled = (ctx, oneTapClose, driveway) => Boolean(oneTapClose || driveway?.closeOnHold || (ctx && ctx.undoSend && ctx.undoSend.oneTapSend === true));
 
 export function StagedSheetBody({ submission, driveway = null, oneTapClose = false, ctx = null, children }) {
   const staged = submission && submission.staged ? submission.staged : null;
   const stagedInSession = Boolean(submission && submission.stagedInSession);
-  const autoCloseEnabled = isAutoCloseEnabled(ctx, oneTapClose);
+  const autoCloseEnabled = isAutoCloseEnabled(ctx, oneTapClose, driveway);
   const hadStagedRef = useRef(false);
   const autoClosedIdRef = useRef(null);
   const drivewayRef = useRef(driveway);
