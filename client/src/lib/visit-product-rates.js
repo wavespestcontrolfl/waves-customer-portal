@@ -58,23 +58,24 @@ export function visitProductRates(protocol, product, gallons = null) {
   });
 }
 
-// The outside tank as the pest Job tab shows it, or undefined on any other visit.
-function outsideTank(card) {
+// The outside tank as the pest Job tab shows it (`picked`: the size chosen there), or undefined on any other visit.
+function outsideTank(card, picked) {
   const plan = pestTankPlan(card);
   if (!plan) return undefined;
-  const mix = plan.products.map((row) => ({ product: row.product, amount_each_fill: fillAmounts(row, plan.gallons) }));
-  return { sized_from: plan.size, gallons: plan.gallons, fills_gal: tankFills(plan.gallons), mix, skip_today: plan.skip };
+  const gallons = picked ?? plan.gallons;
+  const mix = plan.products.map((row) => ({ product: row.product, amount_each_fill: fillAmounts(row, gallons) }));
+  return { sized_from: picked ? "Picked by the technician" : plan.size, gallons, fills_gal: tankFills(gallons), mix, skip_today: plan.skip };
 }
 
 // The open visit's products and rates, sent with each question so Waves AI answers from the card on screen.
 // `pending`: the card is being read again, so its amounts belong to the old selection and none is sent.
-export function visitProtocolForAsk(card, pending = false) {
+export function visitProtocolForAsk(card, pending = false, pickedGallons = null) {
   if (pending || !card?.enabled) return null;
   const today = (product) => (product.addOnKey ? null : card.treeShrubPlan?.doses.find((dose) => dose.productId === String(product.id)));
   return {
     program: card.protocol?.procedure?.name || card.strip?.program || null,
     month: card.visit?.month || null,
-    outside_tank: outsideTank(card),
+    outside_tank: outsideTank(card, pickedGallons),
     products: (card.products || []).map((product) => ({
       product: product.name,
       if_needed: Boolean(product.conditional),

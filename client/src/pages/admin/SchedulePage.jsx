@@ -7796,7 +7796,7 @@ function JobCardMixSection({ card, lawn, D }) {
 // box; it reads the server's own selection (`!conditional`), or the local tick while a re-read is pending. While
 // `pending` the card's amounts, the mixing orders and the Tank search belong to the old selection, so none shows.
 // `grassBox`: what the grass and size box saves with ({ customerId, turf, onSaved }).
-export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, visitTextsRequest, onInfoChanged }) {
+export function JobCardTab({ card, loading, error, D, lawn = null, pestTank, grassBox, visitTextsRequest, onInfoChanged }) {
   if (loading) {
     return <div style={{ padding: 40, textAlign: "center", color: D.muted }}>Loading job card...</div>;
   }
@@ -7843,7 +7843,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
           )}
         </div>
       )}
-      <PestMixSheet card={card} colors={D}>
+      <PestMixSheet card={card} colors={D} {...pestTank}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
@@ -7950,6 +7950,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
   const [jobCardQuery, setJobCardQuery] = useState("");
   // "Use" ticks on "if needed" lawn lines: product ids for this visit. Not saved to the visit; a new visit starts clean.
   const [useTicks, setUseTicks] = useState({ serviceId: null, ids: [] });
+  // The outside tank picked on a pest stop in place of the home's own; Waves AI reads the same one.
+  const [pickedTank, setPickedTank] = useState({ serviceId: null, gallons: null });
+  const pickedGallons = pickedTank.serviceId === service?.id ? pickedTank.gallons : null;
   const selectedConditionalIds = useTicks.serviceId === service?.id ? useTicks.ids : NO_TICKS;
   const selectedQuery = selectedConditionalIds.length
     ? `?selectedConditionalProductIds=${encodeURIComponent(selectedConditionalIds.join(","))}`
@@ -8324,7 +8327,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending, pickedGallons),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
@@ -8393,6 +8396,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             loading={jobCardLoading}
             error={jobCardError}
             D={D} onInfoChanged={rereadCard}
+            pestTank={{ picked: pickedGallons, onPick: (gallons) => setPickedTank({ serviceId: service.id, gallons }) }}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
               selectedIds: selectedConditionalIds,

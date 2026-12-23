@@ -40,8 +40,8 @@ function sortProducts(card, plan) {
   return { sold: card.products.filter((product) => product.governed), added: rest.filter(isAdded), ifSeen: rest.filter((product) => !isAdded(product)) };
 }
 
-export default function PestMixSheet({ card, colors, children }) {
-  const [picked, setPicked] = useState(null);
+// `picked` / `onPick`: the tank chosen in place of the home's own, held by the panel so Waves AI hears it too.
+export default function PestMixSheet({ card, colors, picked = null, onPick, children }) {
   const [spot, setSpot] = useState(SPOT_TANKS[0]);
   const [details, setDetails] = useState(false);
   const plan = pestTankPlan(card);
@@ -51,7 +51,7 @@ export default function PestMixSheet({ card, colors, children }) {
   const mixes = ifSeen.some((product) => visitProductRates(card.protocol, product).some((rate) => rate.tank));
   return (
     <UiSurface density="touch" style={{ ...colorsFrom(colors), fontSize: 16, color: "var(--mix-text)", marginTop: 14 }}>
-      <Section title="Outside tank" aside={plan.size} above={<TankPicker tanks={PEST_TANK_TIERS.map((tier) => tier.gal)} gallons={gallons} onPick={setPicked} />}>
+      <Section title="Outside tank" aside={plan.size} above={<TankPicker tanks={PEST_TANK_TIERS.map((tier) => tier.gal)} gallons={gallons} onPick={onPick} />}>
         <Row><div style={{ fontWeight: 500 }}>{fillText(gallons)}</div></Row>
         {plan.products.map((row) => (
           <TankRow key={row.product} row={row} product={card.products.find((product) => !product.addOnKey && String(product.id) === String(row.productId))} protocol={card.protocol} gallons={gallons} />

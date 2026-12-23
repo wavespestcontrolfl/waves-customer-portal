@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import React from "react";
+import React, { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import protocols from "../../../../server/config/protocols.json";
@@ -20,7 +20,11 @@ const cardWith = ({ mixRates = HOUSE, addons = [], products = [], ...extra } = {
   pestSizing: { homeSqft: 2350, linearFtPerimeter: 220, taurusYearly: { eligible: true, count: 1 } },
   ...extra,
 });
-const show = (card) => render(<PestMixSheet colors={{}} card={card}><p>Full cards</p></PestMixSheet>);
+function Panel({ card }) {
+  const [picked, setPicked] = useState(null);
+  return <><PestMixSheet colors={{}} card={card} picked={picked} onPick={setPicked}><p>Full cards</p></PestMixSheet><output>{JSON.stringify(visitProtocolForAsk(card, false, picked).outside_tank)}</output></>;
+}
+const show = (card) => render(<Panel card={card} />);
 const section = (title) => within(screen.getByRole("heading", { name: title }).closest("section"));
 const amount = (name) => section("Outside tank").getByText(name).nextSibling.textContent;
 
@@ -97,6 +101,15 @@ describe("the pest mix sheet", () => {
       for (const row of HOUSE.filter((r) => keys[r.product])) expect(Math.abs(row.perGallon.amount * tier.gal - tier[keys[row.product]])).toBeLessThan(0.03);
     }
     expect(fillAmounts(HOUSE[0], 8)).toEqual(["2.5 fl oz", "2.5 fl oz"]);
+  });
+
+  it("tells Waves AI the tank the technician picked", () => {
+    show(cardWith({ pestSizing: { homeSqft: 5200, taurusYearly: { eligible: true } } }));
+    const asked = () => JSON.parse(screen.getByRole("status").textContent);
+    expect(asked()).toMatchObject({ gallons: 8, fills_gal: [4, 4], sized_from: "Home 5,200 sq ft" });
+    fireEvent.click(section("Outside tank").getByRole("button", { name: "3 gal" }));
+    expect(asked()).toMatchObject({ gallons: 3, fills_gal: [3], sized_from: "Picked by the technician" });
+    expect(asked().mix[1].amount_each_fill).toEqual([amount("Taurus SC")]);
   });
 
   it("tells Waves AI the same tank", () => {
