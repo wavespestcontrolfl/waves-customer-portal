@@ -234,11 +234,11 @@ the schedule save, board drag and assign go through and show a warning line
 ("<Name> does not work on Fridays."). The open-visit nudge still reaches a
 tech who really holds a visit on an off day. Gate off: the setting is ignored.
 
-## Service lines (`GATE_SERVICE_LINE_MAP`, not in use)
+## Service lines (`GATE_SERVICE_LINE_MAP`, off until Jan 18)
 
-Not part of the Tech #2 setup: he covers pest, lawn, and tree & shrub (owner 2026-12-04), and the gate was
-removed from production on 2026-12-14. Do not set it to `live` while the card names only one technician: new
-bookings would then be offered only that technician. The rest of this section applies only if it is turned back on.
+Removed from production on 2026-12-14. For Tech #2 the plan is Home = Tech #2 and Gap = Adam on every line (owner
+2026-12-22: he takes all visits, Adam takes the overflow); the steps are in `docs/tech2-jan1-switchboard.md`. Do not
+set it to `live` while the card names only one technician: new bookings would then be offered only that technician.
 
 With the gate on `shadow`, the Team tab shows a "Service lines" card (admin only): a
 Home tech and a Gap tech for each of General pest, Mosquito, Lawn / tree & shrub, Rodent

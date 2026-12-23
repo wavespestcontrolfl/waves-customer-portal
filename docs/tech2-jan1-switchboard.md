@@ -1,6 +1,6 @@
 # Tech #2 Staged Switchboard
 
-What to turn on for Tech #2, and when. Rewritten 2026-12-22. The first version followed a pest-only split that the owner replaced on 2026-12-04: Tech #2 covers pest, lawn, and tree & shrub, "everything".
+What to turn on for Tech #2, and when. Rewritten 2026-12-22. The first version followed a pest-only split that the owner replaced on 2026-12-04: Tech #2 covers "everything". Owner 2026-12-22: rodent sealing included; he takes all visits and Adam takes the overflow.
 
 | Date | What happens |
 |---|---|
@@ -11,10 +11,10 @@ What to turn on for Tech #2, and when. Rewritten 2026-12-22. The first version f
 
 Switch states below were read in production on 2026-12-22. Read them again before acting: Settings -> Advanced -> Features. Change them in Railway outside the restart blackout windows (`3:50–4:20 AM ET`, `8:40–9:40 AM ET`, Mon `6:40–7:15 AM ET`). Every step is `$0/mo` except the paid items named in the hold list.
 
-## Do not turn on: `GATE_SERVICE_LINE_MAP`
-It was removed from production on 2026-12-14. It sends each service to one named technician. The live map (`service_line_techs`) names only Adam, with no gap technician, on all six lines, so `live` would drop every Tech #2 opening from new bookings. With it off, any bookable technician can be offered any service he is not switched Off for. `GATE_TERRITORY_ROUTING` reads `true` but acts only through this map, so it does nothing now. `GATE_TERRITORY_NIGHT_RUN` also reads `true` and does **not** need the map: once a ZIP in `territory_zips` has a technician, the night run keeps unassigned pest, mosquito, rodent and termite visits there for him alone. No ZIP has one today.
+## Not before Jan 18: `GATE_SERVICE_LINE_MAP`
+This switch is how "he takes all visits, Adam takes the overflow" works for new bookings: each service goes to its home technician, and the gap technician gets what he cannot take. It was removed from production on 2026-12-14, and the live map (`service_line_techs`) still names Adam as home on all six lines with no gap technician. Turned on like that, `live` would drop every Tech #2 opening. Fill the map first (Jan 18 steps below).
 
-If a split by service is ever wanted again, fill the map first, then run `shadow` before `live`.
+`GATE_TERRITORY_ROUTING` reads `true` but acts only through this map, and only for a ZIP that has a technician. `GATE_TERRITORY_NIGHT_RUN` also reads `true` and does **not** need the map: once a ZIP in `territory_zips` has a technician, the night run keeps unassigned pest, mosquito, rodent and termite visits there for him alone. No ZIP has one today. Leave them that way.
 
 ## Already on, leave on
 - `GATE_AUTO_DISPATCH_FULL_DAY_REPACK`, `GATE_SHARED_ARRIVAL_WINDOWS`
@@ -34,9 +34,8 @@ Both access gates already read `true`. Confirm they still do before Tech #2 gets
 ## Jan 4 (First Day, Ride-Along)
 - **Leave "Can be assigned field work" off** on his Team row until Jan 18. It keeps him out of booking slots and auto-dispatch.
 - **Work days:** Mon–Thu on his row. Leave Adam's blank, which means any day.
-- **Capabilities** (Team tab): leave General pest, Mosquito, Lawn / tree & shrub, Rodent and Termite / WDO on. Mark a line *Qualified* once Adam has seen him do it.
-- **Turn rodent exclusion Off by hand.** The title on his draft offer, "Field Service Technician (Technician I)", starts every line on, and *Needs review* does not block an assignment. The 2026-12-04 ruling names pest, lawn and tree & shrub. It does not name rodent sealing, the first rodent visit or Arborjet palm injection, so those stay with Adam until he says otherwise. Arborjet has no switch of its own (it sits in the lawn line), so check those visits by hand.
-- **WDO inspections** need the license category first.
+- **Capabilities** (Team tab): leave all six lines on, rodent exclusion included (owner 2026-12-22). Mark a line *Qualified* once Adam has seen him do it.
+- **Licenses and training still apply.** WDO inspections need the license category, and Arborjet needs its training, before he does them alone. Neither has a switch of its own, so check those visits by hand.
 - **Clock in and out by hand** in the app during the ride-along. Truck clock-in cannot start a trainee's shift, and Adam's truck device must not be linked to him.
 - `GATE_COMMISSION_SOLD_BY=true` records who sold each estimate. A seller cannot be added after the customer accepts. It pays nothing by itself.
 - `GATE_TECH_SHIFT_HOURS=true`, then fill in his shift hours. It keeps bookings inside them and lets the app remind him to clock in.
@@ -54,11 +53,12 @@ Set his "Ramp extra minutes" on the Team row (added to each stop while he is new
 - `GATE_MULTI_TECH_CONFIRM=true` gives each technician his own hours. While it is off, one technician's visit blocks the other's same hour, and office "Auto" can save a visit with no technician.
 - `GATE_ESTIMATE_SLOT_ONE_PER_HOUR=true` shows each estimate time once instead of once per technician.
 - `GATE_MULTI_TECH_TEXT_TIMES=true` makes times offered by text follow each technician's route.
+- `GATE_SERVICE_LINE_MAP=shadow` shows the Service lines card on the Team tab. On all six lines set Home = Tech #2 and Gap = Adam, check the saved card, then change it to `live`. Until it is live, a new booking goes to whichever technician fits the drive best, not to Tech #2 first.
 - `GATE_TECH_OUT_AUTO_MOVE=true` lets the office move confirmed stops to the other technician when one is out.
 
 **Moving existing visits to him.** `GATE_AUTO_DISPATCH_KEEP_TECH` keeps every assigned visit on its technician, so nothing above gives him one. `ops/agents/second-tech-handover.js` still follows the old split. Before using it:
-- It refuses lawn, tree & shrub and exclusion. Adding the lawn line also adds Arborjet, which must stay out.
-- It moves whole service lines and has no stop-count balance. A dry run on 2026-12-22 for Jan 18 listed 717 visits in 196 series: every movable Mon–Thu pest, mosquito, rodent and termite customer. Its `--zips` option also assigns territory ZIPs, which switches on the night-run rule above.
+- It refuses lawn, tree & shrub and exclusion. The owner wants all visits moved (2026-12-22), so those lines must be added first.
+- It moves whole service lines and has no stop-count check. Compare each day with a 12-stop day before writing. A dry run on 2026-12-22 for Jan 18 listed 717 visits in 196 series: every movable Mon–Thu pest, mosquito, rodent and termite customer. Its `--zips` option also assigns territory ZIPs, which switches on the night-run rule above.
 - It leaves one-time visits, grouped visits, and customers with a visit on his days off.
 - It refuses to write until he is bookable. If he is made bookable before Jan 18, mark him out for the remaining ride-along days first.
 

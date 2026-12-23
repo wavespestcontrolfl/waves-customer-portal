@@ -7,12 +7,13 @@
 
 ---
 
-## Who Covers What (owner 2026-12-04)
+## Who Covers What (owner 2026-12-04, 2026-12-22)
 
 Waves has **one technician today: Adam (the owner)**. Adam covers every service line in every served ZIP.
 
-The second technician starts January 4, 2027, rides along with Adam for two weeks, and runs his own route from January 18. From then **both techs cover pest, lawn, and tree & shrub, in every served ZIP**. This replaces the November split by service line.
-- **Stays with Adam unless he says otherwise:** rodent exclusion (sealing), the first rodent visit, the rodent inspection, Arborjet palm injection, and Aggressive Colony Surcharge stinging-insect jobs.
+The second technician starts January 4, 2027, rides along with Adam for two weeks, and runs his own route from January 18. From then **he takes all visits, for every service, in every served ZIP, and Adam takes the overflow**. This replaces the November split by service line.
+- **Overflow:** visits past the second tech's 12-stop day, and visits on his days off.
+- **License or training first:** WDO inspections need the license category, and Arborjet injection needs its training.
 - **Days:** the second tech works Mon–Thu. Adam's planned normal schedule is Wed–Sun, and he is available Mon–Sun for overfill (owner 2026-11-28).
 
 Do not split work between techs by ZIP cluster. Group a day's stops by geography for drive time only.
