@@ -406,75 +406,18 @@ const LawnIntelligence = {
   },
 
   // ── 10. Lawn health → customer health bridge ────────────────
+  // Lawns are no longer scored (owner 2026-12-22), so no visit can raise or clear a score trend.
+  // A decline flagged before then is closed at the customer's next confirmed visit.
   async emitHealthSignal(customerId, { knex = db, strict = false } = {}) {
-    let result = null;
     try {
-      const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-      const assessments = propertyHistoryEnabled
-        ? (await require('./lawn-assessment-history').latestForCustomer(customerId, { limit: 4 }, knex)).reverse()
-        : await knex('lawn_assessments')
-        .where({ customer_id: customerId, confirmed_by_tech: true })
-        .orderBy('service_date', 'desc')
-        .limit(4);
-
-      // Lawns are no longer scored (owner 2026-12-22): a visit without a score has no trend.
-      const unscored = (a) => a.overall_score == null && a.turf_density == null;
-      if (assessments.length < 2 || assessments.some(unscored)) return strict ? { skipped: 'insufficient_history' } : null;
-
-      const calcOverall = (a) => a.overall_score || Math.round(
-        (a.turf_density + a.weed_suppression + a.fungus_control + (a.color_health || 0) + (a.thatch_level || 0)) / 5
-      );
-
-      const scores = assessments.map(calcOverall);
-      const latest = scores[0];
-      const trend = scores.slice(0, 3);
-      const declining = trend.every((s, i) => i === 0 || s <= trend[i - 1]) && (trend[0] - trend[trend.length - 1]) > 5;
-      const improving = trend.every((s, i) => i === 0 || s >= trend[i - 1]) && (trend[0] - trend[trend.length - 1]) > 10;
-
-      result = { declining, improving, latest, trend };
-
-      // Legacy callers retain the computed trend when signal persistence fails.
-      if (declining) {
-        const existing = await knex('customer_signals')
-          .where({ customer_id: customerId, signal_type: 'LAWN_SCORE_DECLINING', resolved: false })
-          .first();
-        if (!existing) {
-          await knex('customer_signals').insert({
-            customer_id: customerId,
-            signal_type: 'LAWN_SCORE_DECLINING',
-            signal_value: JSON.stringify({ scores: trend, delta: trend[0] - trend[trend.length - 1] }),
-            severity: trend[0] - trend[trend.length - 1] > 15 ? 'warning' : 'info',
-            detected_at: new Date(),
-          });
-        }
-      }
-
-      if (improving && latest >= 75) {
-        const existing = await knex('customer_signals')
-          .where({ customer_id: customerId, signal_type: 'LAWN_TRANSFORMATION', resolved: false })
-          .first();
-        if (!existing) {
-          await knex('customer_signals').insert({
-            customer_id: customerId,
-            signal_type: 'LAWN_TRANSFORMATION',
-            signal_value: JSON.stringify({ scores: trend, latest }),
-            severity: 'info',
-            detected_at: new Date(),
-          });
-        }
-      }
-
-      // Resolve stale signals
-      if (!declining) {
-        await knex('customer_signals')
-          .where({ customer_id: customerId, signal_type: 'LAWN_SCORE_DECLINING', resolved: false })
-          .update({ resolved: true, resolved_at: new Date() });
-      }
-      return result;
+      const closed = await knex('customer_signals')
+        .where({ customer_id: customerId, signal_type: 'LAWN_SCORE_DECLINING', resolved: false })
+        .update({ resolved: true, resolved_at: new Date() });
+      return { closed };
     } catch (err) {
       if (strict) throw err;
       logger.error(`[lawn-intel] emitHealthSignal failed: ${err.message}`);
-      return result;
+      return null;
     }
   },
 

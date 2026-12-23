@@ -17,7 +17,6 @@ jest.mock('../services/lawn-grass-context', () => ({
   loadCustomerGrassContext: jest.fn(async () => ({ grassTypeLabel: 'St. Augustine', trackKey: 'st_augustine' })),
 }));
 jest.mock('../services/lawn-protocol-operating-layer', () => ({ getProtocolWindowContext: jest.fn(), summarizeProtocolContext: jest.fn() }));
-jest.mock('../services/service-report/application-conditions', () => ({ fetchRecentMinTempF: jest.fn(async () => null) }));
 
 (SKIP ? describe.skip : describe)('visit assessment route and provenance (real PostgreSQL)', () => {
   let owned;
