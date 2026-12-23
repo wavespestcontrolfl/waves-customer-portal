@@ -698,6 +698,8 @@ async function loadCandidateCustomer(db, customerId) {
 }
 
 async function processCandidateCall(db, call, { now, env, deps }) {
+  // Linked only by a staff-saved second phone: its owner's texts go to the main phone, so no offer goes to this one.
+  if (require('./call-second-phone').isSecondPhoneLinked(call)) return false;
   const extraction = call.v2_extraction_status === 'valid' ? parseJson(call.ai_extraction_enriched) : null;
   const customer = await loadCandidateCustomer(db, call.customer_id);
   const { routingResult, addressValidation, knownCallerPropertyCount } = normalizePersistedRouting(call);

@@ -7505,6 +7505,31 @@ function CustomerProfileCompliance({
   );
 }
 
+// What a save sends. Address resaves stay, for the server's mirror repair; unchanged contacts and billing settings do
+// not: legacy shared contacts can block an unrelated city edit. A confirmed second phone is sent as it stands.
+const RESENT_FIELDS = ["addressLine1", "addressLine2", "city", "state", "zip"];
+function editedCustomerFields({ confirmSecondPhone, ...form }, initial) {
+  return Object.fromEntries(
+    Object.entries(form).filter(([key, value]) =>
+      RESENT_FIELDS.includes(key) || value !== initial[key] || (key === "secondaryPhone" && confirmSecondPhone)),
+  );
+}
+
+// The office vouching for a second phone it did not type: only then does a call from it show this customer.
+function ConfirmSecondPhone({ editForm, initial, setEditForm }) {
+  if (editForm.confirmSecondPhone === undefined || editForm.secondaryPhone !== initial.secondaryPhone) return null;
+  return (
+    <div className="mt-2">
+      <Checkbox
+        id="customer-edit-confirmSecondPhone"
+        label="This is their number, so calls from it show this customer"
+        checked={editForm.confirmSecondPhone}
+        onChange={(e) => setEditForm((p) => ({ ...p, confirmSecondPhone: e.target.checked }))}
+      />
+    </div>
+  );
+}
+
 function CustomerProfileEditor({
   editOpen,
   savingEdit,
@@ -7551,6 +7576,7 @@ function CustomerProfileEditor({
               { key: "lastName", label: "Last name" },
               { key: "email", label: "Email", type: "email" },
               { key: "phone", label: "Phone", type: "tel" },
+              { key: "secondaryPhone", label: "Second phone", type: "tel", full: true },
               { key: "profileLabel", label: "Property label", full: true },
               { key: "addressLine1", label: "Address", full: true },
               { key: "addressLine2", label: "Address line 2", full: true },
@@ -7616,6 +7642,9 @@ function CustomerProfileEditor({
                   className="w-full"
                   />
                 )}{" "}
+                {f.key === "secondaryPhone" && (
+                  <ConfirmSecondPhone editForm={editForm} initial={initialEditForm.current} setEditForm={setEditForm} />
+                )}
               </div>
             ))}
             <div>
@@ -7708,25 +7737,8 @@ function CustomerProfileEditor({
                   setSavingEdit(true);
                   setEditErr("");
                   try {
-                    // Keep address resaves for the server's mirror repair, but
-                    // don't re-submit unchanged contacts or billing settings:
-                    // legacy shared contacts can block an unrelated city edit.
-                    const addressFields = [
-                      "addressLine1",
-                      "addressLine2",
-                      "city",
-                      "state",
-                      "zip",
-                    ];
-                    const rawPayload = Object.fromEntries(
-                      Object.entries(editForm).filter(
-                        ([key, value]) =>
-                          addressFields.includes(key) ||
-                          value !== initialEditForm.current[key],
-                      ),
-                    );
                     const payload = applyChurnReasonToPayload(
-                      rawPayload,
+                      editedCustomerFields(editForm, initialEditForm.current),
                       editForm,
                       initialEditForm.current,
                     );
@@ -9273,6 +9285,7 @@ function useCustomerProfileEditor({
       lastName: str(c.lastName),
       email: str(c.email),
       phone: str(c.phone),
+      secondaryPhone: str(c.secondaryPhone),
       profileLabel: str(c.profileLabel),
       addressLine1: str(addr.line1),
       addressLine2: str(addr.line2),
@@ -9284,6 +9297,8 @@ function useCustomerProfileEditor({
       pipelineStage: c.pipelineStage || "new_lead",
       churnReasonCode: initialEditableChurnReasonCode(c.pipelineStage, c.churnReasonCode),
       contactRole: str(c.contactRole),
+      // A second phone nobody in the office saved (an email filled it): asked about, never sent as a field.
+      ...(c.secondaryPhone && !c.secondaryPhoneSavedByStaff ? { confirmSecondPhone: false } : {}),
     };
     initialEditForm.current = form;
     setEditForm(form);

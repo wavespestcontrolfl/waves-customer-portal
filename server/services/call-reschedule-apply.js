@@ -721,6 +721,8 @@ async function applyCallReschedule({ conn, call, procGeneration = null, appointm
     .modify((q) => { if (procGeneration != null) q.where('processing_generation', procGeneration); }).first();
   if (!settled) return { outcome: 'skipped', reason: 'superseded_by_newer_pass' };
   if (!settled.customer_id || settled.customer_id !== call.customer_id) return { outcome: 'skipped', reason: 'customer_link_changed' };
+  // Known only by a saved second phone: a person decides, until the office links the call itself.
+  if (require('./call-second-phone').isSecondPhoneLinked(settled)) return { outcome: 'skipped', reason: 'second_phone_unconfirmed' };
   const v2 = settled.v2_extraction_status === 'valid' ? settled.ai_extraction_enriched : null;
   const sourceHash = createHash('sha256').update(JSON.stringify([settled.transcription, v2])).digest('hex');
   // The caller-supplied pre-move guard: customer → property → call locks.

@@ -274,6 +274,13 @@ postgres('neighborhood naming pass', () => {
   });
 
   describe('caller pass', () => {
+    test('a call known only by a saved second phone names nothing', async () => {
+      const { customerId, propertyId } = await home({ checked: true, subdivision: 'NOT IN SUBDIVISION 0/0' });
+      await callSaying(customerId, 'Willow Hollow subdivision');
+      await trx('call_log').where({ customer_id: customerId }).update({ metadata: JSON.stringify({ second_phone_link: { customer_id: customerId } }) });
+      await runPass(jest.fn());
+      expect((await prop(propertyId)).neighborhood_id).toBeNull();
+    });
     test('a checked home the county could not name takes the community said on a call, new row marked customer', async () => {
       const { customerId, propertyId } = await home({ checked: true, subdivision: 'NOT IN SUBDIVISION 0/0' });
       await callSaying(customerId, 'Willow Hollow subdivision');
