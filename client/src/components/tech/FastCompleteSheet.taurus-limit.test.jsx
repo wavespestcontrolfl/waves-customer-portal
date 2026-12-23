@@ -69,9 +69,9 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
     const catalog = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '0.8' } : p));
     await open(threeLow, catalog);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    fireEvent.change(screen.getByLabelText('Taurus SC'), { target: { value: '3.2' } });
+    fireEvent.change(screen.getByLabelText('Taurus SC'), { target: { value: '19.2' } }); // 3.2 fl oz: the box reads in tsp
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
     expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
   });

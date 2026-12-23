@@ -214,7 +214,7 @@ function lastVisitDb(last, { fail = false, visitLast = null, failVisits = false 
   return db;
 }
 
-describe('textWindowStart (owner 2026-11-27: since the last visit, or 7 days back)', () => {
+describe('textWindowStart (owner 2026-12-23: since the last completed service)', () => {
   const svc = { customer_id: 'cust-1', scheduled_date: '2026-11-26' };
   test('starts at ET midnight of the last completed visit when that is more than 7 days back', async () => {
     const db = lastVisitDb('2026-10-20');
@@ -223,8 +223,8 @@ describe('textWindowStart (owner 2026-11-27: since the last visit, or 7 days bac
     expect(db.seen.where).toEqual(expect.arrayContaining([['customer_id', 'cust-1'], ['service_date', '<', '2026-11-26']]));
     expect(db.seen.raw.join(' ')).toMatch(/COALESCE\(status, 'completed'\) = 'completed'/);
   });
-  test('a last visit inside the 7 days keeps the 7-day start', async () => {
-    expect((await textWindowStart(lastVisitDb('2026-11-24'), svc)).toISOString()).toBe('2026-11-19T05:00:00.000Z');
+  test('a last service inside the 7 days starts the window: nothing from before it shows', async () => {
+    expect((await textWindowStart(lastVisitDb('2026-11-24'), svc)).toISOString()).toBe('2026-11-24T05:00:00.000Z');
   });
   test('no earlier visit, or a failed read, keeps the 7-day start', async () => {
     expect((await textWindowStart(lastVisitDb(null), svc)).toISOString()).toBe('2026-11-19T05:00:00.000Z');

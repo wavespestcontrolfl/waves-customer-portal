@@ -157,7 +157,7 @@ const { correctedMethod: correctedGranularMethod } = require('./service-report/r
 const { freezeWatchItems, visitWatchMonth } = require('./tree-shrub-watch-items');
 const { freezePestCheck } = require('./tree-shrub-pest-check');
 const { inferTreeShrubOrdinanceZone, validateTreeShrubCloseout, validateTreeShrubTypedCompliance, deriveTreeShrubTreatments, dropSprayGallonsWithoutLiquidApplication } = require('../services/tree-shrub-closeout');
-const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
+const { scoreAndStoreTreeShrubAssessment, storeTreeShrubAssessmentFromReview, reviewedRead, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
 const { resolveCompletionProfileForScheduledService, resolveCompletionDeliveryPosture } = require('../services/service-completion-profiles');
 const ActivityIndicators = require('../services/service-report/activity-indicators');
 const { technicianReportCustomerCopy, fourSectionReport, customerCopyViolations, quotedFindingsViolations } = require('../services/service-report/technician-report-copy');
@@ -4809,7 +4809,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
     // "This mode never mints" for both invoice deciders below: a formless
     // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
-    // no-treatment closeout), a station sheet's inspection only and a system quiet closeout (nobody's bill).
+    // no-treatment closeout), a bait station inspection only and a system quiet closeout (nobody's bill).
     const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout, completionProfile });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
@@ -5016,7 +5016,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
             : []),
         ];
         const copyViolations = [...new Set(
-          [...customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)), ...quotedFindingsViolations(structuredFindings)],
+          [...customerCopySources.flatMap((entry) => ActivityIndicators.findBannedCustomerCopy(entry)), ...quotedFindingsViolations(structuredFindings, recommendations)],
         )];
         if (copyViolations.length) {
           return {
@@ -11274,13 +11274,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
         ? packetContext.verifiedTreeShrubPhotosHash
         : treeShrubPhotosHash(submitted.map((p) => p.data));
       const reviewSigned = reviewPhotosHash && review && review.signature
-        && review.signature === treeShrubReviewSignature(review.scores, review.scoredCount, svc.id, reviewPhotosHash, review.observations);
+        && review.signature === treeShrubReviewSignature(reviewedRead(review), review.scoredCount, svc.id, reviewPhotosHash, review.observations);
       let scoringPromise = null;
-      if (review && review.scores && typeof review.scores === 'object' && allUploaded && previewCoveredAll && reviewSigned) {
+      if (review && allUploaded && previewCoveredAll && reviewSigned) {
         const reviewPhotos = scorable.map(({ p, row }) => ({ s3_key: row.s3_key || null, url: row.url || null, caption: p.caption || null, zone: p.zone || p.zoneId || null }));
         scoringPromise = storeTreeShrubAssessmentFromReview({
           service: assessService,
-          scores: review.scores,
+          read: reviewedRead(review),
           decisions: Array.isArray(review.decisions) ? review.decisions : (Array.isArray(review.findings) ? review.findings : []),
           photos: reviewPhotos,
           observations: typeof review.observations === 'string' ? review.observations : '',

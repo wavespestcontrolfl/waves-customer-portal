@@ -192,7 +192,7 @@ describe('UndoSendCountdownBar, StagedSheetBody & Tech #2 Preview Guard', () => 
       />,
     );
     expect(screen.getByRole('status', { name: 'Undo send countdown' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Undo / Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send now' }));
     expect(onCancel).toHaveBeenCalledTimes(1);
     expect(onFlush).toHaveBeenCalledTimes(1);

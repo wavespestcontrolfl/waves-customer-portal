@@ -17,7 +17,7 @@ jest.mock('../services/photos', () => ({ putPhotoBuffer: jest.fn(), deletePhoto:
 
 const photos = require('../services/photos');
 const migration = require('../models/migrations/20261222180000_product_photo');
-const { photoFor, setProductPhoto, productPhotoUrl } = require('../services/product-photos');
+const { allProductPhotos, photoFor, setProductPhoto, productPhotoUrl } = require('../services/product-photos');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('product photo on PostgreSQL', () => {
@@ -80,6 +80,17 @@ jest.setTimeout(30000);
     expect(await photoFor({ name: 'Taurus SC', photo_s3_key: 'product-photos/x/1.webp' })).toBe('https://signed.example/product-photos/x/1.webp');
     expect(await photoFor({ name: 'Taurus SC', photo_s3_key: null })).toMatch(/^data:image\/webp;base64,/);
     expect(await photoFor({ name: 'Synthetic SC', photo_s3_key: null })).toBeNull();
+  });
+
+  test('all pictures by id: the office photo or the starter one, without retired products or ones that have none', async () => {
+    const [taurus, retired, none] = await mockConn('products_catalog').insert([
+      { name: 'Taurus SC' }, { name: 'Demand CS', active: false }, { name: 'Synthetic Plain SC' },
+    ]).returning('id');
+    const all = await allProductPhotos();
+    expect(all[taurus.id]).toMatch(/^data:image\/webp;base64,/);
+    expect(all).not.toHaveProperty(retired.id);
+    expect(all).not.toHaveProperty(none.id);
+    expect(all[product.id]).toBe(`https://signed.example/${await savedKey()}`);
   });
 
   test('no photo and a link that cannot be signed both read as no picture', async () => {

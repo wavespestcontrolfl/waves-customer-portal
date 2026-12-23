@@ -59,14 +59,14 @@ function ReadOnlySheetActions({ loading, feedError, isAdminRole, notice, onClose
   const acknowledge = !loading && !feedError && notice && onDismissNotice;
   const dispatch = !loading && isAdminRole && onOpenDispatch;
   const actions = [
-    { key: 'back', label: 'Back to Today', density: 'touch', quiet: true, onClick: onClose },
-    retry && { key: 'retry', label: 'Try again', density: 'touch', onClick: onRetry },
+    { key: 'back', label: 'Back', density: 'touch', quiet: true, onClick: onClose },
+    retry && { key: 'retry', label: 'Retry', density: 'touch', onClick: onRetry },
     acknowledge && {
-      key: 'acknowledge', label: 'Got it', density: 'touch',
+      key: 'acknowledge', label: 'Done', density: 'touch',
       onClick: () => { onDismissNotice(notice.id); onClose(); },
     },
     dispatch && {
-      key: 'dispatch', label: 'Open Dispatch', density: 'touch', quiet: Boolean(retry || acknowledge),
+      key: 'dispatch', label: 'Dispatch', density: 'touch', quiet: Boolean(retry || acknowledge),
       onClick: () => { onClose(); onOpenDispatch(); },
     },
   ].filter(Boolean);
@@ -142,10 +142,10 @@ export function VisitArrivalBanner({ alert, onOpenActions, onDismiss }) {
   if (!alert) return null;
   return (
     <div className="tf-alert" data-testid="visit-arrival-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-      <span>{Number(alert.notice.payload?.stage) === 2 ? 'Arrival window passed' : 'Arrival window ending soon'}</span>
+      <span>Arrival window passed</span>
       <div className={onDismiss ? 'grid w-full grid-cols-2 gap-2 md:w-auto' : 'w-full md:w-auto'}>
         <Button density="touch" className="w-full" onClick={() => onOpenActions(alert.service)}>Actions</Button>
-        {onDismiss && <Button density="touch" variant="ghost" className="w-full" onClick={() => onDismiss(alert.notice.id)}>Got it</Button>}
+        {onDismiss && <Button density="touch" variant="ghost" className="w-full" onClick={() => onDismiss(alert.notice.id)}>Done</Button>}
       </div>
     </div>
   );

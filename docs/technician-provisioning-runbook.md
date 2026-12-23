@@ -256,7 +256,9 @@ is retired and redirects there. What the role may reach is an allow-list in
 `server/middleware/technician-scope.js`: their own schedule and visits,
 timesheet and mileage, texts with customers on their own visits, promises,
 protocols, the knowledge base, equipment and inventory stock reads, and the
-job-card restock request. With **Can handle billing** ticked on the Team tab
+job-card restock request. On the profile of a customer on their route, the Billing
+tab shows the balance, prepaid plans, invoices with their lines, payments and the
+monthly rate, to read (owner 2026-12-23). With **Can handle billing** ticked on the Team tab
 (and `GATE_TECH_BILLING` on) they may also switch a customer on their route to
 annual prepay, record a cash or check payment, void an invoice and refund a payment
 (customer profile, Billing tab); the admins
@@ -268,7 +270,9 @@ Texts and portal items about bills or payments, job applicants, company email,
 templates, call routing, scheduled sends, blocking a number and exports stay
 admin-only. Such a technician hears whole recordings, and a call can include
 billing talk. Calling back rings their own cell, so the **Phone** on their Team
-row must be filled in. Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
+row must be filled in. A technician sees the prices on their own visits: the visit,
+its add-ons and discounts, the plan rate, prepayments and the accepted estimate
+(owner 2026-12-23). Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
 estimates pipeline are admin-only. The allow-list is enforced when
 `GATE_STAFF_DEFAULT_DENY` is on (a technician gets a 403 off the list); with
 it off the same list only drives a "would-deny" log. The full rendered list

@@ -18,7 +18,7 @@ const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('..
 const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
-const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -144,6 +144,8 @@ function techSafeSort(sort) {
 
 // 360 payload keys a technician token never receives: payment instruments,
 // billing/consent/contract records, comms history, and CRM/marketing state.
+// The billing they do read is added after the strip, field by field
+// (services/customers/tech-customer-billing.js).
 // /comms and /timeline are requireAdmin — the 360 endpoint must not
 // re-expose the same data to an assigned tech.
 const TECH_360_STRIPPED_KEYS = [
@@ -164,12 +166,11 @@ const TECH_360_STRIPPED_KEYS = [
   'estimates',
 ];
 const TECH_360_STRIPPED_CUSTOMER_FIELDS = [
-  'payerId', 'billingMode', 'billingLane', 'monthlyRate', 'annualValue', 'lifetimeRevenue',
+  'payerId', 'billingLane', 'annualValue', 'lifetimeRevenue',
   'pipelineStage', 'churnReasonCode', 'leadScore', 'leadSource', 'leadSourceDetail',
   'landingPageUrl', 'lastContactDate', 'nextFollowUp', 'followUpNotes',
   'crmNotes', 'referralCode', 'hasLeftGoogleReview', 'reviewMarkedAt',
-  // Billing pause: a failed-autopay state and its reason. Same class as
-  // monthlyRate/billingMode — office-only. A technician opening Customer 360
+  // Billing pause: a failed-autopay state and its reason, office-only. A technician opening Customer 360
   // for a visit they're assigned must not see "autopay failed three times"
   // (and the Resume control is admin-gated in the client anyway, so the
   // fields would only render an alert they cannot act on).
@@ -1816,6 +1817,21 @@ const SERVICE_CONTACT_PARTS = [
 // check and must read as a phone number; an email takes the primary email's
 // normalization and must look like an address. Returns the first problem as
 // { error, field } (field = the request body key), else null.
+// The second phone the office typed, stored the way every other number is; a number nobody could dial is refused.
+function normalizeSecondPhone(updates) {
+  const value = updates.secondary_phone;
+  if (value === undefined) return null;
+  const field = 'secondaryPhone';
+  if (value !== null && typeof value !== 'string') return { error: 'Second phone must be text.', field };
+  const typed = cleanText(value);
+  // A typed country code is kept: the US rule would turn another country's number into a different one.
+  updates.secondary_phone = typed && (typed.startsWith('+') ? require('../utils/phone').toE164(typed) : normalizeContactPhone(typed)) || null;
+  if (!updates.secondary_phone) return null;
+  const problem = contactPhoneProblem(value);
+  if (problem) return { error: problem, field };
+  return require('../utils/phone').isLikelyE164(updates.secondary_phone) ? null : { error: `${cleanText(value)} is not a valid phone number for the second phone.`, field };
+}
+
 function normalizeChangedServiceContacts(updates, before) {
   const { isLikelyE164 } = require('../utils/phone');
   for (const slot of SERVICE_CONTACT_SLOTS) {
@@ -1838,7 +1854,7 @@ function normalizeChangedServiceContacts(updates, before) {
       if (updates[column].length > max) return { error: `${slot.label} ${part} must be ${max} characters or fewer.`, field };
     }
   }
-  return null;
+  return normalizeSecondPhone(updates);
 }
 
 const ADMIN_NOTIFICATION_PREF_BOOLEAN_FIELDS = [
@@ -4024,8 +4040,8 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId });
-    if (techHandlesBilling(req)) techPayload.payments = await techPaymentHistory(c.id);
-    res.json(techPayload);
+    const billing = await require('../services/customers/tech-customer-billing').techCustomerBilling(req, c.id, { mapAnnualPrepayTerm, dateOnlyForApi });
+    res.json({ ...techPayload, ...billing });
   } catch (err) { next(err); }
 });
 
@@ -4616,9 +4632,8 @@ const customerUpdateHandler = async (req, res, next) => {
           // can't fully see. Advisory-then-rows puts both paths in one
           // order (comms → combined → rows here); the later release call
           // re-acquires re-entrantly.
-          if (updates.payer_id) {
-            await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
-          }
+          await require('../services/call-second-phone').lockSecondPhone(trx, updates);
+          if (updates.payer_id) await require('../services/pay-combined').lockCombinedCustomers(trx, [String(req.params.id)]);
           // Serialize overlapping address edits on the same customer: the row
           // lock makes a second editor WAIT, and before/after are re-derived
           // from the locked row — a pre-transaction 'before' from the losing
@@ -4719,7 +4734,9 @@ const customerUpdateHandler = async (req, res, next) => {
             impliedLaneStamp = impliedMonthlyStampForWrite(lockedBefore, { ...lockedBefore, ...updates });
             if (impliedLaneStamp) updates.billing_mode = impliedLaneStamp;
           }
-          const lockedAfter = { ...lockedBefore, ...updates };
+          // A save that names the second phone carries the office's name on it, in this same write; that is what lets
+          // the number name the customer on a call (call-second-phone.js).
+          const lockedAfter = { ...lockedBefore, ...require('../services/call-second-phone').stampStaffSave(updates, lockedBefore, req.technicianId) };
           committedBefore = lockedBefore;
           committedAfter = lockedAfter;
           // Assigning an email serializes against a customer-merge UNDO

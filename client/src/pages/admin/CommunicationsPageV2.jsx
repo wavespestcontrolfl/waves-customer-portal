@@ -98,11 +98,6 @@ import {
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
-const LINK_SHEET_GROUP_CAPTIONS = {
-  partners: "Local pros you refer out — inserts name, phone, and optional link",
-  howto: HOW_TO_CAPTION,
-  website: "Every wavespestcontrol.com page, synced nightly from the sitemap",
-};
 import "./staffInbox.css";
 import React, {
   Suspense,
@@ -115,14 +110,13 @@ import React, {
 import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
+import AnalyzePhotosAction from "../../components/admin/AnalyzePhotos";
+import { QuickLinksButton, RewriteButton } from "../../components/admin/TextBoxButtons";
+import { CUSTOMER_COMPOSER_LINKS, LINK_SHEET_GROUP_CAPTIONS, describeCustomerLink, quickLinkRows } from "../../lib/customerComposerLinks";
+import { appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines } from "../../lib/composerLinks";
 import {
   Bot,
-  Loader2,
-  Link2,
   MessageSquare,
-  ScanSearch,
-  Sparkles,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
 import OwnLineMissedCalls from "./OwnLineMissedCalls";
@@ -155,8 +149,7 @@ const Customer360ProfileV2 = lazyPanel(
   () => import("../../components/admin/Customer360ProfileV2"),
   { dialog: "Customer profile" },
 );
-import { HOW_TO_CAPTION, HOW_TO_GUIDE_LINKS } from "../../lib/howToGuides";
-import { PRICE_LINK_KEYS, customerLinkForCode } from "../../lib/quickLinkCodes";
+import { customerLinkForCode } from "../../lib/quickLinkCodes";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { messagesHash, templateNavigation } from "./messageTemplateViews";
 import EmergencyContactsView from "../../components/tech/EmergencyContactsView";
@@ -165,12 +158,6 @@ import {
   Button,
   buttonStyles,
   Card,
-  Checkbox,
-  Dialog,
-  DialogHeader,
-  DialogTitle,
-  DialogBody,
-  DialogFooter,
   Field,
   Input,
   Textarea,
@@ -186,16 +173,12 @@ import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaf
 import SmsDictationAssist, { MESSAGE_BOX_MAX_HEIGHT, SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
-import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import { EXPIRED_PHOTO_TEXT, TextPhotoTray, hasExpiredPhoto, photoBytes, photosToSend, useTextPhotos } from "../../components/admin/TextPhotos";
 import { ActionFeedback } from "../../components/ui/ActionFeedback";
 import { OfficeLikeButton, SmsLikeBadges } from "../../components/admin/SmsLikeControls";
 import { smsLikeThread } from "../../lib/smsLikes";
 import { notifyUnreadChanged } from "../../hooks/useUnreadConversations";
-import {
-  MMS_TOTAL_BUDGET_BYTES,
-  fitImagesToBudget,
-  formatBytes,
-} from "../../utils/imageCompression";
+import { formatBytes } from "../../utils/imageCompression";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -1188,329 +1171,11 @@ function ConversationViewV2({
 
 // ── SMS tab ───────────────────────────────────────────────────
 
-// Personalized compose prefill for the link-insert buttons. Only used when
-// the composer is EMPTY — an operator-typed draft gets the bare server
-// clause appended instead, so the greeting never lands mid-message. Returns
-// null when there is no first name to greet with (fall back to the clause).
-// The TEMPLATE copy stays plain ASCII on purpose — an em dash or curly
-// quote silently flips the SMS to UCS-2 and cuts each segment from 160 to
-// 70 chars. Dynamic values (name, service type) pass through untouched: a
-// customer named José still gets greeted correctly, and the operator sees
-// the resulting body (and char count) before sending.
-// Say "Waves" once (owner ruling 2026-09-28). These bodies send as custom
-// copy, so the server's template brand dedupe never sees them: a service
-// name that itself starts with "Waves " (the catalog's "Waves Assessment")
-// drops the prefix, and a clause that already names Waves skips the
-// "it's Waves." intro (buildCustomerLinkPrefill, lib/composerLinks.js).
-function withoutBrandPrefix(value) {
-  return String(value || "").replace(/^Waves\s+/, "");
-}
-
-export function buildReschedulePrefill({ firstName, day, serviceType, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  const service = withoutBrandPrefix(serviceType);
-  return `Hi ${first}, it's Waves. Reschedule your ${day}${
-    service ? ` ${service}` : ""
-  } visit here: ${url}`;
-}
-
-export function buildReservicePrefill({ firstName, laneLabel, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  const lane = withoutBrandPrefix(laneLabel);
-  return `Hi ${first}, it's Waves. Book your free${
-    lane ? ` ${lane}` : ""
-  } re-service here: ${url}`;
-}
-
-// Moving link text (owner 2026-11-02): fixed words, no price.
-export function buildMovingPrefill({ firstName, url }) {
-  const first = String(firstName || "").trim();
-  if (!first || !url) return null;
-  return `Hi ${first}, it's Waves. Moving? Tell us your new address and move dates here: ${url}`;
-}
-
-// The Quick Links sheet's "For this customer" rows. reschedule/reservice
-// keep their dedicated endpoints; the other minted kinds go through
-// POST /admin/communications/customer-link. portal_login is the one static
-// row in the group — same link for everyone, scheme-less per the SMS
-// link policy for portal hosts. Keywords feed the sheet's search.
-export const CUSTOMER_COMPOSER_LINKS = [
-  { key: "reschedule", name: "Reschedule link", keywords: "appointment move change visit time", dynamic: true },
-  { key: "reservice", name: "Re-service link", keywords: "free callback between visit retreat", dynamic: true },
-  { key: "moving", name: "Moving link", keywords: "moving move relocating new address new home moved", dynamic: true },
-  // Review requests send by SMS only (owner ruling 2026-12-21): 1-tap inserts the personal link.
-  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google", dynamic: true },
-  { key: "pay_balance", name: "Pay balance link", keywords: "pay payment invoice bill billing owe money", dynamic: true },
-  { key: "estimate", name: "Latest estimate link", keywords: "estimate proposal open pending price quote", dynamic: true },
-  { key: "referral", name: "Referral link", keywords: "refer friend neighbor share reward", dynamic: true },
-  { key: "consultation", name: "Free consultation", description: "Pick a time page for this lead. 14-day link.", keywords: "consultation inspection lead book adam free visit assessment", dynamic: true },
-  { key: "autopay_setup", name: "Auto Pay setup link", keywords: "autopay auto pay card on file save payment method bank ach enroll secure", dynamic: true },
-  { key: "appointment", name: "Appointment page link", keywords: "appointment visit details confirm calendar upcoming next", dynamic: true },
-  { key: "card_request", name: "Card request link", keywords: "card request secure appointment hold card on file first visit", dynamic: true },
-  { key: "prep_guide", name: "Upcoming visit prep link", category: "guides", description: "Insert the prep link for this customer's upcoming visit", keywords: "prep prepare checklist flea bed bug cockroach roach treatment", dynamic: true },
-  { key: "service_report", name: "Latest service report link", keywords: "report service report visit summary last recap", dynamic: true },
-  { key: "contract", name: "Contract signing link", keywords: "contract sign signature agreement document esign", dynamic: true },
-  { key: "statement", name: "Statement pay link", keywords: "statement payer bill-to property manager builder net30 pay", dynamic: true },
-  { key: "receipt", name: "Latest receipt link", keywords: "receipt paid payment record proof bookkeeping refund", dynamic: true },
-  { key: "project_report", name: "Project report link", keywords: "project report wdo termite inspection specialty findings pdf", dynamic: true },
-  ...STATIC_COMPOSER_LINKS,
-].map((l) => ({ category: "customer", ...l }));
-
-// The customer rows this login can use now. The office needs a recipient; a technician needs a customer record (the
-// server makes a link only for a customer on their own route), never gets a page that shows prices, and has only the
-// codes until texting is switched on for technicians.
-export function customerLinkRows({ isAdmin, recipient, customerId, techTexts, receiptLinks, consultationLinks }) {
-  const canMake = isAdmin ? Boolean(recipient) : Boolean(recipient && customerId);
-  const hidden = { receipt: !receiptLinks, consultation: !consultationLinks };
-  return CUSTOMER_COMPOSER_LINKS.filter((l) => !l.dynamic || (canMake && !hidden[l.key] && (isAdmin || !PRICE_LINK_KEYS.includes(l.key))))
-    .map((l) => (l.dynamic ? { ...l, noCode: PRICE_LINK_KEYS.includes(l.key), codeOnly: !isAdmin && !techTexts } : l));
-}
-
-
-const ANALYZE_PHOTOS_MAX = 5;
-// Mirrors MESSAGE_PHOTO_ALLOWED_MIME in server/services/photo-assessment-create.js
-// — only these get resized+analyzed server-side; a non-image MMS (video,
-// audio, vcard) must never appear in the picker or count toward "has photos".
-const ANALYZE_PHOTOS_ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/gif"]);
-
-// Pure: flat, newest-first list of every inbound photo in `messages`,
-// filtered to `allowedMime` — one entry per media item, not per message,
-// since one MMS can carry several photos. Module-level (not a SmsTab
-// closure) so it is unit-testable on its own and SmsTab's own body gains
-// only the one useMemo call site below, not this function's branching.
-// Shared by the general inbox (activeThread.messages) and the Customer
-// 360-embedded composer (customerMessages) — see AnalyzePhotosAction below.
-export function collectAnalyzablePhotos(messages, allowedMime) {
-  if (!Array.isArray(messages)) return [];
-  const items = [];
-  for (const m of messages) {
-    if (m.direction !== "inbound" || !Array.isArray(m.media)) continue;
-    for (const media of m.media) {
-      if (!media?.url || !media?.key) continue;
-      const mime = String(media.contentType || media.mimeType || "").toLowerCase();
-      if (!allowedMime.has(mime)) continue;
-      items.push({ messageId: m.id, key: media.key, url: media.url, createdAt: m.createdAt, customerId: m.customerId || null });
-    }
-  }
-  items.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
-  return items;
-}
-
-// "Analyze photos" — pulls inbound MMS photos from the open thread straight
-// into the photo-assessment pipeline (POST /admin/photo-assessments/:type
-// with message_photos, same server-side analysis lawn/pest funnel rows use).
-// `photos` is a flat, newest-first list of { messageId, key, url, customerId }
-// built from the active thread's inbound messages — one entry per media
-// item, not per message, since one MMS can carry several photos.
-// `fixedCustomerId`/`fixedCustomerName` are set ONLY for the Customer 360-
-// embedded composer, where the customer is the mount's own prop, not a
-// thread-derived guess — see the general-inbox note on AnalyzePhotosAction.
-function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCustomerName, onCreated, layer }) {
-  const [type, setType] = useState("lawn");
-  // Selections are keyed by the photo's own S3 key (globally unique), NOT
-  // array index — the inbox polls every ~30s and can replace `photos` with a
-  // new array (a fresh inbound MMS shifts everything newest-first) while
-  // this dialog sits open. Index-based selection would then silently submit
-  // whatever photo happened to land on the same position instead of what the
-  // operator actually checked.
-  const [selectedKeys, setSelectedKeys] = useState(() => new Set());
-  const [note, setNote] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!open) return;
-    setType("lawn");
-    // Most recent photo (index 0 — the list is already newest-first) starts checked.
-    setSelectedKeys(new Set(photos.length ? [photos[0].key] : []));
-    setNote("");
-    setError("");
-    setBusy(false);
-    // Only reset when the dialog opens — re-running on every `photos`
-    // recompute would clobber the operator's picks mid-edit. `photos` is
-    // deliberately left out of the deps for that reason.
-  }, [open]);
-
-  const toggle = (key) => {
-    setSelectedKeys((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-      } else if (next.size < ANALYZE_PHOTOS_MAX) {
-        next.add(key);
-      }
-      return next;
-    });
-  };
-
-  const submit = async () => {
-    if (busy) return;
-    const selected = photos.filter((p) => selectedKeys.has(p.key));
-    if (!selected.length) {
-      setError("Select at least one photo.");
-      return;
-    }
-    // General inbox: thread membership is keyed by phone, and a shared or
-    // reassigned number can hold messages from more than one customer — the
-    // open thread's own customerId is not trustworthy enough to attribute a
-    // submission. Derive it from the SELECTED photos' own messages instead,
-    // and refuse to guess when they disagree. Mirrors the server's
-    // resolveMessagePhotos: null (an unlinked message) is a DISTINCT
-    // ownership state, not "no opinion" — filtering it out first would let
-    // a customer-linked photo mixed with an unlinked one silently pass as
-    // "one distinct customer". The Customer 360-embedded composer is
-    // exempt: fixedCustomerId there is the mount's own prop, not a thread
-    // guess.
-    if (!fixedCustomerId) {
-      const distinctCustomerIds = new Set(selected.map((p) => p.customerId || null));
-      if (distinctCustomerIds.size > 1) {
-        setError("Selected photos belong to different customers — pick photos from one customer.");
-        return;
-      }
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const data = await adminFetch(`/admin/photo-assessments/${type}`, {
-        method: "POST",
-        body: JSON.stringify({
-          message_photos: selected.map((p) => ({ message_id: p.messageId, key: p.key })),
-          // Only the Customer 360-embedded mode passes customer_id — general
-          // inbox submissions let the server default it from the selected
-          // messages' own conversation (same "first rung wins" rule the
-          // admin-created path already uses), never a thread-level guess.
-          customer_id: fixedCustomerId || undefined,
-          note: note.trim() || undefined,
-        }),
-      });
-      onClose();
-      onCreated(type, data.id);
-    } catch (err) {
-      setError(err.message);
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onClose={busy ? undefined : onClose} aria-label="Analyze photos from this thread" layer={layer}>
-      <DialogHeader>
-        <DialogTitle>Analyze photos from this thread</DialogTitle>
-      </DialogHeader>
-      <DialogBody className="space-y-3">
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">Type</label>
-          <Select value={type} onChange={(e) => setType(e.target.value)} disabled={busy}>
-            <option value="lawn">Lawn assessment</option>
-            <option value="pest">Pest identification</option>
-            <option value="tree_shrub">Tree &amp; shrub assessment</option>
-          </Select>
-        </div>
-        {fixedCustomerId ? (
-          <div>
-            <label className="block text-14 text-zinc-500 mb-1">Customer</label>
-            <div className="text-14 text-zinc-900">{fixedCustomerName || "Linked customer"}</div>
-          </div>
-        ) : null}
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">
-            Photos ({selectedKeys.size}/{ANALYZE_PHOTOS_MAX} selected)
-          </label>
-          {photos.length === 0 ? (
-            <div className="text-14 text-zinc-500">No inbound photos in this thread.</div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2">
-              {photos.map((p) => {
-                const checked = selectedKeys.has(p.key);
-                const capped = !checked && selectedKeys.size >= ANALYZE_PHOTOS_MAX;
-                return (
-                  <label
-                    key={p.key}
-                    className={cn(
-                      "relative block rounded-sm border-hairline overflow-hidden cursor-pointer",
-                      checked ? "border-zinc-900" : "border-zinc-300",
-                      capped && "opacity-40 cursor-not-allowed",
-                    )}
-                    style={{ aspectRatio: "1 / 1" }}
-                  >
-                    <img
-                      src={p.url}
-                      alt="Inbound MMS attachment"
-                      className="absolute inset-0 w-full h-full object-cover"
-                    />
-                    <div className="absolute top-1 left-1">
-                      <Checkbox
-                        checked={checked}
-                        disabled={capped || busy}
-                        onChange={() => toggle(p.key)}
-                      />
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">Note (optional)</label>
-          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
-        </div>
-        {error ? <div className="text-14 text-alert-fg">{error}</div> : null}
-      </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button onClick={submit} disabled={busy || !selectedKeys.size}>{busy ? "Analyzing…" : "Run analysis"}</Button>
-      </DialogFooter>
-    </Dialog>
-  );
-}
-
-// Analyze photos — the toolbar affordance + its dialog, owned together so
-// SmsTab carries none of the feature's decisions: this component derives the
-// open thread's inbound MMS photos (general inbox → activeThread.messages;
-// Customer 360-embedded composer → customerMessages), renders nothing for a
-// technician (the endpoint is requireAdmin — a tech would get a 403) or a
-// photo-less thread, and otherwise renders the button and the (portaled)
-// dialog. Only the Customer 360 mount has a trustworthy fixed customer (its
-// own prop) — the general inbox's activeThread is keyed by phone, which a
-// shared/reassigned number can hold messages from more than one customer
-// under, so the dialog derives the customer per-selection there instead.
-// Customer 360's overlay is z-[1000] (CustomerOverlayPresentation), so the
-// dialog is raised to 1120 there, same as CancelPlanDialog and its siblings.
-function AnalyzePhotosAction({ active, isAdmin, activeThread, customerMessages, customer, onCreated }) {
-  const [open, setOpen] = useState(false);
-  const photos = useMemo(
-    () => collectAnalyzablePhotos(customer ? customerMessages : activeThread?.messages, ANALYZE_PHOTOS_ALLOWED_MIME),
-    [customer, customerMessages, activeThread],
-  );
-  if (!isAdmin || photos.length === 0) return null;
-  return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen(true)}
-        title="Run a lawn, pest, or tree & shrub assessment on photos from this thread"
-        aria-label="Analyze photos"
-        className="ui-mic u-focus-ring"
-        style={{ "--mic-size": "38px" }}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-      >
-        <ScanSearch size={18} strokeWidth={2.2} aria-hidden />
-      </button>
-      <AnalyzePhotosDialog
-        open={active && open}
-        onClose={() => setOpen(false)}
-        photos={photos}
-        fixedCustomerId={customer?.id || null}
-        fixedCustomerName={customer ? getCustomerOptionName(customer) : null}
-        layer={customer ? 1120 : undefined}
-        onCreated={onCreated}
-      />
-    </>
-  );
-}
+// What Analyze photos reads: the customer's own thread in Customer 360, whose overlay is z-[1000]
+// (CustomerOverlayPresentation), else the open thread.
+const photosToAnalyze = (customer, customerMessages, activeThread) => (customer
+  ? { messages: customerMessages, customer: { id: customer.id, name: getCustomerOptionName(customer) }, layer: 1120 }
+  : { messages: activeThread?.messages });
 
 // With a customer, render the same composer used by Messages, locked to that
 // profile. The caller keys it by customer id/phone to discard another person's
@@ -1794,11 +1459,7 @@ export function SmsTab({
   const threadMessages = customer ? customerMessages : messages;
   const threadVersion = `${threadMessages.length}:${threadMessages[0]?.id || ""}:${threadMessages[threadMessages.length - 1]?.id || ""}`;
   // MMS attachments: [{ url, key, fileName, size, mimeType, previewUrl }, ...]
-  const [uploading, setUploading] = useState(false);
-  // Purely a label distinction — `uploading` gates the controls for the whole
-  // compress-then-upload span. Downscaling several phone photos takes a beat,
-  // and "Uploading…" while the network is still idle reads as a stall.
-  const [compressing, setCompressing] = useState(false);
+  const { uploading, compressing, addPhotos, removePhoto } = useTextPhotos({ attachments, setAttachments, report: setSendResult });
   // Delayed send: 'now' | 'tomorrow_8' | 'custom'. Mirrors invoice builder pattern.
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
@@ -2679,13 +2340,8 @@ export function SmsTab({
       setSendResult({ ok: false, text: "Choose a sending number before sending this message." });
       return;
     }
-    // Upload keys contain their creation time; the attachment route signs URLs for 24 hours.
-    const expiredAttachment = attachments.some(({ key }) => {
-      const uploadedAt = /^sms-attachments\/(\d+)-/.exec(key || "")?.[1];
-      return uploadedAt && Number(uploadedAt) + 24 * 60 * 60 * 1000 <= Date.now();
-    });
-    if (expiredAttachment) {
-      setSendResult({ ok: false, text: "An attachment has expired. Remove it and attach it again before sending." });
+    if (hasExpiredPhoto(attachments)) {
+      setSendResult({ ok: false, text: EXPIRED_PHOTO_TEXT });
       return;
     }
     const linkedVisitIds = trackedVisitIdsInBody(msgBody, insertedResched, insertedCustomerLinks);
@@ -2767,10 +2423,7 @@ export function SmsTab({
               attachments.length > 0
                 ? attachments.map((a) => a.url)
                 : undefined,
-            mediaAttachments:
-              attachments.length > 0
-                ? attachments.map(({ previewUrl, ...a }) => a)
-                : undefined,
+            mediaAttachments: photosToSend(attachments),
             agentDecisionId: selectedAgentDraft?.decisionId || undefined,
             agentDraft: selectedAgentDraft?.decisionId ? selectedAgentDraft.suggestedMessage || undefined : undefined,
             // Use Reply on the translation card: the server re-checks the reply is still current
@@ -2837,92 +2490,6 @@ export function SmsTab({
     setSendResult({ ok: true, text: "Agent draft discarded." });
   };
 
-  // Upload one-or-more image files → S3 → mediaUrls. Called from the hidden
-  // <input type="file">triggered by the + button.
-  const uploadAttachments = async (fileList) => {
-    const files = Array.from(fileList || []);
-    if (files.length === 0) return;
-    const remaining = 10 - attachments.length;
-    if (remaining <= 0) {
-      setSendResult({ ok: false, text: "A text holds up to 10 photos. Remove one to add another." });
-      return;
-    }
-    setSendResult(null);
-    const queue = files.slice(0, remaining);
-    // Twilio rejects an MMS whose body + all media exceeds 5MB total, so the
-    // per-file 5MB cap isn't enough once several images are attached. Rather
-    // than refuse the batch, shrink it to fit: a batch that already fits
-    // uploads untouched, and one that doesn't sheds the least quality that
-    // gets it under budget. Compressing HERE — before the upload — means the
-    // multer per-file cap, the attachment token's bound size, and the
-    // send-time aggregate check all see the final bytes.
-    const existingBytes = attachments.reduce((s, a) => s + (a.size || 0), 0);
-    setUploading(true);
-    setCompressing(true);
-    try {
-      const fit = await fitImagesToBudget(queue, {
-        availableBytes: MMS_TOTAL_BUDGET_BYTES - existingBytes,
-      });
-      if (!fit.ok) {
-        // Report the whole tray, not just this selection, and name the target
-        // we actually enforce — a 4.7MB uncompressible file is over our 4.5MB
-        // safety budget while still under Twilio's 5MB ceiling.
-        setSendResult({
-          ok: false,
-          text: `Attachments would total ${
-            fit.bestBytesIsFloor ? "at least " : ""
-          }${formatBytes(
-            existingBytes + fit.bestBytes,
-          )} even after compression, over the ${formatBytes(
-            MMS_TOTAL_BUDGET_BYTES,
-          )} per-message budget. Remove an image and try again.`,
-        });
-        return;
-      }
-      setCompressing(false);
-      const fd = new FormData();
-      for (const f of fit.files) fd.append("attachments", f);
-      const token = localStorage.getItem("waves_admin_token");
-      const r = await fetch(`${API_BASE}/admin/communications/attach`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}` },
-        body: fd,
-      });
-      if (!r.ok) {
-        const err = await r.json().catch(() => ({}));
-        throw new Error(err.error || `Upload failed (${r.status})`);
-      }
-      const d = await r.json();
-      const withPreview = d.attachments.map((a, idx) => ({
-        ...a,
-        previewUrl: URL.createObjectURL(fit.files[idx]),
-      }));
-      setAttachments((prev) => [...prev, ...withPreview]);
-      if (files.length > queue.length) {
-        setSendResult({ ok: false, text: `A text holds up to 10 photos. Not added: ${files.length - queue.length}.` });
-      }
-    } catch (e) {
-      setSendResult({ ok: false, text: `Upload failed: ${e.message}` });
-    } finally {
-      setCompressing(false);
-      setUploading(false);
-    }
-  };
-
-  // Photos are compressed before their upload starts, so no save is open yet,
-  // and the upload lands in the stored text draft even after a page move. Each
-  // upload holds an out-of-date tab's reload until it settles
-  // (lib/reloadHolds.js).
-  const handleUpload = (fileList) => holdReloadWhileSending("text-attachment", () => uploadAttachments(fileList));
-
-  const removeAttachment = (idx) => {
-    setAttachments((prev) => {
-      const next = [...prev];
-      const [removed] = next.splice(idx, 1);
-      if (removed?.previewUrl) URL.revokeObjectURL(removed.previewUrl);
-      return next;
-    });
-  };
 
   // Insert the recipient's self-serve reschedule link (their next upcoming
   // visit's tokened /reschedule page) into the message body. The server
@@ -2966,25 +2533,10 @@ export function SmsTab({
         }),
       });
       if (rescheduleContextChanged()) return;
-      const clause = (d.line || "").trim() || `Reschedule online: ${d.url}`;
-      // Noon anchor keeps the Y-M-D string on its own calendar day in every
-      // US zone (same idiom as the server's reschedule confirmation copy).
-      const day = new Date(
-        `${d.appointment.scheduledDate}T12:00:00`,
-      ).toLocaleDateString("en-US", {
-        weekday: "short",
-        month: "short",
-        day: "numeric",
-      });
       // Empty composer → prefill a full greeting message (recipient first
       // name + the visit the link points to); anything already typed keeps
       // the bare clause-append behavior.
-      const prefill = buildReschedulePrefill({
-        firstName: d.firstName,
-        day,
-        serviceType: d.appointment.serviceType,
-        url: d.url,
-      });
+      const { clause, prefill, note } = describeCustomerLink("reschedule", d);
       // Replace-don't-stack: every lookup mints a FRESH short code, and the
       // strip-on-recipient-change effect only knows the one tracked URL — a
       // second click stacking a second clause would leave the first link
@@ -3013,12 +2565,7 @@ export function SmsTab({
         // The visit the link points at: the send carries it so a street-level address hold blocks the text.
         visitId: d.appointment?.id || null,
       });
-      setSendResult({
-        ok: true,
-        text: `Reschedule link added — points to the ${day}${
-          d.appointment.serviceType ? ` ${d.appointment.serviceType}` : ""
-        } visit.`,
-      });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!rescheduleContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3097,20 +2644,9 @@ export function SmsTab({
         }),
       });
       if (reserviceContextChanged()) return;
-      const clause = (d.line || "").trim() || `Book your free re-service: ${d.url}`;
-      const laneLabel =
-        Array.isArray(d.lanes) && d.lanes.length
-          ? d.lanes
-              .map((l) => (l === "pest" ? "pest" : l === "lawn" ? "lawn" : l))
-              .join(" + ")
-          : null;
       // Empty composer → full greeting message; typed draft → clause append
       // (same contract as the reschedule insert).
-      const prefill = buildReservicePrefill({
-        firstName: d.firstName,
-        laneLabel,
-        url: d.url,
-      });
+      const { clause, prefill, note } = describeCustomerLink("reservice", d);
       // Replace-don't-stack, same as the reschedule insert: drop any line
       // carrying the previously tracked URL before appending the fresh one.
       const prevUrl = insertedReservice?.url || null;
@@ -3132,10 +2668,7 @@ export function SmsTab({
         recipientKey: requestRecipientKey,
         customerId: requestCustomerId,
       });
-      setSendResult({
-        ok: true,
-        text: `Re-service link added${laneLabel ? ` — covers the ${laneLabel} plan` : ""}.`,
-      });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!reserviceContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3215,8 +2748,7 @@ export function SmsTab({
       // A new text by phone has no selected customer: take the one the server
       // resolved (same as the other minted links).
       adoptResolvedOwner(d, requestCustomerId, requestRecipientKey);
-      const clause = `Moving? Tell us your new address and move dates here: ${d.url}`;
-      const prefill = buildMovingPrefill({ firstName: d.firstName, url: d.url });
+      const { clause, prefill, note } = describeCustomerLink("moving", d);
       const prevUrl = insertedMoving?.url || null;
       setMsgBody((b) => {
         const base = prevUrl
@@ -3236,7 +2768,7 @@ export function SmsTab({
         recipientKey: requestRecipientKey,
         customerId: d.customerId || requestCustomerId,
       });
-      setSendResult({ ok: true, text: "Moving link added." });
+      setSendResult({ ok: true, text: note });
     } catch (e) {
       if (!movingContextChanged()) {
         setSendResult({ ok: false, text: e.message });
@@ -3348,8 +2880,7 @@ export function SmsTab({
   // insertedCustomerLinks so an edit that makes bodyHasLink(url) false
   // doesn't lose the memory needed to find and replace it.
   const insertCustomerLinkLine = ({ kind, channel, d, requestRecipientKey, linkCustomerId }) => {
-    const clause = String(d.line || "").trim() || `${d.url}`;
-    const prefill = d.standalone ? clause : buildCustomerLinkPrefill({ firstName: d.firstName, clause });
+    const { clause, prefill, note } = describeCustomerLink(kind, d, channel);
     if (kind === "consultation") {
       const addition = prefill || clause;
       const remembered = consultationLineRef.current
@@ -3392,7 +2923,7 @@ export function SmsTab({
         immediateOnly: !!d.immediateOnly,
       },
     }));
-    setSendResult({ ok: true, text: (CUSTOMER_LINK_NOTES[kind] || (() => "Link added."))({ ...d, channel }) });
+    setSendResult({ ok: true, text: note });
   };
 
   const handleInsertCustomerLink = async (kind, channel = null, extra = null) => {
@@ -3513,16 +3044,9 @@ export function SmsTab({
     }
   }, [msgBody, toNumber, selectedCustomerId, sending]);
 
-  // The sheet's full list: the customer group first, then the rows that are the same for everyone.
   const insertSheetLinks = useMemo(
-    () => [
-      ...customerLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, techTexts: techLinkTextsEnabled,
-        receiptLinks: receiptLinksEnabled, consultationLinks: consultationLinksEnabled }),
-      ...referralPartners,
-      ...STATIC_BOOKING_LINKS,
-      ...HOW_TO_GUIDE_LINKS, ...labelLinks,
-      ...(libraryLinks || []),
-    ],
+    () => quickLinkRows({ isAdmin: smsIsAdminRole, recipient: toNumber.trim(), customerId: selectedCustomerId, library: {
+      links: libraryLinks, labels: labelLinks, referralPartners, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled } }),
     [libraryLinks, labelLinks, referralPartners, smsIsAdminRole, toNumber, selectedCustomerId, techLinkTextsEnabled, receiptLinksEnabled, consultationLinksEnabled],
   );
 
@@ -4283,61 +3807,21 @@ export function SmsTab({
             busy={linkBusy || insertingMoving || uploading || attachments.length > 0}
             onToggle={toggleDictation}
             attaching={uploading}
-            // Photo upload is office-only (the upload route answers a technician 403).
-            addAttachments={smsIsTechnicianRole ? undefined : handleUpload}
+            addAttachments={addPhotos}
             extra={<>
-              <button
-                type="button"
-                onClick={handleRewriteSms}
-                disabled={
-                  rewritingSms ||
-                  hearing ||
-                  sending ||
-                  uploading ||
-                  !msgBody.trim()
-                }
-                aria-label="Rewrite message in Waves tone"
-                title="Rewrite in Waves tone"
-                className="ui-mic u-focus-ring"
-                style={{ "--mic-size": "38px" }}
-              >
-                {rewritingSms ? (
-                  <Loader2 size={18} strokeWidth={2.2} className="animate-spin" />
-                ) : (
-                  <Sparkles size={18} strokeWidth={2.2} />
-                )}
-              </button>
+              <RewriteButton onClick={handleRewriteSms} busy={rewritingSms}
+                disabled={rewritingSms || hearing || sending || uploading || !msgBody.trim()} />
               {/* Insert Link — opens the searchable link library sheet: the
                   per-customer minted links, per-office review links, the whole
                   website, app stores, and socials. */}
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  openLinkSheet();
-                }}
-                disabled={linkBusy || insertingMoving}
-                title="Quick Links — insert a link or send a prep guide"
-                aria-label="Quick Links"
-                className="ui-mic u-focus-ring"
-                style={{ "--mic-size": "38px" }}
-                aria-haspopup="dialog"
-                aria-expanded={showLinkSheet}
-              >
-                {insertingResched || insertingReservice || insertingMoving || insertingCustomerLink ? (
-                  <Loader2 size={18} strokeWidth={2.2} className="animate-spin" aria-hidden />
-                ) : (
-                  <Link2 size={18} strokeWidth={2.2} aria-hidden />
-                )}
-              </button>
+              <QuickLinksButton open={showLinkSheet} onOpen={openLinkSheet} disabled={linkBusy || insertingMoving}
+                busy={insertingResched || insertingReservice || insertingMoving || insertingCustomerLink} />
               {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
-                  which renders nothing for a technician or a photo-less thread. */}
+                  which renders nothing for a photo-less thread. */}
               <AnalyzePhotosAction
                 active={active}
                 isAdmin={smsIsAdminRole}
-                activeThread={activeThread}
-                customerMessages={customerMessages}
-                customer={customer}
+                {...photosToAnalyze(customer, customerMessages, activeThread)}
                 onCreated={(type, id) => navigate(`/admin/lawn-assessments?open=${type}:${id}`)}
               />
             </>}
@@ -4361,42 +3845,12 @@ export function SmsTab({
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
           <SmsDictationAssist dict={smsDict} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} />
         </div>
-        {/* Attachment tray */}
-        {attachments.length > 0 && (
-          <div className="flex gap-2 flex-wrap mt-2">
-            {attachments.map((a, i) => (
-              <div
-                key={a.key || i}
-                className="relative"
-                style={{ width: 56, height: 56 }}
-              >
-                {" "}
-                <img
-                  src={a.previewUrl || a.url}
-                  alt={a.fileName}
-                  className="object-cover rounded-sm border-hairline border-zinc-300"
-                  style={{ width: 56, height: 56 }}
-                />{" "}
-                <button
-                  type="button"
-                  onClick={() => removeAttachment(i)}
-                  aria-label={`Remove ${a.fileName}`}
-                  className="absolute -top-1.5 -right-1.5 flex items-center justify-center rounded-sm bg-zinc-900 text-white u-focus-ring"
-                  style={{ width: 28, height: 28, fontSize: 16, lineHeight: 1 }}
-                >
-                  ×
-                </button>{" "}
-              </div>
-            ))}
-          </div>
-        )}
+        <TextPhotoTray attachments={attachments} onRemove={removePhoto} />
         <div className="flex items-center justify-between text-ui-body md:text-ui-caption text-ink-tertiary u-nums mt-1 mb-3">
           {" "}
           <span>
             {attachments.length > 0
-              ? `${attachments.length} attached · ${formatBytes(
-                  attachments.reduce((s, a) => s + (a.size || 0), 0),
-                )}`
+              ? `${attachments.length} attached · ${formatBytes(photoBytes(attachments))}`
               : ""}
           </span>{" "}
           <span>{rewritingSms ? "Rewriting…" : `${msgBody.length} chars`}</span>{" "}

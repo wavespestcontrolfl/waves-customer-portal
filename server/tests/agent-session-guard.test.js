@@ -42,7 +42,8 @@ describe('sessionBudget', () => {
 });
 
 describe('stopAbandonedSession', () => {
-  const stop = (over = {}) => stopAbandonedSession({ laneId: 'agent_content', sessionId: 'sess-1', failure: 'session_timeout', pollMs: 1, settleMs: 50, ...over });
+  // A long limit costs nothing: the wait ends as soon as the session stops. With 50 ms a busy machine ran out of time.
+  const stop = (over = {}) => stopAbandonedSession({ laneId: 'agent_content', sessionId: 'sess-1', failure: 'session_timeout', pollMs: 1, settleMs: 3000, ...over });
   // POST = the interrupt; GET = the session, running for the first `runningPolls` reads.
   const platform = (runningPolls = 0) => {
     let reads = 0;

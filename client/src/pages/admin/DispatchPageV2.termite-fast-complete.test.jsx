@@ -28,6 +28,12 @@ vi.mock('../../components/tech/FastCompleteTermiteTreatmentSheet', () => ({
     </div>
   ),
 }));
+vi.mock('../../components/tech/FastCompleteRodentTrappingSheet', () => ({
+  default: ({ service, onFullForm }) => <div>Trapping sheet for {service.id}<button type="button" onClick={onFullForm}>Trapping full form</button></div>,
+}));
+vi.mock('../../components/tech/FastCompleteMosquitoSheet', () => ({
+  default: ({ service, onFullForm }) => <div>Mosquito sheet for {service.id}<button type="button" onClick={onFullForm}>Mosquito full form</button></div>,
+}));
 vi.mock('../../components/tech/FastCompleteTermiteInspectionSheet', () => ({
   default: ({ service, onCompleted, onFullForm }) => (
     <div>
@@ -137,4 +143,20 @@ describe('Dispatch completion routing for termite inspections', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Inspection completed unpaid' }));
     expect(await screen.findByText('Payment sheet for inv-fixture (svc-insp-unpaid)')).toBeInTheDocument();
   });
+});
+
+it('opens the trapping sheet for a trapping visit, and its Full form', async () => {
+  mount([visit('svc-trap', { serviceType: 'Rodent Trapping Service', completionProfile: { category: 'rodent', serviceKey: 'rodent_trapping', findingsType: 'rodent_trapping' } })]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-trap' }));
+  expect(await screen.findByText('Trapping sheet for svc-trap')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Trapping full form' }));
+  expect(await screen.findByText('Completion panel for svc-trap')).toBeInTheDocument();
+});
+
+it('opens the mosquito sheet for a mosquito plan visit, and its Full form', async () => {
+  mount([visit('svc-mosq', { serviceType: 'Mosquito Control', completionProfile: { category: 'mosquito', serviceKey: 'mosquito_monthly', findingsType: null } })]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-mosq' }));
+  expect(await screen.findByText('Mosquito sheet for svc-mosq')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Mosquito full form' }));
+  expect(await screen.findByText('Completion panel for svc-mosq')).toBeInTheDocument();
 });

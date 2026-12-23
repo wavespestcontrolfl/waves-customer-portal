@@ -24,7 +24,7 @@ beforeEach(() => {
       previewPath: '/estimate/synthetic?adminPreview=1', messageVersion: 'message-version',
       messages: { sms: 'Synthetic proposal link', email: { subject: 'Synthetic proposal', text: 'Review the proposal PDF.' } },
     };
-    else if (String(url).endsWith('/send')) data = { channels: { email: { ok: true, real: true } } };
+    else if (String(url).endsWith('/send')) data = { sent: true, channels: { email: { ok: true, real: true } } };
     else if (options.method === 'PUT') {
       if (duringSave) { const fn = duringSave; duringSave = null; fn(); }
       if (failSave) { status = 409; data = { error: 'Proposal changed; reload.' }; }
@@ -189,8 +189,8 @@ it('saves edits before review and sends only the explicitly reviewed channel/ver
   fireEvent.click(await screen.findByLabelText('Email'));
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
   expect(calls.findIndex((call) => call.method === 'PUT')).toBeLessThan(calls.findIndex((call) => call.url.endsWith('/send-preview')));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm send' }));
-  await screen.findByText(/provider accepted; delivery not confirmed/);
+  fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   const sends = calls.filter((call) => call.url.endsWith('/send'));
   expect(sends).toHaveLength(1);
   expect(JSON.parse(sends[0].body)).toMatchObject({ sendMethod: 'email', expectedEditVersion: 'saved-version', messageVersion: 'message-version' });
@@ -203,11 +203,9 @@ it('keeps the form read-only while the reload after a send runs, then opens it a
   await screen.findByDisplayValue('Synthetic proposal');
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
   fireEvent.click(await screen.findByLabelText('Email'));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm send' }));
-  await screen.findByText(/provider accepted; delivery not confirmed/);
   let release; let reloading = false;
   holdNextGet = () => new Promise((resolve) => { reloading = true; release = resolve; });
-  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   await waitFor(() => expect(reloading).toBe(true));
   expect(screen.getByDisplayValue('Synthetic proposal')).toBeDisabled();
   expect(screen.getByLabelText('Additional terms')).toBeDisabled();
@@ -222,7 +220,7 @@ it('keeps a changed saved offer blocked and cancel sends nothing', async () => {
   mount(); await screen.findByDisplayValue('Synthetic proposal'); previewVersion = 'concurrent-version';
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
   fireEvent.click(await screen.findByLabelText('Email'));
-  expect(screen.getByRole('button', { name: 'Confirm send' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   expect(calls.filter((call) => call.url.endsWith('/send'))).toHaveLength(0);
 });
@@ -478,10 +476,8 @@ it('arms beforeunload and leave guard when dirty and preserves the editor if pos
 
   fireEvent.click(screen.getByRole('button', { name: 'Review and send' }));
   fireEvent.click(await screen.findByLabelText('Email'));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm send' }));
-  await screen.findByText(/provider accepted; delivery not confirmed/);
   holdNextGet = async () => { throw new Error('Transient reload failure'); };
-  fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send', exact: true }));
   expect(await screen.findByText(/Saved, but could not refresh the proposal: Transient reload failure/)).toBeInTheDocument();
   expect(screen.getByDisplayValue('Dirty proposal')).toBeInTheDocument();
 });

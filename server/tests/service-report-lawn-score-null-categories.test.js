@@ -1,5 +1,4 @@
 const { calculateLawnOverallScore, lawnScoreValue } = require('../../shared/lawn-scores.cjs');
-const { lawnScoreDelta } = require('../services/service-report/report-data');
 const { answerServiceReportQuestion } = require('../services/service-report/report-assistant');
 
 describe('lawn score — null categories are excluded, not coerced to 0', () => {
@@ -44,54 +43,16 @@ describe('lawn score — null categories are excluded, not coerced to 0', () => 
     // to null, forcing the recompute over the displayed bars.
     expect(calculateLawnOverallScore({ overall_score: 88, stress_damage: '', turf_density: 10 })).toBe(10);
   });
-
-  test('a delta is null unless BOTH visits scored that category (no fabricated improvement)', () => {
-    expect(lawnScoreDelta(85, 60)).toBe(25);
-    expect(lawnScoreDelta(60, 85)).toBe(-25);
-    expect(lawnScoreDelta(85, null)).toBeNull(); // would have been a fake +85
-    expect(lawnScoreDelta(null, 60)).toBeNull();
-    expect(lawnScoreDelta(null, null)).toBeNull();
-  });
-
-  test('end-to-end: a DB NULL initial category yields a null delta, not a fabricated +85', () => {
-    // The real before/after path is lawnScoreDelta(lawnScoreValue(after), lawnScoreValue(before)).
-    expect(lawnScoreDelta(lawnScoreValue(85), lawnScoreValue(null))).toBeNull();
-    expect(lawnScoreDelta(lawnScoreValue(85), lawnScoreValue(''))).toBeNull();
-    expect(lawnScoreDelta(lawnScoreValue(85), lawnScoreValue(60))).toBe(25);
-  });
 });
 
-describe('report assistant never leaks null scores into its answer', () => {
-  test('omits unscored categories and the overall instead of saying "null%"', () => {
-    const answer = answerServiceReportQuestion({
-      question: 'How is my lawn health doing?',
-      data: {
-        lawnAssessment: {
-          scores: {
-            overallScore: null, turfDensity: 80, weedSuppression: null, colorHealth: 82, stressDamage: null,
-          },
-        },
-      },
-    });
-    expect(answer).not.toMatch(/null/i);
-    expect(answer).toContain('density/coverage 80%');
-    expect(answer).toContain('color/nutrients 82%');
-    expect(answer).not.toContain('% overall');
-    expect(answer).not.toContain('weed control');
-  });
+describe('report assistant never reads out a lawn score', () => {
+  const scores = { overallScore: 81, turfDensity: 80, weedSuppression: 90, colorHealth: 82, stressDamage: 70 };
 
-  test('keeps the full overall + breakdown when every category is scored', () => {
-    const answer = answerServiceReportQuestion({
-      question: 'whats my lawn score?',
-      data: {
-        lawnAssessment: {
-          scores: {
-            overallScore: 81, turfDensity: 80, weedSuppression: 90, colorHealth: 82, stressDamage: 70,
-          },
-        },
-      },
-    });
-    expect(answer).toContain('Current lawn health is 81% overall.');
-    expect(answer).toContain('Breakdown: density/coverage 80%, weed control 90%, color/nutrients 82%, stress/damage 70%.');
+  test.each(['whats my lawn score?', 'How is my lawn health doing?', 'Is my lawn getting better?'])('%s', (question) => {
+    const found = answerServiceReportQuestion({ question, data: { lawnAssessment: { scores, observations: 'Thin patch by the mailbox.' } } });
+    expect(found).toContain('Thin patch by the mailbox.');
+    const bare = answerServiceReportQuestion({ question, data: { lawnAssessment: { scores } } });
+    expect(bare).toContain('This report shows what we found on this visit.');
+    for (const answer of [found, bare]) expect(answer).not.toMatch(/\d\s?%|\b(?:80|81|82|90|70)\b|score/i);
   });
 });

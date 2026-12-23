@@ -782,11 +782,13 @@ async function createCatalogProduct(fields, options = {}) {
   return options.trx ? run(options.trx) : db.transaction(run);
 }
 
-async function loadRequest(requestId, conn = db, lock = false) {
+// `assertRequest`: a caller's own check, made on the row this returns (locked, when it locks).
+async function loadRequest(requestId, conn = db, lock = false, assertRequest = null) {
   let query = conn('product_restock_requests').where({ id: requestId }).select('*', conn.raw('updated_at::text as row_version'));
   if (lock) query = query.forUpdate();
   const request = await query.first();
   if (!request) throw inventoryError('Restock request not found', 404, 'request_not_found');
+  assertRequest?.(request);
   return request;
 }
 
@@ -919,7 +921,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
   const input = validated(actionSchema, raw);
   return db.transaction(async trx => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
-    const request = await loadRequest(requestId, trx, true);
+    const request = await loadRequest(requestId, trx, true, options.assertRequest);
     await assertAsShown(trx, request, input.expectedQuantity);
     const dispatch = require('./procurement/order-dispatch');
     const guard = await dispatch.assertManualActionAllowed(trx, requestId, input.action);
@@ -1000,11 +1002,11 @@ async function changeRestockCount(requestId, raw, options = {}) {
   const { loadVerifiedPackSizes, resolveOrderSelection } = require('./inventory-order-sizes');
   return db.transaction(async (trx) => {
     await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id');
-    const request = await loadRequest(requestId, trx, true);
+    const request = await loadRequest(requestId, trx, true, options.assertRequest);
     await assertAsShown(trx, request, input.expectedQuantity);
     const product = await loadProduct(request.product_id, trx, true);
     const packSizes = await loadVerifiedPackSizes(trx, [product.id]);
-    const { requestedQuantity, unit } = resolveOrderSelection(product, packSizes[product.id] || null, { ...input, isAdmin: true });
+    const { requestedQuantity, unit } = resolveOrderSelection(product, packSizes[product.id] || null, { ...input, isAdmin: options.isAdmin !== false });
     const [updated] = await trx('product_restock_requests').where({ id: requestId }).update({
       requested_quantity: requestedQuantity, unit, updated_at: new Date(),
       metadata: { ...restockMeta(request.metadata), ...await cameInFor(trx, { ...request, requested_quantity: requestedQuantity, unit }, product), lastManualAction: {

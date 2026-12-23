@@ -66,7 +66,7 @@ export default function TechHeldVisits() {
           </div>
         );
       })}
-      <div className="tf-actions"><Link className="tf-button" to={`/admin/dispatch?tab=schedule&date=${state.date}`}>Open in Dispatch</Link></div>
+      <div className="tf-actions"><Link className="tf-button" to={`/admin/dispatch?tab=schedule&date=${state.date}`}>Dispatch</Link></div>
     </section>
   );
 }

@@ -1918,7 +1918,7 @@
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
-            "where": "Outside: perimeter band",
+            "where": "Outside: 6 ft band. Never over or around Trelona bait stations",
             "perGallon": {
               "amount": 0.625,
               "unit": "fl oz"
@@ -1950,7 +1950,7 @@
           {
             "product": "LESCO 90/10 Nonionic Surfactant",
             "generic": "Surf-AC 910",
-            "where": "Same tank as the outside mix",
+            "where": "In the Crosscheck tank",
             "perGallon": {
               "amount": 0.0625,
               "unit": "fl oz"

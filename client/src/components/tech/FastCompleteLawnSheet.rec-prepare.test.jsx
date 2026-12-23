@@ -114,14 +114,11 @@ async function analyze() {
     },
   });
   await screen.findByLabelText('Slot for photo 2');
-  for (const label of ['Density score', 'Weed control score', 'Color score', 'Condition score']) {
-    fireEvent.change(screen.getByLabelText(label), { target: { value: '80' } });
-  }
 }
 async function confirmAssessment() {
   await analyze();
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm assessment' }));
-  await screen.findByText('Assessment confirmed');
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Confirm photos' }))[0]);
+  await screen.findByText('Photos confirmed');
   await waitFor(() => expect(completeButton().disabled).toBe(false));
 }
 
@@ -139,8 +136,8 @@ describe('the sheet names its products before the Complete tap', () => {
     await pastSettle();
     expect(prepareCalls()).toEqual([]);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Confirm assessment' }));
-    await screen.findByText('Assessment confirmed');
+    fireEvent.click((await screen.findAllByRole('button', { name: 'Confirm photos' }))[0]);
+    await screen.findByText('Photos confirmed');
     await waitFor(() => expect(prepareCalls()).toHaveLength(1), { timeout: 5000 });
     expect(prepareCalls()[0].options.method).toBe('POST');
     expect(prepareCalls()[0].body).toEqual({ assessmentId: 'assessment-1', productIds: [P_TALAK, P_IRON.toLowerCase()] });

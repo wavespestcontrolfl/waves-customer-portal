@@ -151,22 +151,22 @@ const AREAS = [
   ['Crawlspace', /\bcrawl\s?space\b/i],
   ['Exposed wood framing', /\b(?:exposed|bare)\s+(?:wood|framing)\b/i],
 ];
-const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
+export const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
-const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
 const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
 const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
-const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
+export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
 const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
 
 // "No live termites, frass, or wood damage" denies all three: a denial carries
 // along the commas until "but" or a new statement. A doubtful one stays blank.
-function clausesOf(sentence) {
+export function clausesOf(sentence) {
   return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).flatMap((part) => {
     let denied = false;
     return part.split(',').map((clause) => {
@@ -188,7 +188,7 @@ function states(clause, phrase) {
   const about = `${before} ${after.split(/\b(?:and|then|so)\b/i)[0]}`;
   return ![DENIED_BEFORE.test(before), DENIED_AFTER.test(after), OTHER_DAY.test(about), LOOKED_FOR.test(before)].includes(true);
 }
-const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
+export const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
 
 // Another place in a list ("treated the attic, the garage and back crawlspace"):
 // nothing but the place and small words. Any other action is not a list item.
@@ -199,7 +199,7 @@ const isPlaceOnly = (part, areas) => !/\w/.test(areas.reduce((rest, [, phrase]) 
 // `did` verb and no `other` one, or a bare place listed after one. Seeing, advising
 // or planning is not treating, so "Trenched the house, inspected the attic" leaves
 // the attic out of the areas treated.
-function placeClauses(note, { did, other = null, areas }) {
+export function placeClauses(note, { did, other = null, areas }) {
   return sentencesOf(note).flatMap((sentence) => {
     let listing = false;
     return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then|after|before|while|when|where)\b/i)).filter((part) => {
@@ -289,13 +289,14 @@ const REFUSED_WORDS = /\b(?:infestations?|dangerous|toxic|poison(?:ous)?|safe(?:
 const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|minutes?|hours?)\b|\d{4,}|\$/i;
 
 const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
-function reportLines(note) {
+/** `isSeen(sentence)` picks what the report quotes as found; advice is found the same way for every form. */
+export function reportLines(note, isSeen = (part) => SEEN.test(part)) {
   const parts = sentencesOf(note).flatMap(splitAdvice)
     .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:(?:and|so|then|i|we)(?:['’]d|\s+would)?\s*)*$/gi, '').trim())
     .filter((part) => part && !NOT_FOR_REPORT.test(part));
   const quote = (matches) => [...new Set(parts.filter((part) => matches(part) && !REFUSED_WORDS.test(part)).map(asSentence))];
-  const refused = parts.filter((part) => SEEN.test(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
-  return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
+  const refused = parts.filter((part) => isSeen(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
+  return { found: quote((part) => isSeen(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
 }
 
 /** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */

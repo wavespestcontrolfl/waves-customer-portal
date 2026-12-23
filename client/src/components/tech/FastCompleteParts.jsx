@@ -14,7 +14,7 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
-import { normalizeApplicationMethod } from '@application-method';
+import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
@@ -30,6 +30,7 @@ import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
 import VisitReviewCode from './VisitReviewCode';
+import { usePaidByTap } from '../../lib/tap-paid-visits';
 
 // Tips shown before the tech searches or opens the whole list.
 // Mirrors MAX_CUSTOM_TIP_CHARS (server tip-library.js): the server rejects a
@@ -397,25 +398,25 @@ function SpotFlagReviewLink({ response }) {
   if (!href) return null;
   return (
     <a className="ui-btn ui-btn-secondary tech-visit-action tech-visit-wide" href={href}>
-      {flag.estimateId ? 'Review estimate' : 'Review yard lead'}
+      {flag.estimateId ? 'Estimate' : 'Lead'}
     </a>
   );
 }
 
-export function SavedView({ service, summary, notice, response, onCompleted, reviewCode = true, children }) {
+// Only what still needs someone (owner 2026-12-23): the header already names the visit, so with nothing left there is no card.
+export function SavedView({ service, notice, response, onCompleted, reviewCode = true, children }) {
   const advisories = completionAdvisoriesOf(response);
+  const paidByTap = usePaidByTap(service?.id);
   const [texting, setTexting] = useState(false);
   const nextStop = texting ? { variant: 'secondary' } : { className: 'tech-visit-complete' }; // Send is the solid button then
   return (
-    <div className="tech-visit-body">
-      <div className="tech-visit-card [&>p:last-child]:!mb-0">
-        <p className="tech-visit-muted">{[service?.address, service?.timeLabel].filter(Boolean).join(' · ') || 'This visit'}</p>
-        <p>{summary}</p>
+    <div className="tech-visit-body" data-testid="fast-complete-sent">
+      <div className="tech-visit-card empty:hidden [&>p:last-child]:!mb-0">
         {notice && <p className="tech-visit-muted tech-visit-status--warn" role="status">{notice}</p>}
         {advisories.map((text) => <p key={text} className="tech-visit-muted tech-visit-status--warn" role="status">{text}</p>)}
         {children}
       </div>
-      {reviewCode && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
+      {reviewCode && paidByTap && <div className="tech-visit-card empty:hidden"><VisitReviewCode visitId={service?.id} texting={texting} setTexting={setTexting} /></div>}
       <div className="tech-visit-actions">
         <SpotFlagReviewLink response={response} />
         {service?.driveway?.nextLabel && service?.driveway?.onOpenNextAfterSave && (
@@ -662,7 +663,25 @@ const SPRAY_METHODS = new Set(['broadcast_spray', 'foliar_spray', 'perimeter_spr
  * picks another method is changing it, not taking a default.
  */
 export function startMethodFor(product, method) {
+  if (!method) {
+    // One way to go down (a granule, a liquid feed): it starts there, with nothing to pick.
+    const ways = methodsForProduct(product, 'lawn');
+    return ways?.length === 1 ? ways[0] : method;
+  }
   return isGranularProduct(product) && SPRAY_METHODS.has(normalizeApplicationMethod(method)) ? 'granular_broadcast' : method;
+}
+
+/**
+ * The screen's ways that fit this product (shared/application-method.cjs), or all of them when the
+ * catalog does not say what it is. `keep` are the row's own ways (the plan's, the one recorded or
+ * picked), which always show.
+ */
+export function fittingChoices(choices, product, line, keep = [], unknown = choices) {
+  const fit = methodsForProduct(product, line);
+  const fitting = fit ? choices.filter((choice) => fit.includes(choice.value)) : [];
+  const shown = fitting.length ? fitting : unknown;
+  const extra = [...new Set(keep.filter(Boolean))].filter((value) => !shown.some((choice) => choice.value === value));
+  return [...shown, ...extra.map((value) => choices.find((choice) => choice.value === value) || { value, label: methodLabel(value) })];
 }
 
 /** The context's method list, or the common three when it has none. */
@@ -848,6 +867,9 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
 // a phone or beside an extra action (`children`, e.g. "Check stock").
 // `reasonInButton` (the lawn sheet): a short reason is the disabled button's
 // own label instead of a line above it. `warnings`: lines that do not hold the button.
+// The one button that finishes a visit, on every complete sheet (owner 2026-12-23).
+export const SEND_LABEL = 'Send and finish';
+
 export function CompleteFooter({ submission, missingReason, warn, warnings = [], statusStrip, label, onSubmit, coverProps, children, reasonInButton = false, isAction = false }) {
   return (
     <footer className="tech-visit-footer tech-visit-footer--stacked" {...coverProps}>

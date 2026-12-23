@@ -1,5 +1,4 @@
 const visit = require('../services/lawn-visit-input');
-const Ajv = require('ajv');
 const photo = (data, zone) => ({ data: Buffer.from(data).toString('base64'), mimeType: 'image/jpeg', ...(zone ? { zone } : {}) });
 
 function walkSchema(node, path, problems) {
@@ -19,17 +18,17 @@ describe('response schema', () => {
     const problems = [];
     walkSchema(visit.RESPONSE_SCHEMA, 'root', problems);
     expect(problems).toEqual([]);
-    expect(visit.RESPONSE_SCHEMA.properties.scores.properties.turf_density.properties.determinable).toEqual({ type: 'boolean' });
   });
 
-  test.each([
-    ['turf_density', 0, 100, -1, 101],
-    ['weed_coverage', 0, 100, -1, 101],
-    ['color_health', 1, 10, 0, 11],
-  ])('%s rejects values outside its assessment units', (key, minimum, maximum, below, above) => {
-    const validate = new Ajv().compile(visit.RESPONSE_SCHEMA.properties.scores.properties[key]);
-    for (const value of [minimum, maximum]) expect(validate({ determinable: true, value })).toBe(true);
-    for (const value of [below, above, 1.5, '5', null]) expect(validate({ determinable: true, value })).toBe(false);
+  test('no capture or light mode asks for a score, in the prompt or the schema', () => {
+    for (const mode of [{}, { shotList: true }, { lighting: true }, { shotList: true, lighting: true }]) {
+      const { system, schema } = visit.promptFor(mode);
+      expect(Object.keys(schema.properties)).toEqual(['photo_quality', 'grass_type', 'findings', 'severities', 'observations']);
+      expect(JSON.stringify(schema)).not.toMatch(/minimum|maximum|score|turf_density|weed_co|color_health/);
+      expect(system).toMatch(/Give the lawn\s+no score, grade, rating or percentage/);
+      expect(system.replace(/no score, grade, rating or percentage/, '')).not.toMatch(/score|turf_density|weed_co|color_health/i);
+    }
+    expect(visit.buildUserText(2, { month: 1 }, { priorPhotos: [{ data: 'YQ==', date: '2026-11-01' }] })).not.toMatch(/score/i);
   });
 });
 
@@ -50,13 +49,12 @@ describe('prompt composition', () => {
   });
 
   test('the system prompt reuses the diagnostic rubric and asks for the schema fields', () => {
-    for (const phrase of ['NAMING GATE', 'HARD CAP', 'FALSE-PRECISION', 'photo_refs', 'determinable false', 'never guess "none"', 'Photo 1']) {
+    for (const phrase of ['NAMING GATE', 'HARD CAP', 'FALSE-PRECISION', 'photo_refs', 'never guess "none"', 'Photo 1']) {
       expect(visit.SYSTEM_PROMPT).toContain(phrase);
     }
     expect(visit.SYSTEM_PROMPT).not.toContain(require('../services/lawn-diagnostic-prompt').AUTO_RELEASE_RULE);
     expect(visit.SYSTEM_PROMPT).toContain('This field\nstays internal to the assessment run.');
     expect(visit.SYSTEM_PROMPT).toContain('customer prose is derived server-side only after technician review');
-    expect(visit.SYSTEM_PROMPT).toContain('Confirmation and customer delivery wait for every required score.');
     expect(visit.SYSTEM_PROMPT).toContain('the references and photo labels preserve each location.');
   });
 });

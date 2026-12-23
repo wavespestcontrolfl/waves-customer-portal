@@ -4,7 +4,7 @@
 import { submittedAmount } from '../../lib/measure-units';
 import { heldByAsks } from './FastCompleteReserviceAsks';
 import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
-import { techTipsOf, submissionHolds } from './FastCompleteParts';
+import { SEND_LABEL, techTipsOf, submissionHolds } from './FastCompleteParts';
 
 export const EXTERIOR_ONLY_LANES = new Set(['mosquito', 'fire_ant']);
 
@@ -190,7 +190,7 @@ const closeoutOfficePayload = (oneBreath) => outlineReusePayload(oneBreath?.offi
 
 const oneTapSubmitFeedback = (submission) => ({
   error: submission.error || submission.storageWarning || '',
-  label: submission.storageBypassPending ? 'Send anyway' : 'Complete & send',
+  label: submission.storageBypassPending ? 'Send anyway' : SEND_LABEL,
 });
 
 export function buildVisitFooterConfig({
@@ -237,6 +237,7 @@ export function buildVisitFooterConfig({
     warn: !!baseHeld.stockRow,
     footer: {
       reason: oneTapReason,
+      sends: !oneTapReason,
       ...oneTapSubmitFeedback(submission),
       busy: submitBusy,
       onAction,

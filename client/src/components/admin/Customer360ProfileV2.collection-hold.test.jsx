@@ -272,7 +272,7 @@ describe('Customer 360 collections dispute-hold notice', () => {
     const chargeNowCalls = (fetchMock) => fetchMock.mock.calls.filter(([u]) => String(u).endsWith('/charge-now'));
     const openBilling = async () => {
       const utils = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
-      const charge = await screen.findByRole('button', { name: /Charge now/i });
+      const charge = await screen.findByRole('button', { name: /^Charge( |$)/i });
       return { ...utils, charge };
     };
 

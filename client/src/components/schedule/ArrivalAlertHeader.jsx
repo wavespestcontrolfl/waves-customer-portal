@@ -22,7 +22,7 @@ function AlertBanner({ stage, serviceType, when, disabled, onDismiss }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 flex-1">
           <div style={{ fontSize: 15, fontWeight: 700, color: overdue ? '#991B1B' : '#92400E' }}>
-            {overdue ? 'Arrival window passed' : 'Arrival window ending soon'}
+            Arrival window passed
           </div>
           {subline && <div style={{ fontSize: 14, color: overdue ? '#7F1D1D' : '#78350F', marginTop: 2, overflowWrap: 'anywhere' }}>{subline}</div>}
         </div>
@@ -63,7 +63,7 @@ export function CustomerCallAction({ callAction, hidden = false }) {
 function PrimaryAlertButtons({ onQuickMove, onMessage, callAction, disabled }) {
   return (
     <div className="flex gap-2" data-testid="arrival-alert-primary-actions">
-      {onQuickMove && <button type="button" disabled={disabled} onClick={onQuickMove} className={BTN_PRIMARY} style={ALERT_BTN_STYLE}>Quick Move</button>}
+      {onQuickMove && <button type="button" disabled={disabled} onClick={onQuickMove} className={BTN_PRIMARY} style={ALERT_BTN_STYLE}>Move</button>}
       {onMessage && <button type="button" disabled={disabled} onClick={onMessage} className={BTN_SECONDARY} style={ALERT_BTN_STYLE}>Message</button>}
       {callAction?.canCall && (
         <button type="button" data-testid="arrival-alert-call-btn" onClick={callAction.onCall} disabled={disabled || callAction.busy}

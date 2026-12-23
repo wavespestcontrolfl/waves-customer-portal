@@ -8,7 +8,7 @@ const mockNotify = jest.fn();
 const mockSendCustomerMessage = jest.fn();
 const mockGateEnvValue = jest.fn(() => false);
 const mockIsEnabled = jest.fn((name) => name === 'cronJobs');
-const mockRenderRequiredSmsTemplate = jest.fn(async (_key, vars) => `Score ${vars.overall_score}${vars.tip_line}`);
+const mockRenderRequiredSmsTemplate = jest.fn(async (_key, vars) => `Report ready${vars.tip_line}`);
 
 jest.mock('../models/db', () => {
   const db = (...args) => mockKnex(...args);
@@ -597,6 +597,25 @@ postgres('deferred standalone lawn assessment notification (real PostgreSQL)', (
       .toMatchObject({ notification_sent: true, notification_sent_at: expect.any(Date) });
   });
 
+  test.each([
+    ['the history places the visit at one home', (row) => row, '\nTip: Mow at 4 inches.'],
+    ['the history cannot place the visit', () => null, ''],
+  ])('property history on, %s', async (_name, current, tipLine) => {
+    const seeded = await seed();
+    await fixture.knex('lawn_assessments').where({ id: seeded.assessment.id })
+      .update({ recommendations: JSON.stringify({ customerTip: 'Mow at 4 inches.' }) });
+    const history = jest.spyOn(require('../services/lawn-assessment-history'), 'historyForAssessment')
+      .mockImplementation(async (row) => ({ current: current(row) }));
+    mockGateEnvValue.mockImplementation((name) => name === 'GATE_LAWN_PROPERTY_HISTORY');
+    mockRenderRequiredSmsTemplate.mockClear();
+    mockNotify.mockResolvedValue(dispatcherResult({ sent: true, deliveryOutcome: 'accepted' }));
+    try {
+      await LawnIntel.sendAssessmentNotification(seeded.assessment.id);
+      expect(history).toHaveBeenCalledTimes(1);
+      expect(mockRenderRequiredSmsTemplate.mock.calls[0][1].tip_line).toBe(tipLine);
+    } finally { history.mockRestore(); }
+  });
+
   test('a queued dispatcher success keeps its claim when the sent-at settlement fails', async () => {
     const seeded = await seed();
     const held = holdSms();
@@ -613,7 +632,7 @@ postgres('deferred standalone lawn assessment notification (real PostgreSQL)', (
       expect(rows[0]).toMatchObject({
         status: 'scheduled',
         message_type: 'service_complete',
-        message_body: expect.stringContaining('Score 80'),
+        message_body: expect.stringContaining('Report ready'),
       });
       expect(rows[0].metadata).toMatchObject({ entry_point: 'notification_dispatcher_deferred' });
       expect(await fixture.knex('lawn_assessments').where({ id: seeded.assessment.id }).first())
@@ -633,7 +652,7 @@ postgres('deferred standalone lawn assessment notification (real PostgreSQL)', (
     const { queued } = await queueHeld(seeded.assessment.id);
     await fixture.knex('lawn_assessments').where({ id: seeded.assessment.id }).update({
       overall_score: 91,
-      recommendations: JSON.stringify({ summary: 'Stored', customerTip: 'Fresh replay copy' }),
+      recommendations: JSON.stringify({ summary: 'Stored', customerTip: 'Fresh replay copy. Your score is 91/100.' }),
     });
     mockRenderRequiredSmsTemplate.mockClear();
     const accepted = { sent: true, deliveryOutcome: 'accepted', providerMessageId: `SM${'a'.repeat(32)}` };
@@ -647,8 +666,9 @@ postgres('deferred standalone lawn assessment notification (real PostgreSQL)', (
     const meta = replayMeta(seeded, queued);
     expect(await replayDeferredNotification(meta, deps)).toMatchObject(accepted);
     expect(mockRenderRequiredSmsTemplate).toHaveBeenLastCalledWith(
-      'lawn_health_report_ready', expect.objectContaining({ overall_score: '91', tip_line: '\nTip: Fresh replay copy' }), expect.any(Object),
+      'lawn_health_report_ready', { first_name: expect.any(String), tip_line: '\nTip: Fresh replay copy.', portal_url: 'portal.wavespestcontrol.com' }, expect.any(Object),
     );
+    expect(mockNotify.mock.calls.at(-1)[2].emailSubject).toBe('Your Lawn Health Report');
     expect(mockNotify).toHaveBeenCalledWith(seeded.customerId, 'service_complete',
       expect.objectContaining({ scheduledSmsLogId: queued.id, preSendCheck: expect.any(Function) }));
     expect(Number.isFinite(guardProof.validUntil)).toBe(true);

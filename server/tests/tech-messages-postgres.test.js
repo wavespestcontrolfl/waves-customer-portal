@@ -29,14 +29,16 @@ jest.mock('../services/call-bridge', () => ({ ...jest.requireActual('../services
 afterAll(async () => { if (!SKIP) await require('../models/db').destroy(); });
 
 maybeDescribe('a technician in Messages (live Postgres)', () => {
-  const RUN = randomUUID().slice(0, 8);
+  // Letters only: a tag of eight digits reads as a card number, and every text it is on is hidden as billing.
+  const RUN = randomUUID().slice(0, 8).replace(/\d/g, (digit) => 'ghijklmnop'[digit]);
   const made = []; // [table, id], removed newest first
   const at = {};
   let db;
   let server;
   let base;
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  // Eight million numbers: the database is shared with other suites, and a thread's number must be its own.
+  const phone = () => `+1941${Math.floor(Math.random() * 8e6) + 2e6}`;
   async function add(table, fields) {
     const [row] = await db(table).insert(fields).returning('*');
     made.push([table, row.id]);

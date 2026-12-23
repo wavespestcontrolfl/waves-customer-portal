@@ -6,11 +6,9 @@
 // takes the photos, the planned products are already on, and one tap completes.
 // The screen, top to bottom:
 //  1. "Tell me about the visit": the note with the mic (shared VisitNote);
-//  2. Lawn photos: the shot list and Analyze lawn; after the read, the four
-//     scores in one row (each one the technician may change until Confirm),
-//     Confirm assessment and Retake (the shared LawnAssessmentCompletionBlock
-//     in its compact mode: no Fungus control / Thatch condition tiles, no lawn
-//     evidence review; four named photo slots; the optional Lawn length box
+//  2. Lawn photos: the shot list beside last visit's photos, Confirm photos and
+//     Retake (the shared LawnAssessmentCompletionBlock in its compact mode: no
+//     score, no lawn evidence review; three named photo slots; the optional Lawn length box
 //     under the photos when the server asks for it). Confirm sends the default keep-all
 //     review, as the full form's button does;
 //  3. Products used: the plan's products, each with its method and amount
@@ -70,9 +68,9 @@
 //     access), then Tips from your tech (optional, one tip);
 //  5. Blog post for the customer (optional, GATE_REPORT_BLOG_POST);
 //  6. Treatment zone map (optional, a closed row that opens the tracer);
-//  7. one Complete lawn visit button. While it is off, its label says the one
-//     thing missing: Add a photo, Analyze the photos, Confirm the assessment,
-//     Add the products applied. The first three it does itself (the photo
+//  7. one Send and finish button. While it is off, its label says the one
+//     thing missing: Add a photo, Confirm photos, Add the products applied.
+//     The confirm it does itself (the photo
 //     step's own handlers, same disabled rules); the rest wait on the tech.
 // No Full form button, watering preview, findings picker or
 // evidence review: the report prints its own watering instructions, and
@@ -88,7 +86,7 @@
 // flags.
 //
 // What blocks Complete is only what the server enforces, said in plain words:
-//  - a CONFIRMED lawn assessment (photos, Analyze lawn, Confirm assessment);
+//  - a CONFIRMED lawn assessment (photos, then Confirm photos);
 //  - at least one product, a rule of this sheet (Add the products applied);
 //  - the lawn area for a sprayed or spread product (the server refuses a
 //    broadcast row without square feet; the planned row's own area, else the
@@ -105,6 +103,7 @@
 // is handed to the parent once through `onFullForm`; the sheet shows a Full
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -112,10 +111,11 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
 import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
-import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
+import { TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import VisitPhotoReview from './VisitPhotoReview';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -139,8 +139,9 @@ import {
 import { isMlUnit, submittedAmount } from '../../lib/measure-units';
 import {
   AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, useFastCompleteCloseGuard,
-  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
+  RecoveredCompletion, RecoveryOnlyView, SavedView, VisitBody, TimeOnSite, TipSection, VisitNote, fittingChoices, methodChoicesOf, rateUnitForRecord, refusalWithoutContext, startMethodFor, submissionHolds,
   methodLabel, techTipsOf, unitLabel, useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock,
+  SEND_LABEL,
 } from './FastCompleteParts';
 import { BlogPostSection, CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
@@ -218,7 +219,7 @@ const REFUSAL_MESSAGES = {
   lawn_fast_not_eligible: NOT_ON_THIS_SHEET_MESSAGE,
   visit_identity_changed: 'This visit changed since you opened it. Close it and open it again from the schedule.',
   lawn_fast_expected_visit_required: 'Close this sheet and open the visit again from the schedule. The sheet must confirm it is the same visit.',
-  lawn_fast_assessment_required: 'Analyze the lawn photos and confirm the assessment first.',
+  lawn_fast_assessment_required: 'Add the lawn photos and confirm them first.',
   lawn_assessment_unconfirmed: 'Confirm the lawn assessment, then tap Complete again.',
   completion_profile_lookup_failed: 'We could not check this visit type.',
   lawn_fast_visit_type_unavailable: 'We could not check this visit type.',
@@ -1264,11 +1265,10 @@ function useProductRows(ctx, catalog, initialDraft = null) {
 
 // The three reasons that read as the button's own label (owner 2026-10-04, updated 2026-12-04).
 export const ADD_PHOTO = 'Add Front & Close-up photos';
-export const SCORE_LAWN = 'Score the lawn';
-export const CONFIRM_ASSESSMENT = 'Confirm the assessment';
+export const CONFIRM_ASSESSMENT = 'Confirm photos';
 // The full form's own wording for a visit with no product (SchedulePage).
 export const ADD_PRODUCTS = 'Products applied required';
-const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', SCORE_LAWN, CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
+const LABEL_REASONS = new Set([ADD_PHOTO, 'Add Front photo', 'Add Close-up photo', CONFIRM_ASSESSMENT, ADD_PRODUCTS]);
 
 const unusableMessage = (reason) => (reason === 'property_check_failed' ? PROPERTY_CHECK_MESSAGE : PROPERTY_SCOPE_MESSAGE);
 // Optional: only a typed length outside the server's range holds Complete.
@@ -1285,10 +1285,10 @@ const heightProblem = (height) => height != null && !(height >= MIN_HEIGHT_IN &&
 // with no reason held against it; a busy step shows its busy text as the disabled
 // button's label. Otherwise it is Complete, held by the reason as before.
 function footerFor({ barAction, missingReason, submission, submit }) {
-  const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: 'Complete service', onSubmit: submit };
+  const complete = { missingReason, reasonInButton: LABEL_REASONS.has(missingReason), label: SEND_LABEL, onSubmit: submit };
   if (!barAction || !missingReason || submission.failure || submission.retryPending) return complete;
   if (barAction.disabled) return { ...complete, missingReason: barAction.label, reasonInButton: true };
-  // The bar's own step (Analyze, Confirm, ...), not the completion: never relabelled as a save.
+  // The bar's own step (Confirm photos), not the completion: never relabelled as a save.
   return { missingReason: null, reasonInButton: false, label: barAction.label, onSubmit: barAction.onClick, isAction: true };
 }
 
@@ -1377,7 +1377,7 @@ const spotAsk = (row) => {
   return isWeedSpot(row) ? weedSpotAsk(row, amountAsk) : amountAsk;
 };
 
-function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, canConfirm, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
+function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, form, rows, guideHold, lawnSqft, areaHold, gaugeHeightIn, photosReady, missingPhotoLabel, assessed, assessmentId, assessmentReady, ctx, unusable, typed, dictationPending, stockRow }) {
   // A method that needs an area needs a positive one, from the plan.
   const missingSpot = rows.find((row) => row.spotRule && !row.spotExempt && !(row.spotArea > 0) && !hasAmount(row));
   // GATE_LAWN_TROUBLE_AREAS: a spot row names its place. A missing place holds Complete; a place the maps do not take (a take-all
@@ -1393,7 +1393,6 @@ function missingRequirement({ sodWait = '', tetrinoBusy, noProductOk = false, fo
     [assessmentReady === false, 'Wait for the lawn check to finish.'],
     [unusable, unusableMessage(ctx.assessment?.unusableReason)],
     [!assessmentId && !assessed && !photosReady, missingPhotoLabel],
-    [!assessmentId && !canConfirm, SCORE_LAWN],
     [!assessmentId, CONFIRM_ASSESSMENT],
     // The server says the new sod holds every planned product, so an empty list is honest.
     [!rows.length && !noProductOk, ADD_PRODUCTS],
@@ -1751,7 +1750,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
       </SavedView>
     );
@@ -2351,9 +2350,10 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
           )}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
-          {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
-          <LawnWrapUpFooter phase1={phase1} wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
+            {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
+            {(blog.available || form.blogPost) && <BlogPostSection quiet search={blog.search} value={form.blogPost} pairedFromTip={tipBlog.isPaired(form.blogPost)} locked={locked} onChange={tipBlog.changeBlog} />}
+          </CloseoutExtras>
         </fieldset>
         <CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} locked={locked} style={{ margin: '12px 0 0' }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} />
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -2361,9 +2361,8 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
       </VisitBody>
       <CompleteFooter
         submission={wrapUp.lock(submission)}
-        {...footerFor({ barAction, missingReason, submission, submit })}
-        warn={!!stockRow}
-        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
+        {...footerFor({ barAction, missingReason, submission, submit })} warn={!!stockRow}
+        warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
         coverProps={picker.coverProps}
       >
         {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
@@ -2591,7 +2590,7 @@ function AddOnLine({ item, sod, onSheet, waiting, unreadableNote = '', locked, o
 }
 
 // What a guide-governed tap (and a held search row) says until the fresh guide has answered (the sheet's order is assessment first).
-const CONFIRM_FIRST = 'Confirm the assessment first.';
+const CONFIRM_FIRST = 'Confirm the photos first.';
 const NO_WAITING = [];
 
 // "Weed spots": the server's one entry for the weed mix (lib: lawn-weed-mix.js). One tap
@@ -2870,10 +2869,11 @@ function ProductEditor({ row, methods, lawnSqft, locked, quickAmounts, note = nu
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), row.fromProtocol ? 'from the protocol' : row.added ? 'added by you' : 'planned'].filter(Boolean).join(' · ')}</span>
       </div>
-      <MethodSection row={row} methods={methods} locked={locked} onChange={onChange} layout="select" />
+      <MethodSection row={row} methods={fittingChoices(methods, row.product, 'lawn', [row.plannedMethod, row.method])} locked={locked} onChange={onChange} layout="select" />
       {/* Spot rules: the amount used comes first, right under How; the area is optional. */}
       {row.spotRule && amountBlock}
       {areaText && <p className="tech-visit-muted">{areaText}</p>}

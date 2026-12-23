@@ -771,7 +771,7 @@ describe('MobileCheckoutSheet priced-visit sibling review', () => {
     expect(screen.getByRole('button', { name: 'Charge $115.00' })).toBeEnabled();
   });
 
-  it('disables Charge on a non-today visit for a technician while preserving checkoutPrepaidCredit math on today list rows', () => {
+  it('disables Charge on a non-today visit for a technician and takes a prepayment off the charge today', () => {
     render(
       <MobileCheckoutSheet
         isAdmin={false}
@@ -790,7 +790,7 @@ describe('MobileCheckoutSheet priced-visit sibling review', () => {
           ...BASE_SERVICE,
           scheduledDate: todayEt,
           estimatedPrice: 160,
-          checkoutPrepaidCredit: 60,
+          prepaidAmount: 60,
           billingLane: { siblingCoverage: { state: 'none' } },
         }}
         onClose={() => {}}

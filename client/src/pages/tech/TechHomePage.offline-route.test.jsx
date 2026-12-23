@@ -89,7 +89,7 @@ it('shows the saved route with an offline notice when the network is unreachable
   expect(screen.queryByText('Route unavailable — retry above.')).not.toBeInTheDocument();
   // Signal comes back: the refresh replaces the saved copy and drops the notice.
   scheduleMode = 'ok';
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findAllByText(/Fixture live-one/);
   await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument());
   expect(screen.queryByText(/Fixture saved-one/)).not.toBeInTheDocument();
@@ -99,9 +99,9 @@ it('holds the retry control while a route read is already in flight', async () =
   seedSnapshot();
   scheduleMode = 'hang';
   mount();
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled();
   expect(fetchMock.mock.calls.filter(([path]) => path.includes('/admin/schedule?')).length).toBe(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(fetchMock.mock.calls.filter(([path]) => path.includes('/admin/schedule?')).length).toBe(1);
 });
 
@@ -254,7 +254,7 @@ it('shows the offline notice in the field layout too', async () => {
   mount();
   await screen.findByText(/No connection — showing your route as saved at 7:42 AM/);
   expect(screen.getByRole('status')).toHaveTextContent('No connection');
-  expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   expect(screen.getAllByText(/Fixture saved-one/).length).toBeGreaterThan(0);
   expect(screen.getByText('55% rain today')).toBeInTheDocument();
 });

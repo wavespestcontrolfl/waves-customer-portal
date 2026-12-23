@@ -5,8 +5,8 @@ import { applyFieldView } from './fieldViewRole';
 // Where Field view (fieldViewRole.js) and a technician login open, and keeping Today's files on the phone for no signal.
 // Everything here reads device storage only, so it can run before the admin shell checks the login with the server.
 
-// Where a signed-in technician lands (owner 2026-12-21).
-export const TECHNICIAN_HOME = '/admin/dispatch?tab=scoreboard';
+// Where a signed-in technician lands: their route (owner 2026-12-23).
+export const TECHNICIAN_HOME = '/admin/dispatch?tab=schedule';
 
 // The landing page of an open of /admin, before the shell checks the login.
 // That early move exists for one case: with no signal the shell can open

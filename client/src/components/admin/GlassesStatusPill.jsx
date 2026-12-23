@@ -212,7 +212,7 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, visit, onOp
       />
       <p className="mt-2 text-12 text-zinc-600">{pressSavesPhotoSync()
         ? 'To save a photo: start the visit, lock the phone, then press the glasses’ button once. The photo goes to that visit.'
-        : 'To save a photo: open the visit, tap Photos, then Take with glasses.'}</p>
+        : 'To save a photo: open the visit, tap Photos, then Glasses.'}</p>
       {waitingPhotos > 0 && (
         <p role="status" className="mt-2 text-12 text-zinc-900">
           Glasses photos still on this phone: {waitingPhotos}. To see them, open the visit and tap Photos.

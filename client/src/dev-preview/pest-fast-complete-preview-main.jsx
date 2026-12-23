@@ -7,8 +7,10 @@
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
+import '../styles/admin-waves.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
 
 document.documentElement.classList.add('admin-app');
@@ -22,6 +24,9 @@ const PEST_ID = 'svc-pest-preview';
 const LAWN_ID = 'svc-lawn-preview';
 const IDS = { celsius: 'bbbbbbbb-0000-4000-8000-000000000001', headway: 'bbbbbbbb-0000-4000-8000-000000000002', taurus: 'taurus' };
 const CATALOG = [
+  { id: 'fert-g', name: 'LESCO 24-0-11 Granular Fertilizer', category: 'fertilizer', formulation: 'granular', default_unit: 'lb', inventory_unit: 'lb' },
+  { id: 'fert-l', name: 'Green Flo Liquid Fertilizer', category: 'fertilizer', formulation: 'liquid', default_unit: 'fl_oz', inventory_unit: 'fl_oz' },
+  { id: 'advion', name: 'Advion Ant Gel', category: 'Bait', formulation: 'gel bait', default_unit: 'g', inventory_unit: 'g' },
   { id: IDS.celsius, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', inventory_on_hand: '120.0000', inventory_unit: 'oz' },
   { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', inventory_on_hand: '300.0000', inventory_unit: 'lb' },
   { id: IDS.taurus, name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
@@ -38,9 +43,8 @@ const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
   serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-05', address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
 };
-const SCORES = { turf_density: 78, weed_suppression: 64, color_health: 71, stress_damage: 58 };
-const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.', ...SCORES };
-const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [], aiScores: SCORES };
+const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.' };
+const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [] };
 const REPORT = 'WHAT WE FOUND\nGhost ants were trailing along the counter, light activity.\n\nWHAT WE DID AND WHY\nWe baited the counter edge and treated around the outside.\n\nWHAT TO EXPECT\nA few more ants near the bait for a few days.\n\nWHAT\'S NEXT\nKeeping the counters wiped helps the bait work.';
 
 const PLANNED = [
@@ -107,7 +111,7 @@ async function request(path, options = {}) {
   if (bare === '/admin/schedule/generate-report') { await wait(600); return { report: REPORT }; }
   if (bare.endsWith('/voice-facts')) return { available: true, status: 'read', areas: ['Inside', 'Outside'], pests: ['ghost ants'] };
   if (bare.includes('/lawn-assessment/service/')) return { shotListEnabled: true, assessment: null };
-  if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, adjustedScores: SCORES, observations: ASSESSMENT.observations }; }
+  if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, observations: ASSESSMENT.observations }; }
   if (bare.endsWith('/lawn-assessment/confirm')) return { success: true, confirmed: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
   if (bare.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: { sqft: 5750, source: 'recorded', reviewedAt: null } } };
   if (/^\/admin\/customers\//.test(bare)) return { customer: { email: 'jordan.sample@example.com' } };
@@ -153,4 +157,4 @@ function Preview() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<Preview />);
+ReactDOM.createRoot(document.getElementById('root')).render(<AdminPortalShellContext.Provider value="admin-shell-v2"><div className="admin-shell-v2"><Preview /></div></AdminPortalShellContext.Provider>);

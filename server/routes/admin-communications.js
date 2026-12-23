@@ -36,7 +36,7 @@ const {
 } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
-const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
+const { resolveStaffTextMedia } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -651,28 +651,11 @@ async function sendSmsHandler(req, res, next) {
     // email_leg_owed_at is never stamped.
     reviewRequestEmail = false;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
-    const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
-    const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
-    if (hasRawMediaUrls && rawAttachments.length === 0) {
-      return res.status(400).json({ error: 'Raw mediaUrls are not supported; upload attachments via /attach' });
-    }
-    const resolvedMedia = await resolveVerifiedOutboundAttachments(rawAttachments);
-    if (resolvedMedia.error) {
-      return res.status(resolvedMedia.status || 400).json({ error: resolvedMedia.error });
-    }
-    const { media, mediaUrls: verifiedMediaUrls } = resolvedMedia;
+    const resolvedMedia = await resolveStaffTextMedia({ mediaUrls, mediaAttachments });
+    if (resolvedMedia.error) return res.status(resolvedMedia.status).json({ error: resolvedMedia.error });
+    const { media, metadata: mediaMetadata } = resolvedMedia;
     if (!to || (!cleanBody && media.length === 0)) {
       return res.status(400).json({ error: 'to and body or media required' });
-    }
-    // Twilio caps a single MMS at 5MB total across all media (not per file), so
-    // a batch of otherwise-valid sub-5MB images can still be rejected at send.
-    // Reject here with a clear message instead of bubbling up a Twilio error.
-    const MAX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
-    const totalMediaBytes = media.reduce((sum, m) => sum + (Number(m.size) || 0), 0);
-    if (media.length > 0 && totalMediaBytes > MAX_TOTAL_MEDIA_BYTES) {
-      return res.status(413).json({
-        error: `Attachments total ${(totalMediaBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit`,
-      });
     }
     const { fromNumber, refusal } = await pickedSender(req, requestedFromNumber);
     if (refusal) return res.status(400).json(refusal);
@@ -1066,7 +1049,7 @@ async function sendSmsHandler(req, res, next) {
         // consultation links to that exact lead.
         // Bound to the composer's lead whenever one rides along — with or
         // without customer context (Codex #4709 r9 P1).
-        expectedLeadId: trustedLeadId,
+        expectedLeadId: trustedLeadId, skipAutoSecure: isTechnicianRequest(req),
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
       // The validated consultation lead (pasted link or composer insert)
@@ -1465,9 +1448,7 @@ async function sendSmsHandler(req, res, next) {
         agentDraft: verifiedAgentDraft || undefined,
         suggestedReply: verifiedAgentDraft || undefined,
         fromNumber: providerCoordinationFromNumber || fromNumber || homeLineSender || undefined,
-        mediaUrls: verifiedMediaUrls.length ? verifiedMediaUrls : undefined,
-        allowMediaUrls: verifiedMediaUrls.length > 0,
-        media,
+        ...mediaMetadata,
         // Operator hand-typed (or edited) this body in the Comms composer —
         // exempt it from the stale-month guard so an intentional reference to
         // a past visit ("Adam visited back in April") isn't rejected as a
@@ -2417,7 +2398,7 @@ async function callHandler(req, res, next) {
       // /outbound-connect <Dial callerId>). The lead auto-bridge splits the
       // two legs the same way (routes/lead-webhook.js).
       bridged = await placeBridgeCall({
-        to: dialTo, bridgePhone, from, bridgeFrom: TWILIO_NUMBERS.mainLine.number, customer, source, adminUserId: req.technicianId, metadata, leadName,
+        to: dialTo, bridgePhone, from, bridgeFrom: TWILIO_NUMBERS.mainLine.number, customer, source, adminUserId: req.technicianId, metadata: await require('../services/call-second-phone').callbackMetadata(db, metadata, customer), leadName,
       });
     } catch (err) {
       // An ambiguous create can already be ringing. Its claim and initiated
@@ -3908,7 +3889,7 @@ function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
     // The builder delegates to autopay-setup-link's single entry point —
     // gate, payer exemption, dedup and the saved-card auto-secure all
     // live there; a link_created outcome is the ONLY thing inserted.
-    // linkOnly (a technician, or a code to show): the tap never turns Auto Pay on from a saved card.
+    // linkOnly (a technician, or a code to show): the tap never turns Auto Pay on, or secures a visit, from a saved card.
     autopay_setup: (ids, primaryId) => (linkOnly
       ? builders.buildAutopaySetupLink(primaryId, { allowAutoSecure: false })
       : builders.buildAutopaySetupLink(primaryId)),
@@ -3942,6 +3923,7 @@ function composerLinkBuilders(body = {}, { linkOnly = false } = {}) {
     // (GH Codex #3851 r5 P2) — the funnel would mint for the missed visit.
     card_request: async (ids, primaryId) => builders.buildCardRequestLink(
       await soonestUpcomingVisit([primaryId], { statuses: require('../services/appointment-card-request').LIVE_VISIT_STATUSES, skip: isElapsedSameDayVisit }),
+      ...(linkOnly ? [{ skipAutoSecure: true }] : []),
     ),
     contract: (ids, primaryId) => builders.buildContractSigningLink([primaryId]),
     // Handled by statementLinkInsert before any customer resolution (the
@@ -4480,6 +4462,13 @@ Draft:
 ${body}`;
 }
 
+// With no customer to go by, a technician may rewrite only for the on-site contact of a visit in their scope.
+async function technicianMayNotRewrite(req) {
+  if (!ownRouteOnly(req)) return false;
+  const contact = await require('../services/tech-line-texts').visitTarget(req, req.body?.onSiteVisitId, 'onsite');
+  return Boolean(contact.error);
+}
+
 // POST /api/admin/communications/rewrite-sms — polish an operator-written SMS
 // into Waves' customer-facing tone without changing facts or commitments.
 router.post('/rewrite-sms', async (req, res) => {
@@ -4538,8 +4527,9 @@ router.post('/rewrite-sms', async (req, res) => {
     // A technician rewrites only for a customer resolved and authorized
     // above (one of their route's): no customer, an unmatched or ambiguous
     // phone means no paid model call. Admins keep the context-free path
-    // (codex #5568 r13 P1).
-    if (ownRouteOnly(req) && !customer) {
+    // (codex #5568 r13 P1). The on-site contact of a visit in their scope
+    // counts too: no customer goes into the prompt.
+    if (!customer && await technicianMayNotRewrite(req)) {
       return res.status(404).json({ error: 'Customer not found' });
     }
 

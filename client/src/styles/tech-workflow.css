@@ -385,6 +385,7 @@
 /* An added product's editor, under the product grid. */
 .tech-product-editor { display: flex; flex-direction: column; gap: 14px; margin-top: 8px; padding: 14px; border: 1px solid var(--tech-focus); border-radius: var(--tech-card-radius); background: var(--tech-card); box-shadow: var(--tech-card-shadow); }
 .tech-product-editor-head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.tech-product-editor-head:has(> img) { align-items: center; }
 .tech-product-editor-name { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.3; overflow-wrap: anywhere; }
 .tech-product-editor-label { display: block; margin-bottom: 8px; font-size: 14px; font-weight: 500; }
 .tech-product-editor-amount { display: flex; gap: 8px; }
@@ -1022,11 +1023,10 @@
 .tech-brief-row.tech-brief-source { min-height: 40px; justify-content: flex-start; }
 button.tech-brief-row { border: 0; background: transparent; color: inherit; font-family: inherit; text-align: left; cursor: pointer; }
 button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outline-offset: -2px; }
-.tech-brief-message { justify-content: flex-start; }
-.tech-brief-message[aria-expanded='true'] { flex-direction: column; align-items: flex-start; gap: 4px; }
-.tech-brief-message > .tech-brief-source { flex-shrink: 0; }
-.tech-brief-words { min-width: 0; }
-.tech-brief-words.is-cut { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tech-brief-text { display: grid; flex: 1; gap: 2px; min-width: 0; }
+.tech-brief-words.is-cut { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tech-brief-chevron { flex-shrink: 0; color: var(--tech-muted); }
+.tech-brief-message[aria-expanded='true'] .tech-brief-chevron { transform: rotate(180deg); }
 .tech-brief-more { font-weight: 600; }
 .tech-brief-warning { margin: 8px 0; padding: 10px 14px; border: 1px solid var(--tech-warn-line); border-radius: var(--tech-card-radius); background: var(--tech-warn-bg); color: var(--tech-warn-text); font-size: 16px; font-weight: 600; line-height: 1.35; }
 .tech-product-search--inline + :is(.tech-brief-list, .tech-visit-wide) { margin-top: 8px; }

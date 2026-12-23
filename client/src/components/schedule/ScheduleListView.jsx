@@ -43,7 +43,7 @@ const STATUS_LABELS = {
   on_site: 'On Site', completed: 'Completed', skipped: 'Skipped', cancelled: 'Cancelled',
 };
 
-const isPrepaid = (s) => Number(s.prepaidAmount ?? s.checkoutPrepaidCredit) > 0;
+const isPrepaid = (s) => Number(s.prepaidAmount) > 0;
 
 function StatusBadge({ status }) {
   const closed = status === 'cancelled' || status === 'skipped';

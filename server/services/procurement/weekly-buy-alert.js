@@ -1,13 +1,14 @@
 /**
  * procurement/weekly-buy-alert.js — the Monday buy list and its daily recheck,
- * as admin alerts (owner 2026-11-27, see weekly-buy-list.js). No gate: it writes
+ * as one admin alert (owner 2026-11-27, see weekly-buy-list.js). No gate: it writes
  * admin notifications only and orders, texts and charges nothing.
  *
- * One alert per technician (and one for unassigned visits) that has something to
- * buy or a warning for the week. dedupeKey `weekly-buy:<technicianId|unassigned>:<weekStart>`.
+ * ONE alert for everything to buy (owner 2026-12-22: "one combined alert"): a part for each technician (and for
+ * unassigned visits) with something to buy or a warning, then what else is low, then the products that cannot be
+ * judged (low-stock-list.js). Those last ones never raise it by themselves. dedupeKey `weekly-buy:all:<weekStart>`.
  *   - Monday 7:00 AM ET (runWeeklyBuyList): the whole Monday-Saturday week.
  *   - Tuesday-Saturday 7:00 AM ET (the same call, counted from today). A
- *     technician's list that gained a short product, or more packs than the alert
+ *     list that gained a product to buy, or more packs than the alert
  *     last stated, updates that week's alert and rings it again once. A list that
  *     only shrank or changed words updates the row quietly. An identical list does
  *     nothing. A list with nothing left to buy and no warning closes the alert.
@@ -17,15 +18,17 @@
  */
 const { createHash } = require('crypto');
 const { composeAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
-const { fitAction } = require('../admin-alert-names');
-const { buildWeeklyBuyList, UNASSIGNED } = require('./weekly-buy-list');
+const { buildWeeklyBuyList, totalsOf } = require('./weekly-buy-list');
+const { buildLowStock } = require('./low-stock-list');
 
 const CATEGORY = 'system';
 const KEY_PREFIX = 'weekly-buy:';
-const LINK = '/admin/inventory?tab=restock';
+const LINK = '/admin/schedule?cart=1'; // opens the cart over the schedule
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-const keyFor = (group, weekStart) => `${KEY_PREFIX}${group.technicianId || UNASSIGNED}:${weekStart}`;
+const MISSING_SHOWN = 12;
+
+const keyFor = (weekStart) => `${KEY_PREFIX}all:${weekStart}`;
 const monthDay = (ymd) => { const [, m, d] = ymd.split('-').map(Number); return `${MONTHS[m - 1]} ${d}`; };
 // Display only: amounts keep full precision everywhere else. Small amounts (a tank mix in gallons) show 4 places.
 const num = (n) => String(Number(Number(n).toFixed(Number(n) < 1 ? 4 : 2)));
@@ -49,7 +52,7 @@ function dealSuffix(deal) {
 // not yet received), packs in the pack label, and the vendor the pack and price are from.
 function itemLine(item) {
   const ordered = item.onOrder > 0 ? `, already ordered ${num(item.onOrder)} ${item.unit}` : '';
-  const stock = `need ${num(item.needQty)} ${item.unit}, on hand ${num(item.onHand)} ${item.unit}${ordered}`;
+  const stock = item.why || `need ${num(item.needQty)} ${item.unit}, on hand ${num(item.onHand)} ${item.unit}${ordered}`;
   const from = item.vendorName ? ` from ${item.vendorName}` : '';
   const deal = dealSuffix(item.activeDeal);
   if (item.packs === 0) return `HOLD ${item.name}: short ${num(item.shortQty)} ${item.unit} (${stock}); N/P fertilizer blackout, not bought${deal}`;
@@ -59,17 +62,65 @@ function itemLine(item) {
   return `${item.packs} x ${item.packLabel || 'pack'} ${item.name}${from}${item.plusShipping ? ', plus shipping' : ''}${branch} (${stock}${spare})${deal}`;
 }
 
-function detailFor(group, list) {
-  const lines = [
-    `Preferred store: ${group.supplyStore || 'not set'} (each line names the vendor its pack and price come from)`,
+// Every part with something to say, each with its heading: the technicians, the visits with none, what else is low.
+function partsOf(list) {
+  const named = [
+    ...list.technicians.map((group) => ({ ...group, heading: `For ${group.technicianName}` })),
+    { ...list.unassigned, heading: 'For visits with no technician' },
+    ...(list.lowStock ? [{ ...list.lowStock, heading: 'Also low', low: true }] : []),
+  ];
+  return named.filter(hasContent);
+}
+
+// One product on two technicians' lists is one product to buy: its packs add up when they are the same pack.
+function sumItems(items) {
+  const byId = new Map();
+  for (const item of items) {
+    const was = byId.get(String(item.productId));
+    const samePack = was && was.packs != null && item.packs != null && was.packLabel === item.packLabel;
+    byId.set(String(item.productId), was ? {
+      ...was, packs: samePack ? was.packs + item.packs : null, packLabel: samePack ? was.packLabel : null, shortQty: was.shortQty + item.shortQty,
+    } : item);
+  }
+  return [...byId.values()];
+}
+
+// The whole list as one: what the alert's sentence counts and what the next recheck compares with.
+function wholeOf(list) {
+  const parts = partsOf(list);
+  const stores = [...new Set(parts.filter((part) => !part.low).map((part) => part.supplyStore))];
+  return {
+    ...totalsOf(parts.flatMap((part) => part.items)),
+    parts, items: sumItems(parts.flatMap((part) => part.items)), warnings: parts.flatMap((part) => part.warnings),
+    supplyStore: stores.length === 1 ? stores[0] : null, missing: list.missing || [],
+  };
+}
+
+function missingLines(missing) {
+  if (!missing.length) return [];
+  const more = missing.length - MISSING_SHOWN;
+  return ['', 'Missing details, so these can run low without a warning (fix in Inventory):',
+    ...missing.slice(0, MISSING_SHOWN).map((m) => `- ${m.name}: no ${m.lacks.join(', no ')}`), ...(more > 0 ? [`and ${more} more`] : [])];
+}
+
+function detailFor(whole, list) {
+  return [
     `Week: ${monthDay(list.weekStart)} to ${monthDay(list.weekEnd)}${list.fromDate > list.weekStart ? `, counted from ${monthDay(list.fromDate)}` : ''}`,
+    ...whole.parts.flatMap((part) => ['', part.heading, ...partLines(part)]),
+    ...missingLines(whole.missing),
+  ].join('\n');
+}
+
+function partLines(group) {
+  const lines = [
+    ...(group.low ? [] : [`Preferred store: ${group.supplyStore || 'not set'} (each line names the vendor its pack and price come from)`]),
     ...group.items.map(itemLine),
   ];
   if (group.estTotalCents != null || group.unpricedLines) lines.push(`Estimated total: ${totalText(group)}`);
   // List-wide warnings are already on every group they affect (weekly-buy-list.js warnGroups).
   if (group.notes.length) lines.push('Notes:', ...group.notes.map((n) => `- ${n}`));
   if (group.warnings.length) lines.push('Check:', ...group.warnings.map((w) => `- ${w}`));
-  return lines.join('\n');
+  return lines;
 }
 
 // A lines-to-buy count that leaves out the fertilizer-blackout holds: a held line is not bought.
@@ -97,18 +148,15 @@ function whyFor(group) {
   if (n) parts.push([`${n} ${plural(n, 'product', 'products')} to buy${store ? `, preferred store ${store}` : ''}`, total && `about ${total}`, gap && `${group.unpricedLines} unpriced`].filter(Boolean).join(', '));
   if (held) parts.push(`${held} held for the fertilizer blackout`);
   if (w) parts.push(`${w} ${plural(w, 'warning', 'warnings')} to check`);
+  const m = group.missing?.length;
+  if (m) parts.push(`${m} missing details`);
   const cut = cutAtWord(parts.join('; '), MAX_WHY_CHARS - 1);
   return cut.endsWith('…') ? cut : `${cut}.`;
 }
 
 function specFor(group, list) {
-  const key = keyFor(group, list.weekStart);
-  const md = monthDay(list.weekStart);
-  const first = group.technicianName ? String(group.technicianName).trim().split(/\s+/)[0] : null;
-  const verb = buyLines(group).length ? 'buy' : 'check';
-  const action = first
-    ? fitAction('Inventory', first, [(n) => `${verb} ${n}'s supplies, week of ${md}`, (n) => `${n}: ${verb} list, week of ${md}`])
-    : fitAction('Inventory', 'Unassigned', [(n) => `${n} visits: ${verb} list, week of ${md}`]);
+  const key = keyFor(list.weekStart);
+  const action = `${buyLines(group).length ? 'buy' : 'check'} supplies, week of ${monthDay(list.weekStart)}`;
   return {
     key,
     spec: { area: 'Inventory', action, why: whyFor(group), severity: 'needs-you', link: LINK, subject: { type: 'check', id: key }, doneWhen: 'supplies_bought', who: 'person' },
@@ -154,7 +202,7 @@ function defaultIo(knex) {
   };
 }
 
-async function raiseOne({ group, list, io, notify }) {
+async function raiseList({ group, list, io, notify }) {
   const { key, spec } = specFor(group, list);
   const standing = await io.standing(key);
   // A row this module closed itself (nothing was short) states nothing: a comeback is growth.
@@ -174,35 +222,36 @@ async function raiseOne({ group, list, io, notify }) {
     ringOnRefresh: () => grew,
     detail: detailFor(group, list),
     link: composed.link,
-    metadata: { ...composed.metadata, weeklyBuy: { weekStart: list.weekStart, technicianId: group.technicianId, signature, items: stated(group) } },
+    metadata: { ...composed.metadata, weeklyBuy: { weekStart: list.weekStart, signature, items: stated(group) } },
   });
   if (!row) throw new Error(`weekly buy list alert not persisted (${key})`);
   return known ? (grew ? 'rang_again' : 'refreshed') : 'raised';
 }
 
 /**
- * Raise, refresh or close the week's alerts so they match `list`.
- * Returns the count per outcome; throws after the pass when an alert did not land.
+ * Raise, refresh or close the week's alert so it matches `list`.
+ * Returns the count per outcome; throws after the pass when the alert did not land.
  */
 async function syncWeeklyBuyAlerts({ list, io, notify }) {
   const result = { raised: 0, rang_again: 0, refreshed: 0, unchanged: 0, closed: 0 };
-  const errors = [];
-  const live = new Set();
-  for (const group of [...list.technicians, list.unassigned]) {
-    if (!hasContent(group)) continue;
-    live.add(keyFor(group, list.weekStart));
+  const key = keyFor(list.weekStart);
+  const group = wholeOf(list);
+  const live = group.parts.length > 0;
+  let failed = null;
+  if (live) {
     try {
-      result[await raiseOne({ group, list, io, notify })] += 1;
+      result[await raiseList({ group, list, io, notify })] += 1;
     } catch (err) {
-      errors.push(`${keyFor(group, list.weekStart)}: ${err.message}`);
+      failed = `${key}: ${err.message}`;
     }
   }
   const standing = await io.openKeys(KEY_PREFIX);
   const over = standing.filter((k) => !k.endsWith(`:${list.weekStart}`));
-  const spent = standing.filter((k) => k.endsWith(`:${list.weekStart}`) && !live.has(k));
+  const spent = standing.filter((k) => k.endsWith(`:${list.weekStart}`) && !(live && k === key));
   if (over.length) result.closed += Number(await io.close(over, 'week_over', 'Cleared: that week is over')) || 0;
-  if (spent.length) result.closed += Number(await io.close(spent, 'count_zero', 'Cleared: nothing is short for this week now')) || 0;
-  if (errors.length) throw Object.assign(new Error(`Weekly buy list: ${errors.join('; ')}`), { result });
+  // This week's old alerts stay up until the one that replaces them has landed.
+  if (spent.length && !failed) result.closed += Number(await io.close(spent, 'count_zero', live ? 'Cleared: now part of the one buy list' : 'Cleared: nothing is short for this week now')) || 0;
+  if (failed) throw Object.assign(new Error(`Weekly buy list: ${failed}`), { result });
   return result;
 }
 
@@ -218,15 +267,21 @@ function raiseOn(knex) {
     : knex.transaction((trx) => raise(trx, category, title, body, opts)));
 }
 
+// The week's list with what else is low and what cannot be judged.
+async function buildBuyList({ knex, now }) {
+  const list = await buildWeeklyBuyList({ knex, now });
+  return { ...list, ...(await buildLowStock({ knex, now, list })) };
+}
+
 /**
  * Monday-Saturday 7:00 AM ET. buildWeeklyBuyList counts from today (never before
  * Monday), so Monday is the whole week and a later day is the recheck: the sync
  * rings only on growth, so the same call serves both.
  */
 async function runWeeklyBuyList({ knex = require('../../models/db'), now = new Date(), notify, io, list } = {}) {
-  const built = list || await buildWeeklyBuyList({ knex, now });
+  const built = list || await buildBuyList({ knex, now });
   const sink = notify || raiseOn(knex);
   return { weekStart: built.weekStart, ...(await syncWeeklyBuyAlerts({ list: built, io: io || defaultIo(knex), notify: sink })) };
 }
 
-module.exports = { runWeeklyBuyList, syncWeeklyBuyAlerts, specFor, detailFor, whyFor, growth, keyFor, raiseOn };
+module.exports = { buildBuyList, runWeeklyBuyList, wholeOf, specFor, detailFor, whyFor, growth, raiseOn };
