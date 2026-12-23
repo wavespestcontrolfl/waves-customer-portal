@@ -99,6 +99,7 @@ const PRETREAT_APPLICATION_KEYS = [
   'concentration_pct',
   'square_footage',
   'linear_feet',
+  'foundation_type',
   'trench_depth_ft',
   'gallons_applied',
 ];
@@ -242,7 +243,7 @@ function chemistryNote(key, chemistry) {
   const notes = {
     ok: {
       concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
-      gallons_applied: chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
+      gallons_applied: chemistry?.needsDepth ? chemistry.note : chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
     },
     not_applicable: {
       product_name: chemistry?.note,
@@ -846,11 +847,11 @@ export default function CreateProjectModal({
         productName: findings.product_name,
         squareFootage: findings.square_footage,
         linearFeet: findings.linear_feet,
-        trenchDepthFt: findings.trench_depth_ft,
+        foundationType: findings.foundation_type, trenchDepthFt: findings.trench_depth_ft,
         concentrationPct: findings.concentration_pct,
       })
       : null
-  ), [hasChemistryFields, findings.product_name, findings.square_footage, findings.linear_feet, findings.trench_depth_ft,
+  ), [hasChemistryFields, findings.product_name, findings.square_footage, findings.linear_feet, findings.foundation_type, findings.trench_depth_ft,
     findings.concentration_pct]);
   // appointmentManaged types complete through the standard appointment flow
   // now — they're not creatable as projects (server 422s them too).
