@@ -98,6 +98,20 @@ postgres('station map saved from a visit (live Postgres)', () => {
     expect(rows[0].is_active).toBe(true);
   });
 
+  test('stations may take each other\'s spots in one save, in any order; two on one spot are refused', async () => {
+    const [one, two] = await seed();
+    const spots = async () => (await roster()).map((row) => row.geometry_image.cx);
+    // One takes the spot two leaves, and is sent first.
+    expect((await put([{ id: one.id, shape: circle(0.2, 0.2) }, { id: two.id, shape: circle(0.5, 0.5) }])).statusCode).toBe(200);
+    expect(await spots()).toEqual([0.2, 0.5]);
+    // A swap.
+    expect((await put([{ id: one.id, shape: circle(0.5, 0.5) }, { id: two.id, shape: circle(0.2, 0.2) }])).body.summary.moved).toBe(2);
+    expect(await spots()).toEqual([0.5, 0.2]);
+    expect((await put([{ id: one.id, shape: circle(0.7, 0.7) }, { id: two.id, shape: circle(0.7, 0.7) }])).statusCode).toBe(409);
+    expect((await put([{ id: one.id, shape: circle(0.2, 0.2) }])).statusCode).toBe(409);
+    expect(await spots()).toEqual([0.5, 0.2]);
+  });
+
   test('the same new stations sent twice (the first answer was lost) are saved once', async () => {
     await seed();
     const res = await put([{ shape: circle(0.1, 0.1) }, { shape: circle(0.2, 0.2) }]);
