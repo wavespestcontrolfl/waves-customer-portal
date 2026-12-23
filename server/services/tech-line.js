@@ -336,8 +336,10 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
   const text = require('./tech-visit-texts').textForTechnician(body, tech.role);
   const mediaText = mediaCount > 0 ? `${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
   const snippet = text || mediaText || '(empty message)';
+  const cardId = require('node:crypto').randomUUID();
   try {
     await db('tech_notifications').insert({
+      id: cardId,
       technician_id: tech.id,
       type: TEXT_CARD_TYPE,
       message: `Text from ${card.senderName}: ${snippet.slice(0, PUSH_SNIPPET_CHARS)}`,
@@ -369,6 +371,7 @@ async function notifyTechLineText({ lineNumber, from, body, customer: matchedCus
       url: '/tech',
       // One banner a text: a second text rings too, and the general banner for this text (sms_reply) shares the tag.
       tag: `waves-sms_reply-${messageSid}`,
+      alertRef: require('./shown-alerts').alertRef('card', cardId),
       priority: 'high',
     });
   } catch (pushErr) {

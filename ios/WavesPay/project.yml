@@ -47,8 +47,8 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: Waves Admin
-        CFBundleShortVersionString: "1.12"
-        CFBundleVersion: "14"
+        CFBundleShortVersionString: "1.13"
+        CFBundleVersion: "15"
         LSRequiresIPhoneOS: true
         UILaunchScreen:
           UIColorName: ""
@@ -90,6 +90,8 @@ targets:
           - bluetooth-central
           - bluetooth-peripheral
           - external-accessory
+          # Takes handled alerts off the screen (StaffAlerts.takeDown).
+          - remote-notification
           # Parked GPS check for a photo with the phone locked. Runs only while a visit is active.
           - location
         # Override per environment if needed. Leave empty to use the default
@@ -105,8 +107,8 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Resources/WavesPay.entitlements
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-        CURRENT_PROJECT_VERSION: 14
-        MARKETING_VERSION: "1.12"
+        CURRENT_PROJECT_VERSION: 15
+        MARKETING_VERSION: "1.13"
         WAVES_META_APP_ID: "0"
         WAVES_META_CLIENT_TOKEN: "0"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon

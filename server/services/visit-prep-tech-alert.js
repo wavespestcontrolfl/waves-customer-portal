@@ -73,7 +73,7 @@ async function loadVisitLocked(scheduledServiceId, trx) {
 
 // Writes the card and returns the recipient, or null when there is no one
 // to tell. Throws only on a database error (the caller logs it).
-async function writeCard(scheduledServiceId) {
+async function writeCard(scheduledServiceId, cardId) {
   return db.transaction(async (trx) => {
     const row = await loadVisitLocked(scheduledServiceId, trx);
     if (!row?.technician_id) return null;
@@ -89,6 +89,7 @@ async function writeCard(scheduledServiceId) {
       .first('id', 'employment_status', 'field_dispatchable');
     if (!isAssignable(tech)) return null;
     await trx('tech_notifications').insert({
+      id: cardId,
       technician_id: technicianId,
       type: TYPE,
       message: PUSH_TITLE,
@@ -135,7 +136,8 @@ async function notifyTechVisitPrepPhotos({ scheduledServiceId } = {}) {
 
 async function sendPhotoAlert(scheduledServiceId) {
   try {
-    const technicianId = await writeCard(scheduledServiceId);
+    const cardId = require('node:crypto').randomUUID();
+    const technicianId = await writeCard(scheduledServiceId, cardId);
     if (!technicianId) return;
     try {
       const PushService = require('./push-notifications');
@@ -150,6 +152,7 @@ async function sendPhotoAlert(scheduledServiceId) {
         body: '',
         url: '/tech',
         tag: `visit-prep-${scheduledServiceId}`,
+        alertRef: require('./shown-alerts').alertRef('card', cardId),
         priority: 'high',
       }, {
         beforeDispatch: () => stillAlertable(scheduledServiceId, technicianId),

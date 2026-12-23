@@ -791,6 +791,13 @@ still On site then and the truck has not come back, that visit's technician (the
 (`truck_left_stop`) and one push whose tap opens the visit's closeout; the every-minute push sweep sends it. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
 goes by itself once the visit is no longer On site. It sends nothing to a customer.
 
+Handled alerts leave the iPhone screen (owner 2026-12-23; no gate, needs Waves Admin 1.13 on the phone):
+`server/services/shown-alerts.js` records each staff alert sent to such a phone (`push_shown_alerts`) with the bell row,
+technician card or staff chat message it speaks for (`alertRef` on the notification a sender builds). Once that row is
+read, done, dismissed or no longer in the feed, on any device, the alert comes off the phone: the open app asks every 30
+seconds, and an every-minute sweep sends one background push per phone. A new staff push that writes a row must pass
+`alertRef`, or its banner stays until it is tapped or swiped away.
+
 Stuck-booking alert (owner 2026-11-05, "1, 2 and 3": the estimate page audit's fix 3 and fix 1's second step; no gate):
 `server/services/estimate-stuck-alert.js` raises one standing bell per estimate (category `estimate_stuck`, dedupeKey
 `estimate_stuck:<estimate id>`) when a customer gets stuck on the estimate page: the 90-day look-ahead found no times,

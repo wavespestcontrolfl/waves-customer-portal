@@ -1467,7 +1467,7 @@ function initScheduledJobs() {
 
   cron.schedule('* * * * *', async () => {
     try {
-      await Promise.all([require('./tech-visit-notifications').flushBundledPushes(), require('./truck-left-stop').askAboutLeftStops()]);
+      await Promise.all([require('./tech-visit-notifications').flushBundledPushes(), require('./truck-left-stop').askAboutLeftStops(), require('./shown-alerts').clearHandledAlerts()]);
     } catch (err) {
       logger.error(`[tech-push-bundle] sweep failed: ${err.message}`);
     }
