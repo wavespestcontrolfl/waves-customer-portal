@@ -24,8 +24,6 @@ import {
   Droplets,
   FileText,
   Link2,
-  MapPin,
-  Phone,
   PenLine,
   ShieldCheck,
 } from "lucide-react";
@@ -37,7 +35,8 @@ import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor }
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
 import { MakerName } from "./BrandLogo";
-import { CardLabel, GmailMark } from "./brandMarks";
+import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
+import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -621,21 +620,9 @@ const STAGE_LABELS = {
   dormant: "Dormant",
 };
 
-const TIER_STYLES = {
-  Platinum: { backgroundColor: "#E5E7EB", color: "#1F2937" },
-  Gold: { backgroundColor: "#D4A017", color: "#FFFFFF" },
-  Silver: { backgroundColor: "#9CA3AF", color: "#FFFFFF" },
-  Bronze: { backgroundColor: "#A16207", color: "#FFFFFF" },
-};
 function TierBadgeV2({ tier }) {
-  if (!tier) return <Badge tone="neutral">No Plan</Badge>;
-  const style = TIER_STYLES[tier];
-  if (!style) return <Badge tone="neutral">{tier}</Badge>;
-  return (
-    <Badge tone="neutral" style={style}>
-      {tier}
-    </Badge>
-  );
+  if (WAVEGUARD_TIERS.includes(tier)) return <TierShield tier={tier} />;
+  return <Badge tone="neutral">{tier || "No Plan"}</Badge>;
 }
 
 // ─── Stage badge — green for active customers, red for everything else ───
@@ -658,24 +645,6 @@ function SectionTitle({ children, className }) {
   return (
     <div className={cn("c360-section-heading text-16 font-semibold text-ink-primary mb-2", className)}>
       {children}
-    </div>
-  );
-}
-
-// ─── Stat card (alert color only for overdue balances) ───────────
-function StatCardV2({ label, value, alert }) {
-  return (
-    <div className="bg-surface-sunken border-hairline border-zinc-200 rounded-md p-3 text-center">
-      {" "}
-      <div className="text-14 text-ink-secondary mb-1">{label}</div>{" "}
-      <div
-        className={cn(
-          "u-nums text-16 font-semibold",
-          alert ? "text-alert-fg" : "text-ink-primary",
-        )}
-      >
-        {value}
-      </div>{" "}
     </div>
   );
 }
@@ -2953,10 +2922,10 @@ function TermiteStationsPanel({ customerId }) {
 
 // ─── Autopay panel ───────────────────────────────────────────────
 const BILLING_LANE_OPTIONS = [
-  { value: "", label: "Not set (legacy — inferred)" },
-  { value: "monthly_membership", label: "Monthly membership — dues cover recurring visits" },
-  { value: "per_visit", label: "Per visit — invoice on completion" },
-  { value: "per_application", label: "Per application — fee collected each visit" },
+  { value: "", label: "Not set" },
+  { value: "monthly_membership", label: "Monthly membership" },
+  { value: "per_visit", label: "Per visit" },
+  { value: "per_application", label: "Per application" },
   { value: "annual_prepay", label: "Annual prepay" },
   { value: "one_time", label: "One-time" },
 ];
@@ -3016,7 +2985,7 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
       <CardBody className="p-4">
         {" "}
         <label htmlFor={`billing-mode-${customerId}`} className="block text-14 text-ink-secondary mb-1">
-          How this customer pays
+          Pays
         </label>{" "}
         <div className="flex items-center gap-2 flex-wrap">
           {" "}
@@ -3029,25 +2998,12 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
           >
             {BILLING_LANE_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>
-                {o.label}
+                {o.value ? o.label : `${inferred} (not set)`}
               </option>
             ))}
           </Select>{" "}
           {saving && <span className="text-14 text-ink-secondary">Saving…</span>}{" "}
         </div>
-        {!mode && (
-          <div className="text-14 text-ink-secondary mt-2">
-            Unset — currently behaves as{" "}
-            <span className="text-ink-primary">{inferred}</span> (inferred from
-            tier + monthly rate).
-          </div>
-        )}
-        {mode === "monthly_membership" && (
-          <div className="text-14 text-ink-secondary mt-2">
-            Dues on the 1st cover recurring plan visits — completions never
-            invoice them.
-          </div>
-        )}
         {msg && (
           <div className="mt-3 px-2 py-2 bg-surface-sunken text-ink-primary rounded-md text-14">
             {msg}
@@ -3060,6 +3016,18 @@ function BillingLanePanelV2({ customerId, billingMode, billingLane, canEdit, onS
         )}
       </CardBody>
     </Card>
+  );
+}
+
+// "Active" says nothing the next charge date does not, so it shows only when there is no date to go by.
+function AutopayStatus({ label, alert, nextCharge }) {
+  if (label === "active" && nextCharge) return null;
+  const working = label === "active" ? "text-[color:var(--waves-ocean)]" : "text-ink-secondary";
+  return (
+    <div className="flex items-center gap-2">
+      <span className={cn("w-2 h-2 rounded-full inline-block bg-current", alert ? "text-alert-fg" : working)} />
+      <span className="text-14 font-medium text-ink-primary capitalize">{label}</span>
+    </div>
   );
 }
 
@@ -3208,22 +3176,7 @@ function AdminAutopayPanelV2({
           <div>
             {" "}
               <div className="text-14 text-ink-secondary mb-1">Auto-pay</div>{" "}
-            <div className="flex items-center gap-2">
-              {" "}
-              <span
-                className={cn(
-                  "w-2 h-2 rounded-full inline-block bg-current",
-                  isAlertState
-                    ? "text-alert-fg"
-                    : stateLabel === "active"
-                        ? "text-[color:var(--waves-ocean)]"
-                        : "text-ink-secondary",
-                )}
-              />{" "}
-                <span className="text-14 font-medium text-ink-primary capitalize">
-                {stateLabel}
-              </span>{" "}
-            </div>
+              <AutopayStatus label={stateLabel} alert={isAlertState} nextCharge={!loadError && state?.next_charge_date} />
             {loadError && (
                 <div role="alert" className="text-14 text-alert-fg mt-2 flex items-center gap-2 flex-wrap">
                 <span>
@@ -3238,14 +3191,7 @@ function AdminAutopayPanelV2({
             )}
             {state && (
                 <div className="text-14 text-ink-secondary mt-2 leading-relaxed">
-                Next charge:{" "}
-                  <span className="u-nums text-ink-primary">
-                  {state.next_charge_date || "—"}
-                </span>
-                {" · "}Day:{" "}
-                  <span className="u-nums text-ink-primary">
-                  {state.billing_day || 1}
-                </span>
+                {state.next_charge_date && <>Next charge {fmtDateOnly(state.next_charge_date)}</>}
                 {state.paused_until && (
                   <>
                     {" · "}Paused until {fmtDate(state.paused_until)}
@@ -3274,7 +3220,7 @@ function AdminAutopayPanelV2({
                 <Button onClick={chargeNow} disabled={charging} className="w-full sm:w-auto">
                 {charging
                   ? "Charging…"
-                  : `Charge now${monthlyRate ? ` ($${parseFloat(monthlyRate).toFixed(2)})` : ""}`}
+                  : `Charge${monthlyRate ? ` $${parseFloat(monthlyRate).toFixed(2)}` : ""}`}
               </Button>
             </div>
           )}
@@ -3431,14 +3377,10 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
             <div className="text-22 text-ink-primary u-nums leading-none">
               {loaded ? fmtCurrency(balance) : loadError ? "—" : "…"}
             </div>
-            <div className="text-14 text-ink-secondary mt-1">
-              {loadError && !loaded
-                ? "Balance unavailable"
-                : "Available to apply to invoices"}
-            </div>
+            {loadError && !loaded && <div className="text-14 text-ink-secondary mt-1">Balance unavailable</div>}
           </div>
           {canEdit && !open && (
-            <Button className="w-full sm:w-auto" disabled={!loaded} onClick={() => setOpen(true)}>Issue credit</Button>
+            <Button aria-label="Add credit" disabled={!loaded} onClick={() => setOpen(true)}>Add</Button>
           )}
         </div>
 
@@ -3567,8 +3509,6 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
               );
             })}
           </div>
-        ) : loaded ? (
-          <div className="text-14 text-ink-secondary">No credit history yet</div>
         ) : null}
       </CardBody>
     </Card>
@@ -3596,18 +3536,14 @@ function AnnualPrepayPanelV2({ activeTerm, onOpen, onSendInvoice }) {
                   </div>
                 )}
               </>
-            ) : (
-              <div className="text-14 text-ink-secondary">
-                No annual prepay term on this account.
-              </div>
-            )}
+            ) : null}
           </div>
           <div className="grid grid-cols-2 gap-2 w-full sm:w-auto">
-            <Button onClick={onSendInvoice} className="w-full">
-              Send prepay invoice
+            <Button aria-label="Send prepay invoice" onClick={onSendInvoice} className="w-full">
+              Invoice
             </Button>
-            <Button onClick={onOpen} className="w-full">
-              Record collected payment
+            <Button aria-label="Record collected payment" onClick={onOpen} className="w-full">
+              Record
             </Button>
           </div>
         </div>
@@ -5003,7 +4939,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
   return (
     <header className="c360-workspace-header">
       <div className="c360-workspace-meta">
-        <StageBadgeV2 stage={c.pipelineStage} />
+        {!["active_customer", "won"].includes(c.pipelineStage) && <StageBadgeV2 stage={c.pipelineStage} />}
         <TierBadgeV2 tier={c.tier} />
         {c.memberSince && (
           <span>
@@ -5020,7 +4956,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             event.currentTarget.focus({ preventScroll: true });
             onMessage();
           }}>
-            Message
+            Text
             {unreadConversations > 0 && (
               <span className="c360-unread-count" aria-label={`${unreadConversations} conversations needing a reply`}>
                 {unreadConversations}
@@ -5032,31 +4968,31 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
         {isAdmin && (
           <>
             {c.phone && <Button className="shrink-0" onClick={() => callViaBridge(c.phone, name, undefined, c.id)}>Call</Button>}
-            <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
-            <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
+            <Link className={linkAction} aria-label="Book appointment" to={bookingUrl(c.id)}>Book</Link>
+            <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Quote</Link>
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
             <Button className="shrink-0" onClick={onEdit}>Edit</Button>
-            {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
+            {c.phone && <Button className="shrink-0" aria-label="Send link" onClick={onSendLink}>Link</Button>}
           </>
         )}
       </div>
       <div className="c360-workspace-contact" aria-label="Contact details">
-        {c.phone && <span><Phone size={16} aria-hidden="true" />{phoneLabel(c.phone)}</span>}
+        {c.phone && <span><PhoneMark size={20} />{phoneLabel(c.phone)}</span>}
         {c.email && (
           <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(c.email)}`} target="_blank" rel="noopener noreferrer">
-            <GmailMark size={16} />{c.email}
+            <GmailMark size={20} />{c.email}
           </a>
         )}
         {address && (
           <a href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer">
-            <MapPin size={16} aria-hidden="true" />{address}
+            <MapsMark size={20} />{address}
           </a>
         )}
       </div>
       {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
-          <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
+          <summary>Contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
           {contacts.map((contact, index) => (
             <div key={index}>
               <span>{contact.name || `Service contact ${index + 1}`}</span>
@@ -5201,8 +5137,10 @@ function CustomerWorkspaceNavigation({
   );
 }
 // One save at a time, and a good save clears the last error.
-function CustomerReviewSwitch({ c, customerId, setData, setProfileActionErr }) {
+// The review flag is stripped from a technician's copy: the switch would read off for every customer.
+function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActionErr }) {
   const [saving, setSaving] = useState(false);
+  if (!isAdmin) return null;
   const patch = (fields) =>
     setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
   const save = async (val) => {
@@ -5263,8 +5201,6 @@ function CustomerProfileOverview({
   accountProperties,
   onSelectCustomer,
   addressNeighbors,
-  setData,
-  setProfileActionErr,
   reloadCustomer,
   addressReview,
 }) {
@@ -5408,19 +5344,23 @@ function CustomerProfileOverview({
           </div>{" "}
         </div>
       )}
-      {/* The review flag is stripped from a technician's copy: the switch would read off for every customer. */}
-      {isAdmin && (
-        <CustomerReviewSwitch c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} />
-      )}
     </div>
   );
 }
 
 // The customer's payments, each with a Refund button while money is left to refund.
+// A payment that is simply paid needs no badge.
+function PaymentBadge({ payment, refund, failed }) {
+  if (refund.full) return <Badge tone="alert">Refunded</Badge>;
+  if (refund.partial) return <Badge tone="alert">{refund.refundedCents > 0 ? `${fmtCurrency(refund.refundedCents / 100)} refunded` : "Partial refund"}</Badge>;
+  if (payment.status === "paid") return null;
+  return <Badge tone={failed ? "alert" : invoiceStatusTone(payment)}>{statusLabel(payment.status)}</Badge>;
+}
+
 function CustomerPaymentHistory({ payments, setRefundPayment }) {
   return (
     <>
-      <SectionTitle>Payment History ({payments.length})</SectionTitle>
+      <SectionTitle>Payments</SectionTitle>
       {payments.slice(0, 10).map((p, i) => {
         const refundState = paymentRefundState(p);
         const isFailed = p.status === "failed";
@@ -5439,19 +5379,7 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
                 >
                   {fmtCurrency(p.amount)}
                 </span>
-                <Badge
-                  tone={
-                    refundState.full || refundState.partial || isFailed
-                      ? "alert"
-                      : invoiceStatusTone(p)
-                  }
-                >
-                  {refundState.full
-                    ? "Refunded"
-                    : refundState.partial
-                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
-                      : statusLabel(p.status)}
-                </Badge>
+                <PaymentBadge payment={p} refund={refundState} failed={isFailed} />
               </div>
               <div className="text-ink-secondary [overflow-wrap:anywhere]">
                 <CardLabel brand={p.last_four && p.card_brand}>
@@ -5474,6 +5402,45 @@ function CustomerPaymentHistory({ payments, setRefundPayment }) {
         );
       })}
     </>
+  );
+}
+
+// One invoice: when, its number, how much. Only one that is not simply paid says more.
+function InvoiceRow({ inv, customerId }) {
+  const paid = inv.status === "paid";
+  const alert = invoiceStatusTone(inv) === "alert";
+  // Payments and account credit both lower what is owed.
+  const partLeft = !paid && Number(inv.amount_due) > 0 && Number(inv.amount_due) !== Number(inv.total ?? inv.amount_due);
+  return (
+    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={`/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`}>
+      <span className="min-w-0">
+        <span className="block text-16 font-medium text-ink-primary">{fmtDate(inv.created_at || inv.invoice_date)}</span>
+        <span className="block text-14 text-ink-secondary">#{inv.invoice_number || inv.id.slice(0, 8)}</span>
+      </span>
+      <span className="text-right">
+        <span className="block text-16 u-nums text-ink-primary">{fmtCurrency(inv.total ?? inv.amount_due)}</span>
+        {!paid && <span className={cn("block text-14", alert ? "text-alert-fg" : "text-ink-secondary")}>{statusLabel(inv.status)}</span>}
+        {partLeft && <span className="block text-14 u-nums text-ink-secondary">{fmtCurrency(inv.amount_due)} left</span>}
+      </span>
+    </AdminLink>
+  );
+}
+
+// Facts that are read, not acted on, so they close the tab. Discounts and the referral code are on Summary.
+function BillingFacts({ c }) {
+  const rows = [
+    ["Monthly rate", c.billingMode === "monthly_membership" && fmtCurrency(c.monthlyRate)],
+    ["Lifetime revenue", fmtCurrency(c.lifetimeRevenue)],
+  ].filter(([, value]) => value);
+  return (
+    <div className="mb-4 divide-y divide-zinc-200">
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex justify-between gap-3 py-2 text-14">
+          <span className="text-ink-secondary">{label}</span>
+          <span className="u-nums text-ink-primary">{value}</span>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -5504,126 +5471,51 @@ function CustomerProfileBilling({
   return (
     <div className="c360-billing-content">
       {" "}
-      <div className="c360-billing-grid grid grid-cols-4 gap-3 mb-4">
-        {" "}
-        <StatCardV2
-          label="Open balance"
-          value={fmtCurrency(balanceOwed)}
-          alert={balanceOwed > 0}
-        />{" "}
-        <StatCardV2
-          label="Overdue balance"
-          value={fmtCurrency(overdueBalance)}
-          alert={overdueBalance > 0}
-        />
-        <StatCardV2
-          label={
-            c.billingMode === "monthly_membership"
-              ? "Monthly rate"
-              : "Billing arrangement"
-          }
-          value={
-            c.billingMode === "monthly_membership"
-              ? fmtCurrency(c.monthlyRate)
-              : {
-                  per_visit: "Per application",
-                  per_application: "Per application",
-                  annual_prepay: "Annual prepay",
-                  one_time: "One-time",
-                }[c.billingMode] || "Not set"
-          }
-        />
-        <StatCardV2
-          label="Lifetime Revenue"
-          value={fmtCurrency(c.lifetimeRevenue)}
-        />{" "}
-      </div>{" "}
+      <div className="mb-6 flex items-baseline justify-between gap-3">
+        <SectionTitle className="mb-0">Balance</SectionTitle>
+        <div className="text-right">
+          <strong className="text-18 u-nums text-ink-primary">{balanceOwed === null ? "Unverified" : fmtCurrency(balanceOwed)}</strong>
+          {overdueBalance > 0 && <div className="text-14 u-nums text-alert-fg">{fmtCurrency(overdueBalance)} overdue</div>}
+        </div>
+      </div>
       {(c.servicePausedAt ||
         displayedAnnualPrepayTerm ||
         data.prepaidPlans?.length > 0 ||
         collectionHold.showsNotice) &&
         billingSummary}
       <div className="c360-invoices-heading">
-        <SectionTitle>Recent invoices ({invoices.length})</SectionTitle>
+        <SectionTitle>Invoices</SectionTitle>
       </div>
       {invoices.length > 0 ? (
-        <Table className="mb-4" layout="records">
-
-          <THead>
-
-            <TR>
-
-              <TH>Invoice</TH>
-              <TH>Date</TH>
-              <TH align="right">Amount</TH>
-              <TH align="right">Paid</TH>
-              <TH>Status</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {invoices.map((inv, i) => (
-              <TR key={i}>
-                <TD>
-                  <AdminLink
-                    className="c360-invoice-reference u-focus-ring"
-                    href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
-                  >
-                    #{inv.invoice_number || inv.id.slice(0, 8)}
-                  </AdminLink>
-                </TD>
-                <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
-                <TD align="right" className="u-nums" data-label="Amount">
-                  {fmtCurrency(inv.amount_due)}
-                </TD>
-                <TD align="right" className="u-nums" data-label="Paid">
-                  {fmtCurrency(inv.amount_paid)}
-                </TD>
-                <TD data-label="Status">
-                  {" "}
-                  <Badge className="justify-self-start" tone={invoiceStatusTone(inv)}>
-                    {statusLabel(inv.status)}
-                  </Badge>{" "}
-                </TD>
-              </TR>
-            ))}
-          </TBody>
-        </Table>
+        <div className="mb-3 divide-y divide-zinc-200">
+          {invoices.map((inv) => <InvoiceRow key={inv.id} inv={inv} customerId={c.id} />)}
+        </div>
       ) : (
         <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
       <AdminLink
         className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
+        aria-label="All invoices"
         href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
       >
-        All invoices
+        All
       </AdminLink>
       {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">
           {" "}
-          <SectionTitle>Cards on File ({cards.length})</SectionTitle>
-          {cards.map((cd, i) => (
-            <div
-              key={i}
-              className="px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md mb-2 text-14 flex justify-between items-center gap-2"
-            >
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
-                  <CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel>
-                  {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
+          <SectionTitle>Cards</SectionTitle>
+          <div className="mb-4 divide-y divide-zinc-200">
+            {cards.map((cd, i) => (
+              <div key={i} className="flex items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="text-16 font-medium text-ink-primary"><CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel></div>
+                  <div className="mt-1 text-14 u-nums text-ink-secondary">{[cd.is_default && cards.length > 1 && "Default", cd.exp_month && `Expires ${cd.exp_month}/${cd.exp_year}`].filter(Boolean).join(" · ")}</div>
                 </div>
-                {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
+                {isAdmin && <Button className="shrink-0" aria-label={`Remove ${paymentMethodLabel(cd)}`} onClick={() => setRemovePaymentMethod(cd)}>Remove</Button>}
               </div>
-              {isAdmin && (
-                <Button
-                  variant="ghost"
-                  onClick={() => setRemovePaymentMethod(cd)}
-                >
-                  Remove
-                </Button>
-              )}
-            </div>
-          ))}
+            ))}
+          </div>
         </div>
       )}
       <BillingLanePanelV2
@@ -5654,12 +5546,13 @@ function CustomerProfileBilling({
         onOpen={() => setAnnualPrepayOpen(true)}
         onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
       />
-      <Customer360Estimates estimates={data.estimates || []} />
+      {data.estimates?.length > 0 && <Customer360Estimates estimates={data.estimates} />}
+      <BillingFacts c={c} />
       {isAdmin && (
-        <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
-          <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelSignupOpen(true)}>Cancel signup…</Button>
+        <div className="mt-6 grid auto-cols-fr grid-flow-col gap-2 sm:flex">
+          <Button className="w-full sm:w-auto" onClick={() => setCancelSignupOpen(true)}>Cancel signup</Button>
           {data.cancelPlanEnabled && (
-            <Button variant="ghost" className="w-full sm:w-auto" onClick={() => setCancelPlanOpen(true)}>Cancel plan…</Button>
+            <Button className="w-full sm:w-auto" onClick={() => setCancelPlanOpen(true)}>Cancel plan</Button>
           )}
         </div>
       )}
@@ -8457,8 +8350,8 @@ function CustomerRecipientDetails({
           {recipientPrefsSaving
             ? "Saving…"
             : recipientPrefsDirty
-              ? "Save recipients"
-              : "Recipients saved"}
+              ? "Save"
+              : "Saved"}
         </Button>
         {recipientPrefsErr && (
           <div className="mb-3 text-14 text-alert-fg">{recipientPrefsErr}</div>
@@ -9381,7 +9274,7 @@ function useCustomerMessages({
   const previewOnly = isAdmin && !messageOpened;
   const threadWanted = !loading;
   const adminHistory = useCustomerHistory({
-    customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 1 : 50,
+    customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 10 : 50,
     query: new URLSearchParams({ channel: commsChannel }).toString(),
     revision: `${profileReloadKey}:${commsRevision}`,
   });
@@ -10121,7 +10014,7 @@ export default function Customer360ProfileV2({
   );
 
   const sections = {
-    contacts: recipientDetails,
+    contacts: <>{recipientDetails}<CustomerReviewSwitch isAdmin={isAdmin} c={c} customerId={customerId} setData={setData} setProfileActionErr={setProfileActionErr} /></>,
     overview: (
       <CustomerProfileOverview
         isAdmin={isAdmin}
@@ -10143,8 +10036,6 @@ export default function Customer360ProfileV2({
         accountProperties={accountProperties}
         onSelectCustomer={guardedSelectCustomer}
         addressNeighbors={addressNeighbors}
-        setData={setData}
-        setProfileActionErr={setProfileActionErr}
         reloadCustomer={reloadCustomer}
         addressReview={isAdmin ? (
           <CustomerGeocodeReviewPanel

@@ -42,3 +42,4 @@ Fetched: 2026-12-21.
 | `indexnow.png` | IndexNow | `https://www.bing.com/sa/simg/favicon-trans-bg-blue-mg-png.png` | Official Bing / IndexNow icon PNG |
 | `sam-gov.ico` | SAM.gov | `https://sam.gov/themes/custom/uswds_samgov/favicon.ico` (linked from `https://sam.gov/`) | Official SAM.gov site icon |
 | `perplexity.svg` | Perplexity | `https://www.perplexity.ai/favicon.svg` (linked from `https://www.perplexity.ai/`) | Official Perplexity SVG mark |
+| `phone.svg` | Phone number on staff screens | drawn for Waves | Not vendor art: our own green phone tile |

@@ -37,6 +37,22 @@ describe("useCanAccessCalls", () => {
     expect(screen.getByTestId("probe")).toHaveTextContent("false");
   });
 
+  it("is true for a technician who may use office messages, in either shell", () => {
+    renderInShell({ role: "technician", canUseOfficeMessages: true }, <Probe />);
+    expect(screen.getByTestId("probe")).toHaveTextContent("true");
+    cleanup();
+    render(
+      <MemoryRouter initialEntries={["/admin/today"]}>
+        <Routes>
+          <Route path="/admin/today" element={<Outlet context={{ techRole: "technician", staffProfile: { role: "technician", canUseOfficeMessages: true } }} />}>
+            <Route index element={<Probe />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(screen.getByTestId("probe")).toHaveTextContent("true");
+  });
+
   it("is false for a technician under /admin/today, where the field shell hands down techRole and no user", () => {
     const renderToday = (techRole, child) => render(
       <MemoryRouter initialEntries={["/admin/today"]}>

@@ -65,7 +65,8 @@ describe('matcher', () => {
       ['POST', '/api/admin/communications/call'], ['POST', '/api/admin/communications/conversations/triage'],
       ['GET', '/api/ai/admin/calls'], ['GET', `/api/admin/call-recordings/audio/${ID}`], ['GET', `/api/admin/call-recordings/calls/${ID}/intelligence`],
       ['GET', '/api/admin/voicemail/summary'], ['DELETE', `/api/admin/voicemail/${ID}/done`],
-      ['GET', '/api/admin/leads/followup-queue'],
+      ['GET', '/api/admin/portal-inbox'], ['POST', '/api/admin/portal-inbox/reply'], ['PATCH', `/api/admin/requests/${ID}`],
+      ['PUT', `/api/ai/admin/escalations/${ID}`], ['PUT', `/api/admin/notifications/${ID}/done`], ['GET', '/api/admin/leads/followup-queue'],
     ]) {
       expect([path, scope.technicianMayReach(method, path), scope.technicianMayReach(method, path, on)]).toEqual([path, false, true]);
     }

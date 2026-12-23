@@ -179,6 +179,7 @@ import {
   cn,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
+import { usesOfficeMessages } from "../../hooks/useStaffRole";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
@@ -415,12 +416,12 @@ function useVisitedTabs(initialTab, activeTab) {
 }
 
 // One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
-function CallsPanelMount({ isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
+function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
   const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
-  if (!isAdmin || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
+  if (!open || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
   return (
     <div hidden={!view}>
-      <CallLogTabV2 active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
+      <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
     </div>
   );
 }
@@ -445,8 +446,16 @@ const TABS = [
   { key: "emergency", label: "Emergency", hiddenFromNav: true },
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
-// Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
-const TECH_TABS = ["sms", "emergency", "owed"].map((key) => TABS.find((tab) => tab.key === key));
+// Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
+// Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail, the Portal tab and the Queue.
+const tabsNamed = (keys) => TABS.filter((tab) => keys.includes(tab.key));
+const TECH_TABS = tabsNamed(["sms", "emergency", "owed"]);
+const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["sms", "calls", "voicemail", "portal", "queue", "owed", "emergency"]);
+const isOwnRouteTechnician = (user) => user.role === "technician" && !usesOfficeMessages(user);
+function tabsFor(user) {
+  if (user?.role === "admin") return TABS;
+  return usesOfficeMessages(user) ? OFFICE_MESSAGES_TECH_TABS : TECH_TABS;
+}
 const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
 function parseCommunicationsHashTab(hashValue, tabs) {
@@ -649,7 +658,7 @@ function latestInboundContext(messages) {
 }
 
 function SmsLogItemV2({ msg: m, onReply }) {
-  // "Call" rides the owner-only call bridge: a technician gets no button.
+  // "Call" rides the call bridge: a technician without office messages gets no button.
   const canCall = useCanAccessCalls();
   const [expanded, setExpanded] = useState(false);
   const [copyLabel, setCopyLabel] = useState("Copy");
@@ -805,7 +814,9 @@ function mergeThreadIdentity(thread, m) {
     thread.customerName = m.customerName;
   }
 }
-const profileCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
+const profileCustomerIdOf = (t) => (t.messages?.some((m) => m.profileClosed) ? null : anyCustomerIdOf(t));
+// A customer's thread is never offered as spam, whether or not this login opens their profile.
+const anyCustomerIdOf = (t) => t.profileCustomerId || t.linkedCustomerId || t.customerId || t.householdContact?.customerId || null;
 function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadData, searchRef) {
   if (Array.isArray(refreshedMessages) && refreshedMessages.length) {
     setMessages((prev) => mergeSmsMessages(prev, refreshedMessages, { reconcileHousehold: true }));
@@ -1023,14 +1034,14 @@ function ConversationViewV2({
   thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts, active,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
-  // "Call" rides the owner-only call bridge: a technician gets no button.
+  // "Call" rides the call bridge: a technician without office messages gets no button.
   const canCall = useCanAccessCalls();
   const contactPhone = thread.contactPhone;
   const contactName = thread.customerName || contactPhone;
   const profileCustomerId = profileCustomerIdOf(thread);
   const canOpenProfile = !!(thread.customerName && profileCustomerId);
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
-  const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
+  const canMarkSpam = !anyCustomerIdOf(thread) && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
   const { spamTagged, canNotSpam, callViaBridge, callDialog } = useConversationActions(thread, canCall, onNotSpam);
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
@@ -1689,8 +1700,7 @@ export function SmsTab({
   const routeNeedsResponse = new URLSearchParams(location.search).get("needsResponse") === "true";
   const staff = smsOutletContext?.user || {};
   const smsIsAdminRole = staff.role === "admin";
-  // Deferred sends are office-only: the server replays a queued text later with
-  // no re-check of the sender's route, so a technician login only sends now.
+  // A queued text is sent later with no re-check of the sender's route, so a technician login only sends now.
   const smsIsTechnicianRole = smsOutletContext?.user?.role === "technician";
   const navigate = useNavigate();
   const [inboxRows, setMessages] = useState([]);
@@ -3979,7 +3989,7 @@ export function SmsTab({
             olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
             highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
+            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={isOwnRouteTechnician(staff)}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
             isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
@@ -4532,7 +4542,7 @@ export function SmsTab({
         </div>
       )}
       {/* Thread list / log */}
-      {smsIsTechnicianRole && !customer && !chatOpen && <OwnLineMissedCalls />}
+      {isOwnRouteTechnician(staff) && !customer && !chatOpen && <OwnLineMissedCalls />}
       {chatOpen ? null : smsView === "threads" ? (
         <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />
@@ -4578,7 +4588,7 @@ export function SmsTab({
                           {!t.waitLabel && <span className="font-mono text-14 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
-                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
+                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={isOwnRouteTechnician(staff)} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
                         </InboxRowActions>
                       </div>
                       <div className="w-2 flex-shrink-0 flex justify-center">
@@ -4682,9 +4692,9 @@ export default function CommunicationsPageV2() {
   const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   // Server-verified role from the shell's Outlet context (never localStorage).
-  const outletContext = useOutletContext();
-  const isAdminRole = outletContext?.user?.role === "admin";
-  const tabs = isAdminRole ? TABS : TECH_TABS;
+  const staffUser = useOutletContext()?.user;
+  const isAdminRole = staffUser?.role === "admin";
+  const tabs = tabsFor(staffUser);
   // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
   // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
   // countSetters, which keep one identity for the life of the page.
@@ -4762,14 +4772,14 @@ export default function CommunicationsPageV2() {
       <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
         <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading email…</div>}>
-          <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
+          <EmailPage key={staffUser.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
       {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
-        <CallsPanelMount isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
+        <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
         {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}

@@ -5492,7 +5492,8 @@ router.post('/:lawnFastServiceId/lawn-fast/watering-preview', async (req, res, n
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/treatment-guide?assessmentId=
+// GET /api/admin/dispatch/:lawnFastServiceId/lawn-fast/treatment-guide?assessmentId=&weeds=dollarweed,sedge
+// (`weeds`: the known weed keys the technician's note names, never its words; see shared/lawn-named-weeds.cjs)
 // The "Suggested from this lawn" cards for the visit's confirmed lawn assessment (owner 2026-10-08):
 // one card per photo finding from a fixed rule table, each with its check to do first and a product
 // the technician taps. Read-only; no model call. Dark behind GATE_LAWN_TREATMENT_GUIDE (404
@@ -5504,7 +5505,8 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
     const serviceId = await lawnFastRequestId(req, res);
     if (!serviceId) return;
     const productIds = lawnFastProductIds(req);
-    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
+    const namedWeeds = require('../../shared/lawn-named-weeds.cjs').parseWeedKeys(req.query.weeds);
+    const result = await require('../services/lawn-fast-complete').buildLawnTreatmentGuide({ serviceId, assessmentId: req.query.assessmentId, ...(namedWeeds.length ? { namedWeeds } : {}), ...(productIds ? { productIds } : {}), ...(confirmedChinchNymphsRequest(req) ? { confirmedChinchNymphs: true } : {}) });
     if (!result.ok) {
       const status = TREATMENT_GUIDE_STATUS[result.reason] || recapStatusForReason(result.reason);
       return res.status(status).json({ error: result.reason, code: result.reason });
@@ -5519,7 +5521,7 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
 // Starts the completion's lawn recommendation call before the Complete tap, so the completion does not wait on it (report
 // speed plan step 4, owner 2026-11-19). Answers 202 once the call is running; the answer stays in the server's memory and
 // the completion uses it only when the saved visit matches. Writes nothing, sends nothing; one paid model call unless an
-// answer for the same scores and products is already held. Dark behind GATE_LAWN_REC_PREPARE (404 {enabled:false} while
+// answer for the same observations and products is already held. Dark behind GATE_LAWN_REC_PREPARE (404 {enabled:false} while
 // off, nothing read). See services/lawn-fast-complete.js prepareLawnRecommendations.
 const PREPARE_RECOMMENDATIONS_STATUS = { invalid_assessment: 400, invalid_products: 400, not_found: 404, not_eligible: 409, not_confirmed: 409, not_usable: 409 };
 router.post('/:lawnFastServiceId/lawn-fast/prepare-recommendations', async (req, res, next) => {
