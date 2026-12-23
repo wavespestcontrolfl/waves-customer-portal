@@ -141,6 +141,33 @@ describe("a price box", () => {
   });
 });
 
+describe("a percent box", () => {
+  it("opens with the percent it shows and stores the share", async () => {
+    stored.setting = { discount: 0.15 };
+    await open("Labor & fees", "Discount");
+    expect(cell("Discount")).toHaveTextContent(/^15%$/);
+    fireEvent.click(cell("Discount"));
+    expect(screen.getByRole("spinbutton")).toHaveValue(15);
+    fireEvent.blur(screen.getByRole("spinbutton")); // untouched
+    expect(saves).toEqual([]);
+    type(cell("Discount"), "20");
+    await unlocked();
+    expect(saves).toEqual([{ path: "/test_fees", data: { discount: 0.2 }, expected: { discount: 0.15 } }]);
+    expect(cell("Discount")).toHaveTextContent(/^20%$/);
+  });
+
+  it("saves nothing for the old way to type it, says what to type, and takes the percent after that", async () => {
+    await open("WaveGuard", "Service discount rules");
+    type(screen.getByTitle("Click to edit"), "0.2");
+    expect(screen.getByRole("alert")).toHaveTextContent("Type a percent, such as 20 for 20%");
+    expect(screen.getByRole("spinbutton")).toHaveValue(0.2);
+    expect(saves).toEqual([]);
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "20" } });
+    fireEvent.keyDown(screen.getByRole("spinbutton"), { key: "Enter" });
+    await waitFor(() => expect(saves).toEqual([{ path: "/discount-rules/lawn_care", max_discount_pct: 0.2 }]));
+  });
+});
+
 describe("one save at a time", () => {
   it("opens no second box during a save, and builds the next edit on the saved one", async () => {
     const held = heldAnswers();
@@ -390,7 +417,7 @@ describe("lawn prices and discount rules", () => {
   it("shows the discount the database kept, and a refused one not at all", async () => {
     await open("WaveGuard", "Service discount rules");
     answer = () => { stored.rule = { ...stored.rule, max_discount_pct: "0.13" }; return reply({ success: true }); };
-    type(screen.getByTitle("Click to edit"), "0.125");
+    type(screen.getByTitle("Click to edit"), "12.5");
     await waitFor(() => expect(screen.getByTitle("Click to edit")).toHaveTextContent("13%"));
 
     answer = () => reply({ error: "tier_qualifier must be a boolean" }, 400);

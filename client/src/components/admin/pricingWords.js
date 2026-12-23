@@ -84,7 +84,7 @@ const isMoney = (configKey, path) => {
   return ALL_MONEY.includes(configKey) || Boolean(SOME_MONEY[configKey]?.test(key)) || MONEY_GROUPS.test(path.at(-2)) || (MONEY.test(key) && !NOT_MONEY.test(key));
 };
 
-// The unit beside a number: dollars, minutes, a multiple, or a share, which also reads as a percent.
+// The unit beside a number: dollars, minutes, a multiple, or a share, which reads as a percent.
 // Hours, days, ounces, feet and counts are in the label.
 const MINUTES = /minutes|[a-z](_min|Min)$|^minPer1000$/i;
 const TIMES = /multiplier|factor|markup|^density_|^cap$/i;
@@ -102,11 +102,18 @@ export const unitOf = (configKey, path) => {
   return configKey === "mosquito_pressure" || SHARE.test(key) ? "share" : "";
 };
 const numberText = (value) => value.toLocaleString("en-US", { minimumFractionDigits: value % 1 ? 2 : 0, maximumFractionDigits: 6 });
-// The stored number comes first, because it is the one typed.
+// A share is stored as 0.15, and shown and typed as a percent: 15. toFixed drops the noise of the
+// division, so 15 is stored as 0.15 and 52.94 as 0.5294.
+export const isPercent = (unit) => unit === "share" || unit === "percent";
+export const toTyped = (value, unit) => isPercent(unit) ? Number((value * 100).toFixed(4)) : value;
+export const toStored = (typed, unit) => isPercent(unit) ? Number((typed / 100).toFixed(6)) : typed;
+// 0.2 in a percent box is most likely the old way to write 20%, and no price share is 100% or more.
+// A share that is already under 1% can be changed to another small one.
+export const percentProblem = (typed, stored) => typed === 0 || (typed >= 1 && typed < 100) || (typed > 0 && typed < 1 && stored > 0 && stored < 0.01) ? "" : "Type a percent, such as 20 for 20%";
 export const valueText = (value, unit) => {
   if (unit === "money") return `${value < 0 ? "-" : ""}$${numberText(Math.abs(value))}`;
-  if (unit === "percent") return `${numberText(Number((value * 100).toFixed(4)))}%`;
-  return numberText(value) + ({ min: " min", times: "×", share: ` (${numberText(Number((value * 100).toFixed(4)))}%)` }[unit] || "");
+  if (isPercent(unit)) return `${numberText(toTyped(value, unit))}%`;
+  return numberText(value) + ({ min: " min", times: "×" }[unit] || "");
 };
 
 // Every label a setting shows, for search.

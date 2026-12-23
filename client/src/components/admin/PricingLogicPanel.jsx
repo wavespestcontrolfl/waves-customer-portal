@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -25,7 +25,7 @@ import {
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { formatETDateTime } from "../../lib/timezone";
 import { cn } from "../ui/cn";
-import { fieldLabel, isShown, labelsIn, listText, rowCount, settingTitle, sizeKey, sizeLabel, unitOf, valueText } from "./pricingWords";
+import { fieldLabel, isShown, labelsIn, listText, rowCount, percentProblem, isPercent, settingTitle, sizeKey, sizeLabel, toStored, toTyped, unitOf, valueText } from "./pricingWords";
 
 const canEditPricing = () => getAdminUser()?.role === "admin";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -211,20 +211,27 @@ function JsonBlock({ title, value }) {
   return <div><div className="mb-1 font-medium text-zinc-900">{title}</div><pre className="max-h-48 overflow-auto rounded-md border-hairline border-zinc-200 bg-white p-3 text-ui-body text-zinc-700 u-nums">{value == null ? "—" : prettyJson(value)}</pre></div>;
 }
 
-// The number shown is the number stored and typed, with its unit: 0.35 reads "0.35 (35%)". The
-// unit "percent" is for the one column that shows only the percent.
+// The number shown is the number typed, with its unit. A percent is stored as a share: 20 is saved as 0.2.
 function EditCell({ value, unit, disabled, locked, onSave }) {
   const [draft, setDraft] = useState(null); // the typed text, or null while closed
+  const [problem, setProblem] = useState("");
+  const problemId = useId();
   useEffect(() => { if (locked) setDraft(null); }, [locked]); // prices can change while locked
   const type = typeof value === "number" ? "number" : "text";
+  const percent = type === "number" && isPercent(unit);
+  const open = () => { setProblem(""); setDraft(String(type === "number" ? toTyped(value, unit) : value)); };
   const finish = () => {
-    setDraft(null);
-    const next = type === "number" ? Number(draft) : draft;
+    const typed = type === "number" ? Number(draft) : draft;
     // A blank box is no edit, never a zero. A typed 0 is an edit.
-    if (draft.trim() !== "" && !Number.isNaN(next) && next !== value) onSave(next);
+    const edited = draft.trim() !== "" && !Number.isNaN(typed) && typed !== (type === "number" ? toTyped(value, unit) : value);
+    const wrong = edited && percent ? percentProblem(typed, value) : "";
+    setProblem(wrong);
+    if (wrong) return; // the box stays open, with what to type
+    setDraft(null);
+    if (edited) onSave(type === "number" ? toStored(typed, unit) : typed);
   };
-  if (draft !== null) return <Input autoFocus type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="w-20 text-right u-nums" />;
-  return <button type="button" disabled={disabled} aria-busy={locked} onClick={() => setDraft(String(value))} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{type === "number" ? valueText(value, unit) : value}</button>;
+  if (draft !== null) return <span className="inline-flex flex-col items-end"><span className="inline-flex items-center gap-1"><Input autoFocus aria-invalid={Boolean(problem)} aria-describedby={problem ? problemId : undefined} type={type} value={draft} onChange={(event) => setDraft(event.target.value)} onBlur={finish} onKeyDown={(event) => { if (event.key === "Enter") finish(); if (event.key === "Escape") setDraft(null); }} className="w-20 text-right u-nums" />{percent && <span aria-hidden>%</span>}</span>{problem && <span id={problemId} role="alert" className="text-14 text-alert-fg">{problem}</span>}</span>;
+  return <button type="button" disabled={disabled} aria-busy={locked} onClick={open} className="min-h-11 min-w-11 rounded-sm px-2 text-right text-ui-body text-zinc-900 u-focus-ring u-nums enabled:hover:bg-zinc-100 disabled:cursor-default aria-busy:opacity-50" title={canEditPricing() ? "Click to edit" : "Read-only — pricing edits are admin-only"}>{type === "number" ? valueText(value, unit) : value}</button>;
 }
 
 // One stored value: a switch for yes or no, a box for a number or a word, a dash
