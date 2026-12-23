@@ -170,6 +170,14 @@ function PrepaidNote({ seriesCtx, service, amount }) {
   );
 }
 
+// A visit nobody has priced is not a free one, so it never reads $0.00. The server says why a visit bills nothing.
+function visitAmountText(service, price, amount) {
+  const { kind, reason } = service.billingLane?.prediction || {};
+  const unpriced = price === 0 && !service.isCallback && !service.checkoutInvoiceId
+    && [undefined, 'no_amount_on_file', 'payer'].includes(reason || kind);
+  return unpriced ? 'No price yet' : `$${amount.toFixed(2)}`;
+}
+
 function VisitTotalRow({ total, prepaidCovered, siblingCoverage, siblingNeedsReview }) {
   return (
     <div className="py-3 flex items-center justify-between">
@@ -635,8 +643,8 @@ export default function MobileAppointmentDetailSheet({
   // read $0.00 — the monthlyRate fallback figure looks like a bill due when
   // the customer already paid the year up front. Partially prepaid visits
   // (prepaidAmt < total) keep the real figures and the checkout path.
-  const displayBasePrice = (prepaidCovered || siblingCoveredInvoice || siblingNeedsReview) ? 0 : baseServicePrice;
-  const displayTotal = (prepaidCovered || siblingCoveredInvoice || siblingNeedsReview) ? 0 : total;
+  const nothingToCollect = prepaidCovered || siblingCoveredInvoice || siblingNeedsReview;
+  const amountText = (amount) => visitAmountText(service, price, nothingToCollect ? 0 : amount);
   // Invoice already attached to this visit (accept-minted first-visit
   // setup+application invoice, or a tech pre-mint). It's what completion /
   // Charge-now actually collects, so surface its breakdown — the per-visit
@@ -1011,7 +1019,7 @@ export default function MobileAppointmentDetailSheet({
               </div>
             </div>
             <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
-              ${displayBasePrice.toFixed(2)}
+              {amountText(baseServicePrice)}
             </div>
           </div>
 
@@ -1035,7 +1043,7 @@ export default function MobileAppointmentDetailSheet({
           ))}
 
           <VisitTotalRow
-            total={`$${displayTotal.toFixed(2)}`}
+            total={amountText(total)}
             prepaidCovered={prepaidCovered} siblingCoverage={siblingCoverage} siblingNeedsReview={siblingNeedsReview}
           />
 

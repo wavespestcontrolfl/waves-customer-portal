@@ -206,6 +206,22 @@ describe('MobileAppointmentDetailSheet money-gap warning', () => {
     expect(screen.getByText(/no rate or price is set, and there is no card on file/i)).toBeInTheDocument();
   });
 
+  it('says a visit nobody priced has no price yet, and a free one is $0.00', () => {
+    const shows = (prediction, extra = {}) => {
+      const service = { ...GAP_SERVICE, ...extra, billingLane: prediction && { ...GAP_SERVICE.billingLane, prediction } };
+      const { unmount } = render(<MobileAppointmentDetailSheet service={service} onClose={() => {}} />);
+      const counts = [screen.queryAllByText('No price yet').length, screen.queryAllByText('$0.00').length];
+      unmount();
+      return counts;
+    };
+    expect(shows(GAP_SERVICE.billingLane.prediction)).toEqual([2, 0]);
+    expect(shows(null)).toEqual([2, 0]);
+    expect(shows({ kind: 'payer', amount: 0 })).toEqual([2, 0]);
+    expect(shows({ kind: 'no_charge', amount: 0, reason: 'fully_discounted' })).toEqual([0, 2]);
+    expect(shows({ kind: 'covered_membership', amount: 0 })).toEqual([0, 2]);
+    expect(shows(null, { isCallback: true })).toEqual([0, 2]);
+  });
+
   it('drops the card clause when the customer has a payment method', () => {
     render(
       <MobileAppointmentDetailSheet
