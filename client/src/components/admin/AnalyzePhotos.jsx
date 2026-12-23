@@ -33,6 +33,85 @@ export function collectAnalyzablePhotos(messages, allowedMime) {
   return items;
 }
 
+// Why these photos cannot be analyzed together, or "".
+function selectionProblem(selected, fixedCustomerId) {
+  if (!selected.length) return "Select at least one photo.";
+  // General inbox: thread membership is keyed by phone, and a shared or
+  // reassigned number can hold messages from more than one customer — the
+  // open thread's own customerId is not trustworthy enough to attribute a
+  // submission. Derive it from the SELECTED photos' own messages instead,
+  // and refuse to guess when they disagree. Mirrors the server's
+  // resolveMessagePhotos: null (an unlinked message) is a DISTINCT
+  // ownership state, not "no opinion" — filtering it out first would let
+  // a customer-linked photo mixed with an unlinked one silently pass as
+  // "one distinct customer". The Customer 360-embedded composer is
+  // exempt: fixedCustomerId there is the mount's own prop, not a thread
+  // guess.
+  const owners = new Set(selected.map((p) => p.customerId || null));
+  return !fixedCustomerId && owners.size > 1
+    ? "Selected photos belong to different customers — pick photos from one customer."
+    : "";
+}
+
+function requestAnalysis({ type, selected, fixedCustomerId, note }) {
+  return adminFetch(`/admin/photo-assessments/${type}`, {
+    method: "POST",
+    body: JSON.stringify({
+      message_photos: selected.map((p) => ({ message_id: p.messageId, key: p.key })),
+      // Only the Customer 360-embedded mode passes customer_id — general
+      // inbox submissions let the server default it from the selected
+      // messages' own conversation (same "first rung wins" rule the
+      // admin-created path already uses), never a thread-level guess.
+      customer_id: fixedCustomerId || undefined,
+      note: note.trim() || undefined,
+    }),
+  });
+}
+
+function PhotoPicker({ photos, selectedKeys, onToggle, busy }) {
+  return (
+    <div>
+      <label className="block text-14 text-zinc-500 mb-1">
+        Photos ({selectedKeys.size}/{ANALYZE_PHOTOS_MAX} selected)
+      </label>
+      {photos.length === 0 ? (
+        <div className="text-14 text-zinc-500">No inbound photos in this thread.</div>
+      ) : (
+        <div className="grid grid-cols-3 gap-2">
+          {photos.map((p) => {
+            const checked = selectedKeys.has(p.key);
+            const capped = !checked && selectedKeys.size >= ANALYZE_PHOTOS_MAX;
+            return (
+              <label
+                key={p.key}
+                className={cn(
+                  "relative block rounded-sm border-hairline overflow-hidden cursor-pointer",
+                  checked ? "border-zinc-900" : "border-zinc-300",
+                  capped && "opacity-40 cursor-not-allowed",
+                )}
+                style={{ aspectRatio: "1 / 1" }}
+              >
+                <img
+                  src={p.url}
+                  alt="Inbound MMS attachment"
+                  className="absolute inset-0 w-full h-full object-cover"
+                />
+                <div className="absolute top-1 left-1">
+                  <Checkbox
+                    checked={checked}
+                    disabled={capped || busy}
+                    onChange={() => onToggle(p.key)}
+                  />
+                </div>
+              </label>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // "Analyze photos" — pulls inbound MMS photos from the open thread straight
 // into the photo-assessment pipeline (POST /admin/photo-assessments/:type
 // with message_photos, same server-side analysis lawn/pest funnel rows use).
@@ -83,43 +162,12 @@ function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCust
   const submit = async () => {
     if (busy) return;
     const selected = photos.filter((p) => selectedKeys.has(p.key));
-    if (!selected.length) {
-      setError("Select at least one photo.");
-      return;
-    }
-    // General inbox: thread membership is keyed by phone, and a shared or
-    // reassigned number can hold messages from more than one customer — the
-    // open thread's own customerId is not trustworthy enough to attribute a
-    // submission. Derive it from the SELECTED photos' own messages instead,
-    // and refuse to guess when they disagree. Mirrors the server's
-    // resolveMessagePhotos: null (an unlinked message) is a DISTINCT
-    // ownership state, not "no opinion" — filtering it out first would let
-    // a customer-linked photo mixed with an unlinked one silently pass as
-    // "one distinct customer". The Customer 360-embedded composer is
-    // exempt: fixedCustomerId there is the mount's own prop, not a thread
-    // guess.
-    if (!fixedCustomerId) {
-      const distinctCustomerIds = new Set(selected.map((p) => p.customerId || null));
-      if (distinctCustomerIds.size > 1) {
-        setError("Selected photos belong to different customers — pick photos from one customer.");
-        return;
-      }
-    }
+    const problem = selectionProblem(selected, fixedCustomerId);
+    setError(problem);
+    if (problem) return;
     setBusy(true);
-    setError("");
     try {
-      const data = await adminFetch(`/admin/photo-assessments/${type}`, {
-        method: "POST",
-        body: JSON.stringify({
-          message_photos: selected.map((p) => ({ message_id: p.messageId, key: p.key })),
-          // Only the Customer 360-embedded mode passes customer_id — general
-          // inbox submissions let the server default it from the selected
-          // messages' own conversation (same "first rung wins" rule the
-          // admin-created path already uses), never a thread-level guess.
-          customer_id: fixedCustomerId || undefined,
-          note: note.trim() || undefined,
-        }),
-      });
+      const data = await requestAnalysis({ type, selected, fixedCustomerId, note });
       onClose();
       onCreated(type, data.id);
     } catch (err) {
@@ -148,45 +196,7 @@ function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCust
             <div className="text-14 text-zinc-900">{fixedCustomerName || "Linked customer"}</div>
           </div>
         ) : null}
-        <div>
-          <label className="block text-14 text-zinc-500 mb-1">
-            Photos ({selectedKeys.size}/{ANALYZE_PHOTOS_MAX} selected)
-          </label>
-          {photos.length === 0 ? (
-            <div className="text-14 text-zinc-500">No inbound photos in this thread.</div>
-          ) : (
-            <div className="grid grid-cols-3 gap-2">
-              {photos.map((p) => {
-                const checked = selectedKeys.has(p.key);
-                const capped = !checked && selectedKeys.size >= ANALYZE_PHOTOS_MAX;
-                return (
-                  <label
-                    key={p.key}
-                    className={cn(
-                      "relative block rounded-sm border-hairline overflow-hidden cursor-pointer",
-                      checked ? "border-zinc-900" : "border-zinc-300",
-                      capped && "opacity-40 cursor-not-allowed",
-                    )}
-                    style={{ aspectRatio: "1 / 1" }}
-                  >
-                    <img
-                      src={p.url}
-                      alt="Inbound MMS attachment"
-                      className="absolute inset-0 w-full h-full object-cover"
-                    />
-                    <div className="absolute top-1 left-1">
-                      <Checkbox
-                        checked={checked}
-                        disabled={capped || busy}
-                        onChange={() => toggle(p.key)}
-                      />
-                    </div>
-                  </label>
-                );
-              })}
-            </div>
-          )}
-        </div>
+        <PhotoPicker photos={photos} selectedKeys={selectedKeys} onToggle={toggle} busy={busy} />
         <div>
           <label className="block text-14 text-zinc-500 mb-1">Note (optional)</label>
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} disabled={busy} />
