@@ -143,7 +143,7 @@ describe('DispatchPageV2 RouteFocus integration', () => {
     renderPage({ role: 'admin', isMobile: true });
 
     const hero = await screen.findByTestId('route-focus');
-    fireEvent.click(await within(hero).findByRole('button', { name: 'Order Taurus SC' }));
+    fireEvent.click(await within(hero).findByRole('button', { name: 'Add Taurus SC' }));
     await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
     expect(within(hero).getAllByLabelText('1 on the order list')).toHaveLength(1);
   });

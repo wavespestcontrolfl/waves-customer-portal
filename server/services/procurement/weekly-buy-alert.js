@@ -23,7 +23,7 @@ const { buildLowStock } = require('./low-stock-list');
 
 const CATEGORY = 'system';
 const KEY_PREFIX = 'weekly-buy:';
-const LINK = '/admin/inventory?tab=restock';
+const LINK = '/admin/schedule?cart=1'; // opens the cart over the schedule
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const MISSING_SHOWN = 12;

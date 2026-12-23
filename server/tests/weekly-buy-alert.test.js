@@ -123,7 +123,7 @@ describe('Monday run', () => {
     expect(title).toBe("Inventory — buy supplies, week of Dec 7");
     expect(why).toMatch(/1 product to buy/);
     expect(opts).toMatchObject({
-      bell: true, dedupeKey: 'weekly-buy:all:2026-12-07', refreshOnDedupe: true, link: '/admin/inventory?tab=restock',
+      bell: true, dedupeKey: 'weekly-buy:all:2026-12-07', refreshOnDedupe: true, link: '/admin/schedule?cart=1',
       metadata: { subject: { type: 'check', id: 'weekly-buy:all:2026-12-07' }, doneWhen: 'supplies_bought', who: 'person', weeklyBuy: { weekStart: '2026-12-07', items: [{ productId: 'p1', packs: 1, shortQty: 1.9 }] } },
     });
     expect(opts.ringOnRefresh()).toBe(true);

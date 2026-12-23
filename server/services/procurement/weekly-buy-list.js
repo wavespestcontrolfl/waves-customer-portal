@@ -325,7 +325,7 @@ function planGroups({ groups, products, techs }) {
       sharing.set(pid, (sharing.get(pid) || 0) + 1);
       const gap = exact(need - take);
       const short = gap > (product.pack?.pack > 0 ? product.pack.pack : need) * NOISE ? gap : 0;
-      const line = { key, pid, product, need, short, reasons: [...d.reasons], packs: null, label: null };
+      const line = { key, pid, product, need, short, least: 0, reasons: [...d.reasons], packs: null, label: null };
       if (line.short > 0) Object.assign(line, packsFor(product, line.short));
       lines.get(key).push(line);
       notes.get(key).push(...lineNotes(product, line));
@@ -388,7 +388,11 @@ function itemOf(l, cents) {
   return {
     productId: l.pid, name: l.product.name, needQty: l.need, unit: l.product.unit,
     onHand: Math.max(0, l.product.onHand ?? 0), onOrder: l.product.onOrder, shortQty: l.short,
-    packs: l.packs, packLabel: l.label, estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
+    packs: l.packs, packLabel: l.label,
+    // What those packs hold, in the stock unit: a spare container, or `least` of a thing counted by the piece, is bought
+    // with nothing short.
+    buyQty: Math.max(l.short, l.least, (l.packs || 0) * (l.packSize || l.product.pack?.pack || 0)),
+    estCostCents: cents, plusShipping: Boolean(cents != null && l.product.plusShipping), otherBranch: Boolean(l.product.picked?.row && l.product.otherBranch),
     vendorName: l.product.picked?.row?.vendor_name || l.product.picked?.vendorName || null, reasons: l.reasons,
     activeDeal: l.product.activeDeal || null,
   };
@@ -407,12 +411,13 @@ function totalsOf(items) {
 // One line of the low-stock part (low-stock-list.js), by the same packs and prices as the week's lines. A product with no
 // pack on its price row is bought in its catalog container, priced only when the row's own size reads as that container.
 function lowItem({ product, need, short, size }) {
-  const line = { pid: product.id, product, need, short, reasons: ['low_stock'], ...packsFor(product, short) };
+  const least = product.countOrder || size?.unit === 'each' ? 1 : 0;
+  const line = { pid: product.id, product, need, short, least, reasons: ['low_stock'], ...packsFor(product, short) };
   if (line.packs != null || !size?.isPack) return itemOf(line, costCents(product, line.packs));
   const packs = Math.max(1, Math.ceil(short / size.amountPerUnit - NOISE));
   const { parsePackIntoUnit } = require('../inventory-order-sizes');
   const samePack = parsePackIntoUnit(product.packLabel, product.unit)?.amount === size.amountPerUnit;
-  return itemOf({ ...line, packs, label: size.label }, samePack ? costCents(product, packs) : null);
+  return itemOf({ ...line, packs, packSize: size.amountPerUnit, label: size.label }, samePack ? costCents(product, packs) : null);
 }
 
 function groupEntry({ key, group, lines, notes, sharing, techs }) {

@@ -958,7 +958,7 @@ week, then "Also low" (`low-stock-list.js`: products low by the schedule's own r
 then up to 12 products missing a count, unit or container size, which never raise the alert by themselves. Raised under category `system` with
 `bell: true`, headline "Inventory — buy supplies, week of Dec 7" ("check" instead of "buy" when nothing is to be bought: only holds or
 warnings), why "<n> products to buy, preferred store <supply store>, about $<total>, <n> unpriced; <n> held for the fertilizer blackout; <n> warnings to
-check; <n> missing details.", link `/admin/inventory?tab=restock`, done-when `supplies_bought`, who `person`. A held line (N/P fertilizer, June 1 to Sept 30) is
+check; <n> missing details.", link `/admin/schedule?cart=1` (opens the cart over the schedule), done-when `supplies_bought`, who `person`. A held line (N/P fertilizer, June 1 to Sept 30) is
 not a product to buy. A line to buy with no price makes the total partial, and the body says how many lines it leaves out. `detail` has the
 preferred store (`technicians.supply_store`), the week and one line per product ("2 x 1 gal Product from <vendor> (need N, on hand M, already ordered K)"; the vendor is the one whose price row set the pack and price, which may not be the store; "already ordered" is bought and not yet received), the estimated total, notes and
 warnings (a lawn visit with no plan, visits of types the list does not plan yet, a house-mix product missing from the catalog). Estimate-slot
