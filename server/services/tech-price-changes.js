@@ -1,7 +1,7 @@
 /**
- * A technician changes the price of a visit on their own route (GATE_TECH_PRICE_CHANGES, owner 2026-12-23: "You might
- * need to edit prices", approved with a reason each time, a notification to the admins each time and no limit on the
- * amount). One visit, never the rest of its series.
+ * A technician changes the price of a visit on their own route, or adds an item or discount at its checkout
+ * (GATE_TECH_PRICE_CHANGES, owner 2026-12-23: "You might need to edit prices", approved with a reason each time, a
+ * notification to the admins each time and no limit on the amount). One visit, never the rest of its series.
  *
  * The save is the office's own price edit (updateVisitDetails, routes/admin-schedule.js), which owns the discount math,
  * the refusals for a visit already billed or being completed, and the row lock.
@@ -16,7 +16,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const MAX_REASON = 200;
 const MAX_PRICE = 99999999.99; // scheduled_services.estimated_price is numeric(10,2)
 const money = (amount) => (amount == null ? 'no price' : `$${Number(amount).toFixed(2)}`);
-const refuse = (statusCode, message) => { throw Object.assign(new Error(message), { statusCode, isOperational: true }); };
+const refuse = (statusCode, message) => { throw Object.assign(new Error(message), { status: statusCode, statusCode, isOperational: true }); };
 
 function priceFrom(value) {
   const price = typeof value === 'number' ? value : Number.NaN;
@@ -25,9 +25,9 @@ function priceFrom(value) {
   return cents / 100;
 }
 
-function reasonFrom(value) {
+function reasonFrom(value, ask) {
   const reason = typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '';
-  if (reason.length < 3) refuse(422, 'Say why the price changed.');
+  if (reason.length < 3) refuse(422, ask);
   if (reason.length > MAX_REASON) refuse(422, `Keep the reason under ${MAX_REASON} characters.`);
   return reason;
 }
@@ -52,16 +52,16 @@ function thisVisitOnly(visit) {
   return {};
 }
 
-async function tellAdmins(req, visit, price, reason) {
+// `did` finishes "<Technician> ..." from the visit's day; `check` is what the admin opens it to see.
+async function tellAdmins(req, visit, { did, check, detail, reason, dedupeKey }) {
   const { fitAction, lookupCustomerName, shortDateET } = require('./admin-alert-names');
   const { raiseAdminAlert, breaksAlertRules, MAX_WHY_CHARS } = require('./admin-alert-compose');
-  const change = `${money(visit.estimated_price)} to ${money(price)}`;
   const day = shortDateET(`${dateOnlyString(visit.scheduled_date)}T12:00:00Z`);
-  const short = `${req.technician?.name || 'A technician'} changed the ${day} visit from ${change}`;
+  const short = `${req.technician?.name || 'A technician'} ${did(day)}`;
   const full = `${short}: ${reason}`;
   await raiseAdminAlert('billing', {
     area: 'Billing',
-    action: fitAction('Billing', await lookupCustomerName(db, visit.customer_id), [(who) => `check ${who}'s new visit price`]),
+    action: fitAction('Billing', await lookupCustomerName(db, visit.customer_id), [(who) => `check ${who}'s ${check}`]),
     why: full.length <= MAX_WHY_CHARS && !breaksAlertRules(full) ? full : short,
     severity: 'needs-you',
     link: `/admin/customers?customerId=${visit.customer_id}`,
@@ -70,27 +70,27 @@ async function tellAdmins(req, visit, price, reason) {
     who: 'person',
   }, {
     bell: true,
-    detail: `${visit.service_type || 'Visit'}, ${day}: ${change}.\nReason: ${reason}`,
-    dedupeKey: `tech-price:${visit.id}:${visit.row_version}`,
+    detail: `${visit.service_type || 'Visit'}, ${day}: ${detail}.\nReason: ${reason}`,
+    dedupeKey,
     metadata: { technicianId: req.technicianId, customerId: visit.customer_id },
   });
 }
 
-const recordChange = (req, visit, price, reason) => recordAuditEvent({
-  actor_type: 'technician',
-  actor_id: req.technicianId,
-  action: 'visit.price_changed',
-  resource_type: 'scheduled_service',
-  resource_id: visit.id,
-  metadata: { from: visit.estimated_price == null ? null : Number(visit.estimated_price), to: price, reason },
-});
+// The price or the invoice is already saved, so neither of these may fail the request.
+async function report(req, visit, bell, action, metadata) {
+  const steps = await Promise.allSettled([
+    tellAdmins(req, visit, bell),
+    recordAuditEvent({ actor_type: 'technician', actor_id: req.technicianId, action, resource_type: 'scheduled_service', resource_id: visit.id, metadata }),
+  ]);
+  for (const step of steps) if (step.status === 'rejected') logger.error(`[tech-price] visit ${visit.id} by ${req.technicianId}: ${step.reason?.message}`);
+}
 
 /** PUT /admin/schedule/:id/price { price, was, reason }. `was` is the price the screen showed. */
 async function changeVisitPrice(req, updateVisitDetails) {
   if (!techPriceChangesLive()) return { status: 404, json: { enabled: false } };
   if (!isTechnicianRequest(req)) refuse(403, 'Use Edit appointment to change a price.');
   const price = priceFrom(req.body?.price);
-  const reason = reasonFrom(req.body?.reason);
+  const reason = reasonFrom(req.body?.reason, 'Say why the price changed.');
   const visit = await ownVisit(req);
   const current = visit.estimated_price == null ? null : Number(visit.estimated_price);
   if (current === price) refuse(409, `The price is already ${money(price)}.`);
@@ -102,10 +102,34 @@ async function changeVisitPrice(req, updateVisitDetails) {
     approvedVisitVersion: visit.row_version,
   });
   if (saved.status !== 200) return saved;
-  // The price is saved, so neither of these may fail the request.
-  const after = await Promise.allSettled([tellAdmins(req, visit, price, reason), recordChange(req, visit, price, reason)]);
-  for (const step of after) if (step.status === 'rejected') logger.error(`[tech-price] visit ${visit.id} by ${req.technicianId}: ${step.reason?.message}`);
+  const change = `${money(current)} to ${money(price)}`;
+  await report(req, visit, {
+    did: (day) => `changed the ${day} visit from ${change}`, check: 'new visit price', detail: change, reason,
+    dedupeKey: `tech-price:${visit.id}:${visit.row_version}`,
+  }, 'visit.price_changed', { from: current, to: price, reason });
   return { status: 200, json: { success: true, price } };
 }
 
-module.exports = { changeVisitPrice };
+/** Why a technician added these items or discounts at checkout; null for the office, whose extras need no reason. */
+function checkoutExtrasReason(req) {
+  if (!isTechnicianRequest(req)) return null;
+  if (!techPriceChangesLive()) refuse(403, 'Only admins can add extra items or discounts during checkout.');
+  return reasonFrom(req.body?.reason, 'Say why you added this.');
+}
+
+/** The invoice now holds a technician's extra lines (the validated ones): tell the admins and keep it on record. */
+async function recordCheckoutExtras(req, visit, { lines, reason, invoiceId }) {
+  if (!reason || !lines.length) return;
+  const sum = (keep) => lines.map((line) => Number(line.amount)).filter(keep).reduce((total, amount) => total + Math.abs(amount), 0);
+  const [added, off] = [sum((amount) => amount > 0), sum((amount) => amount < 0)];
+  const did = [added > 0 && `added ${money(added)} to`, off > 0 && `took ${money(off)} off`].filter(Boolean).join(' and ');
+  await report(req, visit, {
+    did: (day) => `${did} the ${day} visit`,
+    check: 'checkout',
+    detail: lines.map((line) => `${line.description} ${line.amount < 0 ? '-' : ''}${money(Math.abs(line.amount))}`).join(', '),
+    reason,
+    dedupeKey: `tech-extras:${invoiceId}`,
+  }, 'visit.checkout_extras_added', { invoice_id: invoiceId, lines: lines.map(({ description, amount }) => ({ description, amount })), reason });
+}
+
+module.exports = { changeVisitPrice, checkoutExtrasReason, recordCheckoutExtras };

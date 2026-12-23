@@ -20791,10 +20791,7 @@ router.delete('/:id/prepaid', requireAdmin, async (req, res, next) => {
 });
 
 // Validate extra checkout lines (including admin discount clamping) before minting.
-async function buildValidatedCheckoutExtraLines(extras, baseAmount, req = null) {
-  if (extras.length > 0 && req && isTechnicianRequest(req)) {
-    throw httpError(403, 'Only admins can add extra items or discounts during checkout.');
-  }
+async function buildValidatedCheckoutExtraLines(extras, baseAmount) {
   const extraLines = extras
     .map((e) => {
       const quantity = Number(e?.quantity) || 1;
@@ -20868,11 +20865,10 @@ router.post('/:id/invoice', async (req, res, next) => {
       .first();
     if (!svc) return res.status(404).json({ error: 'Scheduled service not found' });
     const extras = Array.isArray(req.body?.extraLineItems) ? req.body.extraLineItems : [];
-    // P0-6: Technicians may collect at the server-calculated visit total only —
-    // reject custom items/discounts before payer/prepay/existing-invoice paths.
-    if (extras.length > 0 && isTechnicianRequest(req)) {
-      return res.status(403).json({ error: 'Only admins can add extra items or discounts during checkout.' });
-    }
+    // P0-6: a technician adds items or discounts only with GATE_TECH_PRICE_CHANGES on and a reason. Refused here,
+    // before the payer/prepay/existing-invoice paths.
+    const techPrices = require('../services/tech-price-changes');
+    const extrasReason = extras.length > 0 ? techPrices.checkoutExtrasReason(req) : null;
 
     // Third-party Bill-To: this endpoint mints a collectible invoice and returns
     // its token to the tech checkout sheet for in-person card/ACH collection. A
@@ -21169,9 +21165,7 @@ router.post('/:id/invoice', async (req, res, next) => {
     // caller of this endpoint, and any client older than this slice) skips
     // the check entirely — byte-identical to before.
     const expectedDiscountStacking = req.body?.expected_discount_stacking;
-    // Technicians may collect at the server-calculated visit total only —
-    // never add custom services, negative lines, or discounts during checkout.
-    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount, req);
+    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount);
 
     const extrasTotal = invoiceExtraLines.reduce((s, e) => s + e.amount, 0);
     if (!(amount > 0) && extrasTotal <= 0) {
@@ -21260,6 +21254,7 @@ router.post('/:id/invoice', async (req, res, next) => {
       logger.info(`[schedule] Pre-completion invoice ${invoice.invoice_number} reused for service ${svc.id} (concurrent mint replay): $${invoice.total}`);
     } else {
       logger.info(`[schedule] Pre-completion invoice ${invoice.invoice_number} minted for service ${svc.id}: $${invoice.total}`);
+      await techPrices.recordCheckoutExtras(req, svc, { lines: invoiceExtraLines, reason: extrasReason, invoiceId: invoice.id });
     }
     // Mirrors the reuse branch: settled or zero-due (credit-covered) means
     // nothing to collect — never hand the parent a $0 tender flow.
