@@ -1,7 +1,7 @@
 // client/src/components/tech/FastCompleteTermiteParts.jsx
 //
-// What the termite treatment and termite inspection short forms share (owner
-// 2026-12-23): the sheet around the form, the visit's context, the note and what
+// What the termite treatment, termite inspection and rodent trapping short forms
+// share (owner 2026-12-23): the sheet around the form, the visit's context, the note and what
 // is read from it, the photos, and the steps every one-screen form ends with.
 // Each sheet brings its own questions, holds and /complete record.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -17,12 +17,14 @@ import {
   CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
   TipSection, VisitBody, VisitNote, detailsHandler, refusalWithoutContext, submissionHolds, techTipsOf, toggleInSet, useDictationSources,
   useFastCompleteCloseGuard, useTipLibrary, visitChangedSinceSchedule,
+  SEND_LABEL,
 } from './FastCompleteParts';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, usePhotoSlotState } from './FastCompletePhotoSlots';
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import CloseoutExtras from './CloseoutExtras';
 import {
-  CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, StagedSheetBody, customerRequestFromContext,
+  CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, StagedSheetBody, customerRequestFromContext,
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
@@ -88,9 +90,9 @@ function useTermiteContext({ path, request, service, extra }) {
 /**
  * The sheet around one form. `work` names it ("termite treatment"), `contextPath`
  * is its fast-context route segment, `contextExtra` (a module-level function) reads
- * its own context fields, and `form` is the form component.
+ * its own context fields, `serviceLine` files a staged completion, and `form` is the form component.
  */
-export function TermiteSheet({ work, contextPath, contextExtra, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -101,7 +103,7 @@ export function TermiteSheet({ work, contextPath, contextExtra, form, service, r
   const base = `/admin/dispatch/${service?.id}`;
   const ctx = useTermiteContext({ path: `${base}/${contextPath}/fast-context`, request, service, extra: contextExtra });
   const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'termite', stageLoading: stageWaitingForContext(ctx, service),
+    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine, stageLoading: stageWaitingForContext(ctx, service),
   });
   const { submitting, done } = submission;
   const [dictationPending, setDictationPending] = useState(false);
@@ -235,13 +237,13 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
 }
 
 /**
- * The form both sheets show, with the sheet's own questions as `children` between
+ * The form every one of these sheets shows, with the sheet's own questions as `children` between
  * the photos and the customer. `state` is useTermiteForm's, `heardNames` the chips
  * read from the note, `reportLines` the sentences the report quotes from it, `missing` the sheet's own hold ('' when none), `reminder` a
  * line that never holds, `record()` its /complete fields and `picker` its product
  * search, if any.
  */
-export function TermiteVisitForm({ work, placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {
+export function TermiteVisitForm({ placeholder, state, heardNames, reportLines, reminder, picker = null, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, slots } = props;
   const phase1 = ctx.fastCompletePhase1 === true;
   const { form, setField, off, toggleHeard } = state;
@@ -267,8 +269,9 @@ export function TermiteVisitForm({ work, placeholder, state, heardNames, reportL
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
           <CustomerHomeSection value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
-          <VisitTip library={tips} state={state} locked={locked} mic={{ serviceId: service?.id, onPendingChange: dictating.tip }} />
-          <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
+          <CloseoutExtras wrapUp={wrapUp} optional={[tips]}>
+            <VisitTip library={tips} state={state} locked={locked} mic={{ serviceId: service?.id, onPendingChange: dictating.tip }} />
+          </CloseoutExtras>
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
@@ -279,8 +282,8 @@ export function TermiteVisitForm({ work, placeholder, state, heardNames, reportL
         reasonInButton={missingReason === ADD_PHOTOS}
         // Only once the visit is otherwise ready: a reminder, never a hold.
         warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
-        statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
-        label={`Complete ${work}`}
+        statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} undoSend={ctx.undoSend} waiting={missingReason} />}
+        label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker?.coverProps}
       />

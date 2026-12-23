@@ -263,7 +263,7 @@ export const PRODUCT_READ_FAILED = "I couldn't read the products from your note.
 // The products the note names, read when the report is written and applied as
 // unconfirmed rows: `read(note)` asks, `settle(fill, sprayMethod)` turns the answer
 // into taps and answers the rows as they then stand (the report is written from
-// those; `note` is the note that was read). Confirms and Checks hold Complete & send until the tech answers each.
+// those; `note` is the note that was read). Confirms and Checks hold Send and finish until the tech answers each.
 // `products` is the sheet's useProductRows; `ops` its row rules.
 // `sprayFromNote` (a plain pest visit): a spray's way is the note's own read, so a
 // product's spoken spray way is not a tap. A specialty visit has no such read: its

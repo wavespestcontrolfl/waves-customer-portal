@@ -136,7 +136,7 @@ function fillVisit() {
   fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
 }
 async function completeBody(request) {
-  fireEvent.click(screen.getByRole('button', { name: 'Complete re-service' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
   return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
 }
@@ -249,7 +249,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     const hold = screen.getByText('Demand CS shows 0 in stock. Update inventory or remove it.');
     // A warning, not a hint: the footer reason reads amber like the tile.
     expect(hold.classList.contains('tech-visit-status--warn')).toBe(true);
-    const submit = screen.getByRole('button', { name: 'Complete re-service' });
+    const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(submit.disabled).toBe(true);
 
     fireEvent.click(within(editor).getByRole('button', { name: 'Remove' }));
@@ -265,7 +265,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     const request = makeRequest({ products: () => CATALOG.map((p) => (p.id === 'taurus' ? { ...p, inventory_on_hand: taurusStock } : p)) });
     await openSheet(request);
     fillVisit();
-    const submit = screen.getByRole('button', { name: 'Complete re-service' });
+    const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     expect(submit.disabled).toBe(true);
 
@@ -549,7 +549,7 @@ describe('FastCompleteSheet added product method', () => {
     expect(within(visitHowRow()).getByRole('button', { name: 'Spot treatment' }).getAttribute('aria-pressed')).toBe('true');
     // Linear feet are optional (owner 2026-10-22): the box shows, an empty one holds nothing.
     expect(screen.queryByText('Enter the linear feet you sprayed.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '120' } });
 
     const body = await completeBody(request);
@@ -579,10 +579,10 @@ describe('FastCompleteSheet added product method', () => {
     fireEvent.click(howChoice(editor, 'Perimeter spray'));
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '0' } });
     expect(screen.getByText('Enter the linear feet above 0, or leave the box empty.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText('Linear ft sprayed'), { target: { value: '' } });
     expect(screen.queryByText('Enter the linear feet above 0, or leave the box empty.')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Complete re-service' }).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false);
   });
 
   test('a bait block or granule with no catalog method goes down by its form, not the visit\'s spray', async () => {

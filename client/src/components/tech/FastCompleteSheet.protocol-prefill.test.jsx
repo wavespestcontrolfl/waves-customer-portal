@@ -259,8 +259,8 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     // Locking the submission disables Bait used amount/unit/chip/Remove controls.
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await waitFor(() => expect(within(baitRegion).getByRole('button', { name: 'Remove' }).disabled).toBe(true));
     expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').disabled).toBe(true);
     expect(within(baitRegion).getByLabelText('Unit for Trelona Compressed Termite Bait Cartridges').disabled).toBe(true);

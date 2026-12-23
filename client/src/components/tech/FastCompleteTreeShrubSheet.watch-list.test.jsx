@@ -98,7 +98,7 @@ test('a context with a watch list shows no list, asks for no watch read and send
   expect(screen.queryByText(/watch list/i)).toBeNull();
   expect(screen.queryByText('Possible scale')).toBeNull();
   expect(JSON.parse(request.calls.find((c) => c.path.endsWith('/assess-preview')).options.body)).toEqual({ photos: [{ data: expect.any(String) }, { data: expect.any(String) }] });
-  fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
   const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
   expect(body.treeShrubReview).not.toHaveProperty('watchItems');

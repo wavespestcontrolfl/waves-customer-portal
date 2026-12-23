@@ -141,7 +141,7 @@ const addBothPhotos = async () => {
 const analyze = async () => fireEvent.click(await screen.findByRole('button', { name: 'Analyze photos' }));
 const editorFor = (name) => screen.getByRole('group', { name });
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
-const completeButton = () => screen.getByRole('button', { name: 'Complete tree & shrub' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
   fireEvent.click(completeButton());
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
@@ -684,7 +684,7 @@ describe('blocked states', () => {
     render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} onFullForm={() => {}} />);
     expect(await screen.findByText('This visit needs the full form.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Full form' })).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Complete tree & shrub' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
   });
 
   test('a visit that is not eligible needs the full form', async () => {

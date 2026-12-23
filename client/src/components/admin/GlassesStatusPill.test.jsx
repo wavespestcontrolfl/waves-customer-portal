@@ -25,7 +25,7 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
     expect(screen.queryByRole('button', { name: /Damage Shield/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Mark In Truck Case/i })).toBeNull();
-    expect(screen.getByText('To save a photo: open the visit, tap Photos, then Take with glasses.')).toBeTruthy();
+    expect(screen.getByText('To save a photo: open the visit, tap Photos, then Glasses.')).toBeTruthy();
   });
 
   test('flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {

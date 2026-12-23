@@ -27,6 +27,9 @@ vi.mock('../../components/tech/FastCompleteTermiteTreatmentSheet', () => ({
     </div>
   ),
 }));
+vi.mock('../../components/tech/FastCompleteRodentTrappingSheet', () => ({
+  default: ({ service, collectOnSheet, onFullForm }) => <div>Trapping sheet for {service.id}{collectOnSheet ? ' with payment' : ''}<button type="button" onClick={onFullForm}>Trapping full form</button></div>,
+}));
 vi.mock('../../components/tech/FastCompleteTermiteInspectionSheet', () => ({
   default: ({ service, onCompleted, onFullForm }) => (
     <div>
@@ -107,4 +110,13 @@ it('opens the inspection short form, with the credit where offered, and its Full
   expect(screen.queryByText(/Termite sheet/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Inspection full form' }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(DEEP_LINK('svc-insp')));
+});
+
+it('opens the trapping short form, and its Full form', async () => {
+  rows = [row('svc-trap', { serviceType: 'Rodent Trapping Service', completionProfile: { category: 'rodent', serviceKey: 'rodent_trapping', findingsType: 'rodent_trapping' } })];
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
+  expect(await screen.findByText('Trapping sheet for svc-trap with payment')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Trapping full form' }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(DEEP_LINK('svc-trap')));
 });

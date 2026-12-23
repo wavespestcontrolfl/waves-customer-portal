@@ -62,7 +62,6 @@ function InspectionForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      work={WORK}
       placeholder="Where you looked, what you found, what you recommend"
       slots={PHOTO_SLOTS}
       state={state}
