@@ -53,7 +53,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('inside the limit it goes to the order robot, with the store and the most it may cost', async () => {
     const id = await put(100, { containers: 2 });
     expect(await order(id)).toEqual({ state: 'approved', why: null });
-    expect(await row(id)).toMatchObject({ source: 'cart_order', status: 'open', metadata: { vendorId: auto, cart: { state: 'approved', cents: 20000, maxCents: 24000, by: tech } } });
+    expect(await row(id)).toMatchObject({ source: 'cart_order', status: 'open', metadata: { vendorId: auto, technicianId: tech, cart: { state: 'approved', cents: 20000, maxCents: 24000, by: tech } } });
     expect(raiseAdminAlert).not.toHaveBeenCalled();
     expect(await techCart.readTechCart({ techId: tech })).toMatchObject({ lines: [{ requestId: id, state: 'approved' }] });
     expect(await spentBy(tech)).toBe(20000);
@@ -122,6 +122,8 @@ const SKIP = !process.env.DATABASE_URL;
     await techCart.decideCart({ requestIds: [big], approve: true, adminId: other });
     await techCart.decideCart({ requestIds: [hand], approve: true, adminId: other });
     await techCart.decideCart({ requestIds: [no], approve: false, adminId: other });
+    // The office approved them, and they are still the technician's purchases.
+    expect([(await row(big)).metadata.technicianId, (await row(hand)).metadata.technicianId]).toEqual([tech, tech]);
     expect([(await row(big)).source, (await row(hand)).source, (await row(no)).status]).toEqual(['cart_order', 'tech_order_ask', 'cancelled']);
     expect((await buildOrderCart()).lines.map((l) => l.requestId)).toContain(hand);
     expect((await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === hand)).toMatchObject({ state: 'approved' });

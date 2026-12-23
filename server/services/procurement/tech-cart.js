@@ -54,7 +54,9 @@ function whyAsk({ lines, held, storeOrders, coming }) {
 
 function decided(line, row, cart, source) {
   const metadata = { ...restockMeta(row.metadata), cart: { cents: line.costCents, ...cart } };
-  if (source === SOURCE_CART_ORDER) Object.assign(metadata, { vendorId: line.store.id });
+  // `technicianId`: whose purchase the store's receipt is counted as (purchase-receipts/siteone-tech-attribution.js).
+  if (source !== SOURCE_TECH_CART) metadata.technicianId = row.created_by;
+  if (source === SOURCE_CART_ORDER) metadata.vendorId = line.store.id;
   return { metadata: JSON.stringify(metadata), source, updated_at: new Date() };
 }
 const roomFor = (line) => Math.ceil((line.costCents || 0) * CHECKOUT_ROOM);
