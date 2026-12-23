@@ -273,12 +273,13 @@ async function markDeferredOrSkipped(email, action, at = new Date()) {
 // office hears once a day that some emails were never sorted (owner 2026-12-23).
 async function retryLater(email, at) {
   const action = nextFailureAction(email?.auto_action);
-  if (!(await markDeferredOrSkipped(email, action, at)) || action !== CLASSIFY_CAP_FAILED) return;
-  await require('../admin-alert-compose').raiseAdminAlert('system', {
+  // The alert comes first: until it is saved the email keeps its claim, which the sweep takes up again once it is old.
+  if (action === CLASSIFY_CAP_FAILED && !(await require('../admin-alert-compose').raiseAdminAlert('system', {
     area: 'Comms', action: 'read the unsorted emails', why: 'The spam agent could not sort some emails, so no lead or alert was made from them.',
     severity: 'needs-you', link: '/admin/communications#tab=email',
     subject: { type: 'check', id: 'email-classify-failed' }, doneWhen: 'office_checked', who: 'person',
-  }, { bell: true, dedupeKey: `email-classify-failed:${etDateString(at)}`, metadata: { source: 'email-classifier-failed' } });
+  }, { bell: true, dedupeKey: `email-classify-failed:${etDateString(at)}`, metadata: { source: 'email-classifier-failed' } }))) return;
+  await markDeferredOrSkipped(email, action, at);
 }
 async function preflightClassifyGuard(email, nowDate) {
   const nowMs = nowDate.getTime();
