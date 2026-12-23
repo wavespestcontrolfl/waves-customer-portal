@@ -3,19 +3,16 @@
 /**
  * General Ledger CSV export serializers & route tests (PR 2A):
  *  - Formula-injection escaping (`= + - @`) via shared `csvRow`.
- *  - Masked TIN (`***-**-XXXX`) on 1099 CSV exports (never raw TINs).
  *  - Supported report types (`pnl`, `balance-sheet`, `trial-balance`, `cash-flow`,
- *    `sales-tax`, `1099`, `journal-entries`) and 400 rejection on unsupported types.
+ *    `sales-tax`, `journal-entries`) and 400 rejection on unsupported types.
  */
 
 const {
-  maskTinLast4,
   glPnlToCsv,
   glBalanceSheetToCsv,
   glTrialBalanceToCsv,
   glCashFlowToCsv,
   glSalesTaxToCsv,
-  gl1099ToCsv,
   glDetailLinesToCsv,
   queryGlDetailLines,
   exportAccountingReportCsv,
@@ -46,30 +43,6 @@ describe('accounting/csv-export serializers', () => {
     expect(csv).toContain('Cash Basis,2026-01-01 to 2026-12-31');
     expect(csv).toContain('"\'=HYPERLINK(""bad"")"');
     expect(csv).toContain('Net Income,,,,72%,900.00');
-  });
-
-  test('gl1099ToCsv masks TINs strictly to ***-**-XXXX', () => {
-    expect(maskTinLast4('1234')).toBe('***-**-1234');
-    expect(maskTinLast4('99-1124472')).toBe('***-**-4472');
-    expect(maskTinLast4('')).toBe('');
-
-    const csv = gl1099ToCsv({
-      year: 2026,
-      threshold_cents: 200000,
-      vendors: [{
-        display_name: 'Sample Vendor LLC',
-        legal_name: 'Sample Vendor Legal LLC',
-        entity_type: 'llc',
-        tin_last4: '5678',
-        w9_on_file: true,
-        payment_count: 4,
-        total_paid_cents: 350000,
-        excluded_1099k_cents: 0,
-        filing_required: true,
-      }],
-    });
-    expect(csv).toContain('***-**-5678');
-    expect(csv).toContain('Sample Vendor LLC,Sample Vendor Legal LLC,llc,***-**-5678,Yes,4,3500.00,0.00,Yes');
   });
 
   test('glBalanceSheetToCsv, glTrialBalanceToCsv, glCashFlowToCsv, glSalesTaxToCsv, and glDetailLinesToCsv emit expected totals', () => {
@@ -141,21 +114,6 @@ describe('accounting/csv-export serializers', () => {
     });
     expect(lossPnl).toContain("Operating Expenses,6350,'-DangerousLabel,27a,100%,250.00");
     expect(lossPnl).toContain('Net Income,,,,-100%,-250.00');
-
-    const unlinked1099 = gl1099ToCsv({
-      year: 2026,
-      threshold_cents: 200000,
-      ready_for_filing: false,
-      vendors: [],
-      unlinked_contractor_count: 1,
-      unlinked_contractor_cents: 300000,
-      unlinked_contractor_entries: [
-        { entry_number: 99, entry_date: '2026-06-15', memo: 'Subcontractor check', amount_cents: 300000 },
-      ],
-    });
-    expect(unlinked1099).toContain('INCOMPLETE');
-    expect(unlinked1099).toContain('WARNING: Unlinked Contractor Payments (Missing Vendor),1 entry(s),Total Unlinked,3000.00');
-    expect(unlinked1099).toContain('99,2026-06-15,Subcontractor check,3000.00');
 
     const detail = glDetailLinesToCsv([
       { entry_number: 42, entry_date: '2026-12-01', entry_type: 'operational', source_type: 'payment', reference: 'ref-1', account_code: '1010', account_name: 'Checking', debit_cents: 11700, credit_cents: 0, entry_memo: '+Formula', line_memo: '' },

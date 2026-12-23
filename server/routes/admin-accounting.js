@@ -327,14 +327,6 @@ router.get('/reports/monthly-packet', async (req, res) => {
   }
 });
 
-router.get('/reports/1099', async (req, res) => {
-  try {
-    res.json(await statements.get1099VendorSummary({ year: req.query.year || null }));
-  } catch (err) {
-    fail(res, '1099Summary', err);
-  }
-});
-
 router.get('/reports/:reportType/export.csv', async (req, res) => {
   try {
     const { filename, csv } = await csvExport.exportAccountingReportCsv({

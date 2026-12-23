@@ -2,11 +2,11 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render as mount, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import VendorsAndPeriodsTab from "./VendorsAndPeriodsTab";
-import { downloadCsv } from "./api";
 
-vi.mock("./api", async (importOriginal) => ({ ...(await importOriginal()), downloadCsv: vi.fn().mockResolvedValue("summary.csv") }));
+const render = (ui) => mount(ui, { wrapper: MemoryRouter });
 
 const PERIODS = [
   { period_month: "2026-11", status: "open", entry_count: 12, notes: null },
@@ -18,18 +18,13 @@ const VENDOR = {
   id: "vendor-1", display_name: "Sample Fumigation Co", legal_name: "Sample Fumigation LLC", entity_type: "single_member_llc",
   is_1099_eligible: true, w9_received_at: null, tin_last4: "4321", email: "ap@example.test",
 };
-const summaryFor = (year) => ({
-  year, threshold_cents: 200000, missing_w9_count: 1, unlinked_contractor_count: 1, unlinked_contractor_cents: 45000,
-  vendors: year === "2025" ? [] : [{ id: "vendor-1", total_paid_cents: 250000, filing_required: true }],
-  unlinked_contractor_entries: [{ entry_id: "entry-9", entry_number: 9, entry_date: "2026-03-04", memo: "Crew help, cash", amount_cents: 45000 }],
-});
 const bucket = (extra = {}) => ({ posted: 0, skipped: 0, would_post: 0, errors: [], ...extra });
 
 const answer = (body, status = 200) => Promise.resolve({ ok: status < 300, status, json: () => Promise.resolve(body) });
 
-// Reads answer from the fixtures (`report` can hold one year's summary back).
+// Reads answer from the fixtures.
 // Each write is recorded and takes the next queued answer, or a plain ok.
-function serve({ writes = [], report = (year) => answer(summaryFor(year)), vendors = [VENDOR], packet = () => answer(PACKET) } = {}) {
+function serve({ writes = [], vendors = [VENDOR], packet = () => answer(PACKET) } = {}) {
   const sent = [];
   const read = [];
   global.fetch = vi.fn((url, options = {}) => {
@@ -41,8 +36,7 @@ function serve({ writes = [], report = (year) => answer(summaryFor(year)), vendo
     read.push(path);
     if (path.startsWith("/vendors")) return answer({ vendors });
     if (path.startsWith("/reports/monthly-packet")) return packet();
-    if (path.startsWith("/periods")) return answer({ periods: PERIODS });
-    return report(new URLSearchParams(path.split("?")[1]).get("year"));
+    return answer({ periods: PERIODS });
   });
   return { sent, read };
 }
@@ -53,11 +47,8 @@ const openMonth = (month) => {
   if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
   return document.getElementById(row.getAttribute("aria-controls"));
 };
-// A vendor is one row: name, facts, and what the year's 1099 summary counts for it.
+// A vendor is one row: name and facts.
 const vendorRow = (name) => screen.getByRole("button", { name: new RegExp(`^${name}`) });
-// The group of vendors due a 1099, or null when nobody is.
-const dueGroup = () => screen.queryByRole("heading", { name: /^File a 1099 for \d{4}$/ })?.parentElement ?? null;
-
 describe("VendorsAndPeriodsTab", () => {
   const originalFetch = global.fetch;
 
@@ -65,7 +56,6 @@ describe("VendorsAndPeriodsTab", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-21T17:00:00Z"));
     localStorage.setItem("waves_admin_token", "test-token");
-    downloadCsv.mockClear();
   });
 
   afterEach(() => {
@@ -154,12 +144,11 @@ describe("VendorsAndPeriodsTab", () => {
     expect(sent[0]).toEqual({ method: "POST", path: "/periods/2026-09/reopen", body: { notes: "Late vendor bill" } });
   });
 
-  it("says no vendor is on file, with no 1099 group", async () => {
+  it("says no vendor is on file", async () => {
     serve({ vendors: [] });
     render(<VendorsAndPeriodsTab />);
 
     expect(await screen.findByText("No vendors added yet.")).toBeInTheDocument();
-    expect(screen.queryByRole("heading", { name: /1099 (for|due)/ })).toBeNull();
   });
 
   it("shows each month's status in plain words and opens it to its note", async () => {
@@ -286,52 +275,12 @@ describe("VendorsAndPeriodsTab", () => {
     expect(within(popup).getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
-  it("shows what is reportable for the chosen year and the entries with no vendor, and exports that year", async () => {
+  it("keeps the vendor file and sends who needs a 1099 to Taxes", async () => {
     const { read } = serve();
     render(<VendorsAndPeriodsTab />);
-    await screen.findByText("Sample Fumigation Co");
-    expect(vendorRow("Sample Fumigation Co")).toHaveTextContent("$2,500.00");
-    expect(dueGroup()).toContainElement(vendorRow("Sample Fumigation Co"));
-    expect(screen.getByText("Contract labor entries with no vendor (1, $450.00)")).toBeInTheDocument();
-    expect(screen.getByText("Crew help, cash")).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Tax year"), { target: { value: "2025" } });
-    await waitFor(() => expect(read).toContain("/reports/1099?year=2025"));
-    await waitFor(() => expect(vendorRow("Sample Fumigation Co")).toHaveTextContent("$0.00"));
-    expect(dueGroup()).toBeNull();
-
-    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
-    await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith("/reports/1099/export.csv?year=2025", "waves-gl-1099-2025.csv"));
-  });
-
-  it("keeps the chosen year's totals when an older year's answer arrives late", async () => {
-    let late;
-    serve({ report: (year) => (year === "2025" ? new Promise((resolve) => { late = resolve; }) : answer(summaryFor(year))) });
-    render(<VendorsAndPeriodsTab />);
-    await screen.findByText("Sample Fumigation Co");
-    fireEvent.change(screen.getByLabelText("Tax year"), { target: { value: "2025" } });
-    fireEvent.change(screen.getByLabelText("Tax year"), { target: { value: "2024" } });
-    expect(await screen.findByRole("heading", { name: "File a 1099 for 2024" })).toBeInTheDocument();
-
-    late({ ok: true, status: 200, json: () => Promise.resolve(summaryFor("2025")) });
-    await act(() => new Promise((resolve) => { setTimeout(resolve, 20); }));
-
-    expect(vendorRow("Sample Fumigation Co")).toHaveTextContent("$2,500.00");
-    expect(dueGroup()).toContainElement(vendorRow("Sample Fumigation Co"));
-  });
-
-  it("reloads the year now on screen when a slow sync ends after the year was changed", async () => {
-    let finish;
-    const { read } = serve({ writes: [() => new Promise((resolve) => { finish = resolve; })] });
-    render(<VendorsAndPeriodsTab />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sync to ledger" }));
-    fireEvent.change(screen.getByLabelText("Tax year"), { target: { value: "2025" } });
-    await waitFor(() => expect(vendorRow("Sample Fumigation Co")).toHaveTextContent("$0.00"));
-
-    finish({ ok: true, status: 200, json: () => Promise.resolve({ from: "2026-01-01", to: "2026-12-21", dry_run: false, invoices: bucket() }) });
-    expect(await screen.findByText("Sync completed.")).toBeInTheDocument();
-    expect(read.filter((path) => path.startsWith("/reports/1099")).pop()).toBe("/reports/1099?year=2025");
-    expect(vendorRow("Sample Fumigation Co")).toHaveTextContent("$0.00");
-    expect(dueGroup()).toBeNull();
+    expect(await screen.findByRole("button", { name: /^Sample Fumigation Co/ })).toHaveTextContent("Missing W-9");
+    expect(screen.getByRole("link", { name: "Taxes, 1099s" })).toHaveAttribute("href", "/admin/tax?tab=form1099");
+    expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+    expect(read.some((path) => path.startsWith("/reports/1099"))).toBe(false);
   });
 });

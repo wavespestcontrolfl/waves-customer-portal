@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
+import { Link } from "react-router-dom";
 import { PayeeName } from "../../../components/admin/BrandLogo";
-import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
   Button,
@@ -19,7 +20,7 @@ import {
 import { etDateString, formatETDateOnly } from "../../../lib/timezone";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
 import ActionSlider from "../../../components/admin/ActionSlider";
-import { getJson, postJson, patchJson, downloadCsv, formatCents } from "./api";
+import { getJson, postJson, patchJson, formatCents } from "./api";
 import ClosePacket from "./ClosePacket";
 import { DisclosureRow, RecordRow } from "./LedgerRows";
 import { previousMonth } from "./statementPeriods";
@@ -116,7 +117,7 @@ function SyncResults({ result }) {
       ) : null}
       {unmatched.length ? (
         <div className="mt-2 rounded-[10px] border border-warn-fg/25 bg-warn-bg px-3 py-2 text-14 text-warn-fg">
-          Contractors with no vendor record ({unmatched.length}): {unmatched.map((u) => `${u.vendor_name} (${formatCents(u.total_cents)})`).join(", ")}. Add them under Vendors so 1099-NEC totals are complete.
+          Contractors with no vendor record ({unmatched.length}): {unmatched.map((u) => `${u.vendor_name} (${formatCents(u.total_cents)})`).join(", ")}. Add them under Vendors to keep their W-9 and tax ID on file.
         </div>
       ) : null}
     </div>
@@ -130,28 +131,6 @@ function PeriodOutcome({ outcome }) {
     if (outcome) box.current?.scrollIntoView?.({ block: "nearest" });
   }, [outcome]);
   return outcome ? <div ref={box} className="scroll-mt-24"><ActionFeedback error={outcome.error}>{outcome.text}</ActionFeedback></div> : null;
-}
-
-// Contract labor paid with no vendor on the entry: the 1099 summary cannot count it for anyone.
-function UnlinkedEntries({ summary }) {
-  const entries = summary?.unlinked_contractor_entries || [];
-  if (!entries.length) return null;
-  return (
-    <div className="mb-3">
-      <h3 className={HEADING}>Contract labor entries with no vendor ({entries.length}, {formatCents(summary.unlinked_contractor_cents)})</h3>
-      <Card className="overflow-hidden">
-        {entries.map((u) => (
-          <div key={u.entry_id} className="flex items-start justify-between gap-3 border-0 border-t border-solid border-[var(--border-subtle)] px-4 py-2 text-14 first:border-t-0">
-            <span className="min-w-0">
-              <span className="block text-[var(--text-primary)]">{u.memo}</span>
-              <span className="block text-[var(--text-secondary)]">{formatETDateOnly(u.entry_date)}, Entry #{u.entry_number}</span>
-            </span>
-            <span className="shrink-0 u-nums text-[var(--text-primary)]">{formatCents(u.amount_cents)}</span>
-          </div>
-        ))}
-      </Card>
-    </div>
-  );
 }
 
 function VendorFields({ form, tinOnFile, set }) {
@@ -344,49 +323,25 @@ function CloseMonths({ periods, linkedMonth, syncs, onStepped }) {
   );
 }
 
-// A missing W-9 blocks a filing only for a vendor who is due a 1099, so only there is it an alert.
 // The W-9 comes first: it is the fact that gets acted on.
-function vendorMeta(v, due) {
-  const facts = [
+function vendorMeta(v) {
+  return [
+    v.w9_received_at ? `W-9 ${formatETDateOnly(v.w9_received_at)}` : "Missing W-9",
     v.is_1099_eligible ? "1099-NEC" : "not tracked for 1099",
     ENTITY_LABEL[v.entity_type] || v.entity_type,
     v.tin_last4 && `TIN ending ${v.tin_last4}`,
     v.legal_name && v.legal_name !== v.display_name && `legal name ${v.legal_name}`,
   ].filter(Boolean).join(", ");
-  if (v.w9_received_at) return `W-9 ${formatETDateOnly(v.w9_received_at)}, ${facts}`;
-  return <><span className={due ? "text-alert-fg" : undefined}>Missing W-9</span>, {facts}</>;
 }
 
-// Vendors due a 1099 for the year come first: they are the filing list. A row opens the vendor,
-// and its amount is what the year's 1099 summary counts for that vendor.
-function VendorList({ vendors, reportable, taxYear, onOpen }) {
+function VendorList({ vendors, onOpen }) {
   if (!vendors.length) return <ActionFeedback>No vendors added yet.</ActionFeedback>;
-  const due = (v) => Boolean(reportable.get(v.id)?.filing_required);
-  const groups = [
-    [`File a 1099 for ${taxYear}`, vendors.filter(due)],
-    [`No 1099 due for ${taxYear}`, vendors.filter((v) => !due(v))],
-  ];
-  return groups.filter(([, list]) => list.length).map(([heading, list]) => (
-    <div key={heading} className="mt-3 first:mt-0">
-      <h3 className={HEADING}>{heading}</h3>
-      <Card className="overflow-hidden">
-        {list.map((v) => (
-          <RecordRow key={v.id} popup title={<PayeeName of={v.display_name} />} meta={vendorMeta(v, due(v))} amount={formatCents(reportable.get(v.id)?.total_paid_cents || 0)} onOpen={() => onOpen(v)} />
-        ))}
-      </Card>
-    </div>
-  ));
-}
-
-// What stands between the books and a clean 1099 filing, in one line. Only what is open reads as an alert.
-function Summary1099({ summary }) {
-  if (!summary) return null;
   return (
-    <p className="m-0 mb-2 text-14 text-[var(--text-secondary)]">
-      1099-NEC threshold {formatCents(summary.threshold_cents)}
-      {summary.missing_w9_count > 0 ? <span className="text-alert-fg">, due a 1099 with no W-9: {summary.missing_w9_count}</span> : null}
-      {summary.unlinked_contractor_count > 0 ? <span className="text-alert-fg">, contract labor entries with no vendor: {summary.unlinked_contractor_count}</span> : null}
-    </p>
+    <Card className="overflow-hidden">
+      {vendors.map((v) => (
+        <RecordRow key={v.id} popup title={<PayeeName of={v.display_name} />} meta={vendorMeta(v)} onOpen={() => onOpen(v)} />
+      ))}
+    </Card>
   );
 }
 
@@ -395,7 +350,6 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
   const currentYear = today.slice(0, 4);
 
   const [vendors, setVendors] = useState([]);
-  const [summary1099, setSummary1099] = useState(null);
   const [periods, setPeriods] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -412,26 +366,20 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
 
   // Vendor popup: null is closed, an empty object is a new vendor.
   const [vendorOpen, setVendorOpen] = useState(null);
-  const [taxYear, setTaxYear] = useState(currentYear);
-  const [exporting, setExporting] = useState(false);
 
-  // Each load asks for the year now on screen, and a late answer to an older ask is dropped.
+  // A late answer to an older load is dropped.
   const asked = useRef(0);
-  const yearShown = useRef(taxYear);
-  yearShown.current = taxYear;
   const loadAll = useCallback(async () => {
     const mine = ++asked.current;
     setLoading(true);
     setError("");
     try {
-      const [vRes, repRes, pRes] = await Promise.all([
+      const [vRes, pRes] = await Promise.all([
         getJson("/vendors"),
-        getJson(`/reports/1099?year=${yearShown.current}`),
         getJson("/periods"),
       ]);
       if (mine !== asked.current) return;
       setVendors(vRes.vendors || []);
-      setSummary1099(repRes);
       setPeriods(pRes.periods || []);
     } catch (err) {
       if (mine === asked.current) setError(err.message || "Could not load vendors and accounting periods.");
@@ -442,7 +390,7 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
 
   useEffect(() => {
     loadAll();
-  }, [loadAll, taxYear]);
+  }, [loadAll]);
 
   const handleSync = async (dryRun) => {
     setSyncRunning(dryRun ? "preview" : "sync");
@@ -465,21 +413,6 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
       setSyncRunning(null);
     }
   };
-
-  const handleExport1099 = async () => {
-    setExporting(true);
-    setError("");
-    try {
-      await downloadCsv(`/reports/1099/export.csv?year=${taxYear}`, `waves-gl-1099-${taxYear}.csv`);
-    } catch (err) {
-      setError(err.message || "Could not export the 1099 summary.");
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  // What the 1099 summary counts as reportable for each vendor in the chosen year.
-  const reportable = useMemo(() => new Map((summary1099?.vendors || []).map((v) => [v.id, v])), [summary1099]);
 
   const handleVendorSaved = async () => {
     setVendorOpen(null);
@@ -529,18 +462,12 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
       <section>
         <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
           <h2 className="m-0 text-14 font-medium text-[var(--text-secondary)]">Vendors</h2>
-          <div className="flex items-center gap-2">
-            {/* The select's own class is full width, and it comes later in the stylesheet than w-auto. */}
-            <Select aria-label="Tax year" value={taxYear} onChange={(e) => setTaxYear(e.target.value)} className="!w-auto">
-              {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
-            </Select>
-            <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export CSV</Button>
-            <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
-          </div>
+          <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
         </div>
-        <Summary1099 summary={summary1099} />
-        <UnlinkedEntries summary={summary1099} />
-        {loading ? <ActionFeedback>Loading vendors...</ActionFeedback> : <VendorList vendors={vendors} reportable={reportable} taxYear={taxYear} onOpen={setVendorOpen} />}
+        <p className="m-0 mb-2 text-14 text-[var(--text-secondary)]">
+          Who needs a 1099 is in <Link to="/admin/tax?tab=form1099" className="font-medium text-[var(--waves-ocean)] underline">Taxes, 1099s</Link>.
+        </p>
+        {loading ? <ActionFeedback>Loading vendors...</ActionFeedback> : <VendorList vendors={vendors} onOpen={setVendorOpen} />}
       </section>
 
       {vendorOpen && <VendorDialog vendor={vendorOpen} onClose={() => setVendorOpen(null)} onSaved={handleVendorSaved} />}

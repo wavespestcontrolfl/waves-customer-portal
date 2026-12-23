@@ -60,7 +60,7 @@ const {
   summarizeSalesTaxLines,
   reportable1099LineCents,
   summarize1099VendorLines,
-  get1099VendorSummary,
+  getLedgerOnly1099Payments,
   summarizeBalanceSheetKpis,
 } = require('../services/accounting/statements');
 const {
@@ -1051,9 +1051,7 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     const byId = Object.fromEntries(personalCard1099.vendors.map((v) => [v.id, v]));
     expect(byId['v-1'].total_paid_cents).toBe(0);
     expect(byId['v-1'].excluded_1099k_cents).toBe(250000);
-    expect(byId['v-1'].filing_required).toBe(false);
     expect(byId['v-2'].total_paid_cents).toBe(250000);
-    expect(byId['v-2'].filing_required).toBe(true);
 
     // Live linked expense payment_method wins when corrected between owner_paid <-> personal_card
     // (both post to 3000 Owner Equity so sync writes no balance delta)
@@ -1086,35 +1084,8 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     const corrById = Object.fromEntries(correctedMethod1099.vendors.map((v) => [v.id, v]));
     expect(corrById['v-corr-1'].total_paid_cents).toBe(0);
     expect(corrById['v-corr-1'].excluded_1099k_cents).toBe(250000);
-    expect(corrById['v-corr-1'].filing_required).toBe(false);
     expect(corrById['v-corr-2'].total_paid_cents).toBe(250000);
     expect(corrById['v-corr-2'].excluded_1099k_cents).toBe(0);
-    expect(corrById['v-corr-2'].filing_required).toBe(true);
-  });
-
-  test('get1099VendorSummary joins close_orig before referencing it inside src_exp join in both SQL queries', async () => {
-    const knex = require('knex');
-    const pgBuilder = knex({ client: 'pg' });
-    const capturedSql = [];
-    const fakeConn = (table) => {
-      const qb = pgBuilder(table);
-      qb.then = (resolve, reject) => {
-        capturedSql.push(qb.toSQL().sql);
-        return Promise.resolve([]).then(resolve, reject);
-      };
-      return qb;
-    };
-    fakeConn.raw = (...args) => pgBuilder.raw(...args);
-
-    await get1099VendorSummary({ year: 2026, conn: fakeConn });
-    expect(capturedSql).toHaveLength(2);
-    for (const sql of capturedSql) {
-      const closeIdx = sql.indexOf('as "close_orig"');
-      const expIdx = sql.indexOf('as "src_exp"');
-      expect(closeIdx).toBeGreaterThan(-1);
-      expect(expIdx).toBeGreaterThan(closeIdx);
-    }
-    await pgBuilder.destroy();
   });
 
   test('merchant refund of an owner_paid purchase into unmapped business checking debits 1010 Checking, never 3000 Owner Equity', async () => {
@@ -1568,7 +1539,6 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     ], [], 200000);
     expect(out.vendors[0].total_paid_cents).toBe(150000);
     expect(out.vendors[0].excluded_1099k_cents).toBe(180000);
-    expect(out.vendors[0].filing_required).toBe(false);
     expect(out.excluded_1099k_count).toBe(2);
   });
 
@@ -2713,7 +2683,6 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     );
     expect(summary1099.vendors[0].total_paid_cents).toBe(250000);
     expect(summary1099.unlinked_contractor_count).toBe(0);
-    expect(summary1099.ready_for_filing).toBe(true);
   });
 
   test('Codex R6: refunded account-credit restorations offset revenue/tax (not A/R), combined refunds allocate all shares, voided superseding invoices restore visits, and inactive vendors keep attribution', async () => {
@@ -2979,6 +2948,7 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
         where: () => chain,
         whereBetween: () => chain,
         whereIn: () => chain,
+        whereRaw: () => chain,
         whereNull: () => chain,
         orderBy: () => chain,
         select: (...cols) => {
@@ -2992,7 +2962,7 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
       rawSnippets.push(sql);
       return sql;
     };
-    await get1099VendorSummary({ year: 2026, conn: mock1099Conn });
+    await getLedgerOnly1099Payments({ year: 2026, conn: mock1099Conn });
     expect(rawSnippets.some((s) => s.includes('e.reverses_entry_id') && s.includes("ca.sub_type = 'credit_card'"))).toBe(true);
     expect(rawSnippets.some((s) => s.includes('cl.debit_cents > 0'))).toBe(true);
     expect(rawSnippets).toContain('close_orig.memo as original_entry_memo');
@@ -3011,7 +2981,6 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     expect(rev1099.vendors).toHaveLength(1);
     expect(rev1099.vendors[0].total_paid_cents).toBe(300000);
     expect(rev1099.vendors[0].excluded_1099k_cents).toBe(0);
-    expect(rev1099.vendors[0].filing_required).toBe(true);
   });
 
   test('Codex R8: reopenReconciliation requires newest-first unwinding and merchant refunds post separately from gross expenses', async () => {
@@ -3240,7 +3209,6 @@ describe('Round-0 Audit Regressions (Dates, Deposits, Surcharges, Fees, Cash Bas
     expect(janSummary.vendors).toHaveLength(1);
     expect(janSummary.vendors[0].total_paid_cents).toBe(250000);
     expect(janSummary.vendors[0].excluded_1099k_cents).toBe(100000);
-    expect(janSummary.vendors[0].filing_required).toBe(true);
 
     // Mixed partial-cash + partial-A/P bill reports only the $1,000 disbursed on the bill date
     expect(reportable1099LineCents({

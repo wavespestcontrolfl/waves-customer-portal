@@ -221,3 +221,11 @@ it('the W-9 form has date boxes: saved dates show, a cleared date is sent as nul
     payee_key: 'pat-example', w9_status: 'received', w9_received_on: null, filed_on: `${LAST_YEAR + 1}-01-20`, notes: 'asked again by email',
   });
 });
+
+it('warns about payments with no name and payments only the Ledger holds', async () => {
+  list.payees.push({ ...list.payees[1], key: 'unresolved:e9', name: 'Check 1050', total: 1500, unresolved: true, unclear_method: false });
+  list.ledger_only = { total: 2400 };
+  render(<Form1099Tab />);
+  expect(await screen.findByText(/Payments that do not say who was paid: 1 \(\$1,500\.00\)/)).toBeInTheDocument();
+  expect(screen.getByText(/in the Ledger but not in expenses: \$2,400\.00/)).toBeInTheDocument();
+});

@@ -5,7 +5,6 @@
  *
  * Reuses `csvRow` from `../csv-generators` so every text cell is protected against
  * Excel formula injection (= + - @ \t \r) and RFC-4180 quoting.
- * 1099 exports NEVER output full TINs (masked as `***-**-XXXX` from `tin_last4` only).
  */
 
 const db = require('../../models/db');
@@ -37,11 +36,6 @@ function glCsvRow(vals) {
     }
     return csvRow([v]);
   }).join(',');
-}
-
-function maskTinLast4(last4) {
-  const clean = String(last4 || '').replace(/\D/g, '').slice(-4);
-  return clean.length === 4 ? `***-**-${clean}` : '';
 }
 
 function glPnlToCsv(report) {
@@ -194,42 +188,6 @@ function glSalesTaxToCsv(report) {
   return lines.join('\n');
 }
 
-function gl1099ToCsv(report) {
-  const unlinked = Array.isArray(report.unlinked_contractor_entries) ? report.unlinked_contractor_entries : [];
-  const readiness = report.ready_for_filing === false || unlinked.length > 0
-    ? 'INCOMPLETE — Resolve Exceptions Before Filing'
-    : 'Ready for Filing';
-  const lines = [
-    glCsvRow(['Waves Pest Control — 1099-NEC Vendor Summary', `Tax Year ${str(report.year)}`, `Threshold $${centsToDollars(report.threshold_cents)}`, readiness]),
-    glCsvRow([]),
-    glCsvRow(['Vendor', 'Legal Name', 'Entity Type', 'Masked TIN', 'W-9 On File', 'Payments', 'Reportable Amount', 'Excluded (1099-K Card/Platform)', 'Filing Required']),
-  ];
-  for (const v of report.vendors || []) {
-    lines.push(glCsvRow([
-      str(v.display_name),
-      str(v.legal_name),
-      str(v.entity_type),
-      maskTinLast4(v.tin_last4),
-      v.w9_on_file ? 'Yes' : 'No',
-      v.payment_count ?? 0,
-      moneyCell(v.total_paid_cents),
-      moneyCell(v.excluded_1099k_cents),
-      v.filing_required ? 'Yes' : 'No',
-    ]));
-  }
-  if (unlinked.length > 0) {
-    const unlinkedTotalCents = report.unlinked_contractor_cents
-      ?? unlinked.reduce((s, u) => s + (Number(u.amount_cents) || 0), 0);
-    lines.push(glCsvRow([]));
-    lines.push(glCsvRow(['WARNING: Unlinked Contractor Payments (Missing Vendor)', `${unlinked.length} entry(s)`, 'Total Unlinked', moneyCell(unlinkedTotalCents)]));
-    lines.push(glCsvRow(['Entry #', 'Date', 'Memo', 'Reportable Amount']));
-    for (const u of unlinked) {
-      lines.push(glCsvRow([str(u.entry_number), str(u.entry_date), str(u.memo), moneyCell(u.amount_cents)]));
-    }
-  }
-  return lines.join('\n');
-}
-
 function glDetailLinesToCsv(rows, { from = '', to = '' } = {}) {
   const lines = [
     glCsvRow(['Waves Pest Control — General Ledger Detail', `${from || 'Start'} to ${to || 'End'}`]),
@@ -341,13 +299,6 @@ const REPORT_EXPORT_BUILDERS = {
       csv: glSalesTaxToCsv(data),
     };
   },
-  1099: async (query, conn) => {
-    const data = await statements.get1099VendorSummary({ year: query.year || null, conn });
-    return {
-      filename: `waves-gl-1099-${safeSlug(data.year)}.csv`,
-      csv: gl1099ToCsv(data),
-    };
-  },
   'journal-entries': async (query, conn) => {
     const from = query.from || null;
     const to = query.to || null;
@@ -374,13 +325,11 @@ async function exportAccountingReportCsv({ reportType, query = {}, conn = db } =
 
 module.exports = {
   centsToDollars,
-  maskTinLast4,
   glPnlToCsv,
   glBalanceSheetToCsv,
   glTrialBalanceToCsv,
   glCashFlowToCsv,
   glSalesTaxToCsv,
-  gl1099ToCsv,
   glDetailLinesToCsv,
   queryGlDetailLines,
   exportAccountingReportCsv,

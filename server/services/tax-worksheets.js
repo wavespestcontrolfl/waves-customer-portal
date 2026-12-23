@@ -19,6 +19,7 @@
 const db = require('../models/db');
 const { buildPnlReport, salesTaxLegsForWindow, dateCellStr } = require('./pnl-report');
 const sharedBills = require('./tax-shared-bills');
+const { accountingGlLive } = require('../config/feature-gates');
 const { etDateString } = require('../utils/datetime-et');
 const { validDateOnly } = require('../utils/date-only');
 const { form1099ThresholdDollars } = require('./form-1099-threshold');
@@ -423,6 +424,12 @@ function shouldIncludeExtraServiceRow(paymentMethod, channel) {
   return channel === 'unknown' && String(paymentMethod || '').toLowerCase() === 'ach';
 }
 
+// Only what the business paid counts: a shared bill's personal share is not a business payment.
+function businessAmount(r) {
+  const pct = sharedBills.bookedSharePct(r.notes);
+  return pct === null ? round2(r.amount) : sharedBills.shareOf(r.amount, pct);
+}
+
 // rows: { expense_id, date, amount, payment_method, vendor_name, description, bank_text, bank_original, line, category }
 function build1099List(year, rows, trackingRows = []) {
   const threshold = necThreshold(year);
@@ -530,17 +537,19 @@ async function upsert1099PayeeStatus(year, input = {}) {
 const P2P_TEXT_SQL = "concat_ws(' ', description, original_description) ~* '(zelle|venmo|cash\\s*app|\\mwise\\M)'";
 
 async function form1099List(year) {
+  // Loaded here because accounting/statements reads paymentChannel from this file.
+  const { getLedgerOnly1099Payments } = require('./accounting/statements');
   const y = sharedBills.parseYear(year);
   const start = `${y}-01-01`;
   const end = `${y}-12-31`;
-  const [rows, inbox, trackingRows] = await Promise.all([
+  const [rows, inbox, trackingRows, ledgerOnly] = await Promise.all([
     db('expenses as e')
       .join('expense_categories as c', 'c.id', 'e.category_id')
       .whereRaw('lower(trim(c.irs_line)) = ANY(?)', [SCHEDULE_C_1099_QUERY_LINES])
       .whereBetween('e.expense_date', [start, end])
       .orderBy([{ column: 'e.expense_date' }, { column: 'e.id' }])
       .select(
-        'e.id as expense_id', 'e.expense_date', 'e.amount', 'e.payment_method', 'e.vendor_name', 'e.description',
+        'e.id as expense_id', 'e.expense_date', 'e.amount', 'e.notes', 'e.payment_method', 'e.vendor_name', 'e.description',
         db.raw('trim(c.irs_line) as line'), 'c.name as category',
         db.raw('(select b.description from bank_transactions b where b.matched_expense_id = e.id order by b.txn_date, b.id limit 1) as bank_text'),
         db.raw('(select b.original_description from bank_transactions b where b.matched_expense_id = e.id order by b.txn_date, b.id limit 1) as bank_original'),
@@ -553,11 +562,14 @@ async function form1099List(year) {
       .select(db.raw('COUNT(*)::int as count'), db.raw("COALESCE(SUM(amount), 0)::text as total"))
       .first(),
     load1099TrackingRows(y),
+    accountingGlLive() ? getLedgerOnly1099Payments({ year: y }) : { total_cents: 0 },
   ]);
-  const list = build1099List(y, rows.map((r) => ({ ...r, date: dateCellStr(r.expense_date) })), trackingRows);
+  const paid = rows.map((r) => ({ ...r, date: dateCellStr(r.expense_date), amount: businessAmount(r) })).filter((r) => r.amount !== 0);
+  const list = build1099List(y, paid, trackingRows);
   return {
     ...list,
     inbox_pending: { count: Number(inbox?.count) || 0, total: round2(inbox?.total) },
+    ledger_only: { total: round2(ledgerOnly.total_cents / 100) },
     notes: [
       'Venmo, Cash App and PayPal: a payment sent as a business (goods and services) payment is reported by the app on a 1099-K and needs no 1099-NEC.',
       'Rent paid to a non-corporate landlord (Schedule C line 20b) goes on 1099-MISC Box 1 (shown below). Non-card Zelle, check, ACH or P2P payments for advertising (line 8) and repairs (line 21) are also checked for 1099-NEC.',

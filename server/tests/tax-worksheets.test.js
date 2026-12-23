@@ -402,4 +402,15 @@ describe('form1099List', () => {
     // the Inbox count never puts a "?" in raw SQL (knex would read it as a binding)
     expect(mockDb.raw.mock.calls.every(([sql]) => !String(sql).includes('?') || /\(\?, \?\)/.test(String(sql)))).toBe(true);
   });
+
+  test('a shared bill counts only its business share; an all-personal one is not a payment', async () => {
+    const lawyer = { expense_date: '2026-03-01', amount: '3000.00', payment_method: 'check', vendor_name: 'Sample Law Office', line: '17', category: 'Legal' };
+    tables['expenses as e'] = () => [
+      { ...lawyer, expense_id: 'a', notes: 'Retainer [Shared bill: Counsel 50%]' },
+      { ...lawyer, expense_id: 'b', vendor_name: 'Family Law Office', notes: '[Shared bill: Family 0%]' },
+    ];
+    tables.bank_transactions = () => ({ count: 0, total: '0' });
+    const r = await ws.form1099List('2026');
+    expect(r.payees).toEqual([expect.objectContaining({ name: 'Sample Law Office', total: 1500, needs_1099: false })]);
+  });
 });

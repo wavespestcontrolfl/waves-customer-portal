@@ -1,7 +1,7 @@
 /**
  * Canonical Financial Statements Engine — Trial Balance, Profit & Loss (Accrual & Cash),
  * Balance Sheet, Statement of Cash Flows (Indirect Method), FL Sales Tax Liability,
- * 1099-NEC Vendor Summary, and Executive Overview.
+ * Ledger-only contractor payments (for the 1099 list in Taxes), and Executive Overview.
  *
  * Every financial metric flows from ONE double-entry General Ledger (gl_journal_lines),
  * ending the 6-conflicting-revenue-definitions problem.
@@ -1529,7 +1529,7 @@ function reportable1099LineCents(row) {
  * card, debit-card, and third-party platform (Upwork/Fiverr) payments per tax-worksheets.js
  * rules (reported by card networks/platforms on Form 1099-K) and unpaid A/P bill accruals.
  */
-function summarize1099VendorLines(vendorLines, unlinkedLines, thresholdCents) {
+function summarize1099VendorLines(vendorLines, unlinkedLines) {
   const byVendor = new Map();
   let excluded1099kCount = 0;
   let excluded1099kCents = 0;
@@ -1539,14 +1539,11 @@ function summarize1099VendorLines(vendorLines, unlinkedLines, thresholdCents) {
     const netCents = reportable1099LineCents(r);
     if (netCents === 0) continue;
 
-    const w9Date = dateCellText(r.w9_received_at);
     const rec = byVendor.get(r.vendor_id) || {
       id: r.vendor_id,
       display_name: r.display_name,
       legal_name: r.legal_name,
       entity_type: r.entity_type,
-      w9_on_file: Boolean(w9Date),
-      tin_last4: r.tin_last4 || null,
       entryIds: new Set(),
       total_paid_cents: 0,
       excluded_1099k_cents: 0,
@@ -1570,13 +1567,9 @@ function summarize1099VendorLines(vendorLines, unlinkedLines, thresholdCents) {
       display_name: v.display_name,
       legal_name: v.legal_name,
       entity_type: v.entity_type,
-      w9_on_file: v.w9_on_file,
-      tin_last4: v.tin_last4,
       payment_count: v.entryIds.size,
       total_paid_cents: v.total_paid_cents,
       excluded_1099k_cents: v.excluded_1099k_cents,
-      filing_required: v.total_paid_cents >= thresholdCents,
-      missing_w9: v.total_paid_cents >= thresholdCents && !v.w9_on_file,
     }))
     .sort((a, b) => b.total_paid_cents - a.total_paid_cents);
 
@@ -1591,34 +1584,33 @@ function summarize1099VendorLines(vendorLines, unlinkedLines, thresholdCents) {
     }))
     .filter((u) => u.amount_cents !== 0);
 
-  const missingW9Count = vendors.filter((v) => v.missing_w9).length;
   return {
     vendors,
-    filing_required_count: vendors.filter((v) => v.filing_required).length,
-    missing_w9_count: missingW9Count,
     excluded_1099k_count: excluded1099kCount,
     excluded_1099k_cents: excluded1099kCents,
     unlinked_contractor_count: unlinkedContractorEntries.length,
     unlinked_contractor_cents: unlinkedContractorEntries.reduce((s, u) => s + u.amount_cents, 0),
     unlinked_contractor_entries: unlinkedContractorEntries,
-    ready_for_filing: missingW9Count === 0 && unlinkedContractorEntries.length === 0,
   };
 }
+
+// Runs on a query excludeClosingEntries has joined: close_orig is the entry a reversal undoes.
+const notFromExpenses = (q) => q.whereRaw("COALESCE(close_orig.source_type, e.source_type) NOT IN ('expense', 'expense_refund')");
 
 const DISBURSEMENT_ACCOUNT_SUB_TYPES_SQL = "'checking', 'savings', 'stripe_clearing', 'undeposited_funds', 'credit_card', 'owner_equity', 'owner_draw'";
 
 /**
- * 1099-NEC Vendor Payment Summary driven by gl_vendors + gl_journal_lines on a payment basis.
- * Uses $600 threshold through 2025 and $2,000 threshold from 2026 onward (P.L. 119-21).
+ * Contractor payments the Ledger holds that no expense carries (a manual entry, an A/P settlement).
+ * Taxes > Reports > 1099s is the one list of who needs a 1099 and reads expenses, so it asks this
+ * for what it cannot see. Entries posted from an expense, and their reversals, are left out.
  * Excludes unpaid A/P bill accruals (counting A/P settlements on their payment date instead),
  * excludes card, debit-card, and platform (1099-K) payments per tax-worksheets.js rules,
  * excludes period-closing entries (and their reversals), and surfaces unlinked non-card
  * Contract Labor (5500) disbursements missing a vendor_id.
  */
-async function get1099VendorSummary({ year = null, conn = db } = {}) {
+async function getLedgerOnly1099Payments({ year = null, conn = db } = {}) {
   const targetYear = parseInt(year, 10) || etParts(new Date()).year;
   if (targetYear < 2020 || targetYear > 2100) throw new AccountingError(400, 'Invalid tax year');
-  const thresholdCents = targetYear >= 2026 ? 200000 : 60000;
   const from = `${targetYear}-01-01`;
   const to = `${targetYear}-12-31`;
   const creditCardExistsRaw = conn.raw(
@@ -1631,15 +1623,8 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
     "(SELECT COALESCE(SUM(el.debit_cents - el.credit_cents), 0) FROM gl_journal_lines el JOIN gl_accounts ea ON ea.id = el.account_id WHERE el.entry_id = e.id AND ea.account_type IN ('cogs', 'expense'))::bigint as entry_expense_net_cents",
   );
 
-  const expenseJoinRaw = conn.raw(
-    "(e.source_type = 'expense' AND src_exp.id::text = e.source_id)"
-    + " OR (e.source_type = 'expense_refund' AND src_exp.id::text = e.reference)"
-    + " OR (close_orig.source_type = 'expense' AND src_exp.id::text = close_orig.source_id)"
-    + " OR (close_orig.source_type = 'expense_refund' AND src_exp.id::text = close_orig.reference)",
-  );
-
   const [vendorLines, unlinkedLines] = await Promise.all([
-    excludeClosingEntries(
+    notFromExpenses(excludeClosingEntries(
       conn('gl_journal_lines as l')
         .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
         .join('gl_accounts as a', 'a.id', 'l.account_id')
@@ -1650,8 +1635,7 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         .whereBetween('e.entry_date', [from, to])
         .where((acct) => acct.whereIn('a.account_type', ['cogs', 'expense']).orWhere('a.sub_type', 'ap'))
         .where('v.is_1099_eligible', true),
-    )
-      .leftJoin('expenses as src_exp', expenseJoinRaw)
+    ))
       .select(
         'e.id as entry_id',
         'e.entry_type',
@@ -1660,20 +1644,14 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         'a.sub_type as account_sub_type',
         'l.memo as line_memo',
         'l.payment_method',
-        'src_exp.payment_method as expense_payment_method',
         'l.debit_cents',
         'l.credit_cents',
         'v.id as vendor_id',
-        'v.display_name',
-        'v.legal_name',
-        'v.entity_type',
-        conn.raw('v.w9_received_at::text as w9_received_at'),
-        'v.tin_last4',
         creditCardExistsRaw,
         entryDisbursementRaw,
         entryExpenseNetRaw,
       ),
-    excludeClosingEntries(
+    notFromExpenses(excludeClosingEntries(
       conn('gl_journal_lines as l')
         .join('gl_journal_entries as e', 'e.id', 'l.entry_id')
         .join('gl_accounts as a', 'a.id', 'l.account_id')
@@ -1681,8 +1659,7 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         .whereBetween('e.entry_date', [from, to])
         .whereNull('l.vendor_id')
         .where((q) => q.where('a.code', SYSTEM_CODES.COGS_SUBCONTRACTORS).orWhere('a.sub_type', 'subcontractors')),
-    )
-      .leftJoin('expenses as src_exp', expenseJoinRaw)
+    ))
       .orderBy('e.entry_date', 'asc')
       .select(
         'e.id as entry_id',
@@ -1694,7 +1671,6 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
         'a.sub_type as account_sub_type',
         'l.memo as line_memo',
         'l.payment_method',
-        'src_exp.payment_method as expense_payment_method',
         'l.debit_cents',
         'l.credit_cents',
         creditCardExistsRaw,
@@ -1703,11 +1679,8 @@ async function get1099VendorSummary({ year = null, conn = db } = {}) {
       ),
   ]);
 
-  return {
-    year: targetYear,
-    threshold_cents: thresholdCents,
-    ...summarize1099VendorLines(vendorLines, unlinkedLines, thresholdCents),
-  };
+  const { vendors, unlinked_contractor_cents: unlinkedCents } = summarize1099VendorLines(vendorLines, unlinkedLines);
+  return { total_cents: vendors.reduce((n, v) => n + v.total_paid_cents, unlinkedCents) };
 }
 
 /**
@@ -1790,7 +1763,7 @@ module.exports = {
   getCashFlowStatement,
   nonClosingRootSql,
   getSalesTaxLiabilitySummary,
-  get1099VendorSummary,
+  getLedgerOnly1099Payments,
   getArIntegritySummary,
   getAccountingOverview,
 };
