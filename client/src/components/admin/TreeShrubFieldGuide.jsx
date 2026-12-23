@@ -7,6 +7,8 @@ import { formatGenericTag } from '../../lib/approved-product-generics';
 import { shortRate } from '../../lib/visit-product-rates';
 
 const TANKS = [{ id: 'bg', gallons: 1 }, { id: 'flowzone', gallons: 4 }, { id: 'rig', gallons: 110 }];
+const TEXT = { tech: 'text-16 [&_button]:[font:inherit]', admin: 'text-14' };
+const SECTIONS = [['routine', 'Routine when due'], ['conditional', 'If you find']];
 const heading = 'text-14 font-medium text-ink-tertiary';
 
 function ProductDetails({ product, equipment, mode, tank, onTankChange }) {
@@ -67,16 +69,17 @@ function rateLines(product, rows, gallons) {
   return product.mix ? [...single, ...lines] : lines;
 }
 
-function TechRates({ product, rows, gallons, products }) {
+// `warningsOnly`: the Job tab has the amount. Its warnings still show here.
+function TechRates({ product, rows, gallons, products, warningsOnly }) {
   const all = rows.map(row => rowWarningInfo(row, products)).filter(Boolean);
   // The same warning on two rows shows once, in its longest wording. A hold always shows.
   const warnings = all.filter((w, i) => !all.some((o, j) => j !== i && o.isHold === w.isHold && o.text.includes(w.text) && (o.text !== w.text || j < i)));
   return <>
-    {rateLines(product, rows, gallons).map((line, i) => <span key={i} className="block text-ink-secondary">
+    {!warningsOnly && rateLines(product, rows, gallons).map((line, i) => <span key={i} className="block text-ink-secondary">
       {line.where && <>{line.where}: </>}<span className="font-medium text-ink-primary">{line.text}</span>
     </span>)}
     {rows.some(row => row.labelRateMissing) && <span className="block text-alert-fg">Label rate not on file</span>}
-    {rows.filter(row => row.spreader?.text).map((row, i) => <span key={i} className="block">{row.spreader.text}</span>)}
+    {!warningsOnly && rows.filter(row => row.spreader?.text).map((row, i) => <span key={i} className="block">{row.spreader.text}</span>)}
     {warnings.map(warning => <span key={warning.text} role="alert" className={`block font-medium ${warning.isHold ? 'text-alert-fg' : 'text-warn-fg'}`}>Warning: {warning.text}</span>)}
   </>;
 }
@@ -129,15 +132,18 @@ function PalmTypes({ palmTypes, labelClass }) {
   </section>;
 }
 
+// A mix row marked `onJobTab`: on a stop, a product the Job tab already gives shows here by name, place and warnings only.
 export default function TreeShrubFieldGuide({ guide, mode = 'admin', safetyRules = [], products }) {
   const [open, setOpen] = useState(null);
   const [tank, setTank] = useState('flowzone');
   const instance = useId();
   const tech = mode === 'tech';
   const labelClass = tech ? 'text-14 font-medium text-ink-secondary' : heading;
-  const hasMix = Object.values(guide.products).some(p => p.mix);
+  const techRows = (product, title) => (tech ? (guide.mixRates || []).filter(rate => rate.product === product.name && (!rate.condition || rate.condition.startsWith(title))) : []);
+  const givenOnJobTab = rows => rows.length > 0 && rows.every(row => row.onJobTab);
+  const hasMix = SECTIONS.some(([section, title]) => guide[section].some(row => guide.products[row.key].mix && !givenOnJobTab(techRows(guide.products[row.key], title))));
   const showDesktopMixGrid = !tech && !(Array.isArray(guide.mixRates) && guide.mixRates.length > 0);
-  return <div className="bg-white text-ink-primary text-14 leading-relaxed [&_*]:box-border [&_p]:m-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_h4]:m-0 [&_dl]:mb-0 [&_dd]:ml-0 [&_ul]:my-0" data-testid="tree-shrub-field-guide">
+  return <div className={`bg-white text-ink-primary ${TEXT[mode]} leading-relaxed [&_*]:box-border [&_p]:m-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_h4]:m-0 [&_dl]:mb-0 [&_dd]:ml-0 [&_ul]:my-0`} data-testid="tree-shrub-field-guide">
     <header className="border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200 pb-4 mb-5">
       {!tech && <h2 className="text-20 font-medium">Tree &amp; Shrub</h2>}
       <p className="text-ink-secondary">{guide.month} · {guide.title}</p>
@@ -154,14 +160,14 @@ export default function TreeShrubFieldGuide({ guide, mode = 'admin', safetyRules
         per-plant doses as written. */}
     <ProtocolMixTable mixRates={guide.mixRates} sprayers={TANKS.map(t => ({ key: t.id, label: guide.equipment[t.id]?.name || t.id, gallons: t.gallons }))} products={products} />
     </>}
-    {[['routine', 'Routine when due'], ['conditional', 'If you find']].map(([section, title]) => guide[section].length > 0 && <section key={section} className="mb-6">
+    {SECTIONS.map(([section, title]) => guide[section].length > 0 && <section key={section} className="mb-6">
       <h3 className={`${labelClass} mb-2`}>{title}</h3>
       {showDesktopMixGrid && <div className="hidden md:grid grid-cols-[minmax(180px,2fr)_repeat(3,minmax(100px,1fr))] gap-3 py-2 border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200 text-14 text-ink-tertiary">
         <span>Product</span><span>B&amp;G 1 gal</span><span>FlowZone 4 gal</span><span>Rig 110 gal</span>
       </div>}
       {guide[section].map((row, i) => {
         const product = guide.products[row.key];
-        const rows = tech ? (guide.mixRates || []).filter(rate => rate.product === product.name && (!rate.condition || rate.condition.startsWith(title))) : [];
+        const rows = techRows(product, title);
         const gallons = TANKS.find(t => t.id === tank).gallons;
         const key = `${section}-${row.key}-${i}`;
         const panelId = `${instance}-${key}`;
@@ -170,7 +176,7 @@ export default function TreeShrubFieldGuide({ guide, mode = 'admin', safetyRules
           <button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpen(expanded ? null : key)}
             className={`appearance-none border-0 bg-transparent px-0 w-full min-h-11 text-left py-3 u-focus-ring ${showDesktopMixGrid ? 'md:grid md:grid-cols-[minmax(180px,2fr)_repeat(3,minmax(100px,1fr))] md:gap-3 md:items-center' : ''}`}>
             <span className="block"><span className="font-medium">{product.name}</span>{product.generic ? <span className="font-normal text-ink-secondary">{formatGenericTag(product.generic)}</span> : null}<span aria-hidden="true" className="ml-2">{expanded ? '−' : '+'}</span><span className="block text-ink-secondary">{row.where}</span>{product.mixWarning && <span role="alert" className="block text-alert-fg">Warning: {product.mixWarning}</span>}</span>
-            {tech ? <TechRates product={product} rows={rows} gallons={gallons} products={products} />
+            {tech ? <TechRates product={product} rows={rows} gallons={gallons} products={products} warningsOnly={givenOnJobTab(rows)} />
               : <span className="block text-ink-secondary md:hidden">{amountFor(product, gallons)}</span>}
             {showDesktopMixGrid && (product.mix ? TANKS.map(t => <span className="hidden md:block tabular-nums" key={t.id}>{amountFor(product, t.gallons)}</span>) : <span className="hidden md:block md:col-span-3 text-ink-secondary">{product.summary}</span>)}
           </button>
