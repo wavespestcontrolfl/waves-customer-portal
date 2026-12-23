@@ -1049,7 +1049,7 @@ async function sendSmsHandler(req, res, next) {
         // consultation links to that exact lead.
         // Bound to the composer's lead whenever one rides along — with or
         // without customer context (Codex #4709 r9 P1).
-        expectedLeadId: trustedLeadId,
+        expectedLeadId: trustedLeadId, skipAutoSecure: isTechnicianRequest(req),
       });
       if (!bearerCheck.ok) return abortUnsent(409, bearerCheck.error);
       // The validated consultation lead (pasted link or composer insert)
