@@ -30,7 +30,7 @@ export default function SentOrders({ sent, busy, onAct }) {
         </CartRow>
       ))}</ul>
       {/* Stopped lines are bought at the store together, as the cart's own Bought does; Remove first what was not. */}
-      {state === 'stopped' && <Button variant="secondary" className="w-full" loading={busy === group.lines[0].requestId} disabled={Boolean(busy)} aria-label={`Bought from ${group.store?.name || 'no store'} by hand`} onClick={() => onAct(group.lines, 'mark_ordered')}>Bought</Button>}
+      {state === 'stopped' && <Button variant="primary" className="w-full" loading={busy === group.lines[0].requestId} disabled={Boolean(busy)} aria-label={`Bought from ${group.store?.name || 'no store'} by hand`} onClick={() => onAct(group.lines, 'mark_ordered')}>Bought</Button>}
     </section>
   )))}{confirmDialog}</>;
 }
