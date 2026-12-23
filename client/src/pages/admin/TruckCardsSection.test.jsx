@@ -142,7 +142,7 @@ describe("TruckCardsSection", () => {
     expect(screen.queryByText(/LESCO 10-0-22/)).not.toBeInTheDocument();
 
     fetchSpy.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(screen.getByRole("status")).toHaveTextContent("Loading…");
     expect(screen.queryByText(/LESCO 10-0-22/)).not.toBeInTheDocument();
     await act(async () => answer({ ok: true, json: async () => SAMPLE_PAYLOAD }));

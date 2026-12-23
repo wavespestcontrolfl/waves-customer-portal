@@ -22,7 +22,7 @@ it('shows a failed load with Try again and the custom-date fallback', () => {
   const onRetryOptions = vi.fn();
   render(<RescheduleDialogView {...baseProps} options={[]} optionsError onRetryOptions={onRetryOptions} />);
   expect(screen.getByRole('alert')).toHaveTextContent('Could not load suggested dates');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(onRetryOptions).toHaveBeenCalledTimes(1);
   expect(screen.getByRole('button', { name: /Pick Custom Date/ })).toBeInTheDocument();
 });

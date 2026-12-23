@@ -26,7 +26,7 @@ export default function SourceVisitLinks({ kind, id, read }) {
     return () => { active = false; };
   }, [kind, id, read, retry]);
   if (!result) return <span role="status">Loading linked visits…</span>;
-  if (result.failed) return <div>Visit links unavailable. <Button type="button" variant="ghost" size="sm" onClick={() => setRetry((n) => n + 1)}>Retry links</Button></div>;
+  if (result.failed) return <div>Visit links unavailable. <Button type="button" variant="ghost" size="sm" onClick={() => setRetry((n) => n + 1)}>Retry</Button></div>;
   if (!result.visits.length) return <span>No visit linked to this {kind}.</span>;
   return (
     <div className="space-y-2">

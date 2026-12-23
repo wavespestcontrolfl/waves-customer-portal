@@ -186,7 +186,7 @@ describe('QuickActionMenu Quick links', () => {
     now += MENU_SETTLE_MS;
     tap(screen.getByRole('button', { name: 'Code Pay balance link' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Nothing is owed.');
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('img', { name: 'QR code: Pay your balance' })).toBeInTheDocument();
   });
 

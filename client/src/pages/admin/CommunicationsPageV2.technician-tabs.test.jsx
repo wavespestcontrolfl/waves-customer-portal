@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Technician allow-list (owner 2026-10-02): a technician keeps SMS and
 // Promises in Communications. Automations (notification-events) and Triage are
-// owner-only, and there is no call bridge ("Call back") for a technician.
+// owner-only, and there is no call bridge ("Call") for a technician.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";

@@ -231,7 +231,7 @@ function Timeline({ rows }) {
           </ul>
           {rows.length > TIMELINE_PREVIEW && !showAll && (
             <Button variant="ghost" className="mt-2" onClick={() => setShowAll(true)}>
-              Show all {rows.length}
+              Load
             </Button>
           )}
         </>

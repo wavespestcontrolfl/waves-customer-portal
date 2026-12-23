@@ -102,7 +102,7 @@ describe("InsertLinkSheet codes, labels and emergency", () => {
     await screen.findByRole("img", { name: "QR code: Pay your balance" });
     expect(h.onCode).toHaveBeenCalledTimes(1);
     expect(h.onPick).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Back to Quick Links" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(screen.getByRole("button", { name: "Text Pay balance link" })).toBeInTheDocument();
   });
 

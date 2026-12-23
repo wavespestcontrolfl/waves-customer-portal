@@ -147,6 +147,29 @@ function isBillingBody(body) {
   return hasMoneyWords(text) || hasCardCredentials(text) || PAYMENT_PHRASES.test(text) || CHECK_TENDERED.test(text) || FOREIGN_MONEY_WORDS.test(text);
 }
 
+// Kinds of text about money. The same words filter the SQL readers of `messages`.
+const TECH_HIDDEN_BILLING_TYPE_RE = '(invoice|payment|billing|autopay|dunning|collection|receipt|balance|card_on_file|card_request|card_expir|card_declin|card_fail|card_enroll|prepay|setup_fee|refund|charge|statement|payer|bank_verif|ach_|late_payment)';
+const HIDDEN_BILLING_TYPE = new RegExp(TECH_HIDDEN_BILLING_TYPE_RE, 'i');
+
+function isTechnicianHiddenBillingMessage(row) {
+  const meta = row?.metadata && typeof row.metadata === 'object' ? row.metadata : {};
+  if (HIDDEN_BILLING_TYPE.test(String(row?.message_type || '')) || HIDDEN_BILLING_TYPE.test(String(meta.original_message_type || ''))) return true;
+  if (meta.billingDeliveryCategory) return true;
+  const body = String(row?.body || '');
+  return Boolean(body) && isBillingBody(body);
+}
+
+// A record id or a phone number on its own can look like a card number.
+const BARE_ID_OR_PHONE = /^(\+?\d{10,11}|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+// Is a suggested reply, or anything sent along with it, about money? Every string in it is read, so the text it
+// answers and the notes beside it count too. `kinds` are its intent or purpose, such as "billing_question".
+function isBillingDraft(draft, ...kinds) {
+  if (kinds.some((kind) => HIDDEN_BILLING_TYPE.test(String(kind || '')))) return true;
+  if (typeof draft === 'string') return !BARE_ID_OR_PHONE.test(draft) && isBillingBody(draft);
+  return Boolean(draft) && typeof draft === 'object' && Object.values(draft).some((part) => isBillingDraft(part));
+}
+
 // What a technician reads in place of such a text. An admin who holds a technician line reads the text itself.
 const BILLING_NOTE = 'A billing message. The office has it.';
 const textForTechnician = (body, role) => (role !== 'admin' && isBillingBody(body) ? BILLING_NOTE : String(body || '').trim());
@@ -409,4 +432,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft, sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };

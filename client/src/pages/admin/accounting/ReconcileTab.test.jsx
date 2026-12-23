@@ -204,6 +204,6 @@ describe("ReconcileTab", () => {
     expect(box).toBeChecked();
     expect(box).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Finish" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Back to list" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
   });
 });

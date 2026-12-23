@@ -52,7 +52,7 @@ describe.each(["call", "sms"])("OwedCommitmentsSummary %s", (source) => {
     fetch.mockImplementationOnce(async () => new Response(JSON.stringify({ error: "Server busy" }), { status: 503 }));
     render(<OwedCommitmentsSummary customerId="A" source={source} />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Server busy");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     pending.A();
     expect(await screen.findByText("Call A back")).toBeInTheDocument();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -76,7 +76,7 @@ describe("SMS follow-up controls", () => {
   beforeEach(() => localStorage.setItem("waves_admin_token", "t"));
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it.each([["Mark done", "fulfill"], ["Dismiss", "dismiss"]])("%s persists the selected action and reloads the profile", async (label, action) => {
+  it.each([["Done", "fulfill"], ["Dismiss", "dismiss"]])("%s persists the selected action and reloads the profile", async (label, action) => {
     let rows = [report];
     const fetcher = vi.fn(async (url, options) => {
       if (options?.method === "PATCH") {
@@ -102,10 +102,10 @@ describe("SMS follow-up controls", () => {
         : { commitments: [{ ...report, id: "later", description: "Send the revised paperwork" }], enabled: true, has_more: false });
     }));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
     await screen.findByText("Send the revised paperwork");
     expect(screen.getByText("Send the inspection report")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Load" })).toBeNull();
   });
 
   it("keeps a rejected closure visible with the server's reason", async () => {
@@ -113,7 +113,7 @@ describe("SMS follow-up controls", () => {
       ? response({ error: "SMS follow-up moved; reload this profile" }, 409)
       : response({ commitments: [report], enabled: true })));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mark done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("SMS follow-up moved");
     expect(screen.getByText("Send the inspection report")).toBeInTheDocument();
   });
@@ -122,7 +122,7 @@ describe("SMS follow-up controls", () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ commitments: [report], enabled: false })));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
     await screen.findByText("Send the inspection report");
-    expect(screen.queryByRole("button", { name: "Mark done" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 });

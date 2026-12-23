@@ -114,16 +114,16 @@ describe("OfferDialog", () => {
     saveOfferDraft.mockResolvedValueOnce({ offer: draftRow({ hourlyRate: 24, draftHash: "hash-2" }) });
     render(<Harness initial={panel(draftRow())} reads={[panel(draftRow({ hourlyRate: 26, stepRate: 28, draftHash: "hash-3" }))]} />);
     fireEvent.change(rate(), { target: { value: "24" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("This draft changed. Review the new version.")).toBeInTheDocument();
     expect(rate()).toHaveValue("24");
     expect(rate()).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     expect(screen.queryByText("Letter for hash-3.")).toBeNull();
     expect(saveOfferDraft).toHaveBeenCalledWith("app-1", expect.objectContaining({ hourlyRate: 24, draftId: "offer-1", draftHash: "hash-1" }));
     fireEvent.click(screen.getByRole("button", { name: "Show the new version" }));
     expect(rate()).toHaveValue("26");
-    expect(screen.getByRole("button", { name: "Send offer" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 
   it("after a save, a read of the version that save wrote shows its letter and frees Send", async () => {
@@ -131,9 +131,9 @@ describe("OfferDialog", () => {
     saveOfferDraft.mockResolvedValueOnce({ offer: saved });
     render(<Harness initial={panel(draftRow())} reads={[panel(saved)]} />);
     fireEvent.change(rate(), { target: { value: "24" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Letter for hash-2.")).toBeInTheDocument();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send offer" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     expect(screen.queryByText("This draft changed. Review the new version.")).toBeNull();
     expect(rate()).toHaveValue("24");
     expect(rate()).toBeEnabled();
@@ -145,25 +145,25 @@ describe("OfferDialog", () => {
     saveOfferDraft.mockRejectedValueOnce(offersOff());
     render(<Harness initial={panel(draftRow())} reads={[null, { enabled: false }]} />);
     fireEvent.change(rate(), { target: { value: "24" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/The offer could not be loaded after your last change/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(rate()).toBeDisabled();
     expect(rate()).toHaveValue("24");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Save draft" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Save" })).toBeNull());
   });
 
   it("closes the Send question and keeps Send off when a send finds offers turned off and the read fails", async () => {
     sendOffer.mockRejectedValueOnce(offersOff());
     render(<Harness initial={panel(draftRow())} reads={[null]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send offer" })).toBeNull());
     expect(await screen.findByText(/The offer could not be loaded after your last change/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(sendOffer).toHaveBeenCalledWith("app-1", "offer-1", "hash-1", "out-1");
   });
 
@@ -174,9 +174,9 @@ describe("OfferDialog", () => {
     const after = { ...panel(draftRow()), current: draftRow({ status: "withdrawn", updatedAt: "2026-12-12T13:16:00.000Z" }) };
     const outside = {};
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} onSent={async () => { outside.read(after); return after; }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     expect(await screen.findByText("This offer is no longer open.")).toBeInTheDocument();
     expect(screen.queryByText("The offer is open.")).toBeNull();
     expect(screen.queryByText(/use Revise/)).toBeNull();
@@ -190,9 +190,9 @@ describe("OfferDialog", () => {
     const outside = {};
     const afterSend = { ...panel(draftRow()), current: sentRow };
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} onSent={async () => { outside.read(afterSend); return afterSend; }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     expect(await screen.findByText("The offer is open.")).toBeInTheDocument();
     expect(screen.getByText(/use Revise/)).toBeInTheDocument();
     act(() => outside.read({ ...panel(draftRow()), current: draftRow({ status: "withdrawn", updatedAt: "2026-12-12T13:20:00.000Z" }) }));
@@ -206,9 +206,9 @@ describe("OfferDialog", () => {
     const outside = {};
     const older = { ...panel(draftRow()), current: draftRow({ status: "sent", updatedAt: "2026-12-12T13:15:00.000Z" }) };
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} onSent={async () => { outside.read(older); return older; }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     expect(await screen.findByText("This offer is no longer open.")).toBeInTheDocument();
     expect(screen.queryByText(/Offer sent to/)).toBeNull();
   });
@@ -221,9 +221,9 @@ describe("OfferDialog", () => {
     const outside = {};
     const afterSend = { ...panel(draftRow()), current: sentRow };
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} onSent={async () => { outside.read(afterSend); return afterSend; }} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     expect(await screen.findByText("The offer is open.")).toBeInTheDocument();
     act(() => outside.read({ ...panel(draftRow()), current: { ...sentRow, status: "expired" } }));
     expect(await screen.findByText("This offer is no longer open.")).toBeInTheDocument();
@@ -246,9 +246,9 @@ describe("OfferDialog", () => {
     const outside = {};
     const afterSend = { ...panel(draftRow()), current: sentRow };
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} onSent={onSentFor(outside, afterSend)} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Offer sent to Jordan.")).toBeInTheDocument();
     vi.setSystemTime(new Date(NOW.getTime() + 1300));
     expect(await screen.findByText("This offer's expiry has passed.", {}, { timeout: 3000 })).toBeInTheDocument();
@@ -265,16 +265,16 @@ describe("OfferDialog", () => {
     );
     const unissued = { ...panel(draftRow()), termsIssued: false, termsBlockers: ["The Technician Terms are not issued."] };
     render(<Harness initial={panel(draftRow())} reads={[null, unissued]} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send offer" })).toBeNull());
     expect(await screen.findByText("The shared Technician Terms are not issued yet. Issue them in Staff Documents first.")).toBeInTheDocument();
     expect(screen.getByText(/The offer could not be loaded after your last change/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(screen.queryByText(/could not be loaded/)).toBeNull());
-    expect(screen.getByRole("button", { name: "Send offer" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
     expect(sendOffer).toHaveBeenCalledTimes(1);
   });
 
@@ -283,7 +283,7 @@ describe("OfferDialog", () => {
   it("closes the Send question when a read changes the draft while it is open, and sends nothing", async () => {
     const outside = {};
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("dialog", { name: "Send offer" })).toBeInTheDocument();
     act(() => outside.read(panel(draftRow({ hourlyRate: 26, stepRate: 28, draftHash: "hash-3" }))));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send offer" })).toBeNull());
@@ -298,15 +298,15 @@ describe("OfferDialog", () => {
     const outside = {};
     sendOffer.mockResolvedValueOnce({ comms: {}, offer: { status: "sent" } });
     render(<Harness initial={panel(draftRow())} reads={[]} outside={outside} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("dialog", { name: "Send offer" })).toBeInTheDocument();
     act(() => outside.read({ ...panel(draftRow()), outStamp: "out-2" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send offer" })).toBeNull());
     expect(screen.getByText(/The offer you sent before changed after you opened this form/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Continue with this draft" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Send offer" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Send offer" })).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Send offer" })).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sendOffer).toHaveBeenCalledTimes(1));
     expect(sendOffer).toHaveBeenCalledWith("app-1", "offer-1", "hash-1", "out-2");
   });
@@ -335,16 +335,16 @@ describe("OfferDialog", () => {
   it("locks the form and closes the Send question when a background read fails, until Try again reads", async () => {
     const outside = {};
     render(<Harness initial={panel(draftRow())} reads={[panel(draftRow())]} outside={outside} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByRole("dialog", { name: "Send offer" })).toBeInTheDocument();
     act(() => outside.fail());
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Send offer" })).toBeNull());
     expect(screen.getByText(/The offer could not be refreshed\. Fields and Send stay off until it loads\./)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(rate()).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Send offer" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     expect(rate()).toBeEnabled();
     expect(sendOffer).not.toHaveBeenCalled();
   });
@@ -357,11 +357,11 @@ describe("OfferDialog", () => {
     render(<Harness initial={{ ...panel(draftRow()), current: null, letterPreview: null }} reads={[panel(theirs)]} outside={outside} />);
     fireEvent.change(rate(), { target: { value: "24" } });
     act(() => outside.fail());
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(await screen.findByText("This draft changed. Review the new version.")).toBeInTheDocument();
     expect(rate()).toHaveValue("24");
     expect(rate()).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show the new version" }));
     expect(rate()).toHaveValue("27");
     expect(rate()).toBeEnabled();
@@ -373,10 +373,10 @@ describe("OfferDialog", () => {
     const outside = {};
     render(<Harness initial={{ ...panel(draftRow()), current: null, letterPreview: null }} reads={[]} outside={outside} />);
     fireEvent.change(rate(), { target: { value: "24" } });
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     act(() => outside.read({ ...panel(draftRow({ id: "offer-2", status: "sent", draftHash: null })), draft: null }));
     expect(await screen.findByText("An offer is already out. Close this form and use Revise on the offer card to make an updated one.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(rate()).toHaveValue("24");
   });
 
@@ -387,11 +387,11 @@ describe("OfferDialog", () => {
     render(<Harness initial={panel(draftRow())} reads={[panel(draftRow({ status: "sent" }))]} outside={outside} />);
     fireEvent.change(rate(), { target: { value: "24" } });
     act(() => outside.fail());
-    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
     expect(await screen.findByText("This draft is no longer open. Close this form to see the offer.")).toBeInTheDocument();
     expect(rate()).toHaveValue("24");
     expect(rate()).toBeDisabled();
-    expect(screen.queryByRole("button", { name: "Send offer" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   });
 
   // A save whose read finds the draft gone (another admin sent it between the save and the read): the read worked, so
@@ -400,10 +400,10 @@ describe("OfferDialog", () => {
     saveOfferDraft.mockResolvedValueOnce({ offer: draftRow({ hourlyRate: 24, draftHash: "hash-2" }) });
     render(<Harness initial={panel(draftRow())} reads={[panel(draftRow({ hourlyRate: 24, draftHash: "hash-2", status: "sent" }))]} />);
     fireEvent.change(rate(), { target: { value: "24" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("This draft is no longer open. Close this form to see the offer.")).toBeInTheDocument();
     expect(screen.queryByText(/could not be loaded/)).toBeNull();
-    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(rate()).toBeDisabled();
   });
 
@@ -426,7 +426,7 @@ describe("OfferDialog", () => {
     render(<Harness initial={panel(draftRow())} reads={[]} />);
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
     expect(screen.getByText(message)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(saveOfferDraft).not.toHaveBeenCalled();
   });
 
@@ -436,9 +436,9 @@ describe("OfferDialog", () => {
     const onSent = vi.fn(() => new Promise((resolve) => { landed = resolve; }));
     sendOffer.mockResolvedValueOnce({ comms: {}, offer: { status: "sent" } });
     render(<Harness initial={panel(draftRow())} reads={[]} onSent={onSent} />);
-    fireEvent.click(screen.getByRole("button", { name: "Send offer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const ask = await screen.findByRole("dialog", { name: "Send offer" });
-    fireEvent.click(within(ask).getByRole("button", { name: "Send offer" }));
+    fireEvent.click(within(ask).getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
     expect(await screen.findByRole("button", { name: "Close" })).toBeDisabled();
     await act(async () => landed());
@@ -455,10 +455,10 @@ describe("OfferDialog", () => {
     expect(screen.getByText("Enter dollars and cents, like 23.50.")).toBeInTheDocument();
     expect(screen.getByLabelText("Step date")).toBeEnabled();
     expect(screen.getByLabelText("Step date")).toHaveValue(STEP);
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Step rate ($)"), { target: { value: "26.5" } });
     expect(screen.queryByText("Enter dollars and cents, like 23.50.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
     expect(saveOfferDraft).not.toHaveBeenCalled();
   });
 

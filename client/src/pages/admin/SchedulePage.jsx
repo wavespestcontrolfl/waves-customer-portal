@@ -152,6 +152,7 @@ import {
   isPercentDiscountType,
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
+import { normalizeApplicationMethod } from "@application-method";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -168,7 +169,6 @@ import {
   followTank,
   clearTankOnUnitChange,
   joinTankOnUnitChange,
-  normalizeApplicationMethod,
   resolveRatePrefill,
 } from "../../lib/product-rate-prefill";
 import FERTILIZER_EVIDENCE from "../../../../shared/tree-shrub-fertilizer-evidence.json";
@@ -8380,7 +8380,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
               onClick={() => { if (jobCardError) rereadCard(); setLoadAttempt((attempt) => attempt + 1); }}
               style={{ ...D.action, marginTop: 8 }}
             >
-              Retry loading
+              Retry
             </button>
           </div>
         )}
@@ -8416,7 +8416,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           cardPending ? (
             <div style={{ padding: 40, textAlign: "center", color: D.muted, fontSize: 14 }}>Checking the amounts…</div>
           ) : (
-            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} onJobCard={() => setActiveSection("job_card")} />
+            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} />
           )
         ) : loading ? (
           <div style={{ padding: 40, textAlign: "center", color: D.muted }}>
@@ -11587,7 +11587,7 @@ export function ZoneMarkingStep({
           </span>
         ) : null}
         {activeMark ? (
-          <button type="button" disabled={disabled} onClick={() => { if (!disabled) onClearMark(activeLabel); }} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}>Remove mark</button>
+          <button type="button" disabled={disabled} onClick={() => { if (!disabled) onClearMark(activeLabel); }} style={{ padding: "4px 12px", borderRadius: 8, fontSize: 12, fontWeight: 500, cursor: disabled ? "default" : "pointer", background: "transparent", color: dark ? "#f87171" : "#b91c1c", border: `1px solid ${dark ? "#7f1d1d" : "#fecaca"}`, opacity: disabled ? 0.5 : 1 }}>Remove</button>
         ) : null}
       </div>
     </div>
@@ -12120,7 +12120,7 @@ function RecapVideoPreview({ videoUrl, videoError, onRetry }) {
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 10, fontSize: 14, color: CP_M.warn }}>
         <span>Couldn’t load video preview.</span>
         <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: "6px 10px", borderRadius: 8, border: `1px solid ${CP_M.hairline}`, background: "transparent", color: CP_M.ink, fontSize: 14, cursor: "pointer" }}>
-          Retry preview
+          Retry
         </button>
       </div>
     );
@@ -12280,7 +12280,7 @@ export function PestRecapCard({ serviceId }) {
             ) : (
               <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                 <span style={{ flex: 1, fontSize: 14, color: CP_M.warn, fontWeight: 500, minWidth: 130 }}>Approved — the text didn’t send</span>
-                <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Retry send</button>
+                <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={() => act("approve")}>Retry</button>
                 <button style={btn("transparent", CP_M.ink3)} disabled={busy} onClick={regenerate}>Regenerate</button>
               </div>
             )
@@ -12295,7 +12295,7 @@ export function PestRecapCard({ serviceId }) {
       {s === "failed" && (
         <>
           <div style={{ fontSize: 14, color: CP_M.warn, marginBottom: 10 }}>Recap render didn’t complete.{state.error ? ` (${state.error})` : ""}</div>
-          <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={regenerate}>Try again</button>
+          <button style={btn(CP_M.actionBg, CP_M.actionFg)} disabled={busy} onClick={regenerate}>Retry</button>
         </>
       )}
       {s === "error" && (
@@ -19854,7 +19854,7 @@ export function CompletionPanel({
       {!photoRetryConflict && !photoReconcileHandedOff && (
         <button type="button" onClick={retryCompletionPhotos} disabled={photoRetrying}
           style={{ padding: "12px 16px", borderRadius: 24, border: "none", background: "#111111", color: "#FFFFFF", fontSize: 14 }}>
-          {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry photo uploads")}
+          {photoRetrying ? (photoReconcileOwed ? "Updating report…" : "Uploading photos…") : (photoReconcileOwed ? "Finish report update" : "Retry")}
         </button>
       )}
       {!photoReconcileOwed && (
@@ -19903,7 +19903,7 @@ export function CompletionPanel({
   const lawnProgressPanel = completionImprovements && isLawn && (
     !currentLawnPlanReady ? <p role="status" style={{ fontSize: 14 }}>Loading lawn plan…</p>
       : lawnCompletionDefaults?.serviceId !== service.id ? <div role="status" style={{ margin: "16px 0", fontSize: 14 }}>Lawn plan unavailable.
-        <button type="button" onClick={() => setLawnPlanReloadKey(key => key + 1)} style={{ marginLeft: 12, padding: 8, fontSize: 14 }}>Retry plan</button></div>
+        <button type="button" onClick={() => setLawnPlanReloadKey(key => key + 1)} style={{ marginLeft: 12, padding: 8, fontSize: 14 }}>Retry</button></div>
       : lawnDefaultsEnabled ? <LawnVisitPlanSummary defaults={lawnCompletionDefaults} protocol={treatmentPlanStructuredProtocol}
         hideArea={!!currentPropertyAreas} areaValue={lawnVisitArea} loading={treatmentPlanLoading} error={treatmentPlanError} disabled={submitting || generating}
         onAreaChange={value => { invalidateGeneratedReportOnTypedEdit(); setLawnAreaOverride(value); setLawnAreaOverrideFor(propertyAreasIdentity); }}

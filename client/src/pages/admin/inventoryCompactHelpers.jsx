@@ -80,7 +80,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save product"}</Button>
+        <Button variant="primary" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
       </div>
     </div>
   );

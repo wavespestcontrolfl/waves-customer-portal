@@ -67,7 +67,7 @@ function PdfPreviewBody({ loading, error, data, onRetry }) {
     return (
       <div style={{ maxWidth: 460, margin: '24px auto', display: 'grid', gap: 12 }}>
         <ActionFeedback error>{error}</ActionFeedback>
-        <Button type="button" variant="secondary" onClick={onRetry}>Try again</Button>
+        <Button type="button" variant="secondary" onClick={onRetry}>Retry</Button>
       </div>
     );
   }

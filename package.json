@@ -61,6 +61,8 @@
     "audit:waveguard-materials": "node server/scripts/audit-waveguard-protocol-material-costs.js",
     "audit:estimate-previews": "node scripts/audit-estimate-previews.js",
     "audit:dead-code": "node scripts/audit-dead-code.mjs",
+    "audit:duplicates": "node scripts/audit-code-similarity.js",
+    "audit:layers": "node scripts/audit-layer-graph.js",
     "prepare": "git config core.hooksPath scripts/hooks 2>/dev/null || true",
     "hooks:install": "git config core.hooksPath scripts/hooks",
     "lint:staged": "lint-staged",

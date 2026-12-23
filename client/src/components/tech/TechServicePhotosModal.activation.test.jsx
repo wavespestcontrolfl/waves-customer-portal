@@ -125,7 +125,7 @@ it('uses receipt-aware recovery notices and close protection', async () => {
   expect(await screen.findByText('Photo attached. Report updates were handed to the office.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'issue', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByDisplayValue('East wall')).toBeDisabled();
-  expect(screen.queryByRole('button', { name: 'Retry upload' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss saved notice' }));
   expect(discard).toHaveBeenCalledTimes(1);
   rerender(<TechServicePhotosModal serviceId="visit-b" onClose={close} />);
@@ -158,7 +158,7 @@ it('uses receipt-aware recovery notices and close protection', async () => {
   rerender(<TechServicePhotosModal serviceId="visit-a" onClose={close} />);
   expect(screen.getByText(/pending report update notice is not saved on this device/i)).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /Discard/ })).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Retry upload' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   fireEvent.click(closeButton);
   expect(close).toHaveBeenCalledTimes(1);
   expect(await screen.findByText(/The photo is attached, but the pending report update notice is not saved on this device\. Close anyway\?/i)).toBeInTheDocument();

@@ -164,7 +164,7 @@ describe('StationMarkingStep', () => {
     firePointer(svg, 'pointerup', 160, 170);
     expect(screen.getByRole('button', { name: 'Retire station' })).toBeInTheDocument();
     firePointer(svg, 'pointerup', 480, 170);
-    fireEvent.click(screen.getByRole('button', { name: 'Remove pin' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
     expect(onRemoveStation).toHaveBeenCalledWith('new-1');
   });
 

@@ -104,7 +104,7 @@ function renderEditor(props = {}) {
 
 async function generateAndSave() {
   fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
-  const save = await screen.findByRole('button', { name: 'Save draft', exact: true });
+  const save = await screen.findByRole('button', { name: 'Save', exact: true });
   fireEvent.click(save);
   await waitFor(() => expect(callsTo('/api/admin/estimates')).toHaveLength(1));
   return lastBody('/api/admin/estimates');
@@ -319,7 +319,7 @@ describe('one builder per quote', () => {
     const view = render(tree({ editEstimateId: SOURCE.id, onDraftSaved }));
     await screen.findByDisplayValue('QA Contact');
     change('Customer name', 'QA Contact Two');
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
     await waitFor(() => expect(sent('PUT')).toHaveLength(2));
     view.rerender(tree({ initialCustomerName: 'QA Second', initialAddress: ADDRESS_B, onDraftSaved }));
     await act(async () => pending.resolve(jsonResponse({ id: SOURCE.id, status: 'draft', editVersion: 'next' })));
@@ -372,7 +372,7 @@ describe('one builder per quote', () => {
     selectService('Pest Control');
     change('Home Sq Ft', '1800');
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Save draft', exact: true }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save', exact: true }));
     await waitFor(() => expect(sent('POST').filter((body) => body.clientDraftId)).toHaveLength(2));
     expect(sent('POST').filter((body) => body.clientDraftId)[1]).toMatchObject({ groupWithEstimateId: first.clientDraftId, leadId: null, customerName: 'QA Contact' });
   });

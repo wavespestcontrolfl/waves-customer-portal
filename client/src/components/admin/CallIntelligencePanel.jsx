@@ -483,7 +483,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                     {c.status === "open" && c.fulfillment?.strength === "association" && (
                       <div className="text-14 text-ink-secondary">
                         Possibly kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
-                        <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Mark done</span>
+                        <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Done</span>
                       </div>
                     )}
                     {c.human_note && <div className="text-14 text-ink-tertiary">Note: {c.human_note}</div>}
@@ -516,7 +516,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                           <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
                         )}
                         {c.status === "open" && (
-                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Mark done</Button>
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Done</Button>
                         )}
                         {c.status === "open" && (
                           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("dismiss", () => patchCommitment(c.id, { action: "dismiss" }))}>Dismiss</Button>

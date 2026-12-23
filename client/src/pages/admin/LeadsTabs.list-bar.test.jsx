@@ -85,7 +85,7 @@ describe('Leads search', () => {
     expect(screen.getByText(/4 filters active.*Won/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Show all leads' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(lastRequest().get('status')).toBe('open'));
     expect(lastRequest().get('page')).toBe('1');
     expect(lastRequest().get('sort')).toBe('source');
@@ -98,16 +98,16 @@ describe('Leads search', () => {
     expect(route().get('status')).toBeNull();
     expect(route().get('leadStatus')).toBeNull();
     expect(route().get('leadPage')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
 
     type('mosquito');
     await waitFor(() => expect(lastRequest().get('search')).toBe('mosquito'));
     expect(lastRequest().get('status')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
 
     type('');
     await waitFor(() => expect(lastRequest().get('search')).toBeNull());
     expect(lastRequest().get('status')).toBe('open');
-    expect(screen.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
   });
 });

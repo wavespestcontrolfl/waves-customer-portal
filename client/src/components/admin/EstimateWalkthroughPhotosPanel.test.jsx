@@ -77,7 +77,7 @@ describe('EstimateWalkthroughPhotosPanel', () => {
     const previewLink = screen.getByRole('link', { name: 'Preview Estimate Glass' });
     expect(previewLink.getAttribute('href')).toBe('/estimate/sampletoken123456?adminPreview=1');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Mark reviewed' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(global.fetch).toHaveBeenCalledWith(
       expect.stringContaining('/walkthrough-photos/photo-1'),
       expect.objectContaining({ method: 'PATCH' }),
@@ -166,7 +166,7 @@ describe('EstimateWalkthroughPhotosPanel', () => {
 
     fireEvent.change(screen.getByDisplayValue('Shrub B'), { target: { value: 'Shrub B Unsaved Edit' } });
     fireEvent.change(screen.getByDisplayValue('Lawn A'), { target: { value: 'Lawn A Saved' } });
-    const saveBtns = screen.getAllByRole('button', { name: 'Save caption' });
+    const saveBtns = screen.getAllByRole('button', { name: 'Save' });
     fireEvent.click(saveBtns[0]);
 
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(3));

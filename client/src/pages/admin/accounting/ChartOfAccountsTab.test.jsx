@@ -68,7 +68,7 @@ it("keeps the newest register request and retries a failed one", async () => {
   pending[1].resolve({ status: 503, body: { error: "Register unavailable" } });
   expect(await screen.findByRole("alert")).toHaveTextContent("Register unavailable");
   pending[0].resolve(register("Old response"));
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await waitFor(() => expect(pending).toHaveLength(3));
   pending[2].resolve(register("Current response"));
   expect(await screen.findByText("Current response")).toBeVisible();

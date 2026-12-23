@@ -78,7 +78,7 @@ describe('Customer360ProfileV2 sub-modals', () => {
 
   it('Escape closes only the open Edit customer modal — the profile stays', async () => {
     const onClose = await openProfile();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
     expect(dialog).toHaveAttribute('aria-modal', 'true');
 
@@ -94,7 +94,7 @@ describe('Customer360ProfileV2 sub-modals', () => {
 
   it('returns focus to the button that opened the modal', async () => {
     await openProfile();
-    const edit = screen.getByRole('button', { name: 'Edit customer' });
+    const edit = screen.getByRole('button', { name: 'Edit' });
     edit.focus();
     fireEvent.click(edit);
     await screen.findByRole('dialog', { name: 'Edit customer' });
@@ -105,7 +105,7 @@ describe('Customer360ProfileV2 sub-modals', () => {
 
   it('a click on a sub-modal backdrop closes that modal only, never the profile behind it', async () => {
     const onClose = await openProfile();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const dialog = await screen.findByRole('dialog', { name: 'Edit customer' });
 
     // The backdrop is the shared dialog's first layer, behind its panel.

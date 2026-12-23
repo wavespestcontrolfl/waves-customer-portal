@@ -178,13 +178,13 @@ describe("PayerDetailSheet cancellation guards and JSON resilience (B-56c)", () 
     expect(screen.getByText(/Reminders:\s*status unavailable/)).toBeInTheDocument();
 
     // Retry #1 returns HTTP 200 without a sequence field — still an error, never "not started".
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(followupCalls).toBe(2));
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load reminder status.");
     expect(screen.queryByText(/Reminders:\s*not started/)).not.toBeInTheDocument();
 
     // Retry #2 returns explicit { sequence: null } — valid empty state renders "not started".
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(followupCalls).toBe(3));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText(/Reminders:\s*not started/)).toBeInTheDocument();
@@ -388,7 +388,7 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
     expect(screen.getByRole("button", { name: "Send reminder now" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   it("keeps reminder actions disabled while /followups is loading and cancels deep-link fetch when opening another dialog", async () => {
@@ -491,6 +491,6 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
     expect(await screen.findByText(/status unavailable/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send reminder now" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Pause" })).toBeEnabled();
-    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 });

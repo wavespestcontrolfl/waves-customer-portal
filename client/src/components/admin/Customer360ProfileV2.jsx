@@ -834,7 +834,7 @@ function ContractAnswer({ action, err, url, onCopy }) {
   return (
     <div className="col-span-full flex flex-col items-start gap-2 text-14">
       {url && <div className="break-all text-ink-primary">{url}</div>}
-      {url && <Button className="w-full sm:w-auto" onClick={onCopy}>Copy link</Button>}
+      {url && <Button className="w-full sm:w-auto" onClick={onCopy}>Copy</Button>}
       {action && <div role="status" className="text-ink-primary">{action}</div>}
       {err && <div role="alert" className="text-alert-fg">{err}</div>}
     </div>
@@ -5035,7 +5035,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
             <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
-            <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
+            <Button className="shrink-0" onClick={onEdit}>Edit</Button>
             {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
           </>
         )}
@@ -6776,7 +6776,7 @@ export function CustomerNeighborhoodBlock({ customerId }) {
         <AccessPrefsSubheading>Neighborhood</AccessPrefsSubheading>
         <div className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           {loadError}
-          <Button className="w-full sm:w-auto" onClick={() => load()}>Try again</Button>
+          <Button className="w-full sm:w-auto" onClick={() => load()}>Retry</Button>
         </div>
       </div>
     );
@@ -6845,7 +6845,7 @@ export function CustomerAccessCodesBlock({ customerId, onChanged }) {
         <AccessPrefsSubheading>Access codes</AccessPrefsSubheading>
         <div className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           {loadError}
-          <Button className="w-full sm:w-auto" onClick={() => load()}>Try again</Button>
+          <Button className="w-full sm:w-auto" onClick={() => load()}>Retry</Button>
         </div>
       </div>
     );
@@ -8527,7 +8527,7 @@ function CustomerConversationLoadError({ error, loading, onRetry }) {
   return (
     <div className="flex flex-col items-center gap-3 py-6">
       <p role="alert" className="text-alert-fg text-14">{error}</p>
-      <Button onClick={onRetry} disabled={loading} className="w-full sm:w-auto">Retry messages</Button>
+      <Button onClick={onRetry} disabled={loading} className="w-full sm:w-auto">Retry</Button>
     </div>
   );
 }
@@ -9813,7 +9813,7 @@ function CustomerProfilePending({
                 {profileLoadError ||
                   "The customer profile could not be loaded."}
               </div>
-              <Button className="w-full sm:w-auto" onClick={onRetry}>Try again</Button>
+              <Button className="w-full sm:w-auto" onClick={onRetry}>Retry</Button>
             </div>
           </div>
         )}
@@ -10095,7 +10095,7 @@ export default function Customer360ProfileV2({
           <strong>{c.firstName} {c.lastName}</strong>
           <p className="text-14 text-ink-secondary">{phoneLabel(c.phone)}</p>
         </div>
-        <Button variant="ghost" onClick={closeMessages}>Back to customer</Button>
+        <Button variant="ghost" onClick={closeMessages}>Back</Button>
       </SheetHeader>
       <SheetBody>
         <CustomerConversation

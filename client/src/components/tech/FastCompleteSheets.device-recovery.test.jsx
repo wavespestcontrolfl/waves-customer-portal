@@ -99,7 +99,7 @@ for (const [name, Sheet, reportFlow] of [
     expect(onFullForm).not.toHaveBeenCalled();
     expect(request.mock.calls.filter(([path]) => path.endsWith('/complete'))).toHaveLength(0);
     globalThis.indexedDB = store;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: 'Retry', exact: true })).toBeInTheDocument();
   });
 

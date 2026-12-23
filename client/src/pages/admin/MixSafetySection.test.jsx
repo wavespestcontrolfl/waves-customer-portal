@@ -164,7 +164,7 @@ describe("MixSafetySection", () => {
     expect(await screen.findByText("Server error")).toBeInTheDocument();
     expect(screen.getByTestId("link").textContent).toBe("?tab=mix-safety&rule=r2");
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByLabelText(/Reason/)).toHaveValue("Approved weed mix.");
   });
 
@@ -220,7 +220,7 @@ describe("MixSafetySection", () => {
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Changed." } });
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));
-    for (const name of ["Back", "Cancel", "Remove rule", "Add Rule"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    for (const name of ["Back", "Cancel", "Remove", "Add Rule"]) expect(screen.getByRole("button", { name })).toBeDisabled();
     await act(async () => release());
     expect(writes()).toHaveLength(1);
   });
@@ -240,7 +240,7 @@ describe("MixSafetySection", () => {
     expect(await screen.findByText(STALE.error)).toBeInTheDocument();
     expect(JSON.parse(writes()[0][1].body)).toMatchObject({ version: 3, groupB: "fertilizer", verdict: "never", reason: "Never with fertilizer." });
     expect(screen.queryByRole("button", { name: "Save rule" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Remove rule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
     expect(await screen.findByLabelText(/Reason/)).toHaveValue("Do not tank mix Celsius with fertilizer. (v4)");
@@ -266,18 +266,18 @@ describe("MixSafetySection", () => {
     stubServer({ write: () => respond(STALE, false, 409) });
     renderScreen();
     await openRow(PAIR_ROW);
-    fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     const asked = await screen.findByRole("dialog");
     expect(within(asked).getByText("Remove the rule for Celsius WG + Certainty Turf Herbicide?")).toBeInTheDocument();
     fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(writes()).toEqual([]);
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
     expect(await screen.findByRole("button", { name: "Load the latest" })).toBeInTheDocument();
     expect(writes().map(([url, opts]) => [url, opts.method])).toEqual([["/api/admin/product-mix-rules/r2?version=7", "DELETE"]]);
-    expect(screen.queryByRole("button", { name: "Remove rule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
   it("a removal that goes through closes the rule, says so, and asks nothing about its edits", async () => {
@@ -287,7 +287,7 @@ describe("MixSafetySection", () => {
     renderScreen(undefined, onNotice);
     await openRow(PAIR_ROW);
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Typed, then removed." } });
-    fireEvent.click(screen.getByRole("button", { name: "Remove rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(onNotice).toHaveBeenCalledWith("Rule removed"));
     await waitFor(() => expect(screen.getByTestId("link").textContent).toBe("?tab=mix-safety"));
@@ -299,7 +299,7 @@ describe("MixSafetySection", () => {
     renderScreen();
     await screen.findByRole("button", { name: PAIR_ROW });
     fireEvent.click(screen.getByRole("button", { name: "Add Rule" }));
-    expect(screen.queryByRole("button", { name: "Remove rule" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save rule" })).toBeDisabled();
     fillNewRule();
     fireEvent.click(screen.getByRole("button", { name: "Save rule" }));

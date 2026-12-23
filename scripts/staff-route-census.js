@@ -155,6 +155,10 @@ function readDirectAppRoutes() {
   return rows;
 }
 
+// Routes only a technician who may use office messages reaches (services/tech-messages.js). Each one refuses any other
+// technician itself, so it is neither open today nor closed by the flip.
+const officeMessagesOnly = (method, fullPath) => !technicianMayReach(method, fullPath) && technicianMayReach(method, fullPath, { officeMessages: true });
+
 function census() {
   const rows = [];
   for (const r of readDirectAppRoutes()) {
@@ -171,9 +175,10 @@ function census() {
       // staff routes) is not one the gate can affect.
       if (!route.staffAuth && !route.authUnknown) continue;
       const full = joinPath(mount, route.routePath);
-      const today = !(r.adminWide || route.perRouteAdmin);
+      const officeMessages = officeMessagesOnly(route.method, samplePath(full));
+      const today = !(r.adminWide || route.perRouteAdmin || officeMessages);
       const after = today && technicianMayReach(route.method, samplePath(full));
-      rows.push({ method: route.method, path: full, file, today, after, exemptionGate: r.exemptionGate });
+      rows.push({ method: route.method, path: full, file, today, after, officeMessages, exemptionGate: r.exemptionGate });
     }
   }
   const seen = new Set();
@@ -209,6 +214,12 @@ function render(rows) {
     '',
     table(allowed),
     '',
+    '## Reachable only with "Can use office messages" on',
+    '',
+    'A Team tab switch for each technician, off by default (owner 2026-12-22). It also widens the texts and promises in the first table from the technician\'s own route to every customer.',
+    '',
+    table(rows.filter((r) => r.officeMessages)),
+    '',
     '## Open today, closed at the flip',
     '',
     table(newlyDenied),
@@ -217,7 +228,7 @@ function render(rows) {
 }
 
 function renderAdminOnly(rows) {
-  const list = rows.filter((r) => !r.today);
+  const list = rows.filter((r) => !r.today && !r.officeMessages);
   return ['## Admin-only already (unchanged)', '', '| Method | Path | Router |', '|---|---|---|',
     ...list.map((r) => `| ${r.method} | \`${r.path}\` | ${r.file} |`), ''].join('\n');
 }

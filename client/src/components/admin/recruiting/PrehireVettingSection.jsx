@@ -108,7 +108,7 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
           </span>
         </label>
         <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving}>
-          {editing ? "Close" : entry.note || entry.initials ? "Edit note" : "Add note"}
+          {editing ? "Close" : entry.note || entry.initials ? "Edit" : "Add note"}
         </Button>
       </div>
       {(entry.done || entry.note) && !editing && (
@@ -188,7 +188,7 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
         {applicantName && (
           <Button type="button" size="sm" className="shrink-0" onClick={copyName}>
             {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-            {copied ? "Copied" : "Copy name"}
+            {copied ? "Copied" : "Copy"}
           </Button>
         )}
         <Button type="button" size="sm" className="shrink-0" onClick={openPrintForm}>
