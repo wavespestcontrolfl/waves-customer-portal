@@ -61,6 +61,7 @@ async function sendChange(item, order, count, isAdmin) {
 export function StockOrdersProvider({ isAdmin, onStale, children }) {
   const [changes, setChanges] = useState({});
   const [saves, setSaves] = useState(0);
+  const [refused, setRefused] = useState(0);
   const sending = useRef(new Set());
 
   const setCount = useCallback(async (item, order, count) => {
@@ -79,6 +80,7 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
       if (err.status === 409) {
         onStale?.();
         setSaves((n) => n + 1); // the cart shows the old amount too
+        setRefused((n) => n + 1);
       }
     } finally {
       sending.current.delete(id);
@@ -90,12 +92,13 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
     setCount,
     // Goes up with every saved change, and with one refused as out of date, so the cart reads itself again. `reread`: the day's checks too.
     saves,
+    refused, // goes up only with a refused change: what else is low may hold an old container size
     reread: () => onStale?.(),
     stateOf: (item) => {
       const change = changes[item.productId];
       const order = change?.order && change.at >= item.ordersReadAt ? change.order : item.order;
       return { order, busy: change?.busy === true, error: change?.error || '' };
     },
-  }), [changes, isAdmin, onStale, saves, setCount]);
+  }), [changes, isAdmin, onStale, refused, saves, setCount]);
   return <StockOrdersContext.Provider value={value}>{children}</StockOrdersContext.Provider>;
 }
