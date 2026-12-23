@@ -1,0 +1,88 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { adminFetch } = vi.hoisted(() => ({ adminFetch: vi.fn() }));
+vi.mock('../../utils/admin-fetch', () => ({ adminFetch }));
+import OrderCart from './OrderCart';
+import StockOrderRow from './StockOrderRow';
+import { StockOrdersProvider } from './StockOrders';
+
+const size = { key: 'pack:10:oz', label: '10 oz', unit: 'oz', amountPerUnit: 10, isPack: true };
+const NORTH = { id: 's1', name: 'North Supply', website: null };
+const SOUTH = { id: 's2', name: 'South Supply', website: null };
+const line = (id, name, rest = {}) => ({
+  requestId: `r-${id}`, productId: id, name, store: NORTH, amountText: '1 \u00d7 10 oz', state: null, why: null,
+  order: { cart: true, orderSize: size, onList: 'Asked', request: { id: `r-${id}`, quantity: 10, count: 1 } }, ...rest,
+});
+let answers;
+const posts = () => adminFetch.mock.calls.filter(([, init]) => init).map(([path, init]) => [path, JSON.parse(init.body)]);
+beforeEach(() => {
+  answers = {};
+  adminFetch.mockReset();
+  adminFetch.mockImplementation(async (path, init) => (init ? { success: true, ...answers.post } : answers[path.split('/').pop()] || { lines: [], low: [], readAt: '2026-12-23T10:00:00Z' }));
+});
+afterEach(cleanup);
+const mount = (isAdmin, children = null) => render(
+  <MemoryRouter initialEntries={['/admin/schedule']}><StockOrdersProvider isAdmin={isAdmin} onStale={vi.fn()}>{children}<OrderCart /></StockOrdersProvider></MemoryRouter>,
+);
+const tech = (lines) => { answers['tech-cart'] = { readAt: '2026-12-23T10:00:00Z', lines }; };
+
+describe('the technician cart', () => {
+  it('orders one store at a time, and asks where the portal cannot order', async () => {
+    tech([line('a', 'Synthetic spray'), line('b', 'Synthetic dust', { store: SOUTH, why: 'store_by_hand' })]);
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
+    expect(screen.getByRole('dialog').textContent).not.toMatch(/\$|price/);
+    expect(screen.getByRole('button', { name: 'Ask from South Supply' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Order from North Supply' }));
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/order', { requestIds: ['r-a'] }]]));
+  });
+
+  it('says the store is over the limit, and the button turns to Ask', async () => {
+    tech([line('a', 'Synthetic spray', { why: 'over_limit' })]);
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: /^Cart 1/ }));
+    expect(screen.getByText('Over the limit')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ask from North Supply' })).toBeTruthy();
+  });
+
+  it('shows what was sent, with nothing left to tap', async () => {
+    const sent = { order: { cart: true, orderSize: size, onList: 'Ordered', request: null } };
+    tech([line('a', 'Synthetic spray', { ...sent, state: 'ordered' }), line('b', 'Synthetic dust', { ...sent, state: 'asked' })]);
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 2' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByText('Ordered')).toBeTruthy();
+    expect(within(dialog).getByText('Asked')).toBeTruthy();
+    expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Close']);
+  });
+
+  it('Add on the schedule fills the cart, then minus and plus change the same line', async () => {
+    tech([]);
+    const item = { productId: 'a', name: 'Synthetic spray', note: 'Low', share: 0.2, order: { cart: true, orderSize: size, onList: null, request: null } };
+    answers.post = { restockRequest: { id: 'r-a', status: 'open', unit: 'oz', requestedQuantity: 10, createdAt: '2026-12-23T10:00:05Z' }, request: { id: 'r-a', status: 'open', source: 'tech_cart', unit: 'oz', requested_quantity: '20', updated_at: '2026-12-23T10:00:09Z' } };
+    mount(false, <StockOrderRow readiness={{ issues: [], stock: [item], ordersReadAt: '2026-12-23T10:00:00Z' }} onOpen={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Synthetic spray' }));
+    expect(await screen.findByText('In the cart, 10 oz')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'One more Synthetic spray' }));
+    await screen.findByLabelText('2 on the order list');
+    expect(posts()).toEqual([
+      ['/admin/inventory/tech-cart/lines', { productId: 'a', count: 1, sizeKey: size.key }],
+      ['/admin/inventory/tech-cart/r-a/count', { count: 2, sizeKey: size.key, expectedQuantity: 10 }],
+    ]);
+  });
+});
+
+describe('the office sees what a technician asked', () => {
+  it('approves or declines each store in one tap and shows the week', async () => {
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [line('a', 'Synthetic spray', { techId: 't1', techName: 'Sam Example', state: 'asked', costCents: 10000, plusShipping: false })], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
+    mount(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
+    expect(screen.getByText('Sam asked, $100.00')).toBeTruthy();
+    expect(screen.getByText('$188.00 of $500.00')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve Sam' }));
+    await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: true }]]));
+  });
+});

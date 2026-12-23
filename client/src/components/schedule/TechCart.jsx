@@ -1,0 +1,76 @@
+// admin-ui-standard: v1
+// The technician's cart (owner 2026-12-23): their own products by store. Order goes to the store; the button says Ask when
+// the office has to look first. The server decides which. No price is sent or shown: costs stay with the office.
+import { useState } from 'react';
+import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../ui';
+import { adminFetch } from '../../utils/admin-fetch';
+import { CartBar, CartLine, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
+
+const STATE_WORD = { asked: 'Asked', approved: 'Ordering', ordered: 'Ordered' };
+
+function StoreLines({ lines, right, cart, stockOrders, children }) {
+  return (
+    <section aria-label={`${lines[0].store?.name || 'No store set'} ${right}`.trim()} className="order-cart-store">
+      <StoreHead store={lines[0].store} right={right} />
+      <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={cart.data.readAt} stockOrders={stockOrders} />)}</ul>
+      {children}
+    </section>
+  );
+}
+
+function TechCartDialog({ cart, stockOrders, onClose }) {
+  const [sending, setSending] = useState(null);
+  const [error, setError] = useState('');
+  const { lines } = cart.data;
+  const open = lines.filter((line) => !line.state);
+  const send = async (group) => {
+    setSending(group.key);
+    setError('');
+    try {
+      await adminFetch('/admin/inventory/tech-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: group.lines.map((line) => line.requestId) }) });
+    } catch (err) {
+      setError(err.message || 'Not sent. Try again.');
+    } finally {
+      setSending(null);
+      cart.reload();
+      stockOrders.reread();
+    }
+  };
+  return (
+    <Dialog open onClose={onClose}>
+      <DialogHeader className="flex items-center justify-between gap-3">
+        <DialogTitle>Cart</DialogTitle>
+        <Button variant="ghost" onClick={onClose}>Close</Button>
+      </DialogHeader>
+      <DialogBody>
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
+        {cart.error && <ReadFailed error={cart.error} onRetry={cart.reload} />}
+        {byStore(open).map((group) => {
+          const { why } = group.lines[0];
+          const word = why ? 'Ask' : 'Order';
+          return (
+            <StoreLines key={group.key} lines={group.lines} right={why === 'over_limit' ? 'Over the limit' : ''} cart={cart} stockOrders={stockOrders}>
+              <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null} aria-label={`${word} from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>{word}</Button>
+            </StoreLines>
+          );
+        })}
+        {Object.entries(STATE_WORD).flatMap(([state, word]) => byStore(lines.filter((line) => line.state === state)).map((group) => (
+          <StoreLines key={state + group.key} lines={group.lines} right={word} cart={cart} stockOrders={stockOrders} />
+        )))}
+      </DialogBody>
+    </Dialog>
+  );
+}
+
+export default function TechCart({ stockOrders }) {
+  const [open, setOpen] = useState(false);
+  const cart = useCart('/admin/inventory/tech-cart', true, stockOrders.saves);
+  // Switched off (GATE_TECH_CART_ORDERS), the server answers { enabled: false }.
+  if (!cart.data?.lines) return null;
+  return (
+    <UiSurface density="touch">
+      <CartBar count={cart.data.lines.length} total="" onOpen={() => setOpen(true)} />
+      {open && <TechCartDialog cart={cart} stockOrders={stockOrders} onClose={() => setOpen(false)} />}
+    </UiSurface>
+  );
+}

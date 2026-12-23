@@ -1,0 +1,98 @@
+// admin-ui-standard: v1
+// What the office's cart and the technician's cart share: reading a cart, its lines by store, and the button that opens it.
+import { useCallback, useEffect, useState } from 'react';
+import { ActionFeedback, Button } from '../ui';
+import { BrandLogo } from '../admin/BrandLogo';
+import ProductPhoto from '../ProductPhoto';
+import { adminFetch } from '../../utils/admin-fetch';
+import CountButtons from './CountButtons';
+import './OrderCart.css';
+
+export const usd = (cents) => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+// "$94.00", or "from $94.00" when a line has no price or shipping is extra. Nothing priced: no total.
+export function totalText(lines) {
+  const priced = lines.filter((line) => line.costCents != null);
+  if (!priced.length) return '';
+  const partial = priced.length < lines.length || priced.some((line) => line.plusShipping);
+  return `${partial ? 'from ' : ''}${usd(priced.reduce((sum, line) => sum + line.costCents, 0))}`;
+}
+export const titled = (title, total) => (total ? `${title}, ${total}` : title);
+
+export function byStore(lines) {
+  const groups = new Map();
+  for (const line of lines) {
+    const key = line.store?.id || '';
+    groups.set(key, { key, store: line.store, lines: [...(groups.get(key)?.lines || []), line] });
+  }
+  return [...groups.values()].sort((a, b) => Number(!a.store) - Number(!b.store) || (a.store?.name || '').localeCompare(b.store?.name || ''));
+}
+
+// Reads the cart, again after every change to the order list. An answer older than the newest read is dropped.
+export function useCart(path, on, saves) {
+  const [state, setState] = useState({ data: null, error: '' });
+  const [again, setAgain] = useState(0);
+  useEffect(() => {
+    if (!on) return undefined;
+    let current = true;
+    adminFetch(path)
+      .then((data) => current && setState({ data, error: '' }))
+      .catch((err) => current && setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' })));
+    return () => { current = false; };
+  }, [path, on, saves, again]);
+  return { ...state, reload: useCallback(() => setAgain((n) => n + 1), []) };
+}
+
+export function CartRow({ photoUrl, name, url, note, error, children }) {
+  return (
+    <li className="order-cart-row">
+      <div className="order-cart-photo"><ProductPhoto url={photoUrl} size={44} /></div>
+      <div className="min-w-0 flex-1">
+        <div className="font-semibold text-ink-primary">{url ? <a href={url} target="_blank" rel="noopener noreferrer" className="order-cart-link">{name}</a> : name}</div>
+        <div className={error ? 'text-alert-fg' : 'text-ink-secondary u-nums'} role={error ? 'alert' : undefined}>{error || note}</div>
+      </div>
+      {children}
+    </li>
+  );
+}
+
+export function CartLine({ line, readAt, stockOrders }) {
+  const item = { ...line, ordersReadAt: readAt };
+  const { order, busy, error } = stockOrders.stateOf(item);
+  const stepped = order?.request;
+  const amount = stepped ? order.orderSize.label : line.amountText || 'No amount';
+  // A technician's line comes without a cost at all; the office's says when there is none on file.
+  const note = line.costCents === undefined ? amount : `${amount}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`;
+  return (
+    <CartRow photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={note} error={error}>
+      {stepped && <CountButtons item={item} order={order} busy={busy} setCount={stockOrders.setCount} />}
+    </CartRow>
+  );
+}
+
+export function StoreHead({ store, right }) {
+  return (
+    <div className="flex items-center gap-2">
+      {store && <BrandLogo name={store.name} website={store.website} size="md" />}
+      <h3 className="order-cart-title">{store?.name || 'No store set'}</h3>
+      <span className="font-semibold u-nums text-ink-primary">{right}</span>
+    </div>
+  );
+}
+
+export function CartBar({ count, total, onOpen }) {
+  if (!count) return null;
+  return (
+    <div className="order-cart-bar md:hidden">
+      <Button variant="primary" className="w-full" onClick={onOpen}>{titled(`Cart ${count}`, total)}</Button>
+    </div>
+  );
+}
+
+export function ReadFailed({ error, onRetry }) {
+  return (
+    <div className="mb-4">
+      <ActionFeedback error>{error}</ActionFeedback>
+      <Button variant="primary" onClick={onRetry}>Retry</Button>
+    </div>
+  );
+}
