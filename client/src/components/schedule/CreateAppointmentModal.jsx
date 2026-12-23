@@ -35,6 +35,7 @@ import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
+import { TierMark } from '../admin/TierShield';
 import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -254,9 +255,6 @@ function useNearbyPropertyVisits({
   }, [key]);
   return key && state?.key === key ? state.visits : [];
 }
-
-// Tier chips stay on the file's zinc palette — the label carries the tier, not a metal colour.
-const TIER_COLORS = { Platinum: D.text, Gold: D.text, Silver: D.text, Bronze: D.text, 'One-Time': D.text };
 
 // Search length for the time box while no service line is on the form yet.
 export const PRE_SERVICE_SEARCH_MINUTES = 30;
@@ -6067,7 +6065,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               {customerPropertyCountLabel(c.propertyCount)}
                             </span>
                           )}
-                          {c.tier && <span style={{ fontSize: 14, padding: '2px 6px', borderRadius: 6, background: 'var(--surface-active)', color: TIER_COLORS[c.tier] || D.teal }}>{c.tier}</span>}
+                          <TierMark tier={c.tier} />
                         </div>
                       </button>
                       </Fragment>
@@ -6226,7 +6224,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>{selectedCustomer.address || `${selectedCustomer.city || ''}`}</div>
                 {selectedCustomer.phone && <div style={{ fontSize: 14, color: D.muted }}>{selectedCustomer.phone}</div>}
               </div>
-              {selectedCustomer.tier && <span style={{ fontSize: 14, padding: '3px 8px', borderRadius: 6, background: 'var(--surface-active)', color: TIER_COLORS[selectedCustomer.tier] || D.teal, fontWeight: 500 }}>{selectedCustomer.tier}</span>}
+              <TierMark tier={selectedCustomer.tier} />
               <button
                 type="button"
                 aria-label="Clear selected customer"
