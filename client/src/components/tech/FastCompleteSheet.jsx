@@ -72,6 +72,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -84,7 +85,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -437,6 +438,7 @@ function completionBody(form, rows, { visitIdentity, ratingAllowed, tipsAvailabl
         totalAmount,
         amountUnit,
         applicationArea,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
         // Linear feet are optional (owner 2026-10-22): an empty box sends no length, never 0.
         ...(applicationMethod === 'perimeter_spray' ? { areaValue: Number(form.linearFt) > 0 ? Number(form.linearFt) : null, areaUnit: 'linear_ft' } : {}),
@@ -1350,6 +1352,7 @@ function reportCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
@@ -3005,7 +3008,6 @@ function ProductsSection({
 // tracked stock at zero shows on the tile; Complete holds for it when the
 // server would refuse the amount against that stock (stockHolds).
 function ProductTile({ tileRef, row, editorId, locked, onClick }) {
-  const amount = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
   const state = row.added
     ? { 'aria-expanded': !!editorId, 'aria-controls': editorId || undefined }
     : { 'aria-pressed': row.active };
@@ -3013,7 +3015,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
     <ProductTileButton
       tileRef={tileRef}
       row={row}
-      detail={amount}
+      detail={rowAmountText(row)}
       off={!row.active}
       added={row.added}
       editing={!!editorId}
@@ -3040,6 +3042,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
+      <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
       <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">

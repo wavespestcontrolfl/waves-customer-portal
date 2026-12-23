@@ -276,7 +276,7 @@ describe('FastCompleteSheet + Other product picker', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' })).toBeTruthy();
     // Only the sheet's first read asks for the most-used aggregate; the stock
     // re-read (and the recap modal, which shares the endpoint) never does.
     const contextReads = request.calls.map((c) => c.path).filter((p) => p.includes('/pest-recap/context'));
@@ -395,7 +395,7 @@ describe('FastCompleteSheet added product amounts', () => {
   test('the house mix keeps its own units: a usual unit never relabels a house total', async () => {
     // Taurus usually logged in gal: its house 0.292 fl oz must not open as 0.292 gal.
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
-    expect(screen.getByRole('button', { name: 'Taurus SC — 1¾ tsp' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 1¾ tsp' })).toBeTruthy();
     // The surfactant's 0.125 fl oz is ¾ tsp on its tile and in Edit amounts.
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.75');
@@ -517,6 +517,38 @@ describe('FastCompleteSheet added product amounts', () => {
     const body = await completeBody(request);
     expect(productIn(body, 'alpine')).toBeUndefined();
     expect(body.products.map((p) => p.productId).sort()).toEqual(['crosscheck', 'lesco', 'taurus']);
+  });
+});
+
+describe('gallons sprayed on an added product', () => {
+  const gallons = (editor) => within(editor).queryByRole('group', { name: 'How many gallons did you spray?' });
+  const TAURUS_BY_THE_GALLON = { id: 'demand', name: 'Demand CS', category: 'insecticide', formulation: 'CS', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
+
+  test('the gallons work out the amount, show beside it, and both are recorded with the rate', async () => {
+    const request = await openSheet(makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] }));
+    const editor = addProduct('Demand CS');
+    fireEvent.click(within(gallons(editor)).getByRole('button', { name: '1½' }));
+    expect(within(editor).getByLabelText('How much?').value).toBe('0.3');
+    expect(screen.getByRole('button', { name: /^Demand CS — 1½ gal · / })).toBeTruthy();
+    fillVisit();
+    expect(productIn(await completeBody(request), 'demand')).toMatchObject({ sprayedGallons: 1.5, totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.2, rateUnit: 'fl_oz/gal' });
+  });
+
+  test('an amount typed over it stands, with no gallons or rate recorded beside it', async () => {
+    const request = await openSheet(makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] }));
+    const editor = addProduct('Demand CS');
+    fireEvent.click(within(gallons(editor)).getByRole('button', { name: '2' }));
+    enterAmount(editor, 1);
+    fillVisit();
+    const sent = productIn(await completeBody(request), 'demand');
+    expect(sent.totalAmount).toBe(1);
+    expect(sent).not.toHaveProperty('sprayedGallons');
+    expect(sent).not.toHaveProperty('rate');
+  });
+
+  test('a product with no rate per gallon asks only how much', async () => {
+    await openSheet();
+    expect(gallons(addProduct('Advion Ant Bait Gel'))).toBeNull();
   });
 });
 

@@ -21,11 +21,14 @@ describe('pest tanks', () => {
 
   it('uses measured feet first, then the square feet, then a typical home', () => {
     expect(pestHomeSize({ homeSqft: 2350, linearFtPerimeter: 221 })).toEqual({ known: true, feet: 220, size: 'Home 2,350 sq ft · 220 ft around' });
-    expect(pestHomeSize({ homeSqft: 2350 })).toEqual({ known: true, feet: 215, size: 'Home 2,350 sq ft · about 215 ft around' });
+    expect(pestHomeSize({ homeSqft: 2350 })).toEqual({ known: true, feet: 215, size: 'Home 2,350 sq ft · about 215 ft around · check the size if two-story' });
+    // Two floors: only the first one is walked around.
+    expect(pestHomeSize({ homeSqft: 3000, firstFloorSqft: 1500 })).toEqual({ known: true, feet: 170, size: 'First floor 1,500 sq ft · about 170 ft around' });
     expect(pestHomeSize(undefined)).toEqual({ known: false, feet: 240, size: 'Home size not on file' });
     expect(pickerFeet(215)).toEqual([150, 215, 240, 300, 400]);
     expect(pickerFeet(240)).toEqual([150, 200, 240, 300, 400]);
     expect(pickerFeet(500)).toEqual([200, 240, 300, 400, 500]);
     expect([0.25, 1.5, 2].map(gallonsText)).toEqual(['¼ gal', '1½ gal', '2 gal']);
+    expect(gallonsText(2.3)).toBe('2.3 gal');
   });
 });

@@ -5,8 +5,27 @@
 
 import React from 'react';
 import { pestFeetInUse, pestTankPatches, productSizingBadge, topchoiceLimitNote } from '../../lib/fast-complete-dosage';
-import { pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
+import { gallonsText, pestHomeSize, pickerFeet } from '../../lib/pest-tanks';
+import { amountText, hasAmount } from '../../lib/fast-complete-products';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
+import GallonsPicker from './GallonsPicker';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
+
+/** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
+export function rowAmountText(row) {
+  if (!hasAmount(row)) return 'How much?';
+  const amount = amountText(row.totalAmount, row.amountUnit);
+  return gallonsOf(row) ? `${gallonsText(gallonsOf(row))} · ${amount}` : amount;
+}
+
+/** The gallons question for a sprayed product; its answer fills "How much?" below. Nothing for a product not mixed by the gallon. */
+export function SprayGallons({ row, method, locked, onChange }) {
+  const each = perGallonOf(row, method);
+  if (!each) return null;
+  const hint = `${amountText(each.amount, each.unit)} in each gallon`;
+  return <GallonsPicker row={row} hint={hint} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))} />;
+}
 
 export function ProductSizingBadge({ badge }) {
   if (!badge?.text) return null;
@@ -107,8 +126,10 @@ export function autoSizedRateUnit(row, typed, fallbackUnit) {
   return fallbackUnit;
 }
 
-export function mergeRowPatch(row, patch) {
-  if (!patch) return row;
+export function mergeRowPatch(row, change) {
+  if (!change) return row;
+  // An amount typed over the worked-out one no longer belongs to those gallons.
+  const patch = 'totalAmount' in change || 'amountUnit' in change ? { sprayedGallons: '', gallonsOther: false, ...change } : change;
   if ('rateInput' in patch) {
     const autoSized = patch.rateAutoSized === true;
     const nextUnit = 'rateUnitOverride' in patch ? patch.rateUnitOverride : (autoSized ? null : (row?.rateUnitOverride ?? null));

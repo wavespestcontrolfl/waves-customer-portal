@@ -1,0 +1,38 @@
+// client/src/lib/spray-gallons.js
+//
+// Gallons sprayed to the product that went in them (owner 2026-12-23): the technician says the gallons, the sheet works out the
+// fluid ounces or grams from the product's rate per gallon. The house mix has its own rates (pest-tanks.js); any other product uses
+// the low end of its catalog rate. A product with no rate per gallon (a granule, a bait, a dust) is measured as before.
+import { measureUnit } from './fast-complete-products';
+import { houseMixKey } from './fast-complete-dosage';
+import { convertAmount, gallonsOf } from './lawn-weed-gallons';
+import { PER_GALLON } from './pest-tanks';
+import { isPerGallonUnit, resolveRatePrefill } from './product-rate-prefill';
+
+const SPRAYED = new Set(['spot_treatment', 'perimeter_spray', 'broadcast_spray']);
+
+/** What goes in each gallon, `{ amount, unit }`, or null when the product is not measured by the gallon this way. */
+export function perGallonOf(row, method) {
+  if (!SPRAYED.has(method)) return null;
+  const house = houseMixKey(row.name);
+  if (house) return { amount: PER_GALLON[house], unit: 'fl_oz' };
+  const { rate, rateUnit } = resolveRatePrefill(row.product, { serviceLine: 'pest' });
+  const unit = isPerGallonUnit(rateUnit) && measureUnit(rateUnit, row.dimension);
+  return unit && Number(rate) > 0 ? { amount: Number(rate), unit } : null;
+}
+
+/** The row's change for the gallons picked: the amount they come to and the rate they were mixed at, or a blank amount with no gallons. */
+export function gallonsPatch(row, each, patch) {
+  const gallons = gallonsOf({ ...row, ...patch });
+  const unit = row.amountUnit === 'tsp' ? 'tsp' : each.unit;
+  const amount = gallons && Math.round(convertAmount(each.amount * gallons, each.unit, unit, row.dimension) * 1000) / 1000;
+  return {
+    ...patch,
+    totalAmount: amount ? String(amount) : '',
+    amountUnit: unit,
+    rateInput: String(each.amount),
+    rateMethod: null,
+    rateUnitOverride: `${each.unit}/gal`,
+    rateAutoSized: true,
+  };
+}

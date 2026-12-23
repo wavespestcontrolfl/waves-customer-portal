@@ -11,8 +11,8 @@ async function pestSizingForCard(facts, dbh = db, { skip = false } = {}) {
     const visit = await dbh('scheduled_services').where({ id: facts.serviceId }).first();
     if (!visit) return {};
     const [hints, taurusYearly] = await Promise.all([loadCloseoutDosageHints(dbh, visit), taurusYearlyCount(visit, { knex: dbh })]);
-    const { homeSqft = null, linearFtPerimeter = null } = hints || {};
-    return { pestSizing: { homeSqft, linearFtPerimeter, taurusYearly } };
+    const { homeSqft = null, firstFloorSqft = null, linearFtPerimeter = null } = hints || {};
+    return { pestSizing: { homeSqft, firstFloorSqft, linearFtPerimeter, taurusYearly } };
   } catch (err) {
     logger.warn(`[pest-tank-sizing] unavailable for ${facts.serviceId}: ${err?.code || err?.name || 'Error'}`);
     return {};
