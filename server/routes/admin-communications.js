@@ -4538,8 +4538,10 @@ router.post('/rewrite-sms', async (req, res) => {
     // A technician rewrites only for a customer resolved and authorized
     // above (one of their route's): no customer, an unmatched or ambiguous
     // phone means no paid model call. Admins keep the context-free path
-    // (codex #5568 r13 P1).
-    if (ownRouteOnly(req) && !customer) {
+    // (codex #5568 r13 P1). The on-site contact of a visit in their scope
+    // counts too: no customer goes into the prompt.
+    const onSite = !customer && req.body?.onSiteVisitId ? await require('../services/tech-line-texts').visitTarget(req, req.body.onSiteVisitId, 'onsite') : null;
+    if (ownRouteOnly(req) && !customer && !(onSite && !onSite.error)) {
       return res.status(404).json({ error: 'Customer not found' });
     }
 
