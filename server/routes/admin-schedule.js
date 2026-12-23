@@ -1967,8 +1967,17 @@ async function attachOfficeToldFields(req, rows) {
   }
 }
 
+// The last visit of a prepaid year, not asked about yet: the stop card says to ask. A failed read shows no line.
+async function attachPrepaidYearEnds(rows) {
+  try {
+    const ends = await require('../services/prepaid-year-ask').yearEndsByVisit(db, rows.map((row) => row.id));
+    for (const row of rows) if (ends.has(String(row.id))) row.prepaidYearEnds = ends.get(String(row.id));
+  } catch (err) { logger.warn(`[admin-schedule] prepaid year read failed (${err.code || err.name || 'error'})`); }
+}
+
 async function attachScheduleFeedExtras(req, rows) {
   await attachOfficeToldFields(req, rows);
+  await attachPrepaidYearEnds(rows);
   await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
 }
 

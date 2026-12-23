@@ -294,7 +294,7 @@ function PhoneStopFacts({ stop, visitsById, onLate, onProtocol }) {
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null, ...(stop.prepaidYearEnds && { prepaidAmount: null, checkoutPrepaidCredit: null }) }} /></div>
       {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
       <DriveLine service={stop} visitsById={visitsById} onMessage={onLate} />
       <StockOrderRow readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} />
@@ -309,6 +309,7 @@ function StopCard({ focus, ...props }) {
   const rawName = String(stop.customerName || '').trim();
   const types = [...new Set(members.map((s) => String(s.serviceTypeDisplay || s.serviceType || '').trim()))];
   const subtitle = [stopCity(stop), ...types].filter(Boolean).join(' · ');
+  const yearEnds = members.find((s) => s.prepaidYearEnds)?.prepaidYearEnds;
   const statusMeta = stopStatusMeta(kind, stop);
   const visitsById = new Map(services.map((s) => [s.id, s]));
   // The late line texts its own customer, so the row under the button does not repeat Message.
@@ -322,6 +323,7 @@ function StopCard({ focus, ...props }) {
         </div>
         <h2 className="route-focus-address">{streetOf(stop)}</h2>
         {subtitle && <div className="route-focus-sub">{subtitle}</div>}
+        {yearEnds && <div className="route-focus-sub">Prepaid year ends {formatETDateOnly(yearEnds, { month: 'short', day: 'numeric' })}. Ask about next year.</div>}
         {isMobile && <PhoneStopFacts stop={stop} visitsById={visitsById} onLate={lateVisit && (() => props.onMessageLate(lateVisit, stop))} onProtocol={onProtocol} />}
         <FocusAccess stop={stop} />
       </div>

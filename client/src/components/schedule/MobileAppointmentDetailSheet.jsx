@@ -43,6 +43,7 @@ import { Badge, buttonStyles, SearchInput } from '../ui';
 import { toldBadgeText } from './dayOnlyPromise';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import BillingLaneCard from './BillingLaneCard';
+import PrepaidYearBox from './PrepaidYearBox';
 import VisitAgreementBanner from './VisitAgreementBanner';
 import ConsultationOutcomeSheet from '../ConsultationOutcomeSheet';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
@@ -1112,6 +1113,7 @@ export default function MobileAppointmentDetailSheet({
           />
         )}
 
+        <PrepaidYearBox visitId={service.id} onAnswered={() => onAccessChanged?.()} />
         <VisitAgreementBanner serviceId={service.id} adminActions={adminActions} adminFetch={adminFetch} style={{ marginTop: 12 }} />
         {/* Server-computed billing lane + completion money outcome. */}
         <BillingLaneCard
