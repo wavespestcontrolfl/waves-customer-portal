@@ -102,6 +102,7 @@ import VisitProtocol from "../../components/admin/VisitProtocol";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
+import PestMixSheet from "../../components/admin/PestMixSheet";
 import HomeNoteSection from "../tech/HomeNoteSection";
 import CustomerInfoCard from "../../components/visit/CustomerInfoCard";
 import VisitTextsSection from "../tech/VisitTextsSection";
@@ -7842,6 +7843,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
           )}
         </div>
       )}
+      <PestMixSheet card={card} colors={D}>
       <TreeShrubMixSheet card={card} colors={D} request={adminFetch} onSaved={onInfoChanged}>
       {products.length > 0 && (
         <div style={{ fontSize: 14, fontWeight: 500, textTransform: "uppercase", letterSpacing: "0.06em", color: D.muted, margin: "14px 0 6px" }}>
@@ -7867,6 +7869,7 @@ export function JobCardTab({ card, loading, error, D, lawn = null, grassBox, vis
       )}
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       </TreeShrubMixSheet>
+      </PestMixSheet>
       <HomeNoteSection key={`home-note:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} />
       <CustomerInfoCard key={`customer-info:${card.serviceId}`} request={adminFetch} serviceId={card.serviceId} onChanged={onInfoChanged} />
       <JobCardCustomerTexts texts={card.notes?.customerTexts} card={card} visitTextsRequest={visitTextsRequest} D={D} />

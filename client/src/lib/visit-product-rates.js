@@ -1,5 +1,6 @@
 import { formatMeasuredRange } from "./mix-amount";
 import { SPRAYERS } from "./protocol-mix-amounts";
+import { fillAmounts, pestTankPlan, tankFills } from "./pest-tank-plan";
 
 // What to put down for each product on a visit card, read from the visit's own published protocol rows
 // (card.protocol, services/job-card.js): a rate per gallon times each tank the row allows, any other dose as written.
@@ -57,6 +58,14 @@ export function visitProductRates(protocol, product, gallons = null) {
   });
 }
 
+// The outside tank as the pest Job tab shows it, or undefined on any other visit.
+function outsideTank(card) {
+  const plan = pestTankPlan(card);
+  if (!plan) return undefined;
+  const mix = plan.products.map((row) => ({ product: row.product, amount_each_fill: fillAmounts(row, plan.gallons) }));
+  return { sized_from: plan.size, gallons: plan.gallons, fills_gal: tankFills(plan.gallons), mix, skip_today: plan.skip };
+}
+
 // The open visit's products and rates, sent with each question so Waves AI answers from the card on screen.
 // `pending`: the card is being read again, so its amounts belong to the old selection and none is sent.
 export function visitProtocolForAsk(card, pending = false) {
@@ -65,6 +74,7 @@ export function visitProtocolForAsk(card, pending = false) {
   return {
     program: card.protocol?.procedure?.name || card.strip?.program || null,
     month: card.visit?.month || null,
+    outside_tank: outsideTank(card),
     products: (card.products || []).map((product) => ({
       product: product.name,
       if_needed: Boolean(product.conditional),

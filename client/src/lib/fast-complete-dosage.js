@@ -34,6 +34,9 @@ const HOUSE_MIX_SPECS = [
   { key: 'surfactant', match: /^lesco\s*90\s*\/?\s*10\b/i },
 ];
 
+// Which house mix product a name is ('taurus', 'crosscheck', 'surfactant'), or null.
+export const houseMixKey = (name) => HOUSE_MIX_SPECS.find((spec) => spec.match.test(String(name || '').trim()))?.key || null;
+
 const TOPCHOICE_NAME_RE = /\btop\s*choice\b/i;
 const TOPCHOICE_EPA_RE = /(?:^|[^0-9])432-1217(?:[^0-9]|$)/;
 
