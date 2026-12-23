@@ -909,7 +909,7 @@ async function collectQuietCallersAlert(alerts, failures) {
         label: `${count} quiet caller${count === 1 ? '' : 's'} with no quote yet`,
         href: count === 1
           ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(callers[0].leadId)}`
-          : '/admin/communications#tab=queue',
+          : '/admin/communications#tab=need',
       });
     }
   } catch (err) { failures.push({ id: 'quiet_callers' }); logger.error(`[dashboard-alerts] quiet_callers: ${err.message}`); }

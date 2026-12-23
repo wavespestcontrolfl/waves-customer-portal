@@ -24,10 +24,10 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 const KIND_LABEL = { chat: "Chat", request: "Request", booking: "Booking not finished", message: "Message" };
 const HANDLED_NOTE = "Handled in Communications → Portal";
 const RATE_LIMITED = "You're going too fast — try again in a few seconds.";
-const REPLY_KINDS = ["chat", "request", "message"];
+export const REPLY_KINDS = ["chat", "request", "message"];
 const REPLY_MAX = 2000;
 
-function customerName(customer) {
+export function customerName(customer) {
   const name = [customer?.firstName, customer?.lastName].filter(Boolean).join(" ");
   return name || "Customer";
 }
@@ -47,14 +47,14 @@ function plural(n, one, many) {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-const DONE_STATUSES = { chat: ["resolved", "dismissed"], request: ["resolved", "closed", "cancelled"], booking: ["done"], message: ["done"] };
+export const DONE_STATUSES = { chat: ["resolved", "dismissed"], request: ["resolved", "closed", "cancelled"], booking: ["done"], message: ["done"] };
 
 // Did the update route really finish the item? A request PATCH that lost a race
 // answers 200 with the still-open row (statusChanged: false); keep it then. A booking item is a bell: its Done
 // route answers { updated: true } only when this call closed it (false = someone else did, or it changed).
 // A portal message is done once nothing in its thread is left open (open: true =
 // the customer wrote again after the message this screen showed).
-function handledStatus(item, res) {
+export function handledStatus(item, res) {
   if (item.kind === "booking") return res?.updated === true ? "done" : "";
   if (item.kind === "message") return res?.open === false ? "done" : "";
   return item.kind === "chat" ? res?.escalation?.status : res?.request?.status;
@@ -63,7 +63,7 @@ function handledStatus(item, res) {
 // Mark handled uses the existing update routes: chat -> the escalation PUT,
 // request -> the request PATCH, booking -> the bell's own Done. `quiet` asks that PATCH not to email the customer "Resolved"
 // (the server honors it for admins only; Customer 360 keeps its email).
-function markHandled(item) {
+export function markHandled(item) {
   if (item.kind === "message") {
     // Through the newest customer message this screen showed, so a newer one keeps the item open.
     return adminFetch(`/admin/portal-inbox/messages/${item.id}/handled`, {
@@ -106,7 +106,7 @@ const REQUEST_ORIGIN = {
   customer_portal_reschedule: "From the customer portal",
 };
 const inWords = (code) => String(code || "").replace(/_/g, " ");
-const isPhoneAsk = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
+export const isPhoneAsk = (item) => item.kind === "request" && item.requestedService === "estimate_callback_request";
 const rowLabel = (item) => (isPhoneAsk(item) ? "Call requested" : KIND_LABEL[item.kind]);
 
 // The customer pressed "call me" on an estimate: there is no message to quote.
@@ -265,7 +265,7 @@ export function noticeLine(name, notice) {
 // made for: Send again after a failure, with the same text, is one answer (the
 // server replays it); changed text gets a new id. The box is read-only while it
 // sends.
-function PortalReply({ item, answerByText, onSent, onCancel }) {
+export function PortalReply({ item, answerByText, onSent, onCancel }) {
   const [draft, setDraft] = useState("");
   // GATE_PORTAL_ANSWER_TEXT: the way this form shows, sent with the answer only when it is the text way (none = the
   // push way, so a server without the field still takes the answer). The server refuses a new answer whose way

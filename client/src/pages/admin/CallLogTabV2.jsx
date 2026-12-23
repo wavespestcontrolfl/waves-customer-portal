@@ -426,7 +426,7 @@ export function awaitingSummary(call, now = Date.now()) {
   return now - stopped <= SUMMARY_CLAIM_WAIT_MS;
 }
 
-function getCallDisplayName(call) {
+export function getCallDisplayName(call) {
   const linkedName = call.first_name
     ? `${call.first_name} ${call.last_name || ""}`.trim()
     : "";
@@ -442,7 +442,7 @@ function getCallDisplayName(call) {
     : call.from_phone || call.to_phone || "Unknown";
 }
 
-function getCallBackTarget(call) {
+export function getCallBackTarget(call) {
   if (!call) return "";
   const metadataPhones = getMetadataPhoneCandidates(call);
   if (call.direction === "outbound") {
@@ -486,12 +486,12 @@ function firstCallableCustomerPhone(values) {
   return "";
 }
 
-function getCallbackCustomerId(call, target) {
+export function getCallbackCustomerId(call, target) {
   if (!call?.customer_id || !samePhone(target, call.customer_phone)) return undefined;
   return call.customer_id;
 }
 
-function getCallBackFromNumber(call) {
+export function getCallBackFromNumber(call) {
   const metadata = parseJsonObject(call?.metadata);
   const preferred =
     call?.direction === "outbound"
@@ -1131,7 +1131,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     );
   };
   // Screen-abandoned & missed-call predicates live in ./callClassification.js
-  // so WorkQueue and CallLogTabV2 share identical missed-call filtering.
+  // so Needs you and CallLogTabV2 share identical missed-call filtering.
   const isAiHandled = (c) => c.answered_by === "ai_agent";
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
   const missed = calls.filter(isReallyMissed).length;

@@ -1,0 +1,142 @@
+// @vitest-environment jsdom
+import React from "react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
+const { adminFetch, callViaBridge, openMessages } = vi.hoisted(() => ({ adminFetch: vi.fn(), callViaBridge: vi.fn(), openMessages: vi.fn() }));
+vi.mock("../../../utils/admin-fetch", async (real) => ({ ...(await real()), adminFetch }));
+const staff = vi.hoisted(() => ({ technician: false }));
+vi.mock("../../../hooks/useStaffCallAccess", async (real) => ({ ...(await real()), useIsTechnicianLogin: () => staff.technician }));
+vi.mock("../../../components/admin/CallBridgeLink", async (real) => ({ ...(await real()), callViaBridge }));
+vi.mock("../../../components/admin/customer360/CustomerSmsPanel", async (real) => ({ ...(await real()), useCustomerSms: () => openMessages }));
+import NeedsYouTab from "./NeedsYouTab";
+
+const LINE = "+19412975749";
+const ago = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
+const text = (id, from, minutes, extra = {}) => ({ id, conversationId: `c-${id}`, from, to: LINE, body: `Body ${id}`, createdAt: ago(minutes), responseNeedsResponse: true, ...extra });
+const call = (id, from, minutes, extra = {}) => ({ id, direction: "inbound", from_phone: from, to_phone: LINE, answered_by: "missed", created_at: ago(minutes), ...extra });
+let data;
+let fail;
+let writes;
+
+beforeEach(() => {
+  fail = {};
+  staff.technician = false;
+  writes = [];
+  data = {
+    "/admin/communications/log": { messages: [
+      text("t1", "+15555550111", 90, { customerName: "Riley Example", customerId: "k1" }), text("t2", "+15555550111", 20, { customerName: "Riley Example", customerId: "k1" }),
+      text("old", "+15555550199", 500, { responseNeedsResponse: false }),
+    ] },
+    "/ai/admin/calls": { calls: [
+      call("v1", "+15555550112", 180, { answered_by: "voicemail", first_name: "Dana", last_name: "Sample", customer_id: "k2", customer_phone: "+15555550112", recording_available: true, recording_sid: "RE1", transcription: "Wasps by the door" }),
+      call("x1", "+15555550113", 48), call("stale", "+15555550114", 8 * 24 * 60),
+    ] },
+    "/admin/portal-inbox": { replies: true, older: { chats: 0, requests: 2 }, items: [
+      { kind: "request", id: "r1", createdAt: ago(60), subject: "Lanai", description: "Spiders", customer: { id: "k3", firstName: "Mia", lastName: "Placeholder", phone: "+15555550115", profileClosed: true } },
+    ] },
+    "/admin/leads/followup-queue": { hotClicks: [{ bucket: "hot_click", leadId: "l1", name: "Sam Testcase", phone: "+15555550116", serviceLabel: "Lawn care", sortAt: ago(35) }], quietCallers: [],
+      staleDrafts: [{ bucket: "stale_draft", leadId: "l1", name: "Sam Testcase", phone: "+15555550116", sortAt: ago(30) }] },
+  };
+  adminFetch.mockReset().mockImplementation(async (path, options = {}) => {
+    const key = path.split("?")[0];
+    if (fail[key]) throw new Error(fail[key]);
+    if (options.method) { writes.push([options.method, key, options.body && JSON.parse(options.body)]); return { success: true, request: { status: "resolved" } }; }
+    return data[key];
+  });
+  callViaBridge.mockReset();
+  openMessages.mockReset();
+});
+afterEach(cleanup);
+
+function Where() { const at = useLocation(); return <output>{at.pathname + at.search}</output>; }
+const show = async (props) => {
+  render(<MemoryRouter initialEntries={["/admin/communications"]}><NeedsYouTab {...props} /><Where /></MemoryRouter>);
+  await screen.findByRole("group", { name: "Actions for Dana Sample" });
+  await screen.findByRole("group", { name: "Actions for Sam Testcase" });
+};
+const row = (name) => screen.getByRole("group", { name: `Actions for ${name}` });
+const press = (name, label) => fireEvent.click(within(row(name)).getByRole("button", { name: label }));
+
+test("one list, longest wait first, each row starting with its own answer and then Done", async () => {
+  await show();
+  const rows = screen.getAllByRole("group").map((group) => [group.getAttribute("aria-label").slice(12), ...within(group).getAllByRole("button").map((b) => b.textContent)].join(" | "));
+  expect(rows).toEqual([
+    "Dana Sample | Call | Done | Text | Listen | Book",
+    "Riley Example | Text | Done | Call | Book",
+    "Mia Placeholder | Reply | Done | Text | Call", // no Book: this login cannot open the profile
+    "(555) 555-0113 | Call | Done | Text | Book",
+    "Sam Testcase | Text | Done | Call | Book",
+  ]);
+  // Two texts from one person are one row: the newest words, the oldest wait.
+  expect(screen.getByText("Body t2")).toBeTruthy();
+  expect(screen.queryByText("Body t1")).toBeNull();
+  expect(screen.getByText("Voicemail")).toBeTruthy();
+});
+
+test("Done tells each source in its own way, and a call can be undone", async () => {
+  await show();
+  press("Riley Example", "Done");
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual(["POST", "/admin/communications/conversations/triage",
+    expect.objectContaining({ action: "done", contactPhone: "+15555550111", messageIds: ["t2", "t1"], conversationIds: ["c-t2", "c-t1"], readBefore: data["/admin/communications/log"].messages[1].createdAt })]);
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Actions for Riley Example" })).toBeNull());
+  press("Sam Testcase", "Done");
+  await waitFor(() => expect(writes.slice(1).map((w) => w[2].bucket)).toEqual(["hot_click", "stale_draft"]));
+  press("Mia Placeholder", "Done");
+  await waitFor(() => expect(writes.at(-1)).toEqual(["PATCH", "/admin/requests/r1", { status: "resolved", quiet: true }]));
+  press("Dana Sample", "Done");
+  fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+  await waitFor(() => expect(writes.at(-1)[0]).toBe("DELETE"));
+  expect(writes.slice(-2).map((w) => w.slice(0, 2))).toEqual([["POST", "/admin/voicemail/v1/done"], ["DELETE", "/admin/voicemail/v1/done"]]);
+  await screen.findByRole("group", { name: "Actions for Dana Sample" });
+});
+
+test("a Done that fails keeps the row and says why; someone who writes again after Done is back", async () => {
+  await show();
+  fail["/admin/voicemail/x1/done"] = "This voicemail is gone.";
+  press("(555) 555-0113", "Done");
+  await screen.findByText(/This voicemail is gone/);
+  expect(row("(555) 555-0113")).toBeTruthy();
+  data["/admin/communications/log"].messages.push(text("t3", "+15555550111", 0, { customerName: "Riley Example", customerId: "k1" }));
+  press("Riley Example", "Done");
+  await screen.findByText("Body t3");
+});
+
+test("a source that cannot load is named and the others still show", async () => {
+  fail["/admin/portal-inbox"] = "down";
+  await show();
+  expect(screen.getByText("Could not load portal requests.")).toBeTruthy();
+  expect(screen.queryByRole("group", { name: "Actions for Mia Placeholder" })).toBeNull();
+});
+
+test("Call returns the call it came from, Text and the name open their texts, Book opens Schedule", async () => {
+  await show();
+  press("Dana Sample", "Call");
+  expect(callViaBridge).toHaveBeenCalledWith("+15555550112", "Dana Sample", LINE, "k2", undefined, undefined, "v1");
+  press("Dana Sample", "Text");
+  fireEvent.click(screen.getByRole("button", { name: "Dana Sample" }));
+  expect(openMessages.mock.calls).toEqual(Array(2).fill([{ id: "k2", firstName: "Dana", lastName: "Sample", phone: "+15555550112" }, { layout: "sheet", fromNumber: LINE }]));
+  press("Dana Sample", "Book");
+  expect(screen.getByRole("status").textContent).toBe("/admin/dispatch?tab=schedule&customer=k2&chooseTime=1");
+});
+
+test("a quote nobody sent opens from its lead, for the office only", async () => {
+  data["/admin/leads/followup-queue"].staleDrafts[0].estimateId = "quote-1";
+  await show();
+  press("Sam Testcase", "Quote");
+  expect(screen.getByRole("status").textContent).toBe("/admin/pipeline?tab=estimates&selectedQuote=quote-1");
+  expect(within(row("Riley Example")).queryByRole("button", { name: "Quote" })).toBeNull();
+  cleanup();
+  staff.technician = true;
+  await show();
+  expect(within(row("Sam Testcase")).queryByRole("button", { name: "Quote" })).toBeNull();
+});
+
+test("older portal requests open on their own screen", async () => {
+  const onOpenOlder = vi.fn();
+  await show({ onOpenOlder });
+  fireEvent.click(screen.getByRole("button", { name: "Older portal requests" }));
+  expect(onOpenOlder).toHaveBeenCalled();
+});

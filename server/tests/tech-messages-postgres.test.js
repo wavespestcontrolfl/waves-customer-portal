@@ -283,6 +283,13 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const queue = await hit('on', 'GET', '/leads/followup-queue');
     expect(Object.keys(queue.body).sort()).toEqual(['hotClicks', 'quietCallers', 'staleDrafts']);
     expect((await hit('on', 'GET', '/leads')).status).toBe(403);
+    const lead = await add('leads', { first_name: 'Lead', last_name: RUN, phone: phone() });
+    const dismiss = (as, bucket) => hit(as, 'POST', '/leads/followup-queue/dismiss', { leadId: lead.id, bucket });
+    expect([(await dismiss('off', 'quiet_caller')).status, (await dismiss('on', 'winback')).status, (await dismiss('on', 'quiet_caller')).status]).toEqual([403, 400, 200]);
+    expect(await db('lead_followup_dismissals').where({ lead_id: lead.id }).pluck('bucket')).toEqual(['quiet_caller']);
+    await db('lead_followup_dismissals').where({ lead_id: lead.id }).del();
+    const waiting = (await hit('on', 'GET', '/ai/admin/calls?waiting=1&limit=500')).body.calls.map((c) => c.id);
+    expect(waiting).not.toContain(at.applicantCall.id);
     const promises = async (as) => (await hit(as, 'GET', '/recordings/commitments/open')).body.commitments.find((c) => c.id === at.promise.id);
     expect(await promises('off')).toBeUndefined();
     expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });

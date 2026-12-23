@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-// Portal tab (owner 2026-10-31): the tab always shows for the owner, with the
-// open count from the one-time summary read in its label.
+// Portal screen: opened from Needs you or a saved link (owner 2026-12-22).
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -46,22 +45,14 @@ function mount(role, entry = "/admin/communications") {
   );
 }
 
-const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/portal-inbox/summary"));
+const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/voicemail/summary"));
 
 describe("Communications Portal tab", () => {
-  it("shows the open count in its label", async () => {
-    mount("admin");
-    await screen.findByText("Synthetic customer text");
-    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Portal (5)" })).toBeInTheDocument();
-    expect(summaryCalls()).toHaveLength(1);
-  });
-
-  it("lands on the Portal tab from a #tab=portal deep link, and the label follows the list", async () => {
+  it("lands on the Portal tab from a #tab=portal deep link, with no tab of its own", async () => {
     window.location.hash = "#tab=portal";
     mount("admin", "/admin/communications#tab=portal");
     expect(await screen.findByText(/Nothing open/)).toBeInTheDocument();
-    expect(await screen.findByRole("button", { name: "Portal" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Portal/ })).not.toBeInTheDocument();
     window.location.hash = "";
   });
 
@@ -88,17 +79,6 @@ describe("Communications Portal tab", () => {
     await screen.findByText("Synthetic customer text");
     expect(summaryCalls()).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /^Portal/ })).not.toBeInTheDocument();
-  });
-
-  it("shows no count when the summary cannot be read", async () => {
-    fetch.mockImplementation(async (url) => {
-      const path = new URL(String(url), "http://localhost").pathname;
-      if (path.endsWith("/admin/portal-inbox/summary")) return new Response("{}", { status: 500 });
-      return new Response(JSON.stringify(path.endsWith("/log") ? { messages: [] } : {}), { status: 200, headers: { "Content-Type": "application/json" } });
-    });
-    mount("admin");
-    await waitFor(() => expect(summaryCalls()).toHaveLength(1));
-    expect(await screen.findByRole("button", { name: "Portal" })).toBeInTheDocument();
   });
 
   it("refreshes tab badges when a mutation happens in PortalInboxTabV2", async () => {
