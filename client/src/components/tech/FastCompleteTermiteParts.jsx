@@ -92,7 +92,7 @@ function useTermiteContext({ path, request, service, extra }) {
  * is its fast-context route segment, `contextExtra` (a module-level function) reads
  * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet, and `form` is the form component.
  */
-export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs = '', form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ work, contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);

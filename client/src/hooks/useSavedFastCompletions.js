@@ -38,10 +38,8 @@ export function savedCompletionKind(attempt, service) {
   const body = attempt?.body;
   if (!body || typeof body !== 'object') return null;
   // A tag the sheet saved wins: the lawn visit sheet shares its findings type
-  // with the lawn re-service sheet.
-  if (attempt.sheet === 'lawn_visit') return 'lawn_visit';
-  // A mosquito plan visit has no typed findings to name its sheet.
-  if (attempt.sheet === 'mosquito') return 'mosquito';
+  // with the lawn re-service sheet, and a mosquito plan visit has no typed findings.
+  if (['lawn_visit', 'mosquito'].includes(attempt.sheet)) return attempt.sheet;
   // The Waves Assessment sheet's attempt. One it saved before it tagged them
   // reads by the consultation outcome, which no other sheet sends.
   if (attempt.sheet === 'assessment' || Object.hasOwn(body, 'consultationOutcome')) return 'assessment';
