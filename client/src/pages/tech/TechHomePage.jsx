@@ -65,13 +65,14 @@ import FastCompleteTreeShrubSheet from '../../components/tech/FastCompleteTreeSh
 import FastCompleteLawnReserviceSheet from '../../components/tech/FastCompleteLawnReserviceSheet';
 import RoutedFastSheet from '../../components/tech/RoutedFastSheet';
 import FastCompleteTermiteTreatmentSheet from '../../components/tech/FastCompleteTermiteTreatmentSheet';
+import FastCompleteTermiteInspectionSheet from '../../components/tech/FastCompleteTermiteInspectionSheet';
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
 import { SentVisitCode } from '../../components/tech/VisitReviewCode';
 import { useDrivewaySheetBridge } from './sameDrivewayFlow';
 import {
-  fastCompleteSheetFor, isProjectBackedCompletion, projectReportClosed,
+  fastCompleteSheetFor, isProjectBackedCompletion, opensTermiteInspection, projectReportClosed,
 } from '../../lib/dispatchCompletionRouting';
 import { lawnSheetService } from './lawnSheetService';
 import { carriesAreaAddOnWork } from '../../lib/areaAddOns';
@@ -113,7 +114,7 @@ import {
   PICK_KEY, customerFirstName, customerLastName, readOptionsAnswer, summarizeCustomerPickResult, summarizeQuickMoveResult, usablePick,
 } from '../../lib/quickMoveResult';
 import {
-  closesOutAsVisit, isFastCompleteReportEligible, isLaneReportEligible, isPestControlService, reportFlowFields,
+  closesOutAsVisit, isFastCompleteReportEligible, isLaneReportEligible, isPestControlService, offersInspectionCredit, reportFlowFields,
   stationMapKnownOff, stationMapKnownOn,
 } from '../../lib/pest-fast-complete';
 import { ROUTE_FETCH_TIMEOUT_MS, loadRouteSnapshot, saveRouteSnapshot, savedRouteNotice, formatSnapshotTime } from './routeSnapshot';
@@ -490,7 +491,8 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   });
 }
 
-// What the lawn re-service and termite treatment sheets read from the schedule row.
+const termiteSheetFor = (row) => (opensTermiteInspection(row) ? FastCompleteTermiteInspectionSheet : FastCompleteTermiteTreatmentSheet);
+// What the lawn re-service and termite sheets read from the schedule row.
 function routedSheetService(service, drivewayFields) {
   return {
     // What the Wrap-up reads: billing facts, the customer, the check-in time.
@@ -510,6 +512,7 @@ function routedSheetService(service, drivewayFields) {
     routedAddress: typeof service.address === 'string' ? service.address : null,
     // GATE_RESERVICE_ASKS rides the same row: only an exact true shows "They told us" on the sheet.
     reserviceAsksEnabled: service.reserviceAsksEnabled === true,
+    inspectionCredit: offersInspectionCredit(service),
   };
 }
 
@@ -1155,7 +1158,7 @@ export default function TechHomePage({ section = 'today' }) {
   const openDispatchChoice = useCallback((service) => {
     const kind = fastCompleteSheetFor(service, { stationMapOff, stationSheetOn });
     const open = {
-      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, termite_treatment: setTermiteFastService, lawn: openLawnSheet, pest: setFastCompleteService,
+      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, termite_treatment: setTermiteFastService, termite_inspection: setTermiteFastService, lawn: openLawnSheet, pest: setFastCompleteService,
     }[kind];
     if (open) open(service);
     else openTypedCompletion(service, { sheet: kind === 'assessment', onTerminal: notifyTerminalVisit });
@@ -1204,10 +1207,10 @@ export default function TechHomePage({ section = 'today' }) {
     if (!tap) return;
     if (tap.kind) {
       const savedSheet = {
-        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet, termite_treatment: setTermiteFastService,
+        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet, termite_treatment: setTermiteFastService, termite_inspection: setTermiteFastService,
         assessment: setAssessmentRecovery,
       }[tap.kind] || setFastCompleteService;
-      savedSheet({ ...service, fastCompletionRecoveryReportFlow: tap.kind === 'report' });
+      savedSheet({ ...service, savedCompletionKind: tap.kind, fastCompletionRecoveryReportFlow: tap.kind === 'report' });
       return;
     }
     if (TERMINAL_STATUSES_VISIT.has(service.status) && !service.visitCloseoutPacket && !recordlessVisitNeedsCloseout(service)) return;
@@ -1587,7 +1590,7 @@ export default function TechHomePage({ section = 'today' }) {
         {...routedSheetProps}
       />
       <RoutedFastSheet
-        sheet={FastCompleteTermiteTreatmentSheet}
+        sheet={termiteSheetFor(termiteFastService)}
         row={termiteFastService}
         setRow={setTermiteFastService}
         onClose={(options) => { setTermiteFastService(null); if (options?.refresh) fetchSchedule(); }}
