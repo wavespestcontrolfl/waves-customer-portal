@@ -142,7 +142,7 @@ async function main() {
       await assertFoundation(desktop);
       await shot(desktop, 'pricing-list-desktop-1440');
       await openService(desktop, 'Labor & fees');
-      await desktop.getByText('Loaded labor rate', { exact: true }).waitFor();
+      await desktop.getByText('Labor', { exact: true }).waitFor();
       await assertFoundation(desktop);
       await desktop.getByTitle('Click to edit').first().click();
       const editor = desktop.locator('input[type="number"]').last();
@@ -154,10 +154,10 @@ async function main() {
       await openService(desktop, 'Lawn');
       await desktop.getByRole('table', { name: 'Monthly lawn prices' }).waitFor();
       await openService(desktop, 'WaveGuard');
-      await desktop.getByRole('table', { name: 'Service discount rules' }).waitFor();
+      await desktop.getByRole('heading', { name: 'Discounts by service' }).waitFor();
       await shot(desktop, 'pricing-waveguard-desktop-1440');
       await desktop.getByRole('searchbox', { name: 'Search' }).fill('labor rate');
-      await desktop.getByText('Loaded labor rate', { exact: true }).waitFor();
+      await desktop.getByText('Labor', { exact: true }).waitFor();
       assert.equal(await desktop.getByRole('table').count(), 0);
     });
     await scenario('price history distinguishes writes within one minute', async () => {
@@ -172,9 +172,9 @@ async function main() {
     const mobile = await openPage(390);
     for (const [name, url, ready] of [
       ['list', '/admin/pricing-logic', (page) => page.getByRole('button', { name: 'Price history', exact: true })],
-      ['service', '/admin/pricing-logic?service=global', (page) => page.getByText('Loaded labor rate', { exact: true })],
+      ['service', '/admin/pricing-logic?service=global', (page) => page.getByText('Labor', { exact: true })],
       ['history', '/admin/pricing-logic?service=history', (page) => page.getByText('Recent changes', { exact: true })],
-      ['margins', '/admin/pricing-logic?section=margins', (page) => page.getByRole('table', { name: 'Service margins' })],
+      ['margins', '/admin/pricing-logic?section=margins', (page) => page.getByRole('group', { name: 'Service margins' })],
     ]) {
       await scenario(`mobile ${name} is readable without page overflow`, async () => {
         await mobile.goto(`${server.baseUrl}${url}`);

@@ -49,7 +49,10 @@ function MarginRow({ service }) {
     ["Material per visit", service.materialPerVisit == null ? null : `$${Number(service.materialPerVisit).toFixed(2)}`],
     ["Material cost from", fromInventory(service.materialCostSource) ? "Inventory" : "An estimate"],
   ].filter(([, value]) => value);
-  const facts = [`${dollars(service.afterDiscount)} a year`, `${dollars(service.estimatedCost)} cost${fromInventory(service.materialCostSource) ? "" : ", estimated"}`].join(" · ");
+  const facts = [
+    service.afterDiscount != null && `${dollars(service.afterDiscount)} a year`,
+    service.estimatedCost != null && `${dollars(service.estimatedCost)} cost${fromInventory(service.materialCostSource) ? "" : ", estimated"}`,
+  ].filter(Boolean).join(" · ");
   return <PricingRow name={serviceName(service.service)} facts={facts} open={open} onToggle={() => setOpen(!open)}
     figure={margin != null && <span className="flex shrink-0 flex-col items-end"><span className="u-nums text-16 font-semibold text-ink-primary">{(margin * 100).toFixed(1)}%</span>{warning && <Badge tone={warning[0]}>{warning[1]}</Badge>}</span>}>
     <dl className="m-0">{details.map(([label, value]) => <div key={label} className="flex min-h-11 items-center justify-between gap-3 border-t border-zinc-200 px-4"><dt>{label}</dt><dd className="u-nums m-0">{value}</dd></div>)}</dl>

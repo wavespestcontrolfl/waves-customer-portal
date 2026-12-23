@@ -307,7 +307,7 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, expanded, onToggle
   const cell = (path, value, label) => <ValueCell value={value} label={label} unit={unitOf(config.config_key, path)} locked={locked} onSave={(next) => handlePathUpdate(path, next)} />;
   const values = Array.isArray(data) ? <SettingList config={config} list={data} path={[]} cell={cell} />
     : data && typeof data === "object" ? <SettingValues config={config} value={data} cell={cell} /> : <p className={plainRow}>{formatValue(data)}</p>;
-  return <PricingRow name={config.name} facts={settingFacts(config)} open={expanded} onToggle={onToggle}>
+  return <PricingRow name={config.name} facts={draft ? "Text edit not saved" : settingFacts(config)} open={expanded} onToggle={onToggle}>
     {draft ? <CardBody className="space-y-3"><Textarea aria-label="Setting as text" value={draft.text} disabled={locked} onChange={(event) => onDraft({ ...draft, text: event.target.value })} rows={Math.min(20, draft.text.split("\n").length + 1)} className="u-nums" /><div className="grid grid-cols-2 gap-2"><Button variant="ghost" className="w-full" disabled={locked} onClick={() => onDraft(null)}>Cancel</Button><Button className="w-full" onClick={handleRawSave} loading={locked}>Save</Button></div></CardBody> : <>{values}{canEditPricing() && <div className="border-t border-zinc-200 px-1"><Button variant="ghost" disabled={locked} onClick={() => onDraft({ text: JSON.stringify(data, null, 2), from: data })}>Edit as text</Button></div>}</>}
   </PricingRow>;
 }
@@ -332,20 +332,24 @@ function LawnBracketsTab({ rows, save, locked }) {
 }
 
 const ruleName = (key) => SERVICE_LABELS[key] || fieldLabel("", [key]);
+const percentOff = (rule) => {
+  if (rule.exclude_from_pct_discount) return "No percent off";
+  return rule.max_discount_pct == null ? "Full tier discount" : `Up to ${valueText(Number(rule.max_discount_pct), "percent")} off`;
+};
 const ruleFacts = (rule) => [
-  rule.exclude_from_pct_discount ? "No percent off" : `Up to ${valueText(Number(rule.max_discount_pct), "percent")} off`,
+  percentOff(rule),
   rule.tier_qualifier && "Counts toward tier",
   rule.flat_credit != null && `${valueText(Number(rule.flat_credit), "money")} credit${rule.flat_credit_min_tier ? `, ${ruleName(rule.flat_credit_min_tier)} and up` : ""}`,
 ].filter(Boolean).join(" · ");
 
-function DiscountRule({ rule, locked, onUpdate }) {
-  const [open, setOpen] = useState(false);
+function DiscountRule({ rule, startOpen, locked, onUpdate }) {
+  const [open, setOpen] = useState(startOpen);
   const name = ruleName(rule.service_key);
   const row = (field, label, value, unit) => <div className={plainRow}><span>{label}</span><ValueCell value={value} unit={unit} label={`${name}: ${label}`} locked={locked} onSave={(next) => onUpdate(rule.service_key, field, next)} /></div>;
   return <PricingRow name={name} facts={ruleFacts(rule)} open={open} onToggle={() => setOpen(!open)}>
     {row("tier_qualifier", "Counts toward tier", rule.tier_qualifier)}
     {row("exclude_from_pct_discount", "No percent off", rule.exclude_from_pct_discount)}
-    {rule.max_discount_pct != null && row("max_discount_pct", "Most off", numberOrNull(rule.max_discount_pct), "percent")}
+    {rule.max_discount_pct != null && row("max_discount_pct", "Most percent off", numberOrNull(rule.max_discount_pct), "percent")}
     {rule.flat_credit != null && row("flat_credit", "Credit", numberOrNull(rule.flat_credit), "money")}
     {rule.flat_credit_min_tier && <p className={plainRow}><span>Credit starts at</span><span className="px-2">{ruleName(rule.flat_credit_min_tier)}</span></p>}
     {rule.notes && <p className={cn(plainRow, "text-ink-secondary")}>{rule.notes}</p>}
@@ -358,7 +362,7 @@ function DiscountRulesTab({ rows, save, locked }) {
         body: JSON.stringify({ [field]: value }),
       }));
   if (rows.length === 0) return <ActionFeedback>No discount rules found.</ActionFeedback>;
-  return <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden"><h3 className="m-0 px-4 py-3 text-16 font-medium text-ink-primary">Discounts by service</h3>{rows.map((rule) => <DiscountRule key={rule.id} rule={rule} locked={locked} onUpdate={handleUpdate} />)}</Card>;
+  return <Card className="divide-y divide-hairline divide-zinc-200 overflow-hidden"><h3 className="m-0 px-4 py-3 text-16 font-medium text-ink-primary">Discounts by service</h3>{rows.map((rule) => <DiscountRule key={rule.id} rule={rule} startOpen={rows.length === 1} locked={locked} onUpdate={handleUpdate} />)}</Card>;
 }
 
 const historyName = (key) => settingTitle({ config_key: key, name: fieldLabel("", [key]) });
@@ -410,8 +414,8 @@ function PriceLists({ lists, service, inView, onRetry, locked, save, onSave, dra
     .filter(([, list, owner]) => list.error && (!service || !owner || owner === service));
   const [settings, lawn, rules] = [lists.settings, lists.lawn, lists.rules].map((list) => list.rows.filter((row) => inView(row) || kept.includes(row.id)));
   const shown = [...settings, ...lawn, ...rules].map((row) => row.id);
-  // A list that opens one setting at a time; the only one on the page starts open.
-  const only = shown.length === 1 ? settings[0]?.id : null;
+  // A list that opens one setting at a time. The only one on the page, or the only one found, starts open.
+  const only = settings.length === 1 && (!service || shown.length === 1) ? settings[0].id : null;
   const keep = (send) => (...change) => { setKept(shown); return send(...change); };
   return <>
     {failures.map(([name, list]) => <ActionFeedback key={name} error onRetry={onRetry}>Could not load {name}: {list.error}</ActionFeedback>)}
