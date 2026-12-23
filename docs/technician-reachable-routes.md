@@ -283,6 +283,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
 | PUT | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
 | POST | `/api/admin/schedule/:serviceId/property-areas/lookup` | admin-property-service-areas#serviceRouter |
+| PUT | `/api/admin/schedule/:serviceId/property-areas/tree-shrub-sizes` | admin-property-service-areas#serviceRouter |
 | GET | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | POST | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | GET | `/api/admin/schedule/annual-prepay-preview` | admin-schedule |
