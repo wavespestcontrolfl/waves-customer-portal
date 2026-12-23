@@ -1,5 +1,6 @@
 /**
- * Message office (owner 2026-12-22, GATE_OFFICE_CHAT): a technician's questions go to the owner and nobody else.
+ * Message office (owner 2026-12-22, GATE_OFFICE_CHAT): a technician's questions go to the owner and nobody else, and the
+ * office can write to a technician first.
  *
  * - One thread per technician in staff_chat_messages. It shows in the owner's SMS list beside customer texts, and is
  *   stored apart from them: nothing here calls Twilio, email or a customer push.
@@ -130,22 +131,21 @@ async function findSent(clientId, { technicianId, senderId }) {
   return row;
 }
 
-// A technician's message is saved under a lock on their staff row. Renaming that row into a new person locks it too
-// (admin-timetracking.js technicianHasHistory), so the rename sees this message, or this sees the new person and stops.
-async function saveMessage(message, login) {
+// A message that can be a thread's first is saved under a lock on the technician's staff row. Renaming that row into a new
+// person locks it too (admin-timetracking.js technicianHasHistory), so the rename sees this message, or this sees the new
+// person and stops. person: the row as it was when the message was written, with `changed`, the words of that refusal.
+async function saveMessage(message, person) {
   return db.transaction(async (trx) => {
-    if (login) {
-      const now = await trx('technicians').where({ id: login.id }).forKeyShare().first('name', 'auth_token_version');
-      if (now?.name !== login.name || now.auth_token_version !== login.auth_token_version) {
-        throw refuse(409, 'Your sign-in changed. Sign in again and resend this message.');
-      }
+    if (person) {
+      const now = await trx('technicians').where({ id: person.id }).forKeyShare().first('name', 'auth_token_version');
+      if (now?.name !== person.name || now.auth_token_version !== person.auth_token_version) throw refuse(409, person.changed);
     }
     return trx('staff_chat_messages').insert(message).onConflict('client_id').ignore().returning('id');
   });
 }
 
 // Writes one message. A resend with the same clientId answers with the first copy and alerts nobody again.
-async function writeMessage({ technicianId, sender, senderId, clientId, body, files = [], visitId = null, replyToId = null, login = null }) {
+async function writeMessage({ technicianId, sender, senderId, clientId, body, files = [], visitId = null, replyToId = null, person = null }) {
   const text = checkInput({ clientId, body, files });
   const who = { technicianId, senderId };
   const sent = await findSent(clientId, who);
@@ -154,7 +154,7 @@ async function writeMessage({ technicianId, sender, senderId, clientId, body, fi
   const inserted = await saveMessage({
     technician_id: technicianId, sender, sender_id: senderId, client_id: clientId, body: text,
     photos: JSON.stringify(photos), scheduled_service_id: visitId, reply_to_id: replyToId,
-  }, login).catch(async (err) => {
+  }, person).catch(async (err) => {
     if (err.statusCode) await discardPhotos(photos);
     throw err;
   });
@@ -185,7 +185,8 @@ async function ownerIds() {
 async function askOwner({ login, stopKey, ...message }) {
   const technicianId = login.id;
   const visitId = await ownVisitId(technicianId, stopKey);
-  const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'technician', senderId: technicianId, visitId, login });
+  const person = { ...login, changed: 'Your sign-in changed. Sign in again and resend this message.' };
+  const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'technician', senderId: technicianId, visitId, person });
   if (isNew) {
     void ownerIds().then((ids) => alertStaff(ids, {
       title: [login.name || 'Technician', customerName(row)].filter(Boolean).join(' · '),
@@ -209,6 +210,24 @@ async function answerTechnician({ technicianId, ownerId, replyToId, ...message }
   return shape(row);
 }
 
+// Who the office can write to first: a technician who works here now.
+const activeTechnicians = () => db('technicians').where({ role: 'technician', active: true });
+
+// A message from the office that answers nothing. It carries no question, so a question still waiting stays waiting.
+async function messageTechnician({ technicianId, ownerId, ...message }) {
+  if (!UUID_RE.test(String(technicianId))) throw refuse(404, 'That technician was not found. Go back and pick one again.');
+  const technician = await activeTechnicians().where({ id: technicianId }).first('id', 'name', 'auth_token_version');
+  if (!technician) throw refuse(409, 'Only an active technician can get a new message.');
+  const person = { ...technician, changed: "This technician's staff record just changed. Go back and open the thread again." };
+  const { row, isNew } = await writeMessage({ ...message, technicianId, sender: 'owner', senderId: ownerId, person });
+  if (isNew) {
+    void alertStaff([technicianId], {
+      title: 'Message from the office', body: pushBody(row), tag: `staff-chat:${row.id}`, url: '/admin/today',
+    });
+  }
+  return shape(row);
+}
+
 // Got it covers this one answer. The screen sends one for each answer it shows, so one that lands meanwhile still waits.
 async function gotIt(technicianId, messageId) {
   if (!UUID_RE.test(String(messageId))) throw refuse(404, 'not_found');
@@ -217,33 +236,40 @@ async function gotIt(technicianId, messageId) {
   await db('staff_chat_messages').where({ id: messageId }).whereNull('acked_at').update({ acked_at: db.fn.now() });
 }
 
-// A thread needs a reply until its newest question has an answer. An answer to an earlier question does not count.
+// A thread needs a reply until its newest question has an answer. An answer to an earlier question does not count, and
+// neither does a new message. A thread with no question needs none.
 async function listThreads() {
   const { rows } = await db.raw(`
     SELECT DISTINCT ON (m.technician_id) m.technician_id, m.body, m.created_at, t.name,
       (SELECT COUNT(*)::int FROM staff_chat_messages u
         WHERE u.technician_id = m.technician_id AND u.sender = 'technician' AND u.read_at IS NULL) AS unread,
-      EXISTS (SELECT 1 FROM staff_chat_messages a WHERE a.reply_to_id = (
-        SELECT q.id FROM staff_chat_messages q WHERE q.technician_id = m.technician_id AND q.sender = 'technician'
-        ORDER BY q.created_at DESC, q.id DESC LIMIT 1)) AS answered
+      COALESCE((
+        SELECT NOT EXISTS (SELECT 1 FROM staff_chat_messages a WHERE a.reply_to_id = q.id)
+        FROM staff_chat_messages q WHERE q.technician_id = m.technician_id AND q.sender = 'technician'
+        ORDER BY q.created_at DESC, q.id DESC LIMIT 1), false) AS needs_reply
     FROM staff_chat_messages m JOIN technicians t ON t.id = m.technician_id
     ORDER BY m.technician_id, m.created_at DESC, m.id DESC`);
   return rows
     .map((row) => ({
       technicianId: row.technician_id, name: row.name, snippet: row.body || 'Photo', lastMessageAt: row.created_at,
-      unread: row.unread, needsReply: !row.answered,
+      unread: row.unread, needsReply: row.needs_reply,
     }))
     .sort((a, b) => new Date(b.lastMessageAt) - new Date(a.lastMessageAt));
 }
 
-// The newest messages, 200 unless the owner asked for earlier ones too.
+const listTechnicians = () => activeTechnicians().orderBy([{ column: 'name' }, { column: 'id' }]).select('id', 'name');
+
+// The newest messages, 200 unless the owner asked for earlier ones too. An active technician's thread opens empty, for the
+// first message. canMessage: whether a new message can go to them.
 async function getThread(technicianId, asked) {
   const limit = Math.min(Math.max(Number.parseInt(asked, 10) || 0, THREAD_LIMIT), THREAD_MAX);
   if (!UUID_RE.test(String(technicianId))) throw refuse(404, 'not_found');
-  const technician = await db('technicians').where({ id: technicianId }).first('id', 'name');
-  const messages = technician ? await Promise.all((await threadRows(technicianId, limit)).map(shape)) : [];
-  if (!messages.length) throw refuse(404, 'not_found');
-  return { technician, messages };
+  const staff = await db('technicians').where({ id: technicianId }).first('id', 'name', 'role', 'active');
+  if (!staff) throw refuse(404, 'not_found');
+  const canMessage = staff.role === 'technician' && staff.active === true;
+  const messages = await Promise.all((await threadRows(technicianId, limit)).map(shape));
+  if (!messages.length && !canMessage) throw refuse(404, 'not_found');
+  return { technician: { id: staff.id, name: staff.name, canMessage }, messages };
 }
 
 // Read is exactly the questions that were on screen: one that lands meanwhile stays unread.
@@ -255,4 +281,6 @@ async function markRead(technicianId, messageIds) {
     .update({ read_at: db.fn.now() });
 }
 
-module.exports = { MAX_PHOTOS, technicianThread, askOwner, answerTechnician, gotIt, listThreads, getThread, markRead };
+module.exports = {
+  MAX_PHOTOS, technicianThread, askOwner, answerTechnician, messageTechnician, gotIt, listThreads, listTechnicians, getThread, markRead,
+};

@@ -6,7 +6,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 import { StaffChatComposer, StaffChatPhotos, staffChatTime, useStaffChatRead, useVisiblePoll } from "../admin/StaffChat";
 
 // Message office on Scoreboard, Schedule and Today (GATE_OFFICE_CHAT, owner 2026-12-22): one button, which opens already listening. For now the
-// question goes to the owner only, and the answer shows here until the technician taps Got it.
+// question goes to the owner only, and the answer, or a message the office sends first, shows here until the technician taps Got it.
 
 const REFRESH_MS = 20 * 1000;
 // A question settled some other way (a call, in person) stops showing as sent after this.
@@ -31,27 +31,25 @@ function SentNote({ messages }) {
   return <p role="status" className="tf-ask-sent">Sent to the office at {staffChatTime(last.createdAt)}: {last.body || "Photo"}</p>;
 }
 
-// The answers still waiting for Got it, each under the question it is for. Answers in a row to one question name it once.
-function openAnswers(messages) {
+// Each answer under the question it is for. Answers in a row to one question name it once.
+function withQuestions(answers, messages) {
   const questions = new Map(messages.map((message) => [message.id, message]));
-  const answers = messages.filter((message) => message.sender === "owner" && !message.gotItAt);
   return answers.map((answer, i) => ({
     answer, asked: answers[i - 1]?.replyToId === answer.replyToId ? null : questions.get(answer.replyToId),
   }));
 }
 
-export function MessageOfficeStatus({ chat }) {
+// One card of office words still waiting for Got it. Its Got it covers what this card shows.
+function OfficeCard({ title, items, chat }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const { messages, load, openFrom } = chat;
-  const answers = openAnswers(messages);
-  if (!chat.enabled) return null;
-  if (!answers.length) return <SentNote messages={messages} />;
+  const { load, openFrom } = chat;
+  if (!items.length) return null;
   const gotIt = async () => {
     setBusy(true);
     setError("");
     try {
-      await Promise.all(answers.map(({ answer }) => adminFetch(`/tech/office-chat/${answer.id}/got-it`, { method: "POST" })));
+      await Promise.all(items.map(({ answer }) => adminFetch(`/tech/office-chat/${answer.id}/got-it`, { method: "POST" })));
       await load();
     } catch {
       setError("That did not save. Tap Got it again.");
@@ -59,11 +57,10 @@ export function MessageOfficeStatus({ chat }) {
       setBusy(false);
     }
   };
-  return <>
-    <SentNote messages={messages} />
-    <section className="tf-card tf-card-main tf-ask-answer" aria-label="Office answered">
-      <h2>Office answered</h2>
-      {answers.map(({ answer, asked }) => (
+  return (
+    <section className="tf-card tf-card-main tf-ask-answer" aria-label={title}>
+      <h2>{title}</h2>
+      {items.map(({ answer, asked }) => (
         <div key={answer.id}>
           {asked && <p className="tf-muted">You asked: {asked.body || "Photo"}</p>}
           {answer.body && <p className="tf-ask-words">{answer.body}</p>}
@@ -76,6 +73,20 @@ export function MessageOfficeStatus({ chat }) {
         <button type="button" className="tf-button tf-btn-outline" onClick={openFrom}><Mic aria-hidden="true" />Talk back</button>
       </div>
     </section>
+  );
+}
+
+// A message the office started has no question, so it never sits among the answers.
+export function MessageOfficeStatus({ chat }) {
+  const { messages } = chat;
+  if (!chat.enabled) return null;
+  const waiting = messages.filter((message) => message.sender === "owner" && !message.gotItAt);
+  const started = waiting.filter((message) => !message.replyToId);
+  const answers = waiting.filter((message) => message.replyToId);
+  return <>
+    <OfficeCard title="Message from the office" items={withQuestions(started, messages)} chat={chat} />
+    <SentNote messages={messages} />
+    <OfficeCard title="Office answered" items={withQuestions(answers, messages)} chat={chat} />
   </>;
 }
 

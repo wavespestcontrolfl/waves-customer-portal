@@ -180,7 +180,7 @@ import {
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
-import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, MessageTechnicianButton, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
 import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
@@ -3955,7 +3955,7 @@ export function SmsTab({
   const chatOpen = !customer && smsView === "conversation" && !!activeThread;
   const listControls = (
     <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
-      refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+      messageTechnician={<MessageTechnicianButton chat={staffChat} />} refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
       markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
       search={{ value: smsSearch, onChange: (e) => {
         smsSearchRef.current = e.target.value.trim();
@@ -3967,7 +3967,7 @@ export function SmsTab({
       {spamDialog}
       {!customer && (
         <>
-          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} />
+          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} beside={<MessageTechnicianButton chat={staffChat} phone />} />
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}

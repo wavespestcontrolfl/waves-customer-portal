@@ -948,6 +948,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px;
   }
   .admin-shell-v2 .comms-mobile-action-slot > button { width: 100%; }
+  .admin-shell-v2 .comms-mobile-action-slot:has(> .staff-message-tech) { flex-direction: row; }
 }
 
 /* Complete Service shares the admin contact actions across both forms. */
