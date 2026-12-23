@@ -254,7 +254,7 @@ describe('ReportViewPage — lawn lead', () => {
     renderReport(lawnReportV2);
     await screen.findByText('Stable — watching thin areas');
     expect(screen.queryByTestId('lawn-lead-region')).toBeNull();
-    expect(screen.getByText('Overall Lawn Status')).toBeInTheDocument();
+    expect(screen.getByText('What we found today')).toBeInTheDocument();
   });
 
   it('a lead on a non-lawn payload is never rendered', async () => {

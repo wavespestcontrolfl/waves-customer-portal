@@ -15,7 +15,6 @@ const HOLD_BANNER = { state: 'hold', lines: ['Skip your turf watering until Thu 
 const reportOf = (overrides = {}) => ({
   snapshot: {
     statusHeadline: 'Stable — watching weeds',
-    scoreExplanation: 'The score is mainly pulled down by weed pressure.',
     rootCause: null,
     treatmentSummary: 'Today we applied a broadleaf herbicide to the edge weeds.',
     customerAction: 'Raise your mower to 4 inches this week.',
@@ -58,7 +57,7 @@ describe('deriveLawnLead with the v6 writer fields', () => {
     const lead = deriveLawnLead(reportOf());
     expect(lead).toEqual({
       headline: 'Stable — watching weeds',
-      why: 'The score is mainly pulled down by weed pressure.',
+      why: null,
       applied: 'Today we applied a broadleaf herbicide to the edge weeds.',
       yourPart: ['Raise your mower to 4 inches this week.'],
       next: 'Spot-treat the edge weeds.',
@@ -73,7 +72,7 @@ describe('deriveLawnLead with the v6 writer fields', () => {
     const lead = deriveLawnLead(reportOf(), { copyV6: V6 });
     expect(lead).toEqual({
       headline: V6.headline,
-      why: 'The score is mainly pulled down by weed pressure.',
+      why: null,
       applied: V6.whatWeDid,
       yourPart: ['Raise your mower to 4 inches this week.'],
       next: 'Spot-treat the edge weeds.',
