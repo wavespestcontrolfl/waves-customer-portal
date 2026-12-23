@@ -663,6 +663,11 @@ const SPRAY_METHODS = new Set(['broadcast_spray', 'foliar_spray', 'perimeter_spr
  * picks another method is changing it, not taking a default.
  */
 export function startMethodFor(product, method) {
+  if (!method) {
+    // One way to go down (a granule, a liquid feed): it starts there, with nothing to pick.
+    const ways = methodsForProduct(product, 'lawn');
+    return ways?.length === 1 ? ways[0] : method;
+  }
   return isGranularProduct(product) && SPRAY_METHODS.has(normalizeApplicationMethod(method)) ? 'granular_broadcast' : method;
 }
 

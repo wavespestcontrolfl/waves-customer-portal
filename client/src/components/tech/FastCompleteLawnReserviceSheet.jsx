@@ -170,10 +170,7 @@ function productRow(product, { last = null, added = false, ctx }) {
   // The recorded method, only when the server offers it; otherwise none.
   // A granular product last recorded on a spray method starts on Granular broadcast.
   const lastMethod = startMethodFor(product, last?.method);
-  // A product with one way to go down (a granule) starts on it: there is nothing to pick.
-  const ways = fittingChoices(ctx.methods, product, 'lawn');
-  const onlyWay = ways.length === 1 ? ways[0].value : '';
-  const method = ctx.methods.some((choice) => choice.value === lastMethod) ? lastMethod : onlyWay;
+  const method = ctx.methods.some((choice) => choice.value === lastMethod) ? lastMethod : '';
   // The area that product recorded last time, in square feet only.
   const areaLast = last?.areaUnit === 'sqft' && Number(last.areaValue) > 0 ? Number(last.areaValue) : null;
   return withAreaSeed({

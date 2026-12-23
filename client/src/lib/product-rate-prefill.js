@@ -238,9 +238,8 @@ export function defaultApplicationMethodForLine(
     rateUnit.includes("fl") || rateUnit.includes("gal") ||
     /\b(liquid|flow?)\b/i.test(String(product.name || ""));
   if (category.includes("fert") && liquidProduct) return "broadcast_spray";
-  if (category.includes("fert") || category.includes("granular")) return "granular_broadcast";
   // A granule is never sprayed, whatever its category ("Headway G" is a fungicide).
-  if (methodsForProduct(product)?.join() === "granular_broadcast") return "granular_broadcast";
+  if (category.includes("fert") || String(methodsForProduct(product)) === "granular_broadcast") return "granular_broadcast";
   if (serviceLine === "mosquito") return "fog_ulv";
   if (serviceLine === "lawn") return category.includes("herb") ? "spot_treatment" : "broadcast_spray";
   if (serviceLine === "palm" || serviceLine === "tree_shrub") return "foliar_spray";
