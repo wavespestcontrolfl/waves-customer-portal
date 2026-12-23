@@ -491,10 +491,11 @@ function useDispatchVisitStepReloadHold(values) {
 
 // A menu can outlive a day refresh. Only move actions off the card when
 // the live visit still belongs to this customer on the displayed day.
-function phoneStopActions({ compactDay, services, date, stopMenuService, technicians, office, onProtocol, onEnRoute, onRefresh }) {
+// The current stop has no list row, so its menu keeps these after it starts too.
+function phoneStopActions({ compactDay, routeFocus, services, date, stopMenuService, technicians, office, onProtocol, onEnRoute, onRefresh }) {
   if (!compactDay || !stopMenuService || stopMenuService.scheduledDate !== date) return null;
   const visit = services.find((row) => row.id === stopMenuService.id && row.customerId === stopMenuService.customerId);
-  if (!compactDayStop(visit, date)) return null;
+  if (!visit || (visit.id !== routeFocus?.stop?.id && !compactDayStop(visit, date))) return null;
   return { visit, technicians: office ? technicians : [], onProtocol, onEnRoute: !office || isToday(date) ? null : onEnRoute, onRefresh };
 }
 
@@ -2907,7 +2908,7 @@ export default function DispatchPageV2({
       />
       <QuickActionMenu
         service={stopMenuService}
-        dayActions={phoneStopActions({ compactDay, services, date, stopMenuService, technicians, office: isAdminRole,
+        dayActions={phoneStopActions({ compactDay, routeFocus, services, date, stopMenuService, technicians, office: isAdminRole,
           onProtocol: setProtocolService, onEnRoute: handleEnRoute, onRefresh: () => fetchSchedule(date) })}
         office={isAdminRole}
         onMessage={openCustomerMessages}
