@@ -501,14 +501,15 @@ const WORKSPACE_GROUPS = [
   },
 ];
 
-// Phone Menu (/admin/more) keeps every non-tab destination inside 5
-// collapsible business groups (no Quick access block).
+// Phone Menu (/admin/more) keeps every non-tab destination inside 4
+// collapsible groups named like the desktop sidebar (no Quick access block).
+// Daily pages that are not tabs sit under Money and Field; Agents and Settings
+// are System links. Group ids are saved on each device, so they stay as they are.
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
   { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
-  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "contracts"] },
-  { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
-  { id: "team", label: "Team", icon: Users, itemIds: ["staff"] },
+  { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
+  { id: "team", label: "Company", icon: Users, itemIds: ["staff", "contracts"] },
 ];
 // Sections of Schedule a technician's phone Menu also lists, so they are findable there.
 const TECH_SCHEDULE_LINKS = [
