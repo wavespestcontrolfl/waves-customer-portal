@@ -129,6 +129,12 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const closed = (id) => on.body.messages.find((m) => m.customerId === id)?.profileClosed;
     expect([closed(at.mine.id), closed(at.other.id)]).toEqual([false, true]);
     expect(bodies(await hit('admin', 'GET', '/comms/log?limit=200'))).toMatch(/4242/);
+    // The Needs you tab asks when each wait began; the ordinary list does not carry it.
+    const waiting = async (extra) => (await hit('on', 'GET', `/comms/log?needsResponse=true&excludeHandled=true&limit=200${extra}`)).body.messages.filter((m) => m.responseNeedsResponse);
+    const timed = await waiting('&waits=true');
+    expect(timed.length).toBeGreaterThan(0);
+    for (const m of timed) expect(new Date(m.waitingSince) <= new Date(m.createdAt)).toBe(true);
+    expect((await waiting('')).every((m) => m.waitingSince === undefined)).toBe(true);
   });
 
   test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {
@@ -286,9 +292,38 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const queue = await hit('on', 'GET', '/leads/followup-queue');
     expect(Object.keys(queue.body).sort()).toEqual(['hotClicks', 'quietCallers', 'staleDrafts']);
     expect((await hit('on', 'GET', '/leads')).status).toBe(403);
+    const lead = await add('leads', { first_name: 'Lead', last_name: RUN, phone: phone() });
+    const dismiss = (as, bucket) => hit(as, 'POST', '/leads/followup-queue/dismiss', { leadId: lead.id, bucket });
+    expect([(await dismiss('off', 'quiet_caller')).status, (await dismiss('on', 'winback')).status, (await dismiss('on', 'quiet_caller')).status]).toEqual([403, 400, 200]);
+    const { followUpsForLogin } = require('../services/tech-messages');
+    const leads = [at.mine, at.other].map((customer) => ({ customerId: customer.id, email: 'x', quotedAmount: 9 }));
+    const shown = await followUpsForLogin({ technicianId: at.tech.id, techRole: 'technician', technician: { can_use_office_messages: true } }, { hotClicks: leads });
+    expect(shown.hotClicks).toEqual([{ customerId: at.mine.id }, { customerId: at.other.id, profileClosed: true }]);
+    expect(await db('lead_followup_dismissals').where({ lead_id: lead.id }).pluck('bucket')).toEqual(['quiet_caller']);
+    await db('lead_followup_dismissals').where({ lead_id: lead.id }).del();
+    const waiting = (await hit('on', 'GET', '/ai/admin/calls?waiting=1&limit=500')).body.calls.map((c) => c.id);
+    expect(waiting).not.toContain(at.applicantCall.id);
     const promises = async (as) => (await hit(as, 'GET', '/recordings/commitments/open')).body.commitments.find((c) => c.id === at.promise.id);
     expect(await promises('off')).toBeUndefined();
     expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });
+  });
+
+  test('a lead marked Done makes room for an older one still waiting', async () => {
+    const { getFollowUpQueue } = require('../services/lead-followup-queue');
+    const ago = (days) => new Date(Date.now() - days * 86400000);
+    const lead = (days) => ({ first_name: 'Lead', last_name: RUN, phone: phone(), status: 'new', created_at: ago(days) });
+    const rows = await db('leads').insert([...Array.from({ length: 500 }, () => lead(5)), lead(6)]).returning('id');
+    const ids = rows.map((row) => row.id);
+    const oldest = ids.at(-1);
+    try {
+      const shown = async () => (await getFollowUpQueue({ includeWinback: false })).quietCallers.map((row) => row.leadId);
+      expect(await shown()).not.toContain(oldest);
+      await db('lead_followup_dismissals').insert(ids.slice(0, -1).map((lead_id) => ({ lead_id, bucket: 'quiet_caller', dismissed_by: 'test', reason: 'handled' })));
+      expect(await shown()).toContain(oldest);
+    } finally {
+      await db('lead_followup_dismissals').whereIn('lead_id', ids).del();
+      await db('leads').whereIn('id', ids).del();
+    }
   });
 
   test('Portal: listed without card details, and such an item named by id is unknown', async () => {

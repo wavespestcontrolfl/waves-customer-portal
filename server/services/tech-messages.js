@@ -139,10 +139,13 @@ function callDetailsForLogin(req, intelligence) {
 }
 
 // The follow-up list shows who to answer. Quoted amounts and email addresses stay with the office.
-function followUpsForLogin(req, queue) {
+async function followUpsForLogin(req, queue) {
   if (!isTechnicianRequest(req)) return queue;
-  const rows = (list) => (list || []).map(({ quotedAmount, email, ...row }) => row);
-  return { hotClicks: rows(queue.hotClicks), staleDrafts: rows(queue.staleDrafts), quietCallers: rows(queue.quietCallers) };
+  const lists = [queue.hotClicks, queue.staleDrafts, queue.quietCallers].map((list) => list || []);
+  const closed = await closedProfiles(req, lists.flat().map((row) => row.customerId));
+  const [hotClicks, staleDrafts, quietCallers] = lists.map((list) => list
+    .map(({ quotedAmount, email, ...row }) => ({ ...row, ...(closed.has(String(row.customerId)) ? { profileClosed: true } : {}) })));
+  return { hotClicks, staleDrafts, quietCallers };
 }
 
 module.exports = {

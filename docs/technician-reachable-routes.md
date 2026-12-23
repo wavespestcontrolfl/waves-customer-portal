@@ -488,6 +488,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/communications/call` | admin-communications |
 | POST | `/api/admin/communications/conversations/triage` | admin-communications |
 | GET | `/api/admin/leads/followup-queue` | admin-leads |
+| POST | `/api/admin/leads/followup-queue/dismiss` | admin-leads |
 | PUT | `/api/admin/notifications/:id/done` | admin-notifications |
 | GET | `/api/admin/portal-inbox` | admin-portal-inbox |
 | GET | `/api/admin/portal-inbox/messages/:id` | admin-portal-inbox |
