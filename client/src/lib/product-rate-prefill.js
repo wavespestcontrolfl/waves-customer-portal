@@ -12,7 +12,7 @@
 //      ("0.1 g/spot", "4 fl_oz/100gal", …)
 // A product whose label rate is kept in mL takes none of these but the house
 // default: nothing on a completion is in mL (resolveRatePrefill).
-import { normalizeApplicationMethod } from "@application-method";
+import { methodsForProduct, normalizeApplicationMethod } from "@application-method";
 import { TSP_PER_FL_OZ, isMlUnit } from "./measure-units";
 import { PEST_DEFAULT_MIX } from "./pest-default-mix";
 
@@ -239,6 +239,8 @@ export function defaultApplicationMethodForLine(
     /\b(liquid|flow?)\b/i.test(String(product.name || ""));
   if (category.includes("fert") && liquidProduct) return "broadcast_spray";
   if (category.includes("fert") || category.includes("granular")) return "granular_broadcast";
+  // A granule is never sprayed, whatever its category ("Headway G" is a fungicide).
+  if (methodsForProduct(product)?.join() === "granular_broadcast") return "granular_broadcast";
   if (serviceLine === "mosquito") return "fog_ulv";
   if (serviceLine === "lawn") return category.includes("herb") ? "spot_treatment" : "broadcast_spray";
   if (serviceLine === "palm" || serviceLine === "tree_shrub") return "foliar_spray";

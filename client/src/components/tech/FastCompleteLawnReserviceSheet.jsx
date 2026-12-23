@@ -61,7 +61,7 @@ import {
 import { gallonsDose, gallonsOf, inShownUnit, mixKeyOf, mixName, mixesOf, weedSpotAsk } from '../../lib/lawn-weed-gallons';
 import WeedMixCard from './WeedMixCard';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, MethodSection, OtherProductButton, RecoveredCompletion, fittingChoices, refusalWithoutContext, startMethodFor, submissionHolds, ProductTileButton, SavedView, useFastCompleteCloseGuard,
   VisitBody, SheetHeader, VisitNote, isSendableRateUnit, toggleInSet, useProductPicker, visitChangedSinceSchedule, detailsHandler,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -170,7 +170,10 @@ function productRow(product, { last = null, added = false, ctx }) {
   // The recorded method, only when the server offers it; otherwise none.
   // A granular product last recorded on a spray method starts on Granular broadcast.
   const lastMethod = startMethodFor(product, last?.method);
-  const method = ctx.methods.some((choice) => choice.value === lastMethod) ? lastMethod : '';
+  // A product with one way to go down (a granule) starts on it: there is nothing to pick.
+  const ways = fittingChoices(ctx.methods, product, 'lawn');
+  const onlyWay = ways.length === 1 ? ways[0].value : '';
+  const method = ctx.methods.some((choice) => choice.value === lastMethod) ? lastMethod : onlyWay;
   // The area that product recorded last time, in square feet only.
   const areaLast = last?.areaUnit === 'sqft' && Number(last.areaValue) > 0 ? Number(last.areaValue) : null;
   return withAreaSeed({
@@ -861,7 +864,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, lo
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateSection {...part} rate={rate} />
-      <MethodSection {...part} methods={methods} footnote="Perimeter spray? Use Full form." />
+      <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote="Perimeter spray? Use Full form." />
       {targetIssues && <TargetsSection {...part} targetIssues={targetIssues} />}
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}

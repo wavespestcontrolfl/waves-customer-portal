@@ -195,9 +195,6 @@ describe('products', () => {
     enterAmount('Headway G', 0);
     expect(completeButton().disabled).toBe(true);
     enterAmount('Headway G', 6);
-    // Headway recorded no usable method last time: the tech's tap is still owed.
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(within(editorFor('Headway G')).getByRole('group', { name: 'How' })).getByRole('button', { name: 'Spot treatment' }));
     // A fungicide also owes what it was applied against.
     expect(screen.getByText('Pick what Headway G was for.')).toBeTruthy();
     forTarget('Headway G', 'Dollarweed');
@@ -274,7 +271,7 @@ describe('application method and area', () => {
       await readyVisit(makeRequest({ context: ctxWith() }));
       fireEvent.click(tile('Headway G'));
       expect(pressed('Headway G', 'Granular broadcast')).toBe('true');
-      expect(pressed('Headway G', 'Broadcast spray')).toBe('false');
+      expect(within(howGroup('Headway G')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Granular broadcast']);
       fireEvent.click(tile('Talak 7.9%'));
       expect(pressed('Talak 7.9%', 'Broadcast spray')).toBe('true');
     });
@@ -287,15 +284,16 @@ describe('application method and area', () => {
     expect(pressed('Celsius WG', 'Spot treatment')).toBe('true');
     expect(pressed('Talak 7.9%', 'Broadcast spray')).toBe('true');
     expect(pressed('Talak 7.9%', 'Spot treatment')).toBe('false');
-    // The tech changes Celsius to granular: that is what goes to the server.
-    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Granular broadcast' }));
+    // The tech changes Celsius to broadcast: that is what goes to the server.
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
     forTarget('Talak 7.9%', 'Dollarweed');
     const body = await completeBody(request);
-    expect(body.products.map((p) => [p.productId, p.applicationMethod])).toEqual([['celsius', 'granular_broadcast'], ['talak', 'broadcast_spray']]);
+    expect(body.products.map((p) => [p.productId, p.applicationMethod])).toEqual([['celsius', 'broadcast_spray'], ['talak', 'broadcast_spray']]);
   });
 
   test('a method outside the three buttons is picked from More methods and sent as is', async () => {
-    const request = makeRequest();
+    // A foam has no usual way, so every way the sheet has stays open for it.
+    const request = makeRequest({ context: { ...CONTEXT, products: CATALOG.map((p) => (p.id === 'celsius' ? { id: 'celsius', name: 'Celsius WG', formulation: 'foam' } : p)) } });
     await readyVisit(request);
     const more = within(editorFor('Celsius WG')).getByLabelText('More methods for Celsius WG');
     expect(more.value).toBe('');
@@ -318,29 +316,30 @@ describe('application method and area', () => {
     expect(body.products.find((p) => p.productId === 'celsius')).toMatchObject({ applicationMethod: 'foliar_spray' });
   });
 
-  test('a last-visit tile with no usable recorded method has none selected, and Complete waits for a tap', async () => {
+  test('a granule with no usable recorded method starts on its one way, with nothing to tap', async () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.click(tile('Headway G'));
     enterAmount('Headway G', 6);
-    for (const label of ['Spot treatment', 'Broadcast spray', 'Granular broadcast']) expect(pressed('Headway G', label)).toBe('false');
-    expect(screen.getByText('Pick how Headway G went down.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(within(howGroup('Headway G')).getByRole('button', { name: 'Spot treatment' }));
+    expect(within(howGroup('Headway G')).getAllByRole('button').map((b) => b.textContent)).toEqual(['Granular broadcast']);
+    expect(pressed('Headway G', 'Granular broadcast')).toBe('true');
     forTarget('Headway G', 'Dollarweed');
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'headway')).toEqual({
-      productId: 'headway', applicationMethod: 'spot_treatment', totalAmount: 6, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'],
+      productId: 'headway', applicationMethod: 'granular_broadcast', totalAmount: 6, amountUnit: 'oz', applicationArea: 'Front lawn', targets: ['Dollarweed'], areaValue: 6400, areaUnit: 'sqft',
     });
   });
 
-  test('an added product has no default method', async () => {
-    const request = makeRequest();
+  test('an added product with more than one way has no default method, and Complete waits for a tap', async () => {
+    const request = makeRequest({ context: { ...CONTEXT, products: CATALOG.map((p) => (p.id === 'empty' ? { ...p, inventory_on_hand: '50.0000' } : p)) } });
     await readyVisit(request);
     fireEvent.click(screen.getByRole('button', { name: '+ Other product' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Add a product' })).getByRole('button', { name: /Empty Jug Surfactant/ }));
-    for (const label of ['Spot treatment', 'Broadcast spray', 'Granular broadcast']) expect(pressed('Empty Jug Surfactant', label)).toBe('false');
+    for (const label of ['Spot treatment', 'Broadcast spray']) expect(pressed('Empty Jug Surfactant', label)).toBe('false');
+    enterAmount('Empty Jug Surfactant', 1);
+    expect(screen.getByText('Pick how Empty Jug Surfactant went down.')).toBeTruthy();
+    expect(completeButton().disabled).toBe(true);
     expect(screen.queryByLabelText('Area treated (sq ft)')).toBeNull();
   });
 
@@ -372,15 +371,16 @@ describe('application method and area', () => {
     fireEvent.click(tile('Talak 7.9%'));
     expect(areaInput('Talak 7.9%').value).toBe('5200');
     expect(within(editorFor('Talak 7.9%')).getAllByText('last time').length).toBeGreaterThan(0);
-    // Celsius recorded none: switching it to granular uses the property's lawn size.
+    // Celsius recorded none: switching it to a broadcast uses the property's lawn size.
     fireEvent.click(tile('Celsius WG'));
     expect(within(editorFor('Celsius WG')).queryByLabelText('Area treated (sq ft)')).toBeNull();
-    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Granular broadcast' }));
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
     expect(areaInput('Celsius WG').value).toBe('6400');
     expect(within(editorFor('Celsius WG')).getByText('lawn size')).toBeTruthy();
     // A typed area is the tech's own: the label goes and a method change keeps it.
     fireEvent.change(areaInput('Celsius WG'), { target: { value: '3000' } });
     expect(within(editorFor('Celsius WG')).queryByText('lawn size')).toBeNull();
+    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
     expect(areaInput('Celsius WG').value).toBe('3000');
   });

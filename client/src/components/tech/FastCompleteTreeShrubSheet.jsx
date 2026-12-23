@@ -61,7 +61,7 @@ import { customerMessagesFromContext } from './CustomerMessages';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
-  SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
+  SheetHeader, TimeOnSite, TipSection, VisitBody, VisitNote, fittingChoices, methodLabel, techTipsOf, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker, useTipLibrary,
   visitChangedSinceSchedule, detailsHandler,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -1043,9 +1043,7 @@ function ProductEditor({ row, suggestedDose = null, form = null, setField = null
   const amountId = useId();
   const areaId = useId();
   const methodId = useId();
-  const choices = METHOD_CHOICES.some((choice) => choice.value === row.method)
-    ? METHOD_CHOICES
-    : [...METHOD_CHOICES, { value: row.method, label: methodLabel(row.method) }];
+  const choices = fittingChoices(METHOD_CHOICES, row.product, 'tree_shrub', [row.method]);
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">

@@ -170,13 +170,14 @@ describe('lawn re-service, voice fill on', () => {
     expect(body.products).toEqual([expect.objectContaining({ productId: 'celsius', totalAmount: 0.5, amountUnit: 'oz', applicationMethod: 'spot_treatment' })]);
   });
 
-  test('a way the note says is set on a tile that had none, with the square feet that way needs', async () => {
+  test('a granule the note names is filled on its one way, with the square feet that way needs', async () => {
     const request = makeRequest({ fill: read([HEADWAY_THREE]) });
     await openSheet(request);
     typeNote();
     await fill(request);
     expect(tile('Headway G').getAttribute('aria-pressed')).toBe('true');
-    expect(within(confirmList()).getByText(/Headway G — 3 lb · Granular broadcast/)).toBeTruthy();
+    expect(within(confirmList()).getByText(/Headway G — 3 lb/)).toBeTruthy();
+    expect(within(editorFor('Headway G')).getByRole('button', { name: 'Granular broadcast' }).getAttribute('aria-pressed')).toBe('true');
     // granular broadcast needs square feet: seeded from the lawn size, as a tap would
     expect(within(editorFor('Headway G')).getByDisplayValue('6400')).toBeTruthy();
   });

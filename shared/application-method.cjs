@@ -36,4 +36,65 @@ function normalizeApplicationMethod(value) {
   return match ? match[1] : key;
 }
 
-module.exports = { APPLICATION_METHODS, normalizeApplicationMethod };
+// Which ways fit a product, from what the catalog says it is (owner 2026-12-23): Taurus is a spot
+// treatment or a perimeter spray, Celsius a spot treatment or a broadcast spray, a granule is only
+// granular. The Complete service sheets, the full form and voice fill all ask here.
+const formText = (product) => ['name', 'category', 'product_category', 'subcategory', 'formulation']
+  .map((key) => String(product?.[key] || '')).join(' ').replace(/_/g, ' ');
+// Mixed in water although dry ("Celsius WG", "Advion WDG Granular"): a spray, not a granule.
+const MIXED_IN_WATER = /water[- ]?(?:dispersible|soluble)|\b(?:wdg|wg|wsg|wp|sp|df|sg|dry soluble)\b|\bsoluble gran/i;
+const GRANULE = /granul/i;
+// The label's own G marks ("Arena 0.25G", "Headway G"), case-sensitive so grams ("16.6 g") are not one.
+const GRANULE_MARK = /\b\d+(?:\.\d+)?\s?G\b|(?:^|\s)G(?=$|\s)|\(G\)|\bGR\b/;
+const PLACED = /\b(?:baits?|blox|blocks?|stations?|gels?|glue)\b/i;
+// Forms none of the usual ways describes: these keep every way the screen has.
+const OWN_WAY = /\b(?:dust|foam|aerosol|fogger|cartridges?|briquets?|dunks?|bits|tablets?|traps?|inject\w*|\w*jet|dbh|implants?|bora-?care|borate|wood)\b/i;
+const FERTILIZER = /\bfert|micronutrient/i;
+const LIQUID = /\b(?:liquid|flo|flow|foliar|chelated|fl oz|gal|gallon)\b/i;
+const SPRAYED_KIND = /insecticide|termiticide|herbicide|fungicide|adjuvant|surfactant|\bigr\b|\bpgr\b|growth regulator/i;
+const SPRAYED_FORM = /\b(?:sc|ec|ew|cs|me|se|sl|liquid|flowable|concentrate|emulsion|suspension)\b/i;
+const WEED_OR_DISEASE = /herbicide|fungicide/i;
+const YARD_LINES = new Set(['lawn', 'tree_shrub', 'palm']);
+// What a line's own work adds for a spray.
+const LINE_SPRAYS = {
+  tree_shrub: ['foliar_spray', 'soil_drench'],
+  palm: ['foliar_spray', 'soil_drench'],
+  mosquito: ['fog_ulv', 'foliar_spray'],
+  // Termite, tick, fire ant and other specialty visits: a mound or trench drench, a yard broadcast.
+  specialty: ['broadcast_spray', 'soil_drench'],
+};
+
+function productForm(product) {
+  const text = formText(product);
+  const units = `${product?.default_unit || product?.defaultUnit || ''} ${product?.rate_unit || product?.rateUnit || ''}`.replace(/_/g, ' ');
+  if (OWN_WAY.test(`${text} ${units}`)) return null;
+  if (!MIXED_IN_WATER.test(text) && (GRANULE.test(text) || GRANULE_MARK.test(`${product?.name || ''} ${product?.formulation || ''}`))) {
+    return PLACED.test(text) ? 'granular_bait' : 'granular';
+  }
+  if (PLACED.test(text)) return 'placed';
+  if (FERTILIZER.test(text)) return [LIQUID, SPRAYED_FORM, MIXED_IN_WATER].some((words) => words.test(`${text} ${units}`)) ? 'liquid_feed' : 'granular';
+  if (MIXED_IN_WATER.test(text) || SPRAYED_KIND.test(text) || SPRAYED_FORM.test(text)) return 'spray';
+  return null;
+}
+
+const FORM_METHODS = {
+  granular: ['granular_broadcast'],
+  granular_bait: ['bait_placement', 'granular_broadcast'],
+  placed: ['bait_placement', 'station_check'],
+};
+
+/**
+ * The ways this product can go down on this line of work, its usual one first, or null when the
+ * catalog does not say what the product is (the screen then keeps every way it has). A method set on
+ * the product in the catalog is always one of them.
+ */
+function methodsForProduct(product, line = 'pest') {
+  const form = productForm(product);
+  if (!form) return null;
+  const own = normalizeApplicationMethod(product?.application_method || product?.method);
+  const yard = YARD_LINES.has(line) || WEED_OR_DISEASE.test(formText(product));
+  const sprays = form === 'liquid_feed' ? ['broadcast_spray'] : ['spot_treatment', yard ? 'broadcast_spray' : 'perimeter_spray'];
+  return [...new Set([...(FORM_METHODS[form] || [...sprays, ...(LINE_SPRAYS[line] || [])]), own].filter(Boolean))];
+}
+
+module.exports = { APPLICATION_METHODS, normalizeApplicationMethod, methodsForProduct };
