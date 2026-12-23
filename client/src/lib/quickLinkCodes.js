@@ -21,7 +21,7 @@ const CODE_TITLES = {
 };
 export const codeTitle = ({ key, name }) => CODE_TITLES[key] || name;
 
-const OWN_ROUTES = { reschedule: "reschedule-link", reservice: "reservice-link", moving: "moving-link" };
+export const OWN_ROUTES = { reschedule: "reschedule-link", reservice: "reservice-link", moving: "moving-link" };
 
 // Makes one customer's link to show as a code. Nothing is sent, and the server answers with the link alone.
 export async function customerLinkForCode({ key, phone, customerId, serviceId }) {

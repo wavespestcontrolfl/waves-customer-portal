@@ -5,10 +5,10 @@ import {
 } from 'lucide-react';
 import { useVisitPrepPhotoState } from '../../hooks/useVisitPrepPhotoUrls';
 import { etDateString, formatETDate, formatETDateOnly, formatETTime } from '../../lib/timezone';
-import { LineTextCompose } from '../../pages/tech/VisitBriefPanel';
 import ActionSlider from '../admin/ActionSlider';
 import { formatTimeWindow } from '../schedule/timeWindow';
 import { punchClock, timeClockRequest } from './TechTimeTrackingCard';
+import LineTextBox from './LineTextBox';
 import { useVisitDirections } from './useNoticeActions';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -187,10 +187,10 @@ function TextNotice({ n, view, tools, busy, onDismiss }) {
   return (
     <NoticeCard {...view} onDismiss={onDismiss} dismissDisabled={sending}>
       {open && (
-        <LineTextCompose
-          line={techLine.line}
-          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : undefined}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, body, replyToNoticeId: n.id }) })}
+        <LineTextBox
+          heading={onsite ? `Reply to ${n.payload.customer_name || 'on-site contact'} from your line ${techLine.line.formatted}` : `Text from your line ${techLine.line.formatted}`}
+          to={onsite ? { onSiteVisitId: n.payload.reply_visit_id } : { customerId: visit?.customerId, phone: visit?.customerPhone }}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: n.payload.reply_visit_id, ...text, replyToNoticeId: n.id }) })}
           onClose={() => setReplyOpen(false)}
           onBusyChange={setSending}
         />

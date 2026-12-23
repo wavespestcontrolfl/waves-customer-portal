@@ -12,7 +12,6 @@ import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
-  Plus,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -153,23 +152,20 @@ function PhoneDirectoryControls({
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
       {onAdd && (
-        <Button onClick={onAdd} className="w-full gap-2">
-          <Plus size={16} aria-hidden />
-          New customer
-        </Button>
+        <div className="grid grid-cols-2 gap-2">
+          <Button onClick={onAdd} aria-label="New customer">New</Button>
+          <DuplicatesLink variant="primary" />
+        </div>
       )}
       <SearchInput value={search} onChange={(event) => onSearchChange(event.target.value)} />
-      <div className="flex items-center justify-between gap-2">
-        <span className="u-nums">{count}</span>
-        {onAdd && <DuplicatesLink />}
-      </div>
+      {search.trim() && count && <span className="u-nums">{count}</span>}
     </section>
   );
 }
 
 // The dashboard names this page only while a pair waits for review. Undo merge has to stay within reach.
-function DuplicatesLink() {
-  return <Link to="/admin/customers/duplicates" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>Duplicates</Link>;
+function DuplicatesLink({ variant = "ghost" }) {
+  return <Link to="/admin/customers/duplicates" className={buttonStyles({ variant, density: "comfortable" })}>Duplicates</Link>;
 }
 
 function DirectoryListOptions({

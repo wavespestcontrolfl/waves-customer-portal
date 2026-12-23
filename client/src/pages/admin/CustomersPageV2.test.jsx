@@ -138,11 +138,13 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
-    expect(newCustomer).toHaveClass('ui-btn-primary', 'w-full');
+    expect(newCustomer).toHaveClass('ui-btn-primary');
+    expect(newCustomer).toHaveTextContent(/^New$/);
+    expect(controls.getByRole('link', { name: 'Duplicates' })).toHaveClass('ui-btn-primary');
     expect(newCustomer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(controls.queryByRole('button', { name: 'List options' })).toBeNull();
     expect(screen.queryByRole('button', { name: /filter/i })).toBeNull();
-    expect(controls.getByText('1 result')).toBeVisible();
+    expect(controls.queryByText('1 result')).toBeNull();
     fireEvent.click(newCustomer);
     expect(await screen.findByRole('dialog', { name: 'New customer' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
@@ -152,6 +154,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(field).toHaveFocus();
     expect(controls.queryByText('1 result')).toBeNull();
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
+    expect(await controls.findByText('1 result')).toBeVisible();
     vi.stubGlobal('innerWidth', 1200);
     fireEvent(window, new Event('resize'));
     expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
@@ -164,8 +167,8 @@ describe('CustomersPageV2 workflow state', () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory role="technician" /></MemoryRouter>);
-    const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
-    expect(await controls.findByText('1 result')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Customers controls' })).toBeVisible();
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: /filter/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New customer' })).toBeNull();
