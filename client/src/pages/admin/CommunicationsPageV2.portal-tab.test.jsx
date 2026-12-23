@@ -45,7 +45,6 @@ function mount(role, entry = "/admin/communications") {
   );
 }
 
-const summaryCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/admin/voicemail/summary"));
 
 describe("Communications Portal tab", () => {
   it("lands on the Portal tab from a #tab=portal deep link, with no tab of its own", async () => {
@@ -77,23 +76,7 @@ describe("Communications Portal tab", () => {
   it("is never requested for a technician", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(summaryCalls()).toHaveLength(0);
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("portal-inbox"))).toHaveLength(0);
     expect(screen.queryByRole("button", { name: /^Portal/ })).not.toBeInTheDocument();
-  });
-
-  it("refreshes tab badges when a mutation happens in PortalInboxTabV2", async () => {
-    portalItems = [{
-      kind: "booking", id: "bell-1", version: "0123456789abcdef0123456789abcdef", createdAt: "2026-10-31T15:00:00.000Z",
-      customer: { id: "cust-7", firstName: "Jo", lastName: "Visitor", phone: "+19415550107", hasTexts: false },
-      service: "Mosquito Control", estimateId: "est-7",
-    }];
-    window.location.hash = "#tab=portal";
-    mount("admin", "/admin/communications#tab=portal");
-    expect(await screen.findByText("Jo Visitor")).toBeInTheDocument();
-    const before = summaryCalls().length;
-    summary = { enabled: true, count: 0 };
-    fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    await waitFor(() => expect(summaryCalls().length).toBeGreaterThan(before));
-    window.location.hash = "";
   });
 });

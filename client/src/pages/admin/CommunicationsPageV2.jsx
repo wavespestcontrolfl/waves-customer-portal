@@ -399,24 +399,24 @@ function useVisitedTabs(initialTab, activeTab) {
 }
 
 // One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
-function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
+function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onView }) {
   const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
   if (!open || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
   return (
     <div hidden={!view}>
-      <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
+      <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onView={onView} />
     </div>
   );
 }
 // One row of direct tabs: the work everyone has, then the admin's email and setup parts.
-// Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
+// Triage is reached by link only (owner 2026-12-01).
 const TABS = [
   // Everything waiting on us, in one list; Messages opens on it (owner 2026-12-22).
   { key: "need", label: "Needs you" },
   { key: "sms", label: "Texts" },
   { key: "calls", label: "Calls" },
-  // Open voicemails callers left (owner 2026-12-21): the count drops as each is marked done.
-  { key: "voicemail", label: "Voicemail", summary: "/admin/voicemail/summary", countField: "count" },
+  // A filter inside Calls (owner 2026-12-22); links to it still open it.
+  { key: "voicemail", label: "Voicemail", hiddenFromNav: true, within: "calls" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", hiddenFromNav: true },
   { key: "owed", label: "Promises" },
@@ -3492,7 +3492,7 @@ export function SmsTab({
   // An open chat comes first and its reply box sits under it, as in a messaging app.
   const chatOpen = !customer && smsView === "conversation" && !!activeThread;
   const listControls = (
-    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
+    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError}
       refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
       markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
       search={{ value: smsSearch, onChange: (e) => {
@@ -4153,33 +4153,6 @@ export default function CommunicationsPageV2() {
   const isAdminRole = staffUser?.role === "admin";
   const tabs = tabsFor(staffUser);
   const [tab, setTab] = useState(() => parseCommunicationsHashTab(location.hash, tabs, location.search) || "sms");
-  // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
-  // without the tab leaves it out, and the tab shows with no count).
-  const [counts, setCounts] = useState({});
-  const countSeqRef = useRef({});
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => { mountedRef.current = false; };
-  }, []);
-  const refreshInboxCounts = useCallback(() => {
-    tabs.filter((item) => item.summary).forEach(async ({ key, summary, countField }) => {
-      const seq = (countSeqRef.current[key] || 0) + 1;
-      countSeqRef.current[key] = seq;
-      try {
-        const answer = await adminFetch(summary);
-        if (mountedRef.current && countSeqRef.current[key] === seq) {
-          const n = Number(answer?.[countField]) || 0;
-          setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
-        }
-      } catch {
-        /* no count when the summary cannot be read */
-      }
-    });
-  }, [tabs]);
-  useEffect(() => {
-    refreshInboxCounts();
-  }, [refreshInboxCounts]);
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
   const SimpleTab = SIMPLE_TABS[activeTab];
   const smsParams = new URLSearchParams(location.search);
@@ -4194,7 +4167,6 @@ export default function CommunicationsPageV2() {
   }, [activeTab, smsTargetKey]);
   const visitedTabs = useVisitedTabs(tab, activeTab);
   const selectTab = (nextTab, view) => {
-    if (nextTab !== tab) refreshInboxCounts();
     setTab(nextTab);
     navigate({ pathname: location.pathname, search: location.search, hash: messagesHash(location.hash, nextTab, view) });
   };
@@ -4208,9 +4180,8 @@ export default function CommunicationsPageV2() {
   const navigation = {
     title: "Messages", workspaceKey: "communications",
     icon: MessageSquare,
-    sections: tabs.filter((t) => !t.hiddenFromNav)
-      .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
-    activeKey: activeTab,
+    sections: tabs.filter((t) => !t.hiddenFromNav),
+    activeKey: tabs.find((t) => t.key === activeTab)?.within || activeTab,
     onSectionChange: (key) => selectTab(key),
     ariaLabel: "Messages section",
     ...templateNavigation(activeTab, location.hash, selectTab),
@@ -4229,9 +4200,9 @@ export default function CommunicationsPageV2() {
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
-        <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
+        <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
         {activeTab === "need" && <NeedsYouTab onOpenTab={selectTab} />}
-        {SimpleTab && <SimpleTab navigation={navigation} onMutate={refreshInboxCounts} />}
+        {SimpleTab && <SimpleTab navigation={navigation} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}

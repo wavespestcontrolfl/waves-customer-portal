@@ -87,7 +87,6 @@ export default function VoicemailQueue({
       <CardBody>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
           <div className="min-w-0">
-            <div className="text-16 font-medium text-ink-primary">Voicemail</div>
             <div className="text-14 text-ink-tertiary">
               {open.length} open · {done.length} done
               {awaitingTranscript > 0 ? ` · ${awaitingTranscript} awaiting transcript` : ""}

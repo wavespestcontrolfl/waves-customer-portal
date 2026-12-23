@@ -634,14 +634,11 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
-// The Voicemail tab's own list (/ai/admin/calls?voicemail=1): every voicemail in the tab count's 30-day window
+// The Voicemail filter's own list (/ai/admin/calls?voicemail=1): every voicemail in the last 30 days
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
-// minute while shown, so a return made anywhere (a text delivered after Text) moves its voicemail to Done.
-// Each load also re-reads the tab count (onLoaded: the page's /admin/voicemail/summary).
-function useVoicemailList(view, active, refreshKey, onLoaded) {
+// minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
+function useVoicemailList(view, active, refreshKey) {
   const [list, setList] = useState({ rows: null, error: false, version: 0 });
-  const onLoadedRef = useRef(onLoaded);
-  onLoadedRef.current = onLoaded;
   const [tick, setTick] = useState(0);
   const enabled = view === "voicemail" && active !== false;
   useEffect(() => {
@@ -651,7 +648,6 @@ function useVoicemailList(view, active, refreshKey, onLoaded) {
       .then((d) => {
         if (!live) return;
         setList((prev) => ({ rows: d?.calls || [], error: false, version: prev.version + 1 }));
-        onLoadedRef.current?.();
       })
       .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
     return () => { live = false; };
@@ -752,10 +748,10 @@ function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCal
   return { confirmCall, askFeedback, dialog: <>{dialog}{voicemail.dialog}</> };
 }
 
-// view "voicemail" is the Voicemail tab; anything else is Calls.
-// technician = a technician who may use office messages: the same calls, without the office's own actions. The server
+// view "voicemail" is the Voicemail filter (its own list); anything else is the call list. `onView` changes it.
+// technician = a technician who may use office messages: the same calls, without the pipeline numbers. The server
 // leaves out the lead record, the routing review and the call id that Process needs (tech-messages.js).
-export default function CallLogTabV2({ active, mobileActionTarget, view, onVoicemailChange, technician }) {
+export default function CallLogTabV2({ active, mobileActionTarget, view, onView, technician }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
@@ -1187,7 +1183,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const isAiHandled = (c) => c.answered_by === "ai_agent";
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
   const missed = calls.filter(isReallyMissed).length;
-  const voicemailList = useVoicemailList(view, active, calls, onVoicemailChange);
+  const voicemailList = useVoicemailList(view, active, calls);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
     (c) => isVoicemailCall(c) && (showDeadAir || !isDeadAirVm(c)),
@@ -1210,6 +1206,23 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     return true;
   });
   const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCalls, calls });
+  // The run button of an unfinished call; a finished one has it under its details.
+  const processAction = (c) => {
+    if (c.twilio_call_sid && processingCallSid === c.twilio_call_sid) return { key: "process", label: "Processing…", disabled: true };
+    const action = processActionFor(c);
+    return action && { key: "process", label: action.label, onClick: () => handleProcessCall(c.twilio_call_sid, action.force), disabled: !!processingCallSid };
+  };
+  const callAndText = (c, fromVoicemail) => (getCallBackTarget(c) ? [
+    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, fromVoicemail),
+      disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
+    { key: "text", label: "Text", onClick: () => handleTextBack(c) },
+  ] : []);
+  const callRowActions = (c, finished) => [
+    ...callAndText(c),
+    canCreateLead(c, technician) && { key: "lead", label: "Lead", onClick: () => handleCreateLead(getCallBackTarget(c),
+      c.direction === "outbound" ? "" : c.caller_city, c.direction === "outbound" ? "" : c.caller_state) },
+    !finished && processAction(c),
+  ];
   if (loading)
     return (
       <div className="p-10 text-center text-ink-tertiary text-14">
@@ -1222,6 +1235,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       {pinnedError && (
         <ActionFeedback error onRetry={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>{pinnedError}</ActionFeedback>
       )}
+      <CallLogFilterBars value={view === "voicemail" ? "voicemail" : callFilter} missed={callsError && calls.length === 0 ? "—" : missed} onChange={(key) => {
+        if (key !== "voicemail") setCallFilter(key);
+        onView?.(key === "voicemail" ? "voicemail" : "calls");
+      }} />
       {view === "voicemail" ? (
         <VoicemailQueue
           voicemails={voicemailCalls}
@@ -1233,7 +1250,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           loadState={voicemailList}
           refreshKey={voicemailList.version}
           renderRow={(c, doneAction) => {
-            const target = getCallBackTarget(c);
             const transcriptText = displayTranscript(c);
             const isProcessing = processingCallSid === c.twilio_call_sid;
             return (
@@ -1247,11 +1263,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                     </div>
                     <div className="text-14 text-ink-tertiary">{getCallPartyLine(c)} · {timeAgo(c.created_at)}</div>
                   </div>
-                  <ActionSlider label="Voicemail actions" actions={[...(target ? [
-                    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, true),
-                      disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
-                    { key: "text", label: "Text", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
-                  ] : []), doneAction]} />
+                  <ActionSlider label="Voicemail actions" actions={((contact) => [contact[0], doneAction, contact[1]])(callAndText(c, true))} />
                 </div>
                 {c.recording_available && (
                   <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
@@ -1284,22 +1296,15 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         />
       ) : (
         <>
-        <CallLogFilterBars
-        callFilter={callFilter}
-        setCallFilter={setCallFilter}
-        missed={missed}
-        unavailable={callsError && calls.length === 0}
-        />
         </>
       )}
-      <PhoneSectionDisclosure title="Make a Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
-      {/* Make a Call */}
+      <PhoneSectionDisclosure title="Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
       <Card>
         {" "}
         <CardBody>
           {" "}
           <div className="text-16 font-medium text-ink-primary mb-3">
-            Make a Call
+            Call
           </div>{" "}
           <div className="mb-3">
             {" "}
@@ -1547,52 +1552,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         )}
                       </div>{" "}
                     </div>
-                    {/* Action row — Create Lead for unknown inbound callers.
+                    {/* Action row — Lead for unknown inbound callers.
                         Processing runs by itself in the background: a button to
                         run it shows here only when it failed or left no transcript. */}
-                    {(target || (!finished && processActionFor(c))) && (
-                      <div className="mt-1 max-md:-mx-2 md:ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                        {target && (
-                          <>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleCallBack(c)}
-                              disabled={!!callbackCallingId}
-                              title="Call via Waves: rings your phone first, press 1 to connect"
-                            >
-                              {callbackCallingId === c.id
-                                ? "Calling…"
-                                : "Call"}
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleTextBack(c)}
-                              title="Open SMS composer for this caller"
-                            >
-                              Text
-                            </Button>
-                            {canCreateLead(c, technician) && (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                onClick={() =>
-                                  handleCreateLead(
-                                    target,
-                                    c.direction === "outbound" ? "" : c.caller_city,
-                                    c.direction === "outbound" ? "" : c.caller_state,
-                                  )
-                                }
-                              >
-                                Create Lead
-                              </Button>
-                            )}
-                          </>
-                        )}
-                        {!finished && processButton}
-                      </div>
-                    )}
+                    <ActionSlider className="mt-1 md:ml-7" label={`Actions for ${displayName}`} actions={callRowActions(c, finished)} />
                     {processNote && !noteInside && <RowResult severity={processNote.severity} className="mt-1 ml-8">{processNote.text}</RowResult>}
                     {callbackResult?.callId === c.id && (
                       <RowResult severity={callbackResult.ok ? "ok" : "failed"} className="mt-1 ml-8">{callbackResult.text}</RowResult>
