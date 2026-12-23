@@ -401,6 +401,7 @@ const detail = {
           [],
           "A long sender option must fit the mobile message drawer",
         );
+        await page.getByRole("textbox", { name: "Text message" }).click();
         await page
           .getByRole("button", { name: "Quick Links", exact: true })
           .click();

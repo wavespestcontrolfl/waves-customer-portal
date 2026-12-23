@@ -209,7 +209,7 @@ export function StaffChatThread({ technicianId, active = true, onBack }) {
         <div ref={endRef} className="mt-4 scroll-mb-36">
           <AnsweringNote answering={answering} disabled={sending} />
           <StaffChatComposer
-            path={`${base}/reply`} fields={{ replyToId: answering.question?.id }} active={active} paragraphBreak
+            path={`${base}/reply`} fields={{ replyToId: answering.question?.id }} active={active}
             onDraft={answering.onDraft} onSending={setSending} onSent={(message) => { addSent(message); load(); }}
           />
         </div>

@@ -30,6 +30,7 @@ import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
 import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
+import useBoxInUse from "../../hooks/useBoxInUse";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
 const IntelligenceTaskCardLazy = lazyPanel(() => import("./IntelligenceTaskCard"));
@@ -109,8 +110,6 @@ function dismissedThreadKey() {
 // question runs, and remounts when the conversation is replaced: micEpoch), so the words can
 // always go in.
 const PROMPT_TAKES_WORDS = () => true;
-// An iPhone sends the click a moment after the finger lifts.
-const PRESS_SETTLE_MS = 250;
 const D = {
   bg: "#F1F5F9",
   card: "#FFFFFF",
@@ -370,10 +369,8 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const [navigationOpen, setNavigationOpen] = useState(false);
   useEffect(() => { if (!canFindPages) setNavigationOpen(false); }, [canFindPages]);
   // The operator is using the box (focus inside it): its buttons show.
-  const [open, setOpen] = useState(false);
-  const pressedOutsideRef = useRef(false);
-  const foldTimerRef = useRef(null);
-  const stayOpen = () => { clearTimeout(foldTimerRef.current); pressedOutsideRef.current = false; setOpen(true); };
+  const barRef = useRef(null);
+  const { open, setOpen, stayOpen, onBlur: onBarBlur } = useBoxInUse(barRef);
   // The answer or History is unfolded under the box. Folding it keeps the conversation.
   const [panelOpen, setPanelOpen] = useState(false);
   const [question, setQuestion] = useState(null);
@@ -471,7 +468,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const { attachments, attachmentsLoading, attachmentsLoadingRef, attachmentNotice, addAttachments, removeAttachment, resetAttachments } = useAskAttachments();
   useAskDraftHold(prompt, attachments.length, attachmentsLoading);
   const inputRef = useRef(null);
-  const barRef = useRef(null);
   const location = useLocation();
   useAutoGrowTextarea(inputRef, prompt, composerMaxHeight);
 
@@ -505,31 +501,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, [canFindPages]);
-
-  // The box goes quiet when the operator presses outside it, once that press is
-  // over: its lower rows fold then, and folding on the way down slid the page up
-  // under the pointer, so the press missed its button. A scroll leaves it open.
-  // Not on blur: an iPhone blurs the box on the way to its own buttons. The
-  // dictation strip can sit outside the bar (DictationButton portals it) and
-  // still belongs to it.
-  useEffect(() => {
-    if (!open) return undefined;
-    const onPress = (e) => {
-      clearTimeout(foldTimerRef.current);
-      pressedOutsideRef.current = !barRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]');
-    };
-    const onRelease = () => {
-      if (pressedOutsideRef.current) foldTimerRef.current = setTimeout(() => setOpen(false), PRESS_SETTLE_MS);
-    };
-    const onScroll = () => { pressedOutsideRef.current = false; };
-    const listeners = [["pointerdown", onPress], ["pointerup", onRelease], ["pointercancel", onScroll]];
-    listeners.forEach(([name, run]) => document.addEventListener(name, run, true));
-    return () => {
-      clearTimeout(foldTimerRef.current);
-      pressedOutsideRef.current = false;
-      listeners.forEach(([name, run]) => document.removeEventListener(name, run, true));
-    };
-  }, [open]);
 
   // The free "Send to Claude" beside Ask: no model call, nothing on the Ask path.
   // Admin-only endpoint: skip probing /admin/claude-ideas/status for technicians.
@@ -1091,10 +1062,6 @@ function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
     fold();
     setOpen(false);
     document.activeElement?.blur?.();
-  };
-  // Keyboard users leave with Tab; a press outside is handled above.
-  const onBarBlur = (e) => {
-    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && !pressedOutsideRef.current) setOpen(false);
   };
 
   const inUse = open || Boolean(prompt.trim()) || attachments.length > 0 || attachmentsLoading;
