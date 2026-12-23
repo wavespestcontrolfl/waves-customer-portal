@@ -56,6 +56,7 @@ const SALE_DAY = `(COALESCE(e.accepted_at, CASE WHEN e.source = 'quote_wizard' T
 
 // Sales with no check yet that pay nothing until they get one (payroll-commission.js salesRateTermsSql), and checked
 // recurring plans with a step left. A one-time sale pays 5% unchecked until the ladder's written start date.
+// A scanned sale never pays unchecked, whatever its date.
 async function readOpenSales(conn, today) {
   const start = await readSalesPilotStart(conn);
   const from = start && start < OFFER_V11_EFFECTIVE_ON ? start : OFFER_V11_EFFECTIVE_ON;
@@ -72,7 +73,7 @@ async function readOpenSales(conn, today) {
       CROSS JOIN LATERAL (SELECT ${SALE_DAY} AS sold_on) d
       LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
      WHERE d.sold_on <= ?::date AND CASE WHEN p.id IS NULL
-       THEN d.sold_on >= ?::date AND (e.accepted_service_mode IS DISTINCT FROM 'one_time' OR e.sold_by_source = 'scan' OR d.sold_on >= ?::date)
+       THEN e.sold_by_source = 'scan' OR (d.sold_on >= ?::date AND (e.accepted_service_mode IS DISTINCT FROM 'one_time' OR d.sold_on >= ?::date))
        ELSE p.is_recurring AND p.cancelled_on IS NULL
          AND (p.visit_2_paid_on IS NULL OR (p.day_180_on IS NOT NULL AND p.day_180_active_verified_on IS NULL)) END
      ORDER BY d.sold_on, e.accepted_at, e.id`, [today, from, start]);

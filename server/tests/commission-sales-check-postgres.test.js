@@ -98,12 +98,13 @@ postgres('sales check', () => {
     const recurring = await sale(tech, '2027-01-08');
     const oneTime = await sale(tech, '2027-01-09', { accepted_service_mode: 'one_time' });
     const old = await sale(tech, '2026-12-20');
+    const scanned = await sale(tech, '2026-12-22', { accepted_service_mode: 'one_time', sold_by_source: 'scan', sold_by_set_by: null });
     await sale(await seller({ employment_type: '1099' }), '2027-01-08');
     const ids = async () => (await list('2027-01-20')).items.map((item) => item.estimateId);
-    expect(await ids()).toEqual([recurring]);
+    expect(await ids()).toEqual([scanned, recurring]);
     // With a written ladder start, payroll pays no sale from that day on without a check, one-time ones included.
     await start('2026-12-15');
-    expect(await ids()).toEqual([old, recurring, oneTime]);
+    expect(await ids()).toEqual([old, scanned, recurring, oneTime]);
     expect(await itemFor('2027-01-20', recurring)).toMatchObject({
       customerName: 'Pat Sample', technicianName: 'Sample Seller', step: 'check', due: true, soldOn: '2027-01-08',
       source: 'office', estimateAnnualCents: 60000, tooLate: false,
