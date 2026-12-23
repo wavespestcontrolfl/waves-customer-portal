@@ -107,7 +107,7 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 
   test('when Gmail cannot be read the draft is left for the next night', async () => {
     const email = await drafted({ draft_gmail_id: 'r-down', draft_claimed_at: daysAgo(31) });
-    expect(await sweepAgentDrafts()).toMatchObject({ failed: 1, draft_removed: 0 });
+    await expect(sweepAgentDrafts()).rejects.toThrow('1 draft(s) not checked');
     expect(await stateOf(email)).toBe('r-down');
     expect(await readyDraftText(email.id)).toBe('');
   });

@@ -85,6 +85,8 @@ async function sweepAgentDrafts() {
       logger.warn(`[agent-drafts] draft not checked (email ${row.id}): ${err.message}`);
     }
   }
+  logger.info(`[agent-drafts] nightly: ${counts.draft_removed} deleted, ${counts.draft_kept} edited and kept, ${counts.draft_gone} no longer in Gmail`);
+  if (counts.failed) throw new Error(`${counts.failed} draft(s) not checked`);
   return counts;
 }
 

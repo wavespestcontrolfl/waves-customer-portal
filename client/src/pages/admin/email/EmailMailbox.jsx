@@ -15,7 +15,7 @@ import MobileListFilters from "../../../components/admin/MobileListFilters";
 import EmailBody from "./EmailBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
-import { wentOut } from "./replyAddress";
+import { draftNote, wentOut } from "./replyAddress";
 
 const CATEGORY_LABELS = {
   lead_inquiry: "Lead", customer_request: "Customer", complaint: "Complaint", vendor_invoice: "Invoice",
@@ -117,7 +117,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
   const expanded = isSelected && conversationOpen;
   const extractedData = emailDetails(email);
   const categoryLabel = CATEGORY_LABELS[email.classification], autoAction = autoActionNote(email);
-  const sender = email.from_name || email.from_address;
+  const sender = email.from_name || email.from_address, waiting = draftNote(email, editor.drafts.replies);
   return (
     <div className={cn("flex border-b-hairline border-zinc-200 last:border-b-0", isSelected ? "bg-zinc-100" : "bg-white hover:bg-zinc-50")}>
       <button type="button" onClick={(event) => onOpen(event, email)} aria-expanded={expanded} aria-controls={expanded ? `email-conversation-${email.id}` : undefined}
@@ -128,7 +128,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="flex items-baseline gap-2">
             <span className={cn("min-w-0 flex-1 truncate", !email.is_read && "font-bold")}>
               {!email.is_read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-zinc-900" aria-label="Unread" />}{sender}
-              {(editor.drafts.replies[email.id] || email.draft_ready) && <span className="ml-2 font-normal text-ink-secondary">{editor.drafts.replies[email.id] ? "Draft" : "Draft ready"}</span>}
+              {waiting && <span className="ml-2 font-normal text-ink-secondary">{waiting}</span>}
             </span>
             <span className="u-nums shrink-0 text-ui-caption text-ink-secondary">{timeAgo(email.received_at)}</span>
           </span>

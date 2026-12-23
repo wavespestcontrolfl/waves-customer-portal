@@ -37580,7 +37580,7 @@
       "baselineFingerprint": "z14Zs7et45TLBpz-0dihsIpWd_8hzWqI-j-jzJkk6F8",
       "status": "reviewed_unmapped",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "reviewedFingerprint": "kBWCg15uMKz539eyeySAY_K3f0_U6u72WppQUjSA1vk",
+      "reviewedFingerprint": "0ERTzvesu4T0zzSA3aF7mTHgoEiRVHI9WFUvEod0zqs",
       "exception": {
         "review": "2026-12-23 agent drafts in the portal; EmailPage.drafts.test.jsx and intelligence-bar-draft-empty-ledger.test.js",
         "reason": "The AI draft button now also asks for the draft the email agent already saved. It fills the reply box and sends nothing; the bar keeps its own draft_email_reply."

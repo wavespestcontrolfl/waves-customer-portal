@@ -2495,7 +2495,7 @@ async function deliverLeadReplyOrDraft({ email, replyAddress, replySubject, html
   }
   try {
     await db('emails').where({ id: email.id, draft_gmail_id: 'pending' })
-      .update({ draft_gmail_id: draft.id, draft_message_id: draft.message?.id || null, updated_at: new Date() });
+      .update({ draft_gmail_id: draft.id, draft_message_id: draft.message_id, updated_at: new Date() });
   } catch (settleErr) {
     logger.warn(`[email-actions] draft ${draft.id} created but settle failed (email ${email.id}) — claim retained for reconcile: ${settleErr.message}`);
   }

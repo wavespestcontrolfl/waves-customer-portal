@@ -509,7 +509,7 @@ async function createDraft(to, subject, body, threadId = null, inReplyTo = null)
   const requestBody = { message: { raw } };
   if (threadId) requestBody.message.threadId = threadId;
   const res = await gmail.users.drafts.create({ userId: 'me', requestBody });
-  return res.data;
+  return { ...res.data, message_id: res.data?.message?.id };
 }
 
 /** A saved draft as Gmail has it now. `mime_type` is its outermost part's. */

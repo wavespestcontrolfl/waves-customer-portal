@@ -15,7 +15,7 @@ import EmailBody from "./EmailBody";
 import EmailSendOutcome from "./EmailSendOutcome";
 import EmailSignature from "./EmailSignature";
 import MessageEditor from "./MessageEditor";
-import { everyoneElse, replyAddress } from "./replyAddress";
+import { draftNote, everyoneElse, replyAddress } from "./replyAddress";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
@@ -31,7 +31,7 @@ function DraftLoaded({ draft: { check, replyId, typed }, editor, disabled }) {
 
 function ReplyStatus({ email, editor, busy, wordsPending }) {
   const attemptKey = `reply:${email.id}`, feedback = editor.sendFeedback.reply;
-  const draftWaits = email.draft_ready && !feedback && !busy && !editor.drafts.replies[email.id]?.trim();
+  const draftWaits = draftNote(email, editor.drafts.replies) === "Draft ready" && !feedback && !busy;
   return <>
     {!editor.replySending(email.id) && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}

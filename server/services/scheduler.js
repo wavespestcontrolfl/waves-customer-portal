@@ -8149,17 +8149,13 @@ function initScheduledJobs() {
         catch (e) { failures.push(`rescue: ${e.message}`); logger.error(`[inbox-hygiene] spam rescue failed: ${e.message}`); }
         try { drafts = await hygiene.reconcilePendingDrafts(); }
         catch (e) { failures.push(`reconcile: ${e.message}`); logger.error(`[inbox-hygiene] draft reconcile failed: ${e.message}`); }
-        let agentDrafts = {};
-        try { agentDrafts = await require('./email/agent-drafts').sweepAgentDrafts(); }
+        try { await require('./email/agent-drafts').sweepAgentDrafts(); }
         catch (e) { failures.push(`agent-drafts: ${e.message}`); logger.error(`[inbox-hygiene] agent draft sweep failed: ${e.message}`); }
-        if (agentDrafts.failed) failures.push(`agent-drafts: ${agentDrafts.failed} not checked`);
-        // Auto-blocked senders who have since become customers/open leads:
-        // unwind the block (and recover buried mail) without waiting for
-        // their next inbound message to trip the isBlocked retry path.
+        // Auto-blocked senders who became customers/open leads: unwind the block and recover buried mail now, not at their next message.
         try { staleBlocks = await require('./email/spam-blocker').reconcileStaleAutoBlocks(); }
         catch (e) { failures.push(`stale-blocks: ${e.message}`); logger.error(`[inbox-hygiene] stale-block reconcile failed: ${e.message}`); }
         if (staleBlocks.failed) failures.push(`stale-blocks: ${staleBlocks.failed} row(s) still pending recovery`);
-        logger.info(`[inbox-hygiene] daily sweep: ${swept.trashed} quarantined trashed (${swept.restored} restored), ${rescued.rescued}/${rescued.scanned} rescued from spam (${rescued.customers} customer, ${rescued.unauthenticated} unverified), draft claims: ${drafts.settled} settled/${drafts.released} released/${drafts.redrafted} redrafted, agent drafts: ${agentDrafts.draft_removed || 0} removed/${agentDrafts.draft_kept || 0} kept/${agentDrafts.draft_gone || 0} gone, stale blocks: ${staleBlocks.reconciled} unwound/${staleBlocks.failed} pending`);
+        logger.info(`[inbox-hygiene] daily sweep: ${swept.trashed} quarantined trashed (${swept.restored} restored), ${rescued.rescued}/${rescued.scanned} rescued from spam (${rescued.customers} customer, ${rescued.unauthenticated} unverified), draft claims: ${drafts.settled} settled/${drafts.released} released/${drafts.redrafted} redrafted, stale blocks: ${staleBlocks.reconciled} unwound/${staleBlocks.failed} pending`);
         // Isolation must not mask failure from job_health — all jobs ran,
         // but a failed step still marks this tick failed for ops visibility.
         if (failures.length) throw new Error(`inbox-hygiene partial failure: ${failures.join('; ')}`);
