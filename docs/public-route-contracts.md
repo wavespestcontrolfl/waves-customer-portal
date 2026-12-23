@@ -5766,7 +5766,8 @@ a rate-review notice not stamped delivered (a draft, a send in flight,
 or a send whose outcome is uncertain) is a generic 404, never counted
 or flipped to viewed),
 `/api/public/products` (read-only export; returns only active +
-customer_visibility=public + content_status=approved_for_public products;
+customer_visibility=public + content_status=approved_for_public products,
+never a restricted_use one;
 excludes pricing, vendor, SKU, dilution, MOA, inventory fields),
 `/api/service-outlines/:token` (approved/sent/viewed packets only,
 43-char base64url token format gate, 60 req/min read limit, 120 req/min

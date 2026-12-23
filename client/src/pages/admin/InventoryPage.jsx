@@ -2007,6 +2007,7 @@ export function ProductsTab({
     e && e.stopPropagation();
     const form = {
       name: p.name || "",
+      displayName: p.displayName || "",
       category: p.category || "",
       activeIngredient: p.activeIngredient || "",
       moaGroup: p.moaGroup || "",
@@ -2142,7 +2143,7 @@ export function ProductsTab({
                     <ProductNameButton product={p} expanded={isExpanded} canAuthor={canAuthor} />
                   </TD>
                   <TD className="inv-cell-category" data-label="Category">
-                    <Badge tone="neutral">{p.category}</Badge>
+                    <Badge tone="neutral">{p.categoryGroup || p.category}</Badge>
                   </TD>
                   <TD className="inv-cell-ingredient text-ink-secondary" data-label="Active Ingredient">
                     {p.activeIngredient || "—"}
@@ -2992,6 +2993,7 @@ function VendorPriceRow({ vp }) {
 function ProductFacts({ product }) {
   const unit = unitText(product.inventoryUnit);
   const facts = [
+    ["Full name", product.displayName && product.name],
     ["Formulation", product.formulation],
     ["Size (oz)", product.unitSizeOz],
     ["SKU", product.sku],

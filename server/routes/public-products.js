@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
+const { categoryGroup } = require('../services/product-category-groups');
 
 // GET / — Public product registry export
 // Returns only products approved for public display, grouped by service line.
@@ -13,8 +14,10 @@ router.get('/', async (req, res, next) => {
         customer_visibility: 'public',
         content_status: 'approved_for_public',
       })
+      // A restricted-use product is never listed, whatever its visibility says.
+      .whereRaw('restricted_use IS NOT TRUE')
       .select(
-        'id', 'name', 'common_name', 'category', 'active_ingredient',
+        'id', 'name', 'display_name', 'common_name', 'category', 'active_ingredient',
         'formulation', 'epa_reg_number', 'signal_word',
         'public_summary', 'customer_safety_summary', 'pet_kid_guidance_text',
         'target_pests', 'application_zones',
@@ -55,8 +58,10 @@ router.get('/', async (req, res, next) => {
         }
         serviceGroupMap[st].products.push({
           name: p.name,
+          shortName: p.display_name || null,
           commonName: p.common_name || null,
           category: p.category,
+          categoryGroup: categoryGroup(p),
           activeIngredient: p.active_ingredient,
           formulation: p.formulation,
           epaRegNumber: p.epa_reg_number || null,

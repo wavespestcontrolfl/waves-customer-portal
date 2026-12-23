@@ -4,6 +4,7 @@ const router = express.Router();
 const db = require('../models/db');
 const multer = require('multer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
+const { categoryGroup } = require('../services/product-category-groups');
 const productPhotos = require('../services/product-photos');
 const { eligibleVendorPricing } = require('../services/vendor-pricing-eligibility');
 const inventoryOperations = require('../services/inventory-operations');
@@ -705,8 +706,11 @@ function mapProduct(product, vendorPricing = []) {
   return {
     id: product.id,
     name: product.name,
+    // The short name staff read; `name` stays the identity that protocols and records match on.
+    displayName: product.display_name || null,
     active: product.active !== false,
     category: product.category,
+    categoryGroup: categoryGroup(product),
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
     moaGroup: product.moa_group,
@@ -983,7 +987,7 @@ function hidePlaceholderPrices() {
 
 // One search word matches any of these. SKU and vendor are the owner's
 // (stripOwnerPricing hides both), so they never decide what a technician finds.
-const PRODUCT_SEARCH_COLUMNS = ['name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
 function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
@@ -4200,6 +4204,11 @@ router.put('/:id', async (req, res, next) => {
       req.technician?.name || req.technicianId || null,
     );
     if (wateringPatch.error) return res.status(400).json({ error: wateringPatch.error });
+    if (req.body.displayName !== undefined) {
+      const shortName = String(req.body.displayName || '').trim();
+      if (shortName.length > 80) return res.status(400).json({ error: 'Keep the short name to 80 characters' });
+      upd.display_name = shortName || null;
+    }
     if (!wateringPatch.skip) upd.post_application_watering = wateringPatch.value;
     const mowHoldPatch = mowHoldDaysPatch(req.body);
     if (mowHoldPatch.error) return res.status(400).json({ error: mowHoldPatch.error });

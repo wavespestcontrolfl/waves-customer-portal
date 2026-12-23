@@ -64,6 +64,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
+        {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={set("displayName")} /></Field>}
         {box("category", "Category")}
         {box("activeIngredient", "Active ingredient")}
         {box("moaGroup", "MOA/FRAC group")}
@@ -103,14 +104,15 @@ const formatStockText = (p) =>
   p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand} ${unitText(p.inventoryUnit)}`.trim();
 
 export function ProductNameButton({ product, expanded, canAuthor }) {
+  const label = product.displayName || product.name;
   return (
-    <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
+    <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
       <span className="inv-row-name">
-        <MakerName of={product.manufacturer} product={product.name}>{product.name}</MakerName>
+        <MakerName of={product.manufacturer} product={product.name}>{label}</MakerName>
         {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
       </span>
       <span className="inv-row-meta">
-        {[product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
+        {[product.categoryGroup || product.category, product.containerSize].filter(Boolean).join(" · ") || "—"}
         {canAuthor && product.needsPricing && <span className="inv-meta-warn"> · Needs price</span>}
       </span>
     </button>
