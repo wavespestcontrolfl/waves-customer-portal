@@ -6,7 +6,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const protocols = require('../config/protocols.json');
-const { INSTRUCTIONS } = require('../config/protocol-step-instructions');
+const { INSTRUCTIONS, programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const { resolveVisitLines } = require('../services/job-card');
 
 const FINISHED = /^(Treated|Applied|Swept|Placed|Documented|Inspected|Removed|Installed|Sprayed|Checked|Cleared)\b/;
@@ -44,4 +44,16 @@ test('the stop shows the instruction while the protocol keeps the wording the re
   ]);
   expect(procedure.conditional[0]).toMatch(/^Apply WDG/);
   expect(visit.primary).toContain('Swept eaves, window frames, door frames, and lanai');
+});
+
+test('the office pages read a copy as instructions and never change the shared protocol', () => {
+  const before = JSON.stringify(protocols);
+  const [visit] = programToRead(protocols.pest).visits;
+  expect(visit.primary.split('\n')[0]).toBe('Treat the exterior perimeter band');
+  expect(visit.secondary).toContain('Place insect monitoring glue boards');
+  expect(visitToRead(null)).toBeNull();
+  for (const [key, program] of Object.entries(protocols)) {
+    if (key !== 'pest') expect(programToRead(program)).toEqual(program);
+  }
+  expect(JSON.stringify(protocols)).toBe(before);
 });

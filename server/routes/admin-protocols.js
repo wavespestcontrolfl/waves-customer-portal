@@ -45,6 +45,7 @@ const { activeProtocolProducts } = require('../services/lawn-protocol-retired');
 const { fertilizerSafetyRules } = require('../services/lawn-fertilizer-safety');
 const jobCard = require('../services/job-card');
 const { loadVisitSop } = require('../services/visit-sop');
+const { programToRead, visitToRead } = require('../config/protocol-step-instructions');
 const stepReports = require('../services/sop-step-reports');
 const { currentStockOutlook } = require('../services/procurement/stock-outlook');
 const pestPhotos = require('../services/pest-id-photos');
@@ -1046,8 +1047,8 @@ router.get('/match', async (req, res, next) => {
     res.json(protocolCatalogForViewer(req, {
       serviceType,
       programKey: result.programKey,
-      program: result.program,
-      matchedVisit: result.matchedVisit,
+      program: programToRead(result.program),
+      matchedVisit: visitToRead(result.matchedVisit),
       matched: result.matched,
       reason: result.reason,
     }));
@@ -2465,7 +2466,7 @@ router.get('/programs', async (req, res, next) => {
     const { track, program } = req.query;
 
     if (program && PROGRAM_KEYS.includes(program) && protocols[program]) {
-      const data = await attachMixRateLabelLinks(protocols[program]);
+      const data = programToRead(await attachMixRateLabelLinks(protocols[program]));
       return res.json(protocolCatalogForViewer(req, { program: program === 'tree_shrub' ? {
         ...data, fieldGuideEnabled: true,
         visits: data.visits.map(visit => ({ ...visit, fieldGuide: treeShrubFieldGuide(visit) })),
