@@ -1,0 +1,65 @@
+// A general pest stop sprays outside from two tanks, one after the other (protocol approved 2026-12-02): Taurus SC on the
+// foundation, then, after a rinse or in a second tank, LESCO Crosscheck Plus on the 6 ft band. Each tank's gallons come from
+// the distance around the home at that label's own spray volume, rounded down to a quarter gallon. The Job tab, Waves AI and
+// the close-out all read these numbers.
+
+const TAURUS_FT_PER_GAL = 320; // label: 2 qt per 160 ft of foundation, 1 ft up and 1 ft out
+const BAND_FT = 6;
+const BAND_GAL_PER_SQFT = 1.5 / 1000; // at 0.625 fl oz per gal this is 0.94 fl oz per 1,000 sq ft; the label allows 1
+const FULL_TANK = 4; // the FlowZone holds 4 gal: a bigger job is a second fill, never a double dose in one tank
+
+export const PER_GALLON = { taurus: 0.4, crosscheck: 0.625, surfactant: 0.0625 };
+// A home with no size on file. client/src/lib/pest-default-mix.js states the amounts it gives.
+export const DEFAULT_HOME_FEET = 240;
+const PICKER_FEET = [150, 200, DEFAULT_HOME_FEET, 300, 400];
+
+const quarterDown = (gallons) => Math.max(0.25, Math.floor(gallons * 4 + 1e-9) / 4);
+export const tankFills = (gallons) => (gallons > FULL_TANK ? [FULL_TANK, ...tankFills(gallons - FULL_TANK)] : [gallons]);
+// Measurable, never over: 1 fl oz and up goes down to the nearest 0.05; less than that is measured in teaspoons.
+export function amountInTank(perGallon, gallons) {
+  const amount = perGallon * gallons;
+  return amount >= 1 ? Math.floor(amount * 20 + 1e-9) / 20 : Math.round(amount * 1000) / 1000;
+}
+const amountFor = (perGallon, gallons) => Math.round(tankFills(gallons).reduce((sum, fill) => sum + amountInTank(perGallon, fill), 0) * 1000) / 1000;
+
+/** The gallons in each tank, and each product's total for the visit in fl oz. */
+export function pestTanks(feet) {
+  const taurusGal = quarterDown(feet / TAURUS_FT_PER_GAL);
+  const crosscheckGal = quarterDown(feet * BAND_FT * BAND_GAL_PER_SQFT);
+  return {
+    taurusGal,
+    crosscheckGal,
+    taurus: amountFor(PER_GALLON.taurus, taurusGal),
+    crosscheck: amountFor(PER_GALLON.crosscheck, crosscheckGal),
+    surfactant: amountFor(PER_GALLON.surfactant, crosscheckGal),
+  };
+}
+
+const toFive = (feet) => Math.max(5, Math.round(feet / 5) * 5);
+const positive = (value) => (Number(value) > 0 ? Math.round(Number(value)) : null);
+
+/** The feet around the home: measured when on file, else worked out from its square feet. */
+export function pestHomeSize(hints) {
+  const homeSqft = positive(hints?.homeSqft);
+  const measured = positive(hints?.linearFtPerimeter);
+  // A house is longer than it is wide, so about a tenth more than the way around a square.
+  const feet = measured || (homeSqft && 4.4 * Math.sqrt(homeSqft));
+  const size = [
+    homeSqft && `Home ${homeSqft.toLocaleString('en-US')} sq ft`,
+    feet && `${measured ? '' : 'about '}${toFive(feet).toLocaleString('en-US')} ft around`,
+  ].filter(Boolean).join(' · ');
+  return { known: Boolean(feet), feet: feet ? toFive(feet) : DEFAULT_HOME_FEET, size: size || 'Home size not on file' };
+}
+
+/** This home's feet with the four nearest other sizes to pick from: five fit one row on a phone. */
+export function pickerFeet(homeFeet) {
+  const away = (feet) => Math.abs(feet - homeFeet);
+  const others = PICKER_FEET.filter((feet) => away(feet) > 20).sort((a, b) => away(a) - away(b) || b - a).slice(0, 4);
+  return [homeFeet, ...others].sort((a, b) => a - b);
+}
+
+const FRACTIONS = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
+export function gallonsText(gallons) {
+  const whole = Math.floor(gallons);
+  return `${whole || ''}${FRACTIONS[gallons - whole] || ''} gal`;
+}

@@ -156,11 +156,11 @@ function PropertySizes({ plan, serviceId, request, onSaved }) {
 
 const TANK = { flex: 1, minHeight: 48, borderRadius: 8, fontSize: 16, fontWeight: 500, cursor: "pointer", border: "1px solid var(--border-strong)", background: "var(--mix-card)", color: "var(--mix-text)" };
 const PICKED = { border: "2px solid var(--waves-ocean, var(--mix-text))", background: "var(--waves-ice, var(--surface-hover, transparent))", color: "var(--waves-ocean, var(--mix-text))" };
-export function TankPicker({ tanks = [1, 4, 110], gallons, onPick }) {
+export function TankPicker({ tanks = [1, 4, 110], gallons, onPick, label = "Tank size", unit = "gal" }) {
   return (
-    <div role="group" aria-label="Tank size" style={{ display: "flex", gap: 8, marginBottom: 8 }}>
+    <div role="group" aria-label={label} style={{ display: "flex", gap: 8, marginBottom: 8 }}>
       {tanks.map((tank) => (
-        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank} gal</button>
+        <button key={tank} type="button" aria-pressed={tank === gallons} onClick={() => onPick(tank)} style={{ ...TANK, ...(tank === gallons ? PICKED : {}) }}>{tank} {unit}</button>
       ))}
     </div>
   );

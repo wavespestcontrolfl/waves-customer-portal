@@ -23,6 +23,8 @@ const TAURUS_LOW_RATE_SINCE = '2026-11-20';
 // 1.6 fl oz per 4 gal: the house concentration and the house amount.
 const LOW_RATE_MAX_FL_OZ_PER_GAL = 0.4;
 const HOUSE_TAURUS_FL_OZ = 1.6;
+// Since 2026-12-23 Taurus has its own tank, still 0.4 fl oz per gal: the close-out opens on 0.3 fl oz in ¾ gal (pest-default-mix.js).
+const HOUSE_TAURUS_TANK_FL_OZ = 0.3;
 const HIGH_DILUTION_PERCENT = 0.06;
 const TSP_PER_FL_OZ = 6;
 // Float slack for converted amounts (9.6 tsp is 1.5999999999999999 fl oz).
@@ -72,8 +74,8 @@ function dilutionPercent(text) {
   return match ? positive(match[1]) : null;
 }
 
-/** Whether a fl oz amount is the 1.6 fl oz house mix. */
-const isHouseTaurusFlOz = (flOz) => Math.abs(flOz - HOUSE_TAURUS_FL_OZ) < FL_OZ_EPSILON;
+/** Whether a fl oz amount is the house mix: today's own tank, or the 1.6 fl oz of a draft from before it. */
+const isHouseTaurusFlOz = (flOz) => [HOUSE_TAURUS_FL_OZ, HOUSE_TAURUS_TANK_FL_OZ].some((house) => Math.abs(flOz - house) < FL_OZ_EPSILON);
 /** Whether an amount of product is more than the house mix, beyond the ledger's rounding of that column in its unit. */
 function aboveHouse(value, unit, { decimals, nullUnitIsFlOz = false }) {
   const flOz = flOzAmount(value, unit, { nullUnitIsFlOz });

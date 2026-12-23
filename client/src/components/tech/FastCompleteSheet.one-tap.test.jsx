@@ -77,7 +77,7 @@ const SERVICE = {
 
 async function openSheet(request, props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled {...props} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
 }
 const writeNote = () => fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
 const reportCalls = (request) => request.bodies('/generate-report');
@@ -155,7 +155,7 @@ describe('one-tap: the photo and trace reads hold nothing', () => {
   const openWithFullForm = async (request) => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} voiceFillEnabled />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     return onFullForm;
   };
   const sentBody = async (request) => {
@@ -314,7 +314,7 @@ describe('one-tap: the trace is optional', () => {
   test('a visit that cannot be traced still takes typed feet, with no Full form hold and no hold at all', async () => {
     const request = makeRequest({ facts: PERIMETER });
     render(<FastCompleteSheet service={{ ...SERVICE, traceEligible: false }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText('1.6 fl oz');
+    await screen.findByText('1¾ tsp');
     writeNote();
     await openReport();
     expect(screen.queryByText('Type the feet you sprayed, or trace it.')).toBeNull();

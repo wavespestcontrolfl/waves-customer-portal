@@ -1360,9 +1360,9 @@ it('gallons replace a seeded pest-mix total', async () => {
   // lib/pest-default-mix — supersedes the generic 2026-08-29 placeholder).
   const surfactant = { id: 'mix-surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', default_unit: 'fl_oz/gal', default_rate: '0.5' };
   render(<CompletionPanel service={pest} products={[surfactant]} onClose={() => {}} onSubmit={submit} />);
-  // Seeded at the house total of 0.25, with a per-gallon rate.
+  // Seeded at the house total of 0.125, with a per-gallon rate.
   await waitFor(() => expect(totals()).toHaveLength(1));
-  expect(totals()[0].value).toBe('0.25');
+  expect(totals()[0].value).toBe('0.125');
   fireEvent.change(screen.getAllByPlaceholderText('Gal')[0], { target: { value: '10' } });
   await waitFor(() => expect(totals()[0].value).toBe('5'));
   // Derived from here on: a correction tracks rather than sticking at 5.

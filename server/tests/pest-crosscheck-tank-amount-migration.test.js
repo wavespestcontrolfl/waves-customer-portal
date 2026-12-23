@@ -3,8 +3,6 @@
 const mockRecordAuditEvent = jest.fn(async () => {});
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: (...args) => mockRecordAuditEvent(...args) }));
 
-const fs = require('fs');
-const path = require('path');
 const migration = require('../models/migrations/20261126220000_pest_crosscheck_tank_amount.js');
 
 const same = (rowValue, value) => (typeof value === 'number' ? Number(rowValue) === value : rowValue === value);
@@ -93,12 +91,5 @@ describe('20261126220000 regular pest Crosscheck cost rows at the tank amount', 
     await migration.down(knex);
     expect(JSON.stringify(db)).toBe(after);
     expect(mockRecordAuditEvent).toHaveBeenCalledTimes(3);
-  });
-
-  test('the amount written is the close-out house mix amount the client carries', () => {
-    // The client module is ESM, so the total is read from its source.
-    const mix = fs.readFileSync(path.join(__dirname, '../../client/src/lib/pest-default-mix.js'), 'utf8');
-    const crosscheck = mix.match(/pattern: \/\^lesco[^,]+\/i, totalAmount: ([\d.]+)/);
-    expect(Number(crosscheck[1])).toBe(migration.AMOUNT_AFTER);
   });
 });

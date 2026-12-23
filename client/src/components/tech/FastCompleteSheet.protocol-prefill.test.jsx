@@ -125,7 +125,7 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     expect(screen.getByLabelText('Unit for Topchoice Granular Insecticide').value).toBe('lb');
   });
 
-  test('General Pest on >3,500 sq ft home shows 1.5x 6-gal toggle chip and scales house mix cleanly', async () => {
+  test('General Pest on an unsized sheet takes the two tanks for its home in one tap, and another size in one more', async () => {
     const svc = {
       id: 'svc-gp', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest',
       reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed',
@@ -138,19 +138,18 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    const toggleBtn = await screen.findByRole('button', { name: 'Scale to 6 gal mix (1.5x · 3,900 sq ft)' });
-    fireEvent.click(toggleBtn);
+    fireEvent.click(await screen.findByRole('button', { name: 'This home, 275 ft' }));
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('2.4');
+    expect(screen.getByLabelText('Taurus SC').value).toBe('1.8');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('3.75');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('2.25');
+    expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.85');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Using 6 gal (1.5x · 3,900 sq ft) — tap for 4 gal' }));
-    expect(screen.getByLabelText('Taurus SC').value).toBe('1.6');
+    fireEvent.click(screen.getByRole('button', { name: '400 ft' }));
+    expect(screen.getByLabelText('Taurus SC').value).toBe('3');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
-    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.5');
+    expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('1.31');
   });
 
   test('Bee/Wasp shows 1-tap protocol picker pills with blank seeded products', async () => {

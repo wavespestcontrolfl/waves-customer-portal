@@ -84,7 +84,7 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByText('1.6 fl oz');
+  await screen.findByText('1¾ tsp');
 }
 async function generate(label = 'Generate AI report') {
   if (label === 'Generate AI report') {
@@ -141,7 +141,7 @@ describe('report flow, voice fill on: products from the note', () => {
     const taurus = sent(request).products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ totalAmount: 6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // a product the note did not name keeps the amount it opened with
-    expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 2.5, amountUnit: 'fl_oz' });
+    expect(sent(request).products.find((p) => p.productId === 'talstar')).toMatchObject({ totalAmount: 1.25, amountUnit: 'fl_oz' });
   });
 
   test('a product the note names that is not on the sheet is added, and the report is written with it', async () => {
@@ -243,7 +243,7 @@ describe('report flow, voice fill on: products from the note', () => {
     expect(completeButton().disabled).toBe(false);
     fireEvent.click(completeButton());
     await screen.findByTestId('fast-complete-sent');
-    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 1.6 });
+    expect(sent(request).products.find((p) => p.productId === 'taurus')).toMatchObject({ totalAmount: 0.3 });
   });
 
   test('the gate going off since the sheet opened (404) stops the read, and the report is still written', async () => {

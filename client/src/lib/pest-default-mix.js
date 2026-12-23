@@ -37,14 +37,18 @@
 // same three products — its payload records rates only, so the totals
 // live on the full form. Everything stays editable/deselectable on both.
 
+// Owner 2026-12-23: two tanks, Taurus first, then Crosscheck after a rinse (the protocol approved 2026-12-02), so the totals
+// above no longer share 4 gal. The strengths are unchanged (0.4, 0.625 and 0.0625 fl oz per gal); the totals below are what
+// a home 240 ft around takes: ¾ gal of Taurus, 2 gal of Crosscheck with the surfactant (pest-tanks.js sizes any other home).
+
 // Matching is by EXACT catalog identity — an entry whose row is missing
 // (renamed/retired) is skipped, never substituted (codex P1 on #3611: a
 // broad /surfactant/ fallback could silently auto-record the LESCO lawn
 // surfactant as the applied chemical at the pest total).
 export const PEST_DEFAULT_MIX = [
-  { pattern: /^taurus\s*sc\b/i, totalAmount: 1.6 },
-  { pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 2.5 },
-  { pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.25 },
+  { pattern: /^taurus\s*sc\b/i, totalAmount: 0.3 },
+  { pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 1.25 },
+  { pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.125 },
 ];
 
 // Everything the mix must NOT seed on: other service lines (lawn, T&S,

@@ -323,7 +323,7 @@ function rowRate(row, sprayMethod) {
   // The house mix's Taurus row is mixed at the house concentration (1.6 fl oz in 4 gal = 0.4 fl oz/gal, 0.03%,
   // owner ruling 2026-11-19): a per-gallon catalog rate (0.8, the 0.06% rate) would record a stronger mix than
   // went out, and the yearly label count reads the recorded concentration. The 0.4 is inferred from the house
-  // amount, so it holds only while the amount is still 1.6 fl oz: an edited amount sends no inferred rate, and
+  // amount, so it holds only while the amount is still the house amount: an edited amount sends no inferred rate, and
   // the count (and the warning) read the amount.
   const houseTaurus = !row.added && isTaurusProduct(row.product) && isFlOzPerGal(rateUnit);
   const seedRate = houseTaurus
