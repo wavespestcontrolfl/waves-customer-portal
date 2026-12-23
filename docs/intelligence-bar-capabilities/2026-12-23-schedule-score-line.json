@@ -1,0 +1,3 @@
+[
+  {"id":"4c12d0ba1ad9cd10ddf7a2d2","module":"FieldNotices.jsx","ui":{"file":"client/src/pages/admin/FieldNotices.jsx","line":34,"handler":"ScoreLine"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"jOYOPtCpwYVi0rRGN8NjacaSq0_VS6jnwY5MXrCb-6M","exception":{"review":"client/src/pages/admin/FieldNotices.test.jsx; docs/design/decisions/2026-12-23-technicians-open-on-their-route.md","reason":"The same read-only GET /api/tech/rewards-scoreboard the Scoreboard tab makes, own numbers only, now also behind the score line above a technician's route. Changes nothing."}}
+]

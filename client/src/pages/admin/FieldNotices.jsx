@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { ChevronDown } from "lucide-react";
-import { useOutletContext } from "react-router-dom";
+import { ChevronDown, ChevronRight, Star } from "lucide-react";
+import { Link, useOutletContext } from "react-router-dom";
 import { adminFetch } from "../../utils/admin-fetch";
 import useStaffDocumentsAvailable from "../../hooks/useStaffDocumentsAvailable";
 import OnboardingCard from "../../components/staffDocuments/OnboardingCard";
@@ -25,7 +25,28 @@ function useTechLine() {
   return line;
 }
 
-// One line for the alerts and unfinished visits, so the scoreboard shows under it (owner 2026-12-23).
+// This month's score and reviews, as the scoreboard shows them. It opens the board. The numbers fill in on a line that is
+// already there, so the route under it does not move. They are read once: the board is a slow read.
+function ScoreLine() {
+  const [board, setBoard] = useState(null);
+  useEffect(() => {
+    let live = true;
+    adminFetch("/tech/rewards-scoreboard").then((d) => { if (live) setBoard(d?.scoreboard || null); }).catch(() => {});
+    return () => { live = false; };
+  }, []);
+  const score = board?.monthly?.score;
+  const reviews = board?.reviews?.countedCount;
+  return (
+    <Link to="/admin/dispatch?tab=scoreboard" className="tf-notice-line">
+      <Star aria-hidden="true" />
+      <span>{score == null ? "Scoreboard" : `${board.monthLabel.split(" ")[0]} score ${Math.round(score * 10) / 10}`}</span>
+      {reviews > 0 && <span className="tf-score-reviews">{reviews} {reviews === 1 ? "review" : "reviews"}</span>}
+      <ChevronRight aria-hidden="true" />
+    </Link>
+  );
+}
+
+// One line for the alerts and unfinished visits, so the route shows under it (owner 2026-12-23).
 function NoticeLine({ total, late, open, onToggle }) {
   if (!total) return null;
   return (
@@ -37,9 +58,9 @@ function NoticeLine({ total, late, open, onToggle }) {
   );
 }
 
-// What waits for a technician, above their scoreboard and schedule. These cards showed on Today alone, and a
-// technician works from Schedule (owner 2026-12-21). Each is absent until it has something to say.
-export default function FieldNotices({ onVisitMoved }) {
+// A technician's score and what waits for them, above their route (owner 2026-12-23). Each card is absent until it has
+// something to say.
+export default function FieldNotices({ hasScoreboard, onVisitMoved }) {
   const { user } = useOutletContext() || {};
   // A reply in flight holds the page, as on Today: leaving would lose whether it was sent.
   const lock = useTechNavigationLock();
@@ -53,6 +74,7 @@ export default function FieldNotices({ onVisitMoved }) {
   const [unfinished, setUnfinished] = useState(0);
   return (
     <div className="tech-field tf-page tf-landing-notices" onClickCapture={holdLinks}>
+      {hasScoreboard && <ScoreLine />}
       <NoticeLine total={notices.total + unfinished} late={notices.late} open={open} onToggle={() => setOpen(!open)} />
       <TechNoticeFeed collapsed={!open} onCount={setNotices} techLine={techLine} onReplySending={lock?.setNavigationBusy} navigationBusy={busy} onVisitMoved={onVisitMoved} />
       <UnfinishedVisits collapsed={!open} onCount={setUnfinished} busy={busy} />
