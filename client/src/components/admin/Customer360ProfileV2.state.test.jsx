@@ -470,14 +470,14 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByLabelText('2 conversations needing a reply');
     const historySizes = () => fetch.mock.calls.filter(([url]) => String(url).includes('/customer-a/comms?'))
       .map(([url]) => new URL(String(url), 'https://example.test').searchParams.get('limit'));
-    await waitFor(() => expect(historySizes()).toEqual(['1']));
+    await waitFor(() => expect(historySizes()).toEqual(['10']));
     expect(read).toBe(false);
     container.querySelector('.c360-panel').scrollTo = vi.fn();
     fireEvent.click(screen.getByRole('button', { name: /Text.*2 conversations needing a reply/ }));
     await screen.findByRole('textbox', { name: 'Text message' }, { timeout: 5000 });
     await waitFor(() => expect(screen.queryByLabelText('2 conversations needing a reply')).not.toBeInTheDocument());
     expect(read).toBe(true);
-    expect(historySizes()).toEqual(['1', '50']);
+    expect(historySizes()).toEqual(['10', '50']);
     const readCall = fetch.mock.calls.find(([url]) => String(url).endsWith('/messages/read'));
     expect(JSON.parse(readCall[1].body)).toEqual({ messageIds: ['message-a'], ...readScope });
     const draft = screen.getByRole('textbox', { name: 'Text message' });

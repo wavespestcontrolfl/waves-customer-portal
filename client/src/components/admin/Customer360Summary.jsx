@@ -32,10 +32,10 @@ function billingItems({ customer, balance, alerts }) {
 }
 
 function waitingExcerpt({ comms, loading, error }) {
-  if (error) return "Open the conversation to read it.";
   if (loading) return "Loading…";
-  const latest = comms.find((item) => item.direction === "inbound");
-  return latest && (latest.aiSummary || latest.body || "Attachment");
+  // The newest entry can be a call or our own text, so find the text that waits.
+  const waiting = !error && comms.find((item) => item.channel === "sms" && item.direction === "inbound" && !item.isRead && !item.courtesyOnly);
+  return waiting ? waiting.aiSummary || waiting.body || "Attachment" : "Open the conversation to read it.";
 }
 
 // Only what someone has to act on; with nothing waiting it is not there.

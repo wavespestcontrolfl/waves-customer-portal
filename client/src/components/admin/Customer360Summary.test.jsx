@@ -73,6 +73,17 @@ describe("Customer360Summary needs attention", () => {
     expect(onMessage).toHaveBeenCalledTimes(1);
   });
 
+  it("previews the unread text, not a newer call or a text already read", () => {
+    const call = { id: "c1", channel: "voice", direction: "inbound", aiSummary: "Asked about a bill" };
+    const read = { ...inbound, id: "m0", body: "Thanks for coming", isRead: true };
+    renderSummary({ unread: 1, comms: [call, read, inbound] });
+    expect(screen.getByText("Gate is open")).toBeInTheDocument();
+    expect(screen.queryByText("Asked about a bill")).not.toBeInTheDocument();
+    cleanup();
+    renderSummary({ unread: 1, comms: [call, read] });
+    expect(screen.getByText("Open the conversation to read it.")).toBeInTheDocument();
+  });
+
   it("says where to read a waiting text whose history failed to load", () => {
     renderSummary({ isAdmin: true, unread: 1, commsError: "Network error", balance: clear });
     expect(screen.getByText("Open the conversation to read it.")).toBeInTheDocument();

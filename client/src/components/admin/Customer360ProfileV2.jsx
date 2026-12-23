@@ -9378,7 +9378,7 @@ function useCustomerMessages({
   const previewOnly = isAdmin && !messageOpened;
   const threadWanted = !loading;
   const adminHistory = useCustomerHistory({
-    customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 1 : 50,
+    customerId, kind: "comms", enabled: isAdmin && threadWanted, pageSize: previewOnly ? 10 : 50,
     query: new URLSearchParams({ channel: commsChannel }).toString(),
     revision: `${profileReloadKey}:${commsRevision}`,
   });
