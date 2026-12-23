@@ -200,12 +200,13 @@ describe('contactDecoderGate', () => {
   const asr = (text) => ({ ok: true, headers: { get: () => 'application/json' }, json: async () => ({ text }) });
   beforeEach(() => {
     process.env.OPENAI_API_KEY = 'test';
+    process.env.OPENAI_CONTACT_PASS_MODEL = 'gpt-transcribe'; // Google has its own suite: call-contact-pass.test.js
     process.env.TWILIO_ACCOUNT_SID = 'ACtest00000000000000000000000000';
     process.env.TWILIO_AUTH_TOKEN = 'token';
     db.__state.customer = { last_name: 'Serov' };
     global.fetch = jest.fn();
   });
-  afterEach(() => { global.fetch = realFetch; });
+  afterEach(() => { global.fetch = realFetch; delete process.env.OPENAI_CONTACT_PASS_MODEL; });
 
   test('a second-pass transcript or a dictation signal runs the decoder with no late pass', async () => {
     expect(await contactDecoderGate({ ...base(), transcription: COLLAPSED, contactPassTranscript: 'second' })).toEqual({ ...OFF, run: true });
