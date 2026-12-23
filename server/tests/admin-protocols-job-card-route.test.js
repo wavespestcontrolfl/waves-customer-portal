@@ -91,6 +91,22 @@ describe('job-card routes', () => {
     expect(response.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   });
 
+  test('readiness adds each low product’s place on the order list, and keeps the warning when that read fails', async () => {
+    process.env.GATE_JOB_CARD = 'true';
+    const queue = require('../services/inventory-restock-queue');
+    const stock = [{ productId: 'taurus', name: 'Taurus SC', status: 'low', note: '20 fl oz left' }];
+    jobCard.buildJobCard.mockResolvedValue({ serviceId: SERVICE_ID, issues: [], stock });
+    const order = { orderSize: null, onList: 'Asked', request: null };
+    const read = jest.spyOn(queue, 'orderStateFor').mockResolvedValueOnce(new Map([['taurus', order]]));
+    db.ownedRow = { id: SERVICE_ID };
+    const [visit] = (await run('/job-card/readiness', { serviceIds: SERVICE_ID, __tech: true })).body.visits;
+    expect(read).toHaveBeenCalledWith(['taurus'], expect.objectContaining({ isAdmin: false }));
+    expect(visit).toMatchObject({ ordersReadAt: expect.any(String), stock: [{ ...stock[0], order }] });
+    read.mockRejectedValueOnce(new Error('down'));
+    expect((await run('/job-card/readiness', { serviceIds: SERVICE_ID })).body.visits[0].stock).toEqual([{ ...stock[0], order: null }]);
+    read.mockRestore();
+  });
+
   test('readiness withholds another technician’s visit and a visit reassigned while building', async () => {
     process.env.GATE_JOB_CARD = 'true';
     db.ownedRow = null;

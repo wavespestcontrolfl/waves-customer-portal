@@ -67,6 +67,9 @@ function outsideTank(card, picked) {
   return { sized_from: picked ? "Picked by the technician" : plan.size, gallons, fills_gal: tankFills(gallons), mix, skip_today: plan.skip };
 }
 
+// Whether the Job tab already gives a protocol row's amount and warning, so the Protocol tab need not repeat them.
+export const isOnJobTab = (card, row) => (card.products || []).some((product) => String(product.id) === String(row.productId) && visitProductRates(card.protocol, product).length > 0);
+
 // The open visit's products and rates, sent with each question so Waves AI answers from the card on screen.
 // `pending`: the card is being read again, so its amounts belong to the old selection and none is sent.
 export function visitProtocolForAsk(card, pending = false, pickedGallons = null) {
