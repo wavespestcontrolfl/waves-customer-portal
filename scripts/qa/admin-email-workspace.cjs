@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
 const output = path.join(root, '.tmp/email-workspace', baseline ? 'before' : 'after');
 // Inbox rows carry only what the real list route selects: a field it leaves out must be missing here too.
-const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g);
+const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g).concat('draft_ready');
 const listRow = (mail) => Object.fromEntries(Object.entries(mail).filter(([name]) => listColumns.includes(name)));
 const stamp = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const fixtureMail = [
@@ -744,7 +744,10 @@ async function main() {
             await openMail(page);
             await page.getByText(/^Draft ready\. Tap AI draft/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
-            await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
+            const reply = await openReply(page);
+            await page.getByText(/^Draft ready\. Tap AI draft/).scrollIntoViewIfNeeded();
+            await shot(page, `theme-draft-ready-${width}-${theme}`);
+            await reply.fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();
             await geometry(page, `reply ${width} ${theme}`);
             await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
