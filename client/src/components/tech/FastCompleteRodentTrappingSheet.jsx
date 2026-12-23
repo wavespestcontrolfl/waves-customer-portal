@@ -49,7 +49,7 @@ function reminderFor({ visit, counts, level, heard, countOut }) {
 }
 
 export default function FastCompleteRodentTrappingSheet(props) {
-  return <TermiteSheet {...props} work={WORK} contextPath="rodent-trapping" serviceLine="rodent" form={TrappingForm} />;
+  return <TermiteSheet {...props} work={WORK} contextPath="rodent-trapping" serviceLine="rodent" fullFormAlways form={TrappingForm} />;
 }
 
 function TrappingForm(props) {

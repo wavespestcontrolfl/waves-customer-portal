@@ -21,7 +21,7 @@ vi.mock('./SchedulePage', () => ({
 vi.mock('../../components/tech/FastCompleteTermiteTreatmentSheet', () => ({
   default: ({ service, onCompleted, onFullForm }) => (
     <div>
-      Termite sheet for {service.id}
+      Termite sheet for {service.id} <span data-testid="sheet-phone">{service.customerPhone}</span>
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Sheet completed unpaid</button>
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoiceStatus: 'paid' })}>Sheet completed paid</button>
       <button type="button" onClick={onFullForm}>Sheet full form</button>
@@ -82,9 +82,10 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.clearAllMocks(); });
 
 describe('Dispatch completion routing for termite treatments', () => {
   it('opens the sheet, not CompletionPanel, for an eligible open visit', async () => {
-    mount([visit('svc-termite-on')]);
+    mount([visit('svc-termite-on', { customerPhone: '+19415550100' })]);
     fireEvent.click(await screen.findByRole('button', { name: 'Open mobile svc-termite-on' }));
     expect(await screen.findByText('Termite sheet for svc-termite-on')).toBeInTheDocument();
+    expect(screen.getByTestId('sheet-phone')).toHaveTextContent('+19415550100');
     expect(screen.queryByText(/Completion panel/)).not.toBeInTheDocument();
   });
 
