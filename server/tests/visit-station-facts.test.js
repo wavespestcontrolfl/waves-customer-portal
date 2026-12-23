@@ -57,7 +57,7 @@ jest.mock('../services/service-completion-profiles', () => ({
 }));
 const { dispatchWithFallback } = require('../services/llm/call');
 const {
-  readStationExceptions, verifyStationExceptions, stationChecksWriterLines, stationReadVerdict, namableStations, stationFactsSchema, STATION_SHEET_PROGRAMS, EXCEPTION_STATUSES,
+  readStationExceptions, verifyStationExceptions, stationChecksWriterLines, inspectionChecksWriterLines, stationReadVerdict, namableStations, stationFactsSchema, STATION_SHEET_PROGRAMS, EXCEPTION_STATUSES,
 } = require('../services/visit-station-facts');
 const router = require('../routes/admin-dispatch');
 
@@ -741,6 +741,18 @@ describe('stationChecksWriterLines: the tech\'s statuses for the report writer',
     });
   });
 
+  test('an inspection only names the stations checked, OK included, and claims no other', () => {
+    const inspected = (checks) => inspectionChecksWriterLines({ type: 'termite_bait_station' }, checks);
+    const result = inspected([{ number: 4, status: 'activity' }, { number: 2, status: 'ok' }, { number: 6, status: 'inaccessible' }]);
+    expect(result.completed).toBe('');
+    expect(result.observed).toMatch(/inspection only\. Stations checked: station 2: checked and is OK; station 4: termite activity.*station 6: could not be reached or checked\. No other station was checked/);
+    expect(result.observed).not.toMatch(/Every other station was checked and is OK/);
+    expect(result.fallbackActions).toEqual(['Inspected stations 2, 4']);
+    expect(result.fallbackObservations).toEqual(['Termite activity was found at station 4', 'Could not reach station 6', 'No concerns at station 2']);
+    expect(inspected([])).toMatchObject({ fallbackActions: [], fallbackObservations: [] });
+    expect(inspected([{ number: 2, status: 'moved' }]).observed).toBe('');
+  });
+
   test('adds nothing with the gate off, for a trap check or another form, or for anything that is not a clean list', () => {
     const none = { completed: '', observed: '', fallbackActions: [], fallbackObservations: [] };
     expect(lines('rodent_trapping', [{ number: 2, status: 'activity' }])).toEqual(none);
@@ -855,6 +867,15 @@ describe('the sheet\'s station write in the completion transaction', () => {
     TermiteStations.syncStationsForCompletion.mockResolvedValue({ checksApplied: 1, skipped: ['station:b'] });
     await expect(writeSheetStationChecksInCompletion({}, args)).rejects.toMatchObject({ code: 'station_checks_write_failed' });
     expect(stationRosterRefusalResponse({ code: 'station_checks_write_failed' })).toMatchObject({ status: 503, body: { code: 'station_checks_write_failed' } });
+  });
+
+  test('an inspection only writes just the stations the sheet marks checked, and nothing when there are none', async () => {
+    const spy = jest.spyOn(TermiteStations, 'syncStationsForCompletion').mockResolvedValue({ checksApplied: 1, skipped: [] });
+    await writeSheetStationChecksInCompletion({}, { ...args, visitOutcome: 'inspection_only' });
+    expect(spy.mock.calls[0][1].entries).toEqual([{ id: 'b', status: 'activity', touched: true }]);
+    spy.mockClear();
+    expect(await writeSheetStationChecksInCompletion({}, { ...args, visitOutcome: 'inspection_only', termiteStations: [{ id: 'a', status: 'ok' }, { id: 'b', status: 'ok' }] })).toBeNull();
+    expect(spy).not.toHaveBeenCalled();
   });
 
   test('a full write returns; the full form\'s body (no marker), a visit not performed and a body with a move or retire are left to the post-commit sync', async () => {

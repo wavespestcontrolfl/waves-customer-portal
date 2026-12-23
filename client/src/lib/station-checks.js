@@ -183,6 +183,29 @@ export function tapStationMark(marks, id) {
   return { statuses, quotes, picked: { ...marks.picked, [key]: true } };
 }
 
+// The stations this visit has a word on, { id -> status }. A completed visit checked
+// every station, so only the exceptions are named. An inspection only checked just the
+// stations the tech tapped (OK included) or the note named: no other is claimed.
+export function checkedStatuses(marks, inspectionOnly) {
+  if (!inspectionOnly) return marks.statuses;
+  return { ...Object.fromEntries(Object.keys(marks.picked).map((id) => [id, "ok"])), ...marks.statuses };
+}
+
+// A tap on an inspection's station: not checked, OK, then the cycle, and past "No
+// access" not checked again (a station tapped by mistake can be taken back).
+export function tapInspectedStation(marks, id) {
+  const key = String(id);
+  if (checkedStatuses(marks, true)[key] === undefined) return { ...marks, picked: { ...marks.picked, [key]: true } };
+  const next = tapStationMark(marks, key);
+  if (marks.statuses[key] && !next.statuses[key]) delete next.picked[key];
+  return next;
+}
+
+// "All stations checked": every station with nothing on it yet is OK.
+export function checkEveryStation(marks, ids) {
+  return { ...marks, picked: { ...marks.picked, ...Object.fromEntries(ids.map((id) => [String(id), true])) } };
+}
+
 // The tech flags a station the note did not name: activity (consumption for
 // the rodent program), the first step of the cycle.
 export function flagStationMark(marks, id) {

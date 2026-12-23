@@ -552,16 +552,78 @@ describe('the typed read and the station read are independent: all four combinat
   }, 30000);
 });
 
+describe('a visit the tech closes as an inspection only', () => {
+  const outcome = (name) => within(screen.getByRole('group', { name: 'Visit' })).getByRole('button', { name });
+  const station = (name) => within(stationsCard()).getByRole('button', { name });
+  const CLEAN = { ...TERMITE_READ, stationExceptions: [] };
+
+  test('says it is not billed, and records and counts only the stations tapped or named in the note', async () => {
+    const request = makeRequest();
+    await openSheet(request);
+    expect(outcome('Completed').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.queryByText(/won’t be billed/)).toBeNull();
+    fireEvent.click(outcome('Inspection only'));
+    expect(screen.getByText('This visit won’t be billed.')).toBeTruthy();
+    expect(within(stationsCard()).getByText('0 of 4 stations checked')).toBeTruthy();
+    fireEvent.click(station('Station 1'));
+    expect(station('Station 1: OK').getAttribute('aria-pressed')).toBe('true');
+    await generate();
+    // Station 1 tapped, 2 and 3 named by the note; station 4 is never claimed.
+    expect(within(stationsCard()).getByText('3 of 4 stations checked')).toBeTruthy();
+    const written = request.bodies('generate-report')[0];
+    expect(written.stationInspectionOnly).toBe(true);
+    expect(written.stationChecks).toEqual([{ number: 1, status: 'ok' }, { number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
+    const body = await send(request);
+    expect(body.visitOutcome).toBe('inspection_only');
+    expect(body.includePayLink).toBe(false);
+    expect(body.termiteStations.map(({ status, touched }) => [status, touched === true])).toEqual([['ok', true], ['activity', true], ['serviced', true], ['ok', false]]);
+    expect(body.stationRosterSeen).toHaveLength(4);
+    expect(body.structuredFindings.values).toMatchObject({ total_stations: '4', stations_checked: '3', stations_with_activity: '1', stations_inaccessible: '0' });
+  }, 30000);
+
+  test('with nothing checked the send waits; "All stations checked" checks them all, and the report is written again', async () => {
+    const request = makeRequest({ typedFacts: CLEAN });
+    await openSheet(request);
+    fireEvent.click(outcome('Inspection only'));
+    await generate('Looked around. Light feeding, previous feeding noted.');
+    expect(sendButton().disabled).toBe(true);
+    expect(screen.getByText('Tap each station you checked.')).toBeTruthy();
+    fireEvent.click(station('All stations checked'));
+    expect(within(stationsCard()).getByText('4 of 4 stations checked')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    expect((await send(request)).structuredFindings.values.stations_checked).toBe('4');
+  }, 30000);
+
+  test('back to Completed: billed as before, every station checked, and the report is written again', async () => {
+    const request = makeRequest({ typedFacts: CLEAN });
+    await openSheet(request);
+    fireEvent.click(outcome('Inspection only'));
+    fireEvent.click(station('Station 1'));
+    await generate('Checked. Light feeding, previous feeding noted.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(outcome('Completed'));
+    expect(screen.queryByText(/won’t be billed/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    expect(request.bodies('generate-report')[1]).not.toHaveProperty('stationInspectionOnly');
+    await screen.findByText('Report the customer will see');
+    const body = await send(request);
+    expect(body.visitOutcome).toBe('completed');
+    expect(body.structuredFindings.values.stations_checked).toBe('4');
+  }, 30000);
+});
+
 describe('the Full form stays reachable on a station visit', () => {
   const fullFormButton = () => screen.queryByRole('button', { name: /full form/i });
 
-  test('with the stations loaded and the note read, the header still offers the Full form (add, move and retire a station, inspection only)', async () => {
+  test('it is a link at the bottom of both steps, not in the header', async () => {
     const request = makeRequest();
     await openSheet(request);
-    expect(fullFormButton()).toBeTruthy();
+    expect(fullFormButton().closest('header')).toBeNull();
     await generate();
     expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
-    expect(fullFormButton()).toBeTruthy();
+    expect(fullFormButton().closest('header')).toBeNull();
   }, 30000);
 
   test('a typed visit with no stations flow keeps the rule it had: no Full form until the sheet says it is needed', async () => {

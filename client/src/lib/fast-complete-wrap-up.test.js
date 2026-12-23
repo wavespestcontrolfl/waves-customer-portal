@@ -102,6 +102,7 @@ describe('re-entry seeds and billing facts', () => {
 
   test('a confirmed payer gets the banner; a visit that bills shows no banner without one', () => {
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }).payerBanner).toMatch(/^Billed to Fixture Group/);
+    expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }, true)).toEqual({ willInvoice: false, reviewAwaitsPayment: false, payerBanner: null });
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true })).toEqual({ willInvoice: true, reviewAwaitsPayment: true, payerBanner: null });
     expect(wrapUpBilling(undefined).willInvoice).toBe(false);
   });
