@@ -4,7 +4,7 @@
 
 **Context:** The owner had "no way of going back and seeing the accepted estimate" to check what a customer pays. The menu item was sixth of eight and opened a PDF in a new window, with nothing about the bill.
 
-**Reasoning:** The agreed lines are the ones the staff PDF prints, and each visit's bill is the close-out's own prediction, so the screen computes no price. It says "Different from the quote" only when one line and one bill are the same service and unit; a combined fee, a visit with an add-on, or a monthly rate that may cover another accepted quote is shown and not judged. The separate acceptance record dialog moved into this screen.
+**Reasoning:** The agreed lines are the ones the staff PDF prints, and each visit's bill is the close-out's own prediction, so the screen computes no price. It says "They agreed to" in red under a bill only when one line and one bill are the same service and unit; a combined fee, a visit with an add-on, or a monthly rate that may cover another accepted quote is shown and not judged. The separate acceptance record dialog is gone: its terms, device and record number print in the PDF, one tap away, so the screen says only how and when it was accepted.
 
 An accepted quote's menu also lost what a closed sale cannot use: Schedule once its own visit is booked, Flag as urgent, and Commercial proposal unless it is one.
 

@@ -10,7 +10,7 @@ vi.mock("../staffDocuments/common", () => ({ downloadPdfBlob }));
 
 const ESTIMATE = { id: "estimate-1", customerId: "customer-1", customerName: "Ada Lovelace" };
 const VIEW = {
-  accepted: { at: "2026-12-01T15:00:00.000Z", via: "staff", record: null },
+  accepted: { at: "2026-12-01T15:00:00.000Z", via: "staff" },
   agreed: {
     lines: [{ label: "Pest Control", amount: 94, unit: "per_application", visitsPerYear: 4 }],
     monthlyAverage: 31.33, yearly: 376, setupFee: 99, discount: null,
@@ -30,9 +30,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 it("shows the agreed price, the bill, and the difference between them", async () => {
   show();
   expect(await screen.findByText("$94 per application, 4 a year")).toBeInTheDocument();
-  expect(screen.getByText("$104, invoiced after the visit")).toBeInTheDocument();
-  expect(screen.getByText("Different from the quote: they agreed to $94")).toHaveClass("text-alert-fg");
-  expect(screen.getByText("Pest Control, Dec 29, 2026")).toBeInTheDocument();
+  expect(screen.getByText("$104")).toBeInTheDocument();
+  expect(screen.getByText("They agreed to $94")).toHaveClass("text-alert-fg");
+  expect(screen.getByText("Pest Control, Dec 29")).toBeInTheDocument();
   expect(screen.getByText("$104 due")).toBeInTheDocument();
   expect(screen.getByText(/^Marked won by staff, Dec 1, 2026/)).toBeInTheDocument();
 });
@@ -45,17 +45,26 @@ it("raises no difference when the prices match or could not be compared", async 
   }));
   show();
   expect(await screen.findByText("Could not read this visit's bill")).toBeInTheDocument();
-  expect(screen.queryByText(/Different from the quote/)).toBeNull();
+  expect(screen.queryByText(/^They agreed to \$/)).toBeNull();
 });
 
-it("shows the recorded terms of an online accept", async () => {
-  fetch.mockResolvedValue(reply({
-    ...VIEW,
-    accepted: { at: VIEW.accepted.at, via: "customer", record: { recordId: "ACC-1", termsVersion: "v1", termsText: "Sample terms text.", device: "iPhone", ipMasked: "203.0.x.x" } },
-  }));
+it.each([
+  ["an invoice", { kind: "invoice", amount: 94 }, "$94"],
+  ["Auto Pay", { kind: "auto_charge", amount: 94 }, "$94, Auto Pay"],
+  ["a visit the plan covers", { kind: "covered_membership", amount: null }, "In the monthly plan"],
+  ["a free visit", { kind: "no_charge", amount: 0 }, "No charge"],
+])("says how %s bills", async (_name, bill, text) => {
+  fetch.mockResolvedValue(reply({ ...VIEW, billed: { ...VIEW.billed, invoices: [], visits: [{ ...VIEW.billed.visits[0], differs: null, agreedAmount: null, ...bill }] } }));
   show();
-  expect(await screen.findByText("Sample terms text.")).toBeInTheDocument();
-  expect(screen.getByText(/^Accepted online by the customer/)).toBeInTheDocument();
+  expect(await screen.findByText(text)).toBeInTheDocument();
+});
+
+it("leaves out the bill when no customer is linked, and the customer action with it", async () => {
+  fetch.mockResolvedValue(reply({ ...VIEW, accepted: { at: VIEW.accepted.at, via: "customer" }, billed: null }));
+  show({ estimate: { ...ESTIMATE, customerId: null } });
+  expect(await screen.findByText(/^Accepted online, Dec 1, 2026/)).toBeInTheDocument();
+  expect(screen.queryByText("Billed now")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Customer" })).toBeNull();
 });
 
 it("says why it could not load, and loads on Retry", async () => {
