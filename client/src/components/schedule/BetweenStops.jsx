@@ -13,11 +13,9 @@ import { formatPhone } from '../../lib/formatPhone';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import './RouteFocus.css';
 
-const PATH = '/admin/needs-me/between-stops';
 const REFRESH_MS = 120_000;
 const LATER_KEY = 'waves_between_stops_later';
 const keyOf = (item) => `${item.kind}:${item.id}`;
-const path = (base, id, rest = '') => `${base}/${encodeURIComponent(id)}${rest}`;
 
 // Later hides a card on this phone until tomorrow. It decides nothing.
 function readLater() {
@@ -40,22 +38,22 @@ function answerYes(item) {
   form.append('clientId', item.id);
   form.append('body', 'Yes');
   form.append('replyToId', item.id);
-  return adminFetch(path('/admin/staff-chat/threads', item.technicianId, '/reply'), { method: 'POST', body: form });
+  return adminFetch(`/admin/staff-chat/threads/${encodeURIComponent(item.technicianId)}/reply`, { method: 'POST', body: form });
 }
 
 // The number is read again here, so the question names the one the text goes to. The confirmed words go along: the server
 // refuses the send if the draft no longer says them.
 async function sendText(item, { confirm }) {
-  const draft = await adminFetch(path('/admin/drafts', item.id));
+  const draft = await adminFetch(`/admin/drafts/${encodeURIComponent(item.id)}`);
   if (draft.draftResponse !== item.text) throw new Error('This text changed. Read it again before sending.');
   const to = formatPhone(draft.recipientPhone) || 'the customer';
   if (!(await confirm(`Text ${item.name} at ${to}? "${item.text}"`, { confirmLabel: 'Send it' }))) return false;
-  return adminFetch(path('/admin/drafts', item.id, '/approve'), { method: 'PUT', body: JSON.stringify({ expectedText: item.text }) });
+  return adminFetch(`/admin/drafts/${encodeURIComponent(item.id)}/approve`, { method: 'PUT', body: JSON.stringify({ expectedText: item.text }) });
 }
 
 async function sendPayLink(item, { confirm }) {
   if (!(await confirm(`${item.title}. Send the invoice again with its pay link?`, { confirmLabel: 'Send link' }))) return false;
-  const sent = await adminFetch(path('/admin/invoices', item.invoiceId, '/send'), { method: 'POST', body: JSON.stringify({ resend: true }) });
+  const sent = await adminFetch(`/admin/invoices/${encodeURIComponent(item.invoiceId)}/send`, { method: 'POST', body: JSON.stringify({ resend: true }) });
   // After hours the text waits for the send window: it is on its way.
   if (!sent?.sms?.ok && !sent?.email?.ok && !sent?.queued_delivery) throw new Error('The link was not sent. Open the invoice to see why.');
   return sent;
@@ -155,7 +153,7 @@ function useBetweenStops() {
   const seq = useRef(0);
   const load = useCallback(async () => {
     const mine = ++seq.current;
-    const next = await adminFetch(PATH).catch(() => null);
+    const next = await adminFetch('/admin/needs-me/between-stops').catch(() => null);
     // A read that began before a card was decided would bring it back.
     if (mine !== seq.current) return;
     setData((now) => (Array.isArray(next?.items) ? { items: next.items, failed: next.failed || [] } : { ...now, failed: ['list'] }));
