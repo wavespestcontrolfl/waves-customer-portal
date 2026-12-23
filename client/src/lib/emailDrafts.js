@@ -71,7 +71,7 @@ export function loadEmailDrafts(userId) {
         .map(([key, value]) => [key, { ...value, status: value.status === "running" ? "outcome_unknown" : value.status }]));
     }
   } catch { /* An unavailable/corrupt store must not prevent opening the inbox. */ }
-  activeSession = { userId, drafts, attempts, replyRevisions: {}, saved: true, sending: {}, held: null, uploads: {}, listeners: new Set() };
+  activeSession = { userId, drafts, attempts, replyRevisions: {}, saved: true, sending: {}, held: null, settling: null, uploads: {}, listeners: new Set() };
   syncUnloadWarning(activeSession);
   return activeSession;
 }
@@ -138,7 +138,21 @@ function releaseHeldEmail(session) {
 }
 
 export function sendHeldEmail(session) {
-  releaseHeldEmail(session)?.send();
+  const held = releaseHeldEmail(session);
+  if (!held) return;
+  const settling = Promise.all([session.settling ?? true, held.send()]).then((all) => all.every(Boolean), () => false)
+    .finally(() => { if (session.settling === settling) session.settling = null; });
+  session.settling = settling;
+}
+
+// Sign-out ends the login a held email is sent with, and clears its draft, so it waits for this:
+// null when no email is on its way, else whether it is safe to go (false: not sent, or unclear).
+// The server has long had the request after SETTLE_MS, so a slow Gmail does not hold sign-out.
+const SETTLE_MS = 15000;
+export function settleHeldEmail() {
+  sendHeldEmail(activeSession);
+  if (!activeSession?.settling) return null;
+  return Promise.race([activeSession.settling, new Promise((resolve) => { setTimeout(resolve, SETTLE_MS, true); })]);
 }
 
 export function undoHeldEmail(session) {
@@ -186,8 +200,7 @@ export function updateEmailSendAttempt(session, key, attempt, expectedId = null)
 const SCHEDULE_STATE_PREFIXES = ["waves_email_schedule_uncertain:"];
 
 export function clearEmailDrafts() {
-  // Send was already tapped, and the login still works here.
-  sendHeldEmail(activeSession);
+  releaseHeldEmail(activeSession);
   stopUploads();
   activeSession = null;
   setUnloadWarning(false);

@@ -1,8 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { Button } from "../../../components/ui/Button";
-import { useUiDensity } from "../../../components/ui/UiSurface";
 
 function SecondsLeft({ until }) {
   const [now, setNow] = useState(Date.now);
@@ -15,14 +13,13 @@ function SecondsLeft({ until }) {
 }
 
 // Over the page, so Undo is in reach wherever it is scrolled. On a phone it sits above the
-// Reply button and the strip at the bottom of the screen that takes no taps.
+// Reply button and the strip at the bottom of the screen that takes no taps. It stays inside
+// its screen, not on the body, so Tab reaches it from an open visit sheet too.
 export default function UndoSend({ editor }) {
   const { held, sendingNow, undoSend } = editor;
-  const density = useUiDensity();
   if (!held && !sendingNow) return null;
-  return createPortal(<div data-ui-density={density} onClick={(event) => event.stopPropagation()}
-    className="ui-dialog fixed inset-x-4 bottom-[200px] z-[1001] mx-auto flex min-h-11 max-w-sm items-center justify-between gap-3 rounded-md border-hairline border-zinc-300 bg-white p-3 text-ui-body text-ink-primary md:bottom-6">
+  return <div className="fixed inset-x-4 bottom-[200px] z-[1001] mx-auto flex min-h-11 max-w-sm items-center justify-between gap-3 rounded-md border-hairline border-zinc-300 bg-white p-3 text-ui-body text-ink-primary md:bottom-6">
     <span role="status">{held ? <>Sending<SecondsLeft key={held.until} until={held.until} /></> : "Sending…"}</span>
     {held && <Button onClick={undoSend}>Undo</Button>}
-  </div>, document.body);
+  </div>;
 }

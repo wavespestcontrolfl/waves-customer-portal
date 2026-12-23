@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { clearEmailDrafts, loadEmailDrafts } from "../../../lib/emailDrafts";
+import { clearEmailDrafts, loadEmailDrafts, settleHeldEmail } from "../../../lib/emailDrafts";
 import { adminFetch } from "./emailApi";
 import useEmailEditor from "./useEmailEditor";
 
@@ -24,7 +24,7 @@ beforeEach(() => {
   adminFetch.mockReset().mockImplementation(async () => ({ ok: true, status: 200, json: async () => ({ success: true, messageId: "m1" }) }));
   view = renderHook(() => useEmailEditor("owner"));
 });
-afterEach(() => { cleanup(); clearEmailDrafts(); vi.useRealTimers(); });
+afterEach(() => { cleanup(); clearEmailDrafts(); localStorage.clear(); vi.useRealTimers(); });
 
 it("Undo puts a forward back with its Cc, file and original, and nothing is sent", async () => {
   forward();
@@ -71,7 +71,6 @@ const leave = {
     hidden.mockRestore();
   },
   "the screen changes": () => view.unmount(),
-  "the person signs out": clearEmailDrafts,
 };
 it.each(Object.keys(leave))("sends the held email once, right away, when %s", async (how) => {
   reply(a, "On my way");
@@ -80,6 +79,42 @@ it.each(Object.keys(leave))("sends the held email once, right away, when %s", as
   expect(adminFetch.mock.calls[0][1].keepalive).toBe(true);
   await wait(60000);
   expect(sends()).toHaveLength(1);
+});
+
+const token = (technicianId, exp) => `x.${btoa(JSON.stringify({ type: "access", technicianId, role: "admin", tokenVersion: 1, exp }))}.x`;
+it.each([
+  ["another person signs in from another window", token("other", 9e9), 0],
+  ["this login ends", null, 0],
+  ["this login is renewed", token("owner", 9e9), 1],
+])("when %s, the held email goes out only for the person who tapped Send", async (_, next, count) => {
+  localStorage.setItem("waves_admin_token", token("owner", 8e9));
+  reply(a, "Mine");
+  if (next) localStorage.setItem("waves_admin_token", next); else localStorage.removeItem("waves_admin_token");
+  view.unmount();
+  await wait(60000);
+  expect(sends()).toHaveLength(count);
+  expect(loadEmailDrafts("owner").drafts.replies.a).toBe(count ? "" : "Mine");
+});
+
+it.each([["accepted", { success: true, messageId: "m1" }, true], ["refused", { status: "failed", error: "No" }, false]])("sign-out can wait for the held email to be %s, also after leaving Email", async (_, answer, settled) => {
+  expect(settleHeldEmail()).toBeNull();
+  let finish;
+  adminFetch.mockImplementation(() => new Promise((resolve) => { finish = () => resolve({ ok: true, status: 200, json: async () => answer }); }));
+  reply(a, "Before I go");
+  view.unmount();
+  const result = settleHeldEmail();
+  expect(settleHeldEmail()).not.toBeNull();
+  finish();
+  await expect(result).resolves.toBe(settled);
+  expect(settleHeldEmail()).toBeNull();
+});
+
+it("a send that never answers holds sign-out for 15 seconds at most", async () => {
+  adminFetch.mockImplementation(() => new Promise(() => {}));
+  reply(a, "Slow");
+  const result = settleHeldEmail();
+  await wait(15000);
+  await expect(result).resolves.toBe(true);
 });
 
 it("a held email never goes out under another login", async () => {

@@ -117,6 +117,8 @@ describe('Admin Complete Service', () => {
     const send = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     send();
     expect(screen.queryByRole('dialog')).toBeNull();
+    // Inside the block, so the visit sheet's Tab order reaches it.
+    expect(screen.getByRole('group', { name: 'Contact customer' }).contains(screen.getByRole('button', { name: 'Undo' }))).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
     expect(screen.getByLabelText(/^Message/).value).toBe('On our way');
     send();

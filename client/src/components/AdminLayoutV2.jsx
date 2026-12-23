@@ -45,7 +45,7 @@ import { lazyPanel } from "./LazyPanel";
 import { TECHNICIAN_HOME } from "../lib/fieldView";
 import FocusedBoxMic from "./admin/FocusedBoxMic";
 import CallScreenPop from "./admin/CallScreenPop";
-import { clearEmailDrafts } from "../lib/emailDrafts";
+import { clearEmailDrafts, settleHeldEmail } from "../lib/emailDrafts";
 import { clearLastAdminRoutes, useRememberLastAdminRoute } from "../lib/lastAdminRoute";
 import usePageState from "../hooks/usePageState";
 import useAdminNavigation, { AdminNavigationProvider } from "../hooks/useAdminNavigation";
@@ -423,13 +423,15 @@ export default function AdminLayoutV2({ pageBoundary }) {
   // phone app restores the stop, quote, or thread instead of bouncing home.
   useRememberLastAdminRoute(sessionReady, user, location);
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
     if (fieldBusy) return;
     // Sign-out navigates by calling navigate() from a plain button — no
     // popstate, no <a href> click — so it reaches neither CustomersPageV2's
     // own guardLink/guardHistory nor any other page's in-app draft guard.
     // Ask the shared registry (client/src/lib/navigation-guard.js) first.
     if (!confirmLeaveIfGuarded()) return;
+    const emailSent = settleHeldEmail();
+    if (emailSent && !(await emailSent)) { navigate("/admin/email"); return; }
     pendingAlert.dismiss();
     // Server logout (clears HttpOnly MFA device cookie + disconnects live
     // sockets), browser Web Push unsubscribe, and iOS push release all need

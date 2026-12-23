@@ -11,6 +11,7 @@ import {
   updateEmailDrafts,
   updateEmailSendAttempt,
 } from "../../../lib/emailDrafts";
+import { getAdminAuthToken, isSameStaffSessionRenewal } from "../../../lib/adminAuth";
 import { composePayload, composeReady, copiesPrint, filledCopies, forwardDraft, restoredCopies, sameCopies, withReply } from "./copies";
 import { adminFetch } from "./emailApi";
 import emailFiles, { dropUploads, uploadsIn } from "./fileUploads";
@@ -213,6 +214,7 @@ const newerFile = (session, replyId) => uploadsIn(session, replyId ? `reply:${re
 
 // Send with its wait for Undo. A send outlives the screen it started on.
 function emailSender(draftSession, setSendFeedback) {
+  // Resolves true once Gmail has accepted the email.
   const sendEmail = async (kind, payload, snapshot, replyId, onSuccess) => {
     const key = slotOf(replyId);
     if (!setEmailSending(draftSession, key, true)) return;
@@ -267,6 +269,7 @@ function emailSender(draftSession, setSendFeedback) {
     } finally {
       setEmailSending(draftSession, key, false);
     }
+    return accepted;
   };
 
   // Send waits for Undo first; sendEmail then sends what was in the draft at the tap.
@@ -274,7 +277,14 @@ function emailSender(draftSession, setSendFeedback) {
     const slot = slotOf(args[3]);
     if (draftSession.attempts[slot] || beingSent(draftSession, slot)) return;
     setSendFeedback(feedbackFor(args[3]));
-    holdEmail(draftSession, slot, () => sendEmail(...args));
+    const login = getAdminAuthToken();
+    holdEmail(draftSession, slot, () => {
+      // Another window can change who is signed in during the wait.
+      const now = getAdminAuthToken();
+      if (now === login || isSameStaffSessionRenewal(login, now)) return sendEmail(...args);
+      setSendFeedback(feedbackFor(args[3], "Not sent, because the sign-in changed. Your draft is still here.", true));
+      return false;
+    });
   };
   const undoSend = () => {
     const held = undoHeldEmail(draftSession);
