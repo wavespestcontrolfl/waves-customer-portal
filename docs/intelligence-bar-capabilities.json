@@ -34768,7 +34768,7 @@
       "module": "LawnAssessmentPanel.jsx",
       "ui": {
         "file": "client/src/pages/admin/LawnAssessmentPanel.jsx",
-        "line": 263,
+        "line": 367,
         "handler": "handleConfirm"
       },
       "operation": {
@@ -34778,14 +34778,14 @@
       },
       "baselineFingerprint": "83bWOc3eLZulziyvwRpRJc-e-XZPVOpE2Z8Gx1we-j4",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iygGkR-CIHlCM3MJQr43_47v_EbTQOjDZ94gD6044Ww",
+      "reviewedFingerprint": "6UDuuQE4_ma6hMSEZlb1Xfj9mc9-NY9Bh_VIZo8Dj6o",
       "evidence": [
         "client/src/pages/admin/LawnAssessmentConfirmation.test.jsx",
         "client/src/components/lawn/LawnVisitReview.test.jsx"
       ],
       "exception": {
-        "review": "PR #4500: saved technician review controls; request payload tests, immutable confirmation review, and synthetic desktop/mobile browser verification.",
-        "reason": "The existing staff confirmation POST now supplies reviewedFindings, addedDetails, and observationEdit only for persisted visit runs. Legacy requests, score handling, and server authorization remain unchanged. Finding IDs and rename intent are retained; finalized reviews are read-only. This implements technician UI review, not an Intelligence Bar tool; capability parity remains unsupported/unverified and in the mapping backlog."
+        "review": "Reports without scores (owner 2026-12-22): saved technician review controls post the assessment id, the protocol field checks and the reviewed findings, with no score. Request payload tests in LawnAssessmentConfirmation.test.jsx.",
+        "reason": "The existing staff confirmation POST supplies reviewedFindings, addedDetails and observationEdit only for persisted visit runs; server authorization is unchanged. Finding IDs and rename intent are retained; finalized reviews are read-only. This implements technician UI review, not an Intelligence Bar tool; capability parity remains unsupported/unverified and in the mapping backlog."
       }
     },
     {
