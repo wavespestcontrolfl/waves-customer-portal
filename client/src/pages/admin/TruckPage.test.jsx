@@ -32,6 +32,7 @@ describe('TruckPage', () => {
       '/admin/staff-chat/threads': { enabled: true, threads: [{ technicianId: 't1' }] },
       '/admin/inventory/order-cart': { readAt: 'a', lines: [] },
       '/admin/inventory/order-cart/low': { readAt: 'a', low: [] },
+      '/admin/inventory/tech-cart': { readAt: 'a', lines: [] },
     };
     adminFetch.mockImplementation(async (path) => { if (answers[path]) return answers[path]; throw new Error(`Unexpected ${path}`); });
     vi.stubGlobal('fetch', vi.fn(async (url) => ({ ok: true, json: async () => ({
@@ -75,7 +76,7 @@ describe('TruckPage', () => {
     expect(await screen.findByRole('button', { name: 'Ask Product A' })).toBeTruthy();
     expect(screen.queryByRole('list', { name: 'Trucks' })).toBeNull();
     expect(screen.queryByRole('link', { name: /Text|Message/ })).toBeNull();
-    expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual([`/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
+    expect(adminFetch.mock.calls.map(([path]) => path).sort()).toEqual(['/admin/inventory/tech-cart', `/admin/schedule?date=${etDateString()}`, '/tech/truck-day']);
   });
 
   it('leaves out what has no reading, and says so when nothing loads', async () => {
