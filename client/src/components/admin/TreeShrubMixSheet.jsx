@@ -2,9 +2,8 @@ import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 
-// A tree & shrub stop as orders, not rates (owner 2026-12-22: "a tech doesn't have to think. He just does"): what to put
-// down, what to skip and why, and what to mix only when a problem is seen. The server works out every amount
-// (tree-shrub-dose-plan.js). The full product cards (`children`) stay one tap below.
+// A tree & shrub stop as orders, not rates (owner 2026-12-22: "a tech doesn't have to think. He just does"). The server
+// works out every amount (tree-shrub-dose-plan.js); the full product cards (`children`) stay one tap below.
 
 const SCOOP_MAX_LB = 10; // past this the bag is quicker
 const MUTED = { fontSize: 14, color: "var(--text-secondary)" };

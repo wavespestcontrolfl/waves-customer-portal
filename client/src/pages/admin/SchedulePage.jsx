@@ -8324,8 +8324,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             key={service.id}
             context="dispatch"
             buildPageData={() => ({
-              appointment_id: service.id,
-              visit_protocol: visitProtocolForAsk(jobCard, cardPending),
+              appointment_id: service.id, visit_protocol: visitProtocolForAsk(jobCard, cardPending),
               customer_id: service.customerId,
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
