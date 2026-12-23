@@ -38,7 +38,10 @@ function HistoryGuard({ lockedIndex }) {
 // listeners run in registration order in Chromium, even with capture=true.
 // Registering only after staff verification allows the route to unmount first.
 export default function TechNavigationLock({ children }) {
-  const [navigationBusy, setNavigationBusy] = useState(false);
+  const [stepBusy, setNavigationBusy] = useState(false);
+  // A staff message being sent holds the page apart from its own step, so neither releases the other.
+  const [messageSending, setMessageSending] = useState(false);
+  const navigationBusy = stepBusy || messageSending;
   const lockedIndex = useRef(null);
   useLayoutEffect(() => {
     lockedIndex.current = navigationBusy ? window.history.state?.idx : null;
@@ -53,7 +56,7 @@ export default function TechNavigationLock({ children }) {
       window.removeEventListener('beforeunload', guardUnload);
     };
   }, [navigationBusy]);
-  return <NavigationLock.Provider value={{ navigationBusy, setNavigationBusy }}>
+  return <NavigationLock.Provider value={{ navigationBusy, setNavigationBusy, setMessageSending }}>
     <HistoryGuard lockedIndex={lockedIndex} />
     {children}
   </NavigationLock.Provider>;

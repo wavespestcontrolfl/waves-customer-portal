@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { getStaffDeviceDataEpoch } from "../lib/adminAuth";
 import { etDateString, formatETDateOnly } from "../lib/timezone";
 
-// The route error boundary remounts the shell on every pathname. Keep only
+// Every pathname mounts a new page (App.jsx). Keep only
 // short-lived list positions here, never in history or device storage.
 const places = new Map();
 const lifetime = 15 * 60 * 1000;

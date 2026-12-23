@@ -328,7 +328,7 @@ describe('MobileServiceEditModal save payload', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(saveNotice.shown).toEqual([
-        'Price/service change applied to this visit and 3 other upcoming visits in the series. Visits the plan schedules later will use the new values too.',
+        'Price/service updated on this visit and 3 other upcoming visits. Future plan visits will match.',
       ]);
     });
   });

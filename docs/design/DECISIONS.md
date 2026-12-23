@@ -3747,6 +3747,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints, permissions, tier pricing, every settings URL, and Railway as the place to set a mode.
 **Revisit if** the owner wants to pick a gate's mode from Settings.
 
+## 2026-12-22 — Messenger tab removed from Communications
+
+**Decision** The Messenger tab, its API, the 3-minute Facebook poll and the Facebook message bell are removed. Portal and Queue now sit side by side.
+**Context** Owner 2026-12-22: nobody messages the Facebook page. The tab held two threads: the owner's own and a designer's sales pitch.
+**Retained** The stored Facebook conversations and messages, and the Facebook token (posting, engagement and token health use it).
+**Revisit if** customers start messaging the page; until then those messages are answered in Facebook.
+
 ## 2026-12-22 — Agents Auto-Dispatch: phone-first look
 
 **Decision** The direct-link Auto-Dispatch tab moves from its own inline styles to the shared admin components. Recent runs opens with five runs plus the linked one, because a phone stacks up to 50 runs above the decisions. The policy text folds under "Current policy". A search box covers the loaded decisions and hides rows without unmounting them, so a failed save stays with its visit.
@@ -3787,6 +3794,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Retained** Endpoints and payloads. A failed write stays in the dialog and can be retried; a failed refresh after a good write retries only the read.
 **Revisit if** staff need to stop auto-send in one tap: "Back to suggest" now takes two.
 
+## 2026-12-22 — Email: a reply screen, the signature and talk to text
+
+**Decision** On a phone, Reply opens a full screen with Send at the top, a "Talk to text" mic beside AI draft and Quick Links, a tall text box, and the Gmail signature under it. A fixed Reply button stays above the tab bar while an email is open. Wider screens keep the reply under the email with the same controls. New email gets the same mic and signature.
+**Why** The owner found it very hard to respond to emails on a phone, asked whether a signature is included (it was added on send but never shown), and called talk to text extremely important (owner OK 2026-12-22).
+**Retained** Send, schedule, draft recovery and unknown-outcome rules. Send, Close, Discard and AI draft wait while spoken words are on their way. The signature is still edited in Gmail; `GET /api/admin/email/signature` only reads it. The email frame keeps its sandbox, so HTML emails get an estimated height and a long one scrolls inside its frame.
+**Next** Reply all, Cc, Bcc and forward; then attachments and undo send.
+
 ## 2026-12-22 — Vendor logos in Inventory
 
 **Decision** The Integrations logo tile becomes the shared `BrandLogo` (20, 28 and 40px), and `BrandName` puts it beside a written name. Inventory uses it for vendors, price sync, approvals, products, vendor prices, restock requests and vendor pickers. Price Match uses it beside each competitor. `client/src/lib/brandLogos.js` matches the vendor's own website first, then its exact name; anything else shows its first letter.
@@ -3801,3 +3815,13 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Supersedes** The 2026-12-20 cost over every customer won.
 **Retained** The Retention section's tile still counts every customer over the chosen dates. Plan rates are today's or the one saved at cancellation, so price changes are not counted.
 **Revisit if** plan rates are stored by month far enough back to read 12 months of real history.
+
+## 2026-12-22: the dashboard opens on Key numbers
+
+Owner: the dashboard shows far too much; it should open on the few numbers that grow Waves, and stay interactive.
+
+- `/admin/dashboard` opens on **Key numbers**: today at a glance (revenue per technician, stops done, overdue visits, overdue invoices, leads waiting), then five numbers: recurring revenue this month, revenue per route day, cost to win a plan customer, plan revenue kept, and profit after the owner's pay. Picking a number fills one chart, which also shows as a table. On a phone the chart opens under its row.
+- The five earlier sections are unchanged under **All reports**. A `?tab=` link that names one still opens it; any other opens Key numbers.
+- Fill Open Hours moved from the dashboard to the Schedule tab, admins only, where the hours are.
+- A number that is loading, unavailable or empty says so and never shows zero. A profit month stored without the owner's pay is labelled that way. A paid source that won no plan customer leads the cost list with no bar.
+- "Where $100 went" shows the costs Waves stores by month. Marketing has no line of its own there, so it sits in "Everything else" with vehicles and insurance.

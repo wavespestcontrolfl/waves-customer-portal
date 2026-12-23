@@ -33,7 +33,6 @@ export default function CatalogTab({ opened, saving, setSaving, onNotice, Detail
   const { openId, open, replace, close } = opened;
   const { records: services, loading, error, reload, showSaved } = useRecords(fetchCatalog);
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("");
   const lastOpen = useRef(null);
   useEffect(() => {
     if (openId) lastOpen.current = openId;
@@ -103,8 +102,6 @@ export default function CatalogTab({ opened, saving, setSaving, onNotice, Detail
           failed={Boolean(error)}
           search={search}
           onSearch={setSearch}
-          category={category}
-          onCategory={setCategory}
           onOpen={open}
           returnTo={lastOpen.current}
         />

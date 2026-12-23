@@ -962,6 +962,8 @@ app.use('/api/admin/auth', adminAuthRoutes);
 app.use('/api/admin/push', adminPushRoutes);
 app.use('/api/admin/visits', adminVisitsRoutes);
 app.use('/api/admin/visit-closeouts', require('./routes/admin-visit-closeouts'));
+app.use('/api/admin/visit-customer-info', require('./routes/admin-visit-customer-info'));
+app.use('/api/admin/contact-requests', require('./routes/admin-contact-requests'));
 app.use('/api/admin/intelligence-bar', adminIntelligenceBarRoutes);
 app.use('/api/admin/agent-estimate', adminAgentEstimateRoutes);
 app.use('/api/admin/tool-health', toolHealthRoutes);
@@ -1250,7 +1252,7 @@ app.use('/api/admin/review-requests', adminReviewRequestRoutes);
 app.use('/api/admin/requests', require('./routes/admin-requests'));
 app.use('/api/admin/portal-inbox', require('./routes/admin-portal-inbox'));
 app.use('/api/admin/voicemail', require('./routes/admin-voicemail'));
-app.use('/api/admin/messenger', require('./routes/admin-messenger'));
+app.use('/api/admin/staff-chat', require('./routes/admin-staff-chat'));
 app.use('/api/admin/wiki', require('./routes/admin-wiki'));
 app.use('/api/admin/health', require('./routes/admin-health'));
 app.use('/api/admin/timetracking', require('./routes/admin-timetracking'));
@@ -1289,6 +1291,12 @@ app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
 // Scoped walk-up Quote QR -> full estimator flow (GATE_WALKUP_TECH_ESTIMATE, dark by default).
 app.use('/api/tech/walkup-estimates', require('./routes/tech-walkup-estimates'));
+// Review link by text to a known customer (GATE_STAFF_REVIEW_TEXT, dark): every path answers 404 while the gate is off.
+app.use('/api/tech/review-text', require('./routes/tech-review-text'));
+// The review code a finished visit shows by itself. Makes a link, sends nothing.
+app.use('/api/tech/visit-review-code', require('./routes/tech-visit-review-code'));
+// Quote link by text to a number its owner typed (GATE_WALKUP_LINK_TEXT, dark): the send answers 404 while the gate is off.
+app.use('/api/tech/walkup-link-text', require('./routes/tech-walkup-link-text'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
 app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));
@@ -1304,6 +1312,7 @@ app.use('/api/tech/services', require('./routes/tech-track'));
 app.use('/api/tech/dictation', require('./routes/tech-dictation'));
 app.use('/api/tech/truck-check', require('./routes/tech-truck-check'));
 app.use('/api/tech/sos', require('./routes/tech-sos'));
+app.use('/api/tech/office-chat', require('./routes/tech-office-chat'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);

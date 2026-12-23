@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
-import { useIsStaffAdmin } from "../../hooks/useStaffRole";
+import AdminLink from "./AdminLink";
+import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
  * the page /admin/customers?customerId= (`embedded`), and the popup that Messages, Calls and Schedule open.
@@ -31,10 +32,12 @@ import {
 import { customerEstimateHref } from "./StickyActionBar";
 import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessCodePanels";
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
-import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
+import ContactRequestReview from "../visit/ContactRequestReview";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS, customerSectionsFor } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
-import { GmailMark } from "./brandMarks";
+import { MakerName } from "./BrandLogo";
+import { CardLabel, GmailMark } from "./brandMarks";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates from "./Customer360Estimates";
@@ -4986,7 +4989,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
 const customerDisplayName = (c) =>
   [c.firstName, c.lastName].filter(Boolean).join(" ").trim() || "Unnamed customer";
 
-function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onAsk }) {
+function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMessage, onSendLink, onContactDecided }) {
   const name = customerDisplayName(c);
   const address = formatAddress(c.address);
   const contacts = ["", "2", "3"]
@@ -5034,7 +5037,6 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
             <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
             {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
-            {onAsk && <Button className="shrink-0" onClick={onAsk}>Ask</Button>}
           </>
         )}
       </div>
@@ -5051,6 +5053,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
           </a>
         )}
       </div>
+      {isAdmin && <ContactRequestReview key={c.id} request={adminFetch} customerId={c.id} onDecided={onContactDecided} />}
       {contacts.length > 0 && (
         <details className="c360-additional-contacts c360-fold">
           <summary>Service contacts ({contacts.length})<ChevronDown size={16} aria-hidden="true" /></summary>
@@ -5325,13 +5328,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={p.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(p.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5384,13 +5387,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={n.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(n.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5415,6 +5418,67 @@ function CustomerProfileOverview({
   );
 }
 
+// The customer's payments, each with a Refund button while money is left to refund.
+function CustomerPaymentHistory({ payments, setRefundPayment }) {
+  return (
+    <>
+      <SectionTitle>Payment History ({payments.length})</SectionTitle>
+      {payments.slice(0, 10).map((p, i) => {
+        const refundState = paymentRefundState(p);
+        const isFailed = p.status === "failed";
+        return (
+          <div
+            key={i}
+            className="py-2 text-14 border-b border-hairline border-zinc-200 flex justify-between items-center gap-3"
+          >
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className={cn(
+                    "u-nums font-medium",
+                    refundState.full ? "text-ink-secondary" : "text-ink-primary",
+                  )}
+                >
+                  {fmtCurrency(p.amount)}
+                </span>
+                <Badge
+                  tone={
+                    refundState.full || refundState.partial || isFailed
+                      ? "alert"
+                      : invoiceStatusTone(p)
+                  }
+                >
+                  {refundState.full
+                    ? "Refunded"
+                    : refundState.partial
+                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
+                      : statusLabel(p.status)}
+                </Badge>
+              </div>
+              <div className="text-ink-secondary [overflow-wrap:anywhere]">
+                <CardLabel brand={p.last_four && p.card_brand}>
+                  {[paymentSourceLabel(p), fmtDateOnly(p.payment_date)].filter(Boolean).join(" · ")}
+                </CardLabel>
+              </div>
+            </div>
+            {p.processor === "stripe" &&
+              p.status === "paid" &&
+              !refundState.full &&
+              refundState.remainingCents > 0 && (
+                <Button
+                  variant="ghost"
+                  onClick={() => setRefundPayment(p)}
+                >
+                  Refund
+                </Button>
+              )}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 function CustomerProfileBilling({
   balanceOwed,
   overdueBalance,
@@ -5436,6 +5500,9 @@ function CustomerProfileBilling({
   onRefresh,
   reloadCustomer,
 }) {
+  // Whoever sees this tab may refund; a technician who handles billing sees nothing else on it.
+  const paymentHistory = <CustomerPaymentHistory payments={payments} setRefundPayment={setRefundPayment} />;
+  if (!isAdmin) return paymentHistory;
   return (
     <div className="c360-billing-content">
       {" "}
@@ -5499,12 +5566,12 @@ function CustomerProfileBilling({
             {invoices.map((inv, i) => (
               <TR key={i}>
                 <TD>
-                  <a
+                  <AdminLink
                     className="c360-invoice-reference u-focus-ring"
                     href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
                   >
                     #{inv.invoice_number || inv.id.slice(0, 8)}
-                  </a>
+                  </AdminLink>
                 </TD>
                 <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
                 <TD align="right" className="u-nums" data-label="Amount">
@@ -5526,67 +5593,13 @@ function CustomerProfileBilling({
       ) : (
         <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
-      <a
+      <AdminLink
         className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
         href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
       >
         All invoices
-      </a>
-      <SectionTitle>Payment History ({payments.length})</SectionTitle>
-      {payments.slice(0, 10).map((p, i) => {
-        const refundState = paymentRefundState(p);
-        const isFailed = p.status === "failed";
-        return (
-          <div
-            key={i}
-            className="py-2 text-14 border-b border-hairline border-zinc-200 flex justify-between items-center gap-3"
-          >
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={cn(
-                    "u-nums font-medium",
-                    refundState.full ? "text-ink-secondary" : "text-ink-primary",
-                  )}
-                >
-                  {fmtCurrency(p.amount)}
-                </span>
-                <Badge
-                  tone={
-                    refundState.full || refundState.partial || isFailed
-                      ? "alert"
-                      : invoiceStatusTone(p)
-                  }
-                >
-                  {refundState.full
-                    ? "Refunded"
-                    : refundState.partial
-                      ? (refundState.refundedCents > 0 ? `${fmtCurrency(refundState.refundedCents / 100)} refunded` : "Partial refund")
-                      : statusLabel(p.status)}
-                </Badge>
-              </div>
-              <div className="text-ink-secondary [overflow-wrap:anywhere]">
-                {[
-                  paymentSourceLabel(p),
-                  fmtDateOnly(p.payment_date),
-                ].filter(Boolean).join(" · ")}
-              </div>
-            </div>
-            {isAdmin &&
-              p.processor === "stripe" &&
-              p.status === "paid" &&
-              !refundState.full &&
-              refundState.remainingCents > 0 && (
-                <Button
-                  variant="ghost"
-                  onClick={() => setRefundPayment(p)}
-                >
-                  Refund
-                </Button>
-              )}
-          </div>
-        );
-      })}
+      </AdminLink>
+      {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">
           {" "}
@@ -5598,7 +5611,7 @@ function CustomerProfileBilling({
             >
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 font-medium text-ink-primary">
-                  {paymentMethodLabel(cd)}
+                  <CardLabel brand={cd.cardBrand || cd.card_brand}>{paymentMethodLabel(cd)}</CardLabel>
                   {cd.is_default && <Badge className="c360-payment-method-default">Default</Badge>}
                 </div>
                 {cd.exp_month && <div className="u-nums text-ink-secondary">Expires {cd.exp_month}/{cd.exp_year}</div>}
@@ -5637,14 +5650,12 @@ function CustomerProfileBilling({
         canEdit={isAdmin}
         onChanged={onRefresh}
       />{" "}
-      {isAdmin && (
-        <AnnualPrepayPanelV2
-          customer={c}
-          activeTerm={displayedAnnualPrepayTerm}
-          onOpen={() => setAnnualPrepayOpen(true)}
-          onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
-        />
-      )}
+      <AnnualPrepayPanelV2
+        customer={c}
+        activeTerm={displayedAnnualPrepayTerm}
+        onOpen={() => setAnnualPrepayOpen(true)}
+        onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
+      />
       <Customer360Estimates estimates={data.estimates || []} />
       {isAdmin && (
         <div className="mt-6 grid grid-cols-2 gap-2 sm:flex">
@@ -5952,7 +5963,7 @@ function accessPrefsFormatPetsStructured(petsStructured) {
 // Renders one key/value row; empty/missing important values read as a
 // muted "Not set" instead of the row disappearing, so staff can see what's
 // missing at a glance rather than assume it was never asked.
-function AccessPrefRow({ label, value }) {
+function AccessPrefRow({ label, value, maker = false }) {
   const isEmpty =
     value === null ||
     value === undefined ||
@@ -5968,7 +5979,7 @@ function AccessPrefRow({ label, value }) {
           isEmpty ? "text-ink-secondary" : "text-ink-primary",
         )}
       >
-        {isEmpty ? "Not set" : Array.isArray(value) ? value.join(", ") : value}
+        {isEmpty ? "Not set" : <MakerName of={maker ? value : ""}>{Array.isArray(value) ? value.join(", ") : value}</MakerName>}
       </span>{" "}
     </div>
   );
@@ -6222,7 +6233,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
       <AccessPrefRow label="Run Minutes / Zone" value={p.irrigation_run_minutes} />
       <AccessPrefRow label="Watering Days" value={p.watering_days} />
       <AccessPrefRow label="Controller Location" value={p.irrigation_controller_location} />
-      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} />
+      <AccessPrefRow label="Timer Brand" value={CONTROLLER_BRANDS[p.irrigation_controller_brand]} maker />
       {p.irrigation_controller_brand === "hunter" && (
         <AccessPrefRow label="Timer Model" value={CONTROLLER_MODELS[p.irrigation_controller_model]} />
       )}
@@ -7690,13 +7701,10 @@ function CustomerProfileEditor({
           )}
         </DialogBody>
         <DialogFooter>
-              <Button
-            variant="ghost"
-                onClick={() => setEditOpen(false)}
-                disabled={savingEdit || deletingCustomer}
-              >
+          <div className="u-mobile-slider flex w-full justify-end gap-2">
+              <Button variant="ghost" onClick={() => setEditOpen(false)} disabled={savingEdit || deletingCustomer}>
                 Cancel
-          </Button>
+              </Button>
               <Button
                 onClick={async () => {
                   setSavingEdit(true);
@@ -7800,6 +7808,7 @@ function CustomerProfileEditor({
           >
             Delete customer
           </Button>
+          </div>
         </DialogFooter>
       </Dialog>
       {confirmDialog}
@@ -8703,9 +8712,17 @@ function CustomerRecordLayout({
   profileActionErr,
   dialogs,
 }) {
+  const { setAskSlot, closeRecordRef } = useIntelligenceBarActions();
+  useEffect(() => {
+    if (embedded || !closeRecordRef) return undefined;
+    closeRecordRef.current = onClose;
+    return () => { closeRecordRef.current = null; };
+  }, [embedded, closeRecordRef, onClose]);
   return (
     <CustomerRecordFrame embedded={embedded} dialogRef={dialogRef} name={name} onClose={onClose}>
       <CustomerTitleRow embedded={embedded} onBack={onClose} name={name} />
+      {/* The popup covers the page's own Ask Waves box, so the box moves in here. */}
+      {!embedded && <div ref={setAskSlot} className="c360-ask-slot" />}
       <div
         ref={panelRef}
         className="c360-panel bg-white w-full h-full flex flex-col overflow-y-auto text-zinc-900"
@@ -9821,11 +9838,11 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
-  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS.filter((section) => isAdmin || !section.officeOnly);
+  const workspaceSections = customerSectionsFor({ isAdmin, canBill: useCanHandleBilling() });
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
-  const { open: openIntelligenceBar, lastMutation } = useIntelligenceBarActions();
+  const { lastMutation } = useIntelligenceBarActions();
   usePublishIntelligenceBarPageData({ customer_id: customerId, overlay: true });
   const {
     profileReloadKey,
@@ -10233,14 +10250,12 @@ export default function Customer360ProfileV2({
       customerId={customerId}
       header={
         <CustomerWorkspaceHeader
-          c={c}
-          isAdmin={isAdmin}
+          c={c} isAdmin={isAdmin}
           unreadConversations={unreadConversations}
           onEdit={openEditModal}
           onMessage={openMessages}
           onSendLink={sendLink}
-          // The popup covers the shell's own Ask button.
-          onAsk={embedded ? undefined : openIntelligenceBar}
+          onContactDecided={() => refreshAfterSave()}
         />
       }
       activeTab={activeTab}

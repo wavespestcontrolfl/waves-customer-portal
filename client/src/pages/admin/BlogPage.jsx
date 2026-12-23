@@ -1,12 +1,12 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
-  Search,
   Newspaper,
 } from "lucide-react";
+import { WavesFace } from "../../components/WavesIcons";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -299,7 +299,7 @@ function PostListFilters({
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       <span className="relative block min-w-0 w-full sm:w-64">
-        <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+        <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
         <input
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
@@ -308,7 +308,7 @@ function PostListFilters({
           enterKeyHint="search"
           autoComplete="off"
           style={{
-            padding: "8px 12px 8px 40px",
+            padding: "8px 40px",
             minHeight: 44,
             borderRadius: 10,
             border: `1px solid ${D.inputBorder}`,
@@ -2334,10 +2334,8 @@ function AuditTab() {
 // =========================================================================
 // MAIN PAGE
 // =========================================================================
-const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
   { key: "posts", label: "Posts" },
-  { key: "calendar", label: "Calendar", hiddenFromNav: true },
   { key: "audit", label: "Audit", hiddenFromNav: true },
   { key: "autopilot", label: "Autopilot" },
 ];
@@ -2365,7 +2363,16 @@ const LEGACY_POST_TAB = {
   ideas: "draft",
 };
 
-export default function BlogPage() {
+// The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
+export default function BlogRoute() {
+  const [searchParams] = useSearchParams();
+  if (searchParams.get("tab") === "calendar" && !searchParams.get("post")) {
+    return <Navigate to="/admin/social-media?tab=calendar" replace />;
+  }
+  return <BlogPage />;
+}
+
+function BlogPage() {
   // Tab lives in the URL (?tab=) so the retired /admin/content-engine and
   // /admin/content-registry routes can redirect straight to the right tab
   // and individual surfaces stay deep-linkable.
@@ -2548,16 +2555,6 @@ export default function BlogPage() {
       />
       {tab === "audit" ? (
         <AuditTab />
-      ) : tab === "calendar" ? (
-        <Suspense
-          fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading calendar...
-            </div>
-          }
-        >
-          <ContentCalendar />
-        </Suspense>
       ) : tab === "autopilot" ? (
         <Suspense
           fallback={
@@ -2571,9 +2568,8 @@ export default function BlogPage() {
       ) : (
         <>
           <div
+            className="u-mobile-slider flex flex-wrap"
             style={{
-              display: "flex",
-              flexWrap: "wrap",
               gap: 8,
               marginBottom: 16,
             }}

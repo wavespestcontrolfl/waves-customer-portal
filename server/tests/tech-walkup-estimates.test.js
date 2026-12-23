@@ -83,7 +83,9 @@ function makeFakeDb() {
           if (!fn(row)) return false;
         }
         if (state.orGroup.length > 0) {
-          const matchedAny = state.orGroup.some(([col, val]) => String(resolveCol(row, col) ?? '') === String(val ?? ''));
+          const matchedAny = state.orGroup.some((term) => (typeof term === 'function'
+            ? term(row)
+            : String(resolveCol(row, term[0]) ?? '') === String(term[1] ?? '')));
           if (!matchedAny) return false;
         }
         if (state.orClauses.length > 0) {
@@ -91,6 +93,16 @@ function makeFakeDb() {
           if (!matchedAny) return false;
         }
         return true;
+      };
+      const phonePredicate = (sql, bindings) => (r) => {
+        const trimmed = String(r.phone || '').trim();
+        const rowDigits = trimmed.replace(/\D/g, '');
+        if (sql.includes('IN (?, ?)')) {
+          const [d10, d11] = bindings.map(String);
+          const okPrefix = !trimmed.startsWith('+') || trimmed.startsWith('+1');
+          return okPrefix && (rowDigits === d10 || rowDigits === d11);
+        }
+        return rowDigits === String(bindings[0] || '');
       };
       const storeFor = () => {
         const base = table.split(' ')[0];
@@ -115,6 +127,7 @@ function makeFakeDb() {
             const sub = {
               where: (k, v) => { state.orGroup.push([k, v]); return sub; },
               orWhere: (k, v) => { state.orGroup.push([k, v]); return sub; },
+              whereRaw: (sql, bindings) => { state.orGroup.push(phonePredicate(sql, bindings)); return sub; },
               whereNull: (k) => { state.orClauses.push((r) => resolveCol(r, k) == null); return sub; },
               orWhereNotIn: (k, vals) => { state.orClauses.push((r) => !vals.includes(resolveCol(r, k))); return sub; },
             };
@@ -146,16 +159,7 @@ function makeFakeDb() {
               });
             }
           } else if (s.includes('regexp_replace') && s.includes('phone')) {
-            state.rawPredicates.push((r) => {
-              const trimmed = String(r.phone || '').trim();
-              const rowDigits = trimmed.replace(/\D/g, '');
-              if (s.includes('IN (?, ?)')) {
-                const [d10, d11] = bindings.map(String);
-                const okPrefix = !trimmed.startsWith('+') || trimmed.startsWith('+1');
-                return okPrefix && (rowDigits === d10 || rowDigits === d11);
-              }
-              return rowDigits === String(bindings[0] || '');
-            });
+            state.rawPredicates.push(phonePredicate(s, bindings));
           }
           return chain;
         }),
@@ -1663,7 +1667,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       },
     });
     expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
-    expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('address lookup was unavailable');
+    expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('unconfirmed address match');
 
     await walkup.saveWalkupEstimate({
       intakeId: created.intakeId,

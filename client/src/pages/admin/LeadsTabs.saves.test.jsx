@@ -281,14 +281,4 @@ describe('links and load errors', () => {
     await screen.findByRole('button', { name: 'QA Prospect' });
     expect(firstList()).toContain('status=open');
   });
-
-  it('Follow-Up does not report another tab failing to load', async () => {
-    answers = [['/sources', () => refused('Sources are down', 500)]];
-    const followup = mount('/admin/pipeline?leadsTab=followup');
-    await waitFor(() => expect(calls.some(({ path }) => path.endsWith('/sources'))).toBe(true));
-    expect(screen.queryByText(/Pipeline data failed to load/)).toBeNull();
-    followup.unmount();
-    mount('/admin/pipeline?leadsTab=sources');
-    expect(await screen.findByText(/Sources are down/)).toBeVisible();
-  });
 });

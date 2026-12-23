@@ -1,13 +1,14 @@
 // admin-ui-standard: v1
 import { useId, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { ChevronDown, LogOut, Moon, Pin, Search, Sparkles, Sun } from 'lucide-react';
+import { ChevronDown, LogOut, Moon, Pin, Sun } from 'lucide-react';
 import { Button, Switch, UiSurface } from '../ui';
 import { cn } from '../ui/cn';
 import useAdminNavigation from '../../hooks/useAdminNavigation';
 import { markUsageSource } from '../../lib/adminUsage';
 import { preloadAdminRouteOnIntent } from '../../lib/adminRoutePreload';
 import NotificationBell from '../NotificationBell';
+import { WavesFace } from '../WavesIcons';
 
 const rowClass = 'admin-nav-item ui-control ui-action ui-control-compact flex w-full min-w-0 items-center gap-2.5 rounded-[10px] text-left text-14 font-medium no-underline';
 
@@ -114,9 +115,10 @@ export function PinnedWorkspaceLinks({ onNavigate, source = 'sidebar' }) {
   </div>;
 }
 
-export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, onAsk, onSearch, quoteAction, onLogout, unreadCount }) {
+export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, onSearch, codesAction, onLogout, unreadCount }) {
   const darkModeLabelId = useId();
   const navigation = useAdminNavigation();
+  const { pathname } = useLocation();
   if (!navigation) return null;
   const { groups, darkMode, setDarkMode } = navigation;
   return <UiSurface density="compact" className="flex min-h-0 flex-1 flex-col text-zinc-900">
@@ -124,14 +126,11 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       <img src="/waves-logo-ui.png" alt="Waves" className="h-9 w-auto shrink-0" />
       <span className="admin-brand-wordmark text-16 font-semibold" aria-hidden>Waves</span>
       <span className="flex-1" />
-      <NotificationBell type="admin" sessionReady={sessionReady} />
+      <NotificationBell type="admin" sessionReady={sessionReady} pathname={pathname} />
     </div>
     <div className="shrink-0 space-y-1.5 px-3 py-2">
-      <Button variant="primary" onClick={onSearch} className="min-h-11 w-full !justify-start" aria-label="Search pages"><Search size={18} aria-hidden /><span className="flex-1 text-left">Search</span><kbd className="text-14 font-normal">⌘K</kbd></Button>
-      <div className="flex gap-1.5">
-        <Button variant="primary" onClick={onAsk} className="min-h-11 flex-1 !justify-start"><Sparkles size={18} aria-hidden />Ask</Button>
-        {quoteAction}
-      </div>
+      <Button variant="primary" onClick={onSearch} className="min-h-11 w-full !justify-start" aria-label="Search pages"><WavesFace /><span className="flex-1 text-left">Search</span><kbd className="text-14 font-normal">⌘K</kbd></Button>
+      {codesAction}
     </div>
     <nav aria-label="Admin workspaces" className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
       <PinnedWorkspaceLinks onNavigate={onClose} />

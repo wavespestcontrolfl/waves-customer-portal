@@ -16,7 +16,7 @@ import { createContext, useContext, useCallback, useEffect, useRef, useState } f
 import { createPortal } from "react-dom";
 import { captureDialogSession, showAdminDialog } from "../showAdminDialog";
 import { Link } from "react-router-dom";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { X } from "lucide-react";
 import { Button, Textarea } from "../../ui";
 import { cn } from "../../ui/cn";
 import useModalFocus from "../../../hooks/useModalFocus";
@@ -28,7 +28,7 @@ import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
 import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
-import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
+import { refreshLateDraft } from "../../../lib/lateText";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
 import { deliveryLabel, formatDuration } from "./activity";
@@ -93,6 +93,8 @@ function readDraft(customerId) {
     return "";
   }
 }
+// What the box opens with: this person's unsent draft, else the caller's text.
+const seedDraft = (identity, initialDraft) => refreshLateDraft(readDraft(identity), initialDraft) || initialDraft;
 function writeDraft(customerId, value) {
   try {
     const key = draftKey(customerId);
@@ -294,7 +296,6 @@ function buildSmsRequestBody({ leadId, body, to, customerId, fromNumber, reviewA
 
 const COMPOSER_BLUR_DELAY_MS = 150;
 const VIEWPORT_RESYNC_DELAY_MS = 120;
-const QUICK_REPLY_SCROLL_STEP_PX = 220;
 
 function useComposerFocus(isMobile, open) {
   const [focused, setFocused] = useState(false);
@@ -441,110 +442,6 @@ function useKeepListAtBottom(open, identity) {
   return { listRef, isNearBottom, scrollToBottom, onListScroll };
 }
 
-function useQuickReplyScroll(hasChips, chips, resetKey) {
-  const stripRef = useRef(null);
-  const [edges, setEdges] = useState({ left: false, right: false });
-  const updateEdges = useCallback(() => {
-    const el = stripRef.current;
-    if (!el) return;
-    const left = el.scrollLeft > 2;
-    const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 2;
-    setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }));
-  }, []);
-
-  useEffect(() => {
-    const el = stripRef.current;
-    if (!el || !hasChips) return undefined;
-    el.scrollLeft = 0;
-    updateEdges();
-    const onWheel = (event) => {
-      if (event.shiftKey || el.scrollWidth <= el.clientWidth) return;
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-      const before = el.scrollLeft;
-      el.scrollLeft += event.deltaY;
-      if (el.scrollLeft !== before) event.preventDefault();
-    };
-    el.addEventListener("wheel", onWheel, { passive: false });
-    const observer = typeof ResizeObserver === "function" ? new ResizeObserver(updateEdges) : null;
-    observer?.observe(el);
-    return () => {
-      el.removeEventListener("wheel", onWheel);
-      observer?.disconnect();
-    };
-  }, [hasChips, chips, resetKey, updateEdges]);
-
-  const scrollStep = (dir) => {
-    const el = stripRef.current;
-    if (!el) return;
-    if (typeof el.scrollBy === "function") el.scrollBy({ left: dir * QUICK_REPLY_SCROLL_STEP_PX, behavior: "smooth" });
-    else el.scrollLeft += dir * QUICK_REPLY_SCROLL_STEP_PX;
-    updateEdges();
-  };
-  return { stripRef, edges, updateEdges, scrollStep };
-}
-
-function QuickReplyArrow({ direction, onStep }) {
-  const isLeft = direction < 0;
-  const Icon = isLeft ? ChevronLeft : ChevronRight;
-  return (
-    <button
-      type="button"
-      tabIndex={-1}
-      aria-label={isLeft ? "Scroll quick replies left" : "Scroll quick replies right"}
-      onMouseDown={(e) => e.preventDefault()}
-      onClick={() => onStep(direction)}
-      className={cn(
-        "hidden md:inline-flex items-center justify-center absolute top-1/2 -translate-y-1/2 z-[2] h-8 w-8 rounded-full border-hairline border-zinc-300 bg-white text-zinc-900 shadow-sm hover:bg-zinc-50",
-        isLeft ? "-left-2" : "-right-2",
-      )}
-    >
-      <Icon size={16} aria-hidden />
-    </button>
-  );
-}
-
-function QuickReplyStrip({ chips, draft, sending, resetKey, onSelect }) {
-  const hasChips = Array.isArray(chips) && chips.length > 0;
-  const { stripRef, edges, updateEdges, scrollStep } = useQuickReplyScroll(hasChips, chips, resetKey);
-  if (!hasChips) return null;
-  const trimmedDraft = draft.trim();
-  const twoRow = chips.length > 6;
-  return (
-    <div className="quick-reply-strip-wrap mb-2">
-      {edges.left ? <div className="quick-reply-fade-left" aria-hidden="true" /> : null}
-      {edges.right ? <div className="quick-reply-fade-right" aria-hidden="true" /> : null}
-      {edges.left ? <QuickReplyArrow direction={-1} onStep={scrollStep} /> : null}
-      {edges.right ? <QuickReplyArrow direction={1} onStep={scrollStep} /> : null}
-      <div
-        ref={stripRef}
-        role="group"
-        aria-label="Quick replies"
-        onScroll={updateEdges}
-        className={cn(
-          "quick-reply-strip flex flex-nowrap items-center gap-2 overflow-x-auto -mx-4 px-4 py-1",
-          twoRow && "quick-reply-strip--two-row",
-        )}
-      >
-        {chips.map((chip) => {
-          const active = trimmedDraft === chip.fullText;
-          return (
-            <Button
-              key={chip.id || chip.label}
-              aria-pressed={active}
-              disabled={sending}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => onSelect(chip)}
-              className="shrink-0 whitespace-nowrap"
-            >
-              {chip.label}
-            </Button>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
 function CustomerSmsComposer({
   customerId,
   name,
@@ -554,10 +451,8 @@ function CustomerSmsComposer({
   sendError,
   sentNote,
   nameCheck,
-  quickReplies,
-  quickReplyResetKey,
+  draftNote,
   onDraftChange,
-  onQuickReplySelect,
   onComposerFocus,
   onComposerBlur,
   onSend,
@@ -567,14 +462,13 @@ function CustomerSmsComposer({
     <div className="customer-sms-composer shrink-0 border-0 border-t border-solid border-zinc-200 px-4 pt-3">
       {phone ? (
         <>
-          <QuickReplyStrip chips={quickReplies} draft={draft} sending={sending} resetKey={quickReplyResetKey} onSelect={onQuickReplySelect} />
           <label htmlFor="c360-sms-draft" className="sr-only">Message to {name}</label>
           <Textarea
             id="c360-sms-draft"
             data-dictation-channel="sms"
             data-dictation-customer-id={customerId || undefined}
             data-dictation-phone={phone || undefined}
-            rows={quickReplyDraftRows(quickReplies, draft)}
+            rows={draft.length > 70 || draft.includes("\n") ? 4 : 2}
             value={draft}
             onChange={(e) => onDraftChange(e.target.value)}
             onFocus={onComposerFocus}
@@ -590,6 +484,7 @@ function CustomerSmsComposer({
             className="text-16 customer-sms-textarea"
             disabled={sending}
           />
+          {draftNote ? <div className="mt-2 text-14 font-medium text-[color:var(--waves-tint-warn-ink)]">{draftNote}</div> : null}
           <GreetingNameNote check={nameCheck} disabled={sending} />
           <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-14" aria-live="polite">
@@ -622,7 +517,7 @@ export default function CustomerSmsPanel({
   isAdmin = true,
   subtitle = "",
   fromNumber,
-  quickReplies = null, onSiteVisitId, link,
+  onSiteVisitId, link, draftNote,
 }) {
   const isMobile = useIsMobile();
   const useAdminComms = isAdmin === true;
@@ -636,7 +531,7 @@ export default function CustomerSmsPanel({
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [draft, setDraft] = useState(() => (identity ? combineAppendedDraft(readDraft(identity) || initialDraft, appendDraft, readConsultationLine(identity)) : ""));
+  const [draft, setDraft] = useState(() => (identity ? combineAppendedDraft(seedDraft(identity, initialDraft), appendDraft, readConsultationLine(identity)) : ""));
   // The latest draft, for the appendDraft effect to build on without a
   // setState updater (see that effect).
   const draftRef = useRef(draft);
@@ -678,7 +573,7 @@ export default function CustomerSmsPanel({
     setLiveNote("");
     setReviewAsk(identity ? readReviewAsk(identity) : null);
     knownIdsRef.current = new Set();
-    const base = identity ? readDraft(identity) || initialDraft : "";
+    const base = identity ? seedDraft(identity, initialDraft) : "";
     draftRef.current = base;
     setDraft(base);
   }, [identity, initialDraft]);
@@ -822,13 +717,6 @@ export default function CustomerSmsPanel({
     if (sentNote) setSentNote("");
   };
 
-  const handleQuickReplyTap = (chip) => {
-    if (sendingRef.current) return;
-    const next = applyQuickReply(draftRef.current, chip, quickReplies);
-    onDraftChange(next);
-    setLiveNote(`${chip.label} reply inserted.`);
-  };
-
   const send = async () => {
     const body = draft.trim();
     if (sendingRef.current || !body || !phone || !identity) return;
@@ -938,9 +826,8 @@ export default function CustomerSmsPanel({
         sending={sending}
         sendError={sendError}
         sentNote={sentNote}
-        nameCheck={nameCheck}
-        quickReplies={quickReplies} quickReplyResetKey={identity}
-        onDraftChange={onDraftChange} onQuickReplySelect={handleQuickReplyTap}
+        nameCheck={nameCheck} draftNote={draftNote}
+        onDraftChange={onDraftChange}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send} sendOnEnter={!isMobile}
       />

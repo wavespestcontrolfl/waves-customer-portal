@@ -233,7 +233,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const base = el ? el.value : msgBodyRef.current;
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
     msgBodyRef.current = nextBody; autoTrack.syncBody(nextBody);
-    if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length);
+    if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length, opts.pilotClipId);
     else outcome.onMachineWrite(base, nextBody, "machine");
     const untouched = unchangedContextOf({ prevBody: base, start, end });
     const baseMoney = untouched === base ? moneyRef.current : pruneMoneyForBody(moneyRef.current, untouched);
@@ -243,7 +243,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     setMsgBody(nextBody); if (opts.moveCaret) restoreCaret(el, caret);
   }, [autoTrack, outcome, setMsgBody, smsComposerRef]);
   const applyDictationPayload = useCallback((text, meta, snap) => {
-    if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end });
+    if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end, pilotClipId: meta?.pilotClipId });
     if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, [insertAtCursor]);
@@ -517,7 +517,7 @@ function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo })
   if (!undo) return null;
   const locked = busy || tidying;
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="dictation-undo-bar">
+    <div className="u-mobile-slider mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="dictation-undo-bar">
       {showTidy && (
         <Button type="button" size="sm" variant="primary" data-testid="dictation-tidy-btn" loading={tidying || undefined} disabled={locked} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}

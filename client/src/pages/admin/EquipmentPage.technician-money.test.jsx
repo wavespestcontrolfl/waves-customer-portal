@@ -90,24 +90,24 @@ const cleanText = () => expect(document.body.textContent).not.toMatch(/\$|undefi
 describe('Assets tab', () => {
   it('shows a technician the asset with no cost, book value or "$"', async () => {
     mountPage('tab=assets', 'technician');
-    await screen.findAllByText(VEHICLE.name);
-    expect(screen.getByText('Hours:')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
+    expect(screen.getByText('Hours')).toBeInTheDocument();
     cleanText();
   });
 
   it('shows a technician no money even if a payload still carried it', async () => {
     mountPage('tab=assets', 'technician', { vehicle: MONEY_VEHICLE });
-    await screen.findAllByText(VEHICLE.name);
-    expect(screen.getByText('Hours:')).toBeInTheDocument();
-    expect(screen.queryByText('Cost:')).not.toBeInTheDocument();
-    expect(screen.queryByText('Book:')).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
+    expect(screen.getByText('Hours')).toBeInTheDocument();
+    expect(screen.queryByText('Cost')).not.toBeInTheDocument();
+    expect(screen.queryByText('Book')).not.toBeInTheDocument();
   });
 
   it('still shows an admin the cost and book value', async () => {
     mountPage('tab=assets', 'admin');
-    await screen.findAllByText(VEHICLE.name);
-    expect(screen.getByText('Cost:')).toBeInTheDocument();
-    expect(screen.getByText('Book:')).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(`^${VEHICLE.name}`), expanded: false }));
+    expect(screen.getByText('Cost')).toBeInTheDocument();
+    expect(screen.getByText('Book')).toBeInTheDocument();
   });
 });
 

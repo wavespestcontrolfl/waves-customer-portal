@@ -142,8 +142,8 @@ async function raiseHotClickBell({ claim, lead, enrollment, ctaKind }) {
   const name = leadDisplayName(lead, enrollment);
   const what = ctaKind === 'assessment' ? 'Waves Assessment booking' : 'quote pricing';
   const link = claim.lead_id
-    ? `/admin/pipeline?tab=leads&leadsTab=followup&lead=${encodeURIComponent(claim.lead_id)}`
-    : '/admin/pipeline?tab=leads&leadsTab=followup';
+    ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(claim.lead_id)}`
+    : '/admin/pipeline?tab=leads';
   const spec = {
     area: 'Leads',
     action: fitAction('Leads', name, [(who) => `follow up with ${who}`, (who) => `call ${who}`]),

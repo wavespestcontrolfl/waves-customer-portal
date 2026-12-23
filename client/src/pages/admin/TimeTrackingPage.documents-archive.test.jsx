@@ -16,7 +16,6 @@ import TimeTrackingPage from "./TimeTrackingPage";
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/useTechPayStubs", () => ({ default: () => ({ status: "off" }) }));
-vi.mock("../../hooks/useTechScoreboardAvailability", () => ({ default: () => ({ status: "off" }) }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {

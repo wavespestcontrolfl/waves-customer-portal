@@ -136,10 +136,13 @@ async function loadRepackNeighborMoves(conn, earliestStart, dayEnd = null) {
   const rows = await q.select(
     'rl.id as reschedule_log_id',
     'rl.scheduled_service_id',
+    'rl.customer_id',
     'rl.original_date as old_scheduled_date',
     'rl.new_date as new_scheduled_date',
     'rl.original_window',
+    'rl.new_window',
     'rl.created_at as pre_move_at',
+    'ss.service_type',
     'ss.is_recurring',
     'ss.recurring_parent_id',
     'ss.source_estimate_id',
@@ -150,6 +153,7 @@ async function loadRepackNeighborMoves(conn, earliestStart, dayEnd = null) {
   return (rows || []).map((r) => ({
     ...r,
     old_window_start: normStart(r.original_window),
+    new_window_start: normStart(r.new_window),
     move_source: 'auto_dispatch_repack',
     source_label: 'Auto-dispatch repack',
   }));

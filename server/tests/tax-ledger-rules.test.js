@@ -78,7 +78,7 @@ const seeds = require('../services/tax-ledger-seed-rules');
 
 const SEEDED_CATEGORY_NAMES = [
   'Advertising & Marketing', 'Vehicle Expenses', 'Commissions & Fees', 'Contract Labor', 'Insurance', 'Office Expenses',
-  'Supplies', 'Taxes & Licenses', 'Utilities', 'Software & Technology', 'Training & Education', 'Home Office', 'Interest',
+  'Supplies', 'Tools & Equipment', 'Uniforms', 'Taxes & Licenses', 'Utilities', 'Software & Technology', 'AI Tools', 'Training & Education', 'Home Office', 'Interest',
   'Rent & Lease', 'Repairs & Maintenance', 'Travel', 'Meals',
 ];
 
@@ -278,7 +278,15 @@ describe('seed rules', () => {
     ['GOOGLE *ADS1234567', 'expense', 'Advertising & Marketing'],
     ['FIVERR', 'expense', 'Contract Labor'],
     ['Zelle money received from SOMEONE', 'review', null],
-    ['AMAZON.COM*1A2B3C', 'review', 'Supplies'],
+    ['AMAZON.COM*1A2B3C', 'review', 'Tools & Equipment'],
+    ['SITEONE LANDSCAPE SUPP', 'expense', 'Supplies'],
+    ['SPRAYER DEPOT 407', 'expense', 'Tools & Equipment'],
+    ['THE HOME DEPOT #1863', 'expense', 'Tools & Equipment'],
+    ['JIFFY.COM', 'expense', 'Uniforms'],
+    ['JIFFY LUBE #12', 'expense', 'Vehicle Expenses'],
+    ['ANTHROPIC* CLAUDE SUB', 'expense', 'AI Tools'],
+    ['OPENAI *CHATGPT SUBSCR', 'expense', 'AI Tools'],
+    ['TWILIO INC', 'expense', 'Software & Technology'],
     ['CAPITAL ONE MEMBER FEE', 'personal', null],
     // overlaps: the specific rule wins over the broad personal list or the broad merchant rule
     ['TARGET SPECIALTY PRODUCTS 0042', 'expense', 'Supplies'],
@@ -296,6 +304,13 @@ describe('seed rules', () => {
     expect(hit).not.toBeNull();
     expect(hit.kind).toBe(kind);
     expect(hit.category || null).toBe(category);
+  });
+
+  // A changed seed is a newer row, and the newest rule wins a tie: the tools rule must not reach a card payment first.
+  test('a Lowe\'s card payment stays a transfer after the tools rule is added', () => {
+    const compiled = svc.compileRules(seeds.SEED_RULES.map((r, i) => ({ ...r, id: `s${i}`, created_at: r.category === 'Tools & Equipment' ? '2026-12-22' : '2026-01-01' })));
+    expect(svc.matchRule('LOWES SYF PAYM 8005551234', compiled).kind).toBe('transfer');
+    expect(svc.matchRule('LOWES #00772*', compiled)).toMatchObject({ kind: 'expense', category: 'Tools & Equipment' });
   });
 });
 

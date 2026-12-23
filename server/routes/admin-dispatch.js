@@ -98,6 +98,7 @@ const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
+const { saveStationMap, sendStationMapRefusal } = require('../services/station-map-save');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
@@ -1547,61 +1548,30 @@ router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, 
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
-    const entries = req.body?.stations;
-    if (!Array.isArray(entries) || !entries.length) {
-      return res.status(400).json({ error: 'stations must be a non-empty array', code: 'termite_stations_invalid' });
-    }
-    // Program routes the save to the termite or rodent registry slice —
-    // explicit and validated, never inferred from pins.
-    const program = req.body?.program == null ? 'termite' : req.body.program;
-    if (!TermiteStations.STATION_PROGRAMS.includes(program)) {
-      return res.status(400).json({
-        error: `program must be one of: ${TermiteStations.STATION_PROGRAMS.join(', ')}`,
-        code: 'termite_stations_invalid',
-      });
-    }
-    const entriesError = TermiteStations.validateStationEntriesBody(entries, { allowStatus: false, program });
-    if (entriesError) {
-      return res.status(400).json({ error: entriesError, code: 'termite_stations_invalid' });
-    }
-    // Same pre-write cap rejection as the completion route — a silently
-    // skipped pin would leave the office view claiming a station the
-    // registry never got. Shared helper keeps the netting arithmetic
-    // aligned with the sync (validated retires only, replay-aware creates).
-    if (await TermiteStations.stationCapWouldOverflow(db, customer.id, entries, program)) {
-      return res.status(400).json({
-        error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — retire stations before adding more`,
-        code: 'termite_stations_cap',
-      });
-    }
-
-    const summary = await db.transaction(async (trx) => {
-      const result = await TermiteStations.upsertStationsForCustomer(trx, {
-        customerId: customer.id,
-        entries,
-        program,
-      });
-      // Unlike the completion's post-commit sync, this write IS the primary
-      // action and runs inside its own transaction — a cap skip under the
-      // lock (preflight raced another writer) fails loudly and rolls back
-      // rather than persisting a partial save the office view disagrees with.
-      if (result.skipped.includes('new:station-cap')) {
-        const capErr = new Error('station cap exceeded under lock');
-        capErr.code = 'termite_stations_cap';
-        throw capErr;
-      }
-      const { stationIdByIndex, ...counts } = result;
-      return counts;
-    });
+    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body });
     return res.json({ ok: true, summary });
   } catch (err) {
-    if (err && err.code === 'termite_stations_cap') {
-      return res.status(409).json({
-        error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — another save landed first; reload the map and retry`,
-        code: 'termite_stations_cap',
-      });
-    }
-    next(err);
+    if (sendStationMapRefusal(res, err)) return undefined;
+    return next(err);
+  }
+});
+
+// PUT /api/admin/dispatch/:serviceId/stations — the same save from a bait station
+// visit's Complete service sheet. A technician may edit the map only of a visit that
+// is currently theirs (the property-map read's own rule); any technician may retire.
+router.put('/:serviceId/stations', async (req, res, next) => {
+  try {
+    const visit = await db('scheduled_services')
+      .where('scheduled_services.id', req.params.serviceId)
+      .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
+      .first('id', 'customer_id');
+    if (!visit?.customer_id) return res.status(404).json({ error: 'Service not found' });
+    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true });
+    logger.info('[dispatch] station map saved from a visit', { serviceId: visit.id, technicianId: req.technicianId, ...summary });
+    return res.json({ ok: true, summary });
+  } catch (err) {
+    if (sendStationMapRefusal(res, err)) return undefined;
+    return next(err);
   }
 });
 
@@ -5740,7 +5710,8 @@ router.post('/:serviceId/field-finding-photo', fieldFindingPhotoLimiter, voiceFi
 // multipart: audio (the recording), duration_seconds
 // The report flow's note mic (owner ruling 2026-10-03, "always our transcriber"):
 // the clip is transcribed with the sheet's own product names and the words come
-// back for the note box, where the tech reads and edits them. Nothing is stored;
+// back for the note box, where the tech reads and edits them. Nothing is stored (except an
+// ADMIN login's clip during the 7-day pilot: services/dictation-pilot-storage.js);
 // the audit line carries sizes only. Silence answers { text: '' }.
 router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceFillGate, voiceFillDictationLimiter, voiceFillClipOwner, voiceFillClipParse, async (req, res, next) => {
   try {
@@ -5757,9 +5728,13 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
     const captureMeta = formatCaptureTelemetry(req);
     const timings = result.timings || { ctxMs: 0, transcribeMs: 0 };
+    const answer = (payload) => res.json(require('../services/dictation-pilot-storage').withPilotClip(req, payload, {
+      mimeType: baseType, ext: filename.split('.').pop(), durationSeconds, surface: 'visit_note', channel: 'tech_note', context: 'service',
+      captureMeta, heard: result.text, panCount: result.panCount,
+    }));
     if (!result.ok) {
       logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=false reason=${result.reason} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
-      if (result.reason === 'nothing_heard') return res.json({ text: '' });
+      if (result.reason === 'nothing_heard') return answer({ text: '' });
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
       return res.status(502).json({ error: 'Transcription unavailable. Type your notes instead.' });
     }
@@ -5768,7 +5743,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     const formatted = formatVisitNoteTranscript(result.text, { recordName });
     const formatMs = Date.now() - formatStart;
     logger.info(`[voice-fill] dictation service=${req.params.serviceId} tech=${req.technicianId} ${size} ok=true chars=${formatted.payload.text.length} cleaned=${formatted.cleaned} ctxMs=${timings.ctxMs} transcribeMs=${timings.transcribeMs} formatMs=${formatMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
-    return res.json(formatted.payload);
+    return answer(formatted.payload);
   } catch (err) { next(err); }
 });
 

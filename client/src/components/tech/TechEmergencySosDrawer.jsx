@@ -1,35 +1,21 @@
+// admin-ui-standard: v1
 import useEmergencySosOutbox from '../../hooks/useEmergencySosOutbox';
+import { Button, Sheet, SheetBody, SheetHeader } from '../ui';
 import EmergencyContactsView from './EmergencyContactsView';
 
-// Offline-safe field shortcut mounted on Today (TechFieldShell).
-// Shares the exact same non-customer data and reporter-scoped outbox as
-// Messages -> Emergency. The drawer styles are local to the field workspace.
+// The same emergency screen as Quick Links, in the admin side panel. Opened from Today. The outbox stays here so an unsent alert outlives a closed panel.
 export default function TechEmergencySosDrawer({ open, onClose, serviceId = null, reporterId = null }) {
   const outbox = useEmergencySosOutbox({ active: open, reporterId, serviceId });
 
-  if (!open) return null;
-
   return (
-    <div className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Emergency SOS">
-      <div className="tf-drawer tf-sos-drawer">
-        <div className="tf-drawer-head">
-          <div>
-            <strong>Emergency Contacts &amp; Chemical Index</strong>
-            <div className="tf-muted">Eye flush: fresh-water tank or nearest hose spigot (never a mix tank)</div>
-          </div>
-          <button type="button" className="tf-button" onClick={onClose}>Close</button>
-        </div>
-
-        <div className="tf-drawer-body">
-          <EmergencyContactsView
-            variant="drawer"
-            active={open}
-            serviceId={serviceId}
-            reporterId={reporterId}
-            outbox={outbox}
-          />
-        </div>
-      </div>
-    </div>
+    <Sheet open={open} onClose={onClose} width="lg" ariaLabel="Emergency">
+      <SheetHeader>
+        <h2 className="m-0 text-18 font-semibold text-zinc-900">Emergency</h2>
+        <Button variant="ghost" density="comfortable" className="min-h-12" onClick={onClose}>Close</Button>
+      </SheetHeader>
+      <SheetBody>
+        <EmergencyContactsView active={open} serviceId={serviceId} reporterId={reporterId} outbox={outbox} />
+      </SheetBody>
+    </Sheet>
   );
 }

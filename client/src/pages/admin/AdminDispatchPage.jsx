@@ -27,15 +27,19 @@ import {
   CalendarDays,
   CalendarPlus,
 } from "lucide-react";
+import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 import { getAdminUser } from "../../lib/adminAuth";
 import { useTechNavigationLock } from "../../components/tech/TechNavigationLock";
 import AdminTabRedirect from "../../components/admin/AdminTabRedirect";
+import FillOpenHoursPanel from "../../components/admin/FillOpenHoursPanel";
 
 const DispatchBoardPage = lazyPanel(() => import("./DispatchBoardPage"));
 const ProtocolGlancePanel = lazyPanel(() => import("../../components/protocols/ProtocolGlancePanel"));
+const SopStepReports = lazyPanel(() => import("../../components/protocols/SopStepReports"));
+const PestPhotoLibrary = lazyPanel(() => import("../../components/protocols/PestPhotoLibrary"));
 const ReportArchivePanel = lazyPanel(() => import("./ReportArchivePanel"));
 const Scoreboard = lazyPanel(() => import("../../components/techRewards/Scoreboard"));
 const FieldResourcesPanel = lazyPanel(() => import("./FieldResourcesPanel"));
@@ -62,7 +66,7 @@ const TAB_LIST = [
   { key: TABS.SCHEDULE, label: "Schedule" },
   { key: TABS.PROTOCOLS, label: "Protocols" },
   // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
-  { key: TABS.GATE_CODES, label: "Gate codes", adminOnly: true },
+  { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
   { key: TABS.REPORTS, label: "Reports" },
   // Scoreboard left the phone header, and Resources replaces the field More page (owner 2026-12-21).
@@ -88,14 +92,16 @@ const PLAIN_PANELS = {
   [TABS.RESOURCES]: FieldResourcesPanel,
 };
 
-function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader }) {
+function DispatchTabContent({ calendarRef, tab, checking, searchParams, handleOpenCloseout, setOpenCreateHandler, renderHeader, isAdmin }) {
   // Gate codes draws the Schedule header itself, with its own views as the second row.
   if (tab === TABS.GATE_CODES) return <NeighborhoodGateCodesPage renderHubHeader={renderHeader} />;
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
       <div className="p-3 sm:p-4">
+        {isAdmin && <SopStepReports />}
         <ProtocolGlancePanel searchParams={searchParams} />
+        {isAdmin && <PestPhotoLibrary />}
       </div>
     );
   }
@@ -124,6 +130,14 @@ function adminDestination(params) {
   return null;
 }
 
+// Above the open tab: an admin fills open hours on Schedule, and a technician sees what waits on them on the tab
+// they land on. Schedule itself opens on the stops, as the office's does (owner 2026-12-22).
+function AboveTab({ role, tab, landingTab, onVisitMoved }) {
+  if (role === "admin" && tab === TABS.SCHEDULE) return <FillOpenHoursPanel />;
+  if (role !== "technician" || tab !== landingTab) return null;
+  return <Suspense fallback={null}><FieldNotices onVisitMoved={onVisitMoved} /></Suspense>;
+}
+
 // The tabs this login sees and the one that is open.
 function useScheduleTabs(isAdmin, searchParams) {
   const scoreboard = useTechScoreboardAvailability();
@@ -132,14 +146,16 @@ function useScheduleTabs(isAdmin, searchParams) {
 
   // The scoreboard tab stays while its check runs; the fallback is Board for an admin, Schedule for a technician.
   const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
-  return { tabList, tab, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
+  // A technician lands on Scoreboard, or on Schedule while that is off.
+  const landingTab = tabList.some(({ key }) => key === TABS.SCOREBOARD) ? TABS.SCOREBOARD : TABS.SCHEDULE;
+  return { tabList, tab, landingTab, checking: tab === TABS.SCOREBOARD && scoreboard.status === "loading" };
 }
 
 export default function AdminDispatchPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const verifiedRole = useOutletContext()?.user?.role || getAdminUser()?.role;
   const isAdmin = verifiedRole === "admin";
-  const { tabList, tab, checking } = useScheduleTabs(isAdmin, searchParams);
+  const { tabList, tab, landingTab, checking } = useScheduleTabs(isAdmin, searchParams);
   const calendarRef = useRef(null);
   const fieldBusy = Boolean(useTechNavigationLock()?.navigationBusy);
   const [visitMoves, setVisitMoves] = useState(0);
@@ -205,9 +221,9 @@ export default function AdminDispatchPage() {
   return (
     <div
       className={`flex flex-col bg-surface-page max-w-[1300px] mx-auto ${SHELL_HEIGHT_CLASS[tab]}`}
-    >
+    ><MobileActionScope>
       {ownsHeader && renderHeader()}{" "}
-      {verifiedRole === "technician" && [TABS.SCOREBOARD, TABS.SCHEDULE].includes(tab) && <Suspense fallback={null}><FieldNotices onVisitMoved={() => setVisitMoves((n) => n + 1)} /></Suspense>}
+      <AboveTab landingTab={landingTab} role={verifiedRole} tab={tab} onVisitMoved={() => setVisitMoves((n) => n + 1)} />
       <div
         aria-label="Schedule content"
         className="flex-1 min-h-0 flex flex-col"
@@ -229,9 +245,10 @@ export default function AdminDispatchPage() {
             handleOpenCloseout={handleOpenCloseout}
             setOpenCreateHandler={setOpenCreateHandler}
             renderHeader={renderHeader}
+            isAdmin={isAdmin}
           />
         </Suspense>
       </div>{" "}
-    </div>
+    </MobileActionScope></div>
   );
 }

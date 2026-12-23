@@ -95,7 +95,7 @@ describe("CommunicationsPageV2 Queue tab gating and lazy load", () => {
 
     const nav = screen.getByRole("navigation", { name: "Messages section" });
     const labels = within(nav).getAllByRole("button").map((b) => b.textContent.trim());
-    expect(labels.slice(0, 7)).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Messenger", "Queue"]);
+    expect(labels.slice(0, 6)).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Queue"]);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/admin/leads/followup-queue"))).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: /^Queue/ }));
@@ -142,8 +142,9 @@ describe("WorkQueue", () => {
       if (u.pathname.endsWith("/followup-queue")) {
         return json({
           hotClicks: [{ bucket: "hot_click", leadId: "lead-1", name: "Dana Click", serviceLabel: "pest control", city: "Sarasota", clickedAt: "2026-12-15T15:00:00Z" }],
-          staleDrafts: [{ bucket: "stale_draft", leadId: "lead-2", name: "Evan Draft", serviceLabel: "lawn care", draftCreatedAt: "2026-12-14T15:00:00Z" }],
-          quietCallers: [{ bucket: "quiet_caller", leadId: "lead-3", name: "Fran Quiet", serviceLabel: "rodent control", createdAt: "2026-12-13T15:00:00Z" }],
+          staleDrafts: [{ bucket: "stale_draft", leadId: "lead-2", estimateId: "quote-2", name: "Evan Draft", serviceLabel: "lawn care", draftCreatedAt: "2026-12-14T15:00:00Z" }],
+          quietCallers: [{ bucket: "quiet_caller", leadId: "lead-3", name: "Fran Quiet", serviceLabel: "rodent control", createdAt: "2026-12-13T15:00:00Z" },
+            { bucket: "quiet_caller", leadId: "lead-4", name: "Fourth Quiet", serviceLabel: "pest control", createdAt: "2026-12-12T15:00:00Z" }],
           winback: [{ bucket: "winback", leadId: "lead-wb", name: "Ignored Winback", serviceLabel: "pest control" }],
         });
       }
@@ -174,8 +175,10 @@ describe("WorkQueue", () => {
 
     expect(screen.getByRole("link", { name: /No Sid Sender/ })).toHaveAttribute("href", "/admin/communications?needsResponse=true#tab=sms");
     expect(screen.getByRole("link", { name: /Dana Click/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-1");
-    expect(screen.getByRole("link", { name: /Evan Draft/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-2");
+    expect(screen.getByRole("link", { name: /Evan Draft/ })).toHaveAttribute("href", "/admin/pipeline?tab=estimates&selectedQuote=quote-2");
     expect(screen.getByRole("link", { name: /Fran Quiet/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-3");
+    // No other page lists these people, so the queue shows past the usual three.
+    expect(screen.getByRole("link", { name: /Fourth Quiet/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-4");
 
     const missedSection = screen.getByRole("region", { name: "Missed calls for review" });
     const callLink = within(missedSection).getByRole("link", { name: /Gail Caller/ });

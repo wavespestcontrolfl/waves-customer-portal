@@ -93,7 +93,6 @@ import {
   SmsTriageActionButton,
   NewTextButton,
   SmsListControls,
-  SmsThreadSectionHeader,
   SmsThreadRowTriageButton,
   SmsWaitBadge,
   useSmsInboxTriage,
@@ -126,6 +125,9 @@ import {
   Sparkles,
 } from "lucide-react";
 import { useLocation, useNavigate, useOutletContext } from "react-router-dom";
+import OwnLineMissedCalls from "./OwnLineMissedCalls";
+import useTechnicianSenders from "../../hooks/useTechnicianSenders";
+import { formatPhone } from "../../lib/formatPhone";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
@@ -142,7 +144,6 @@ const WorkQueue = lazyPanel(() => import("./WorkQueue"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
-const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
 // These panels draw the Messages header themselves, with their sections as its second row.
@@ -179,6 +180,7 @@ import {
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
 import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
@@ -390,7 +392,6 @@ function EmergencyTabPanel() {
   const outletContext = useOutletContext();
   return (
     <EmergencyContactsView
-      variant="communications"
       active
       reporterId={outletContext?.user?.id || null}
     />
@@ -432,13 +433,11 @@ const TABS = [
   { key: "email", label: "Email" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
-  // The Facebook page's Messenger threads; the server scopes a technician to their own customers.
-  { key: "messenger", label: "Messenger", Component: MessengerTabV2, summary: "/admin/messenger/summary", countField: "unanswered" },
   { key: "queue", label: "Queue" },
   { key: "owed", label: "Promises" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
-  { key: "email_templates", label: "Email templates", hiddenFromNav: true },
+  { key: "email_templates", label: "Emails", hiddenFromNav: true },
   { key: "events", label: "Automations", hiddenFromNav: true },
   { key: "call_routing", label: "Routing" },
   // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.
@@ -446,7 +445,7 @@ const TABS = [
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too.
-const TECH_TABS = ["sms", "emergency", "messenger", "owed"].map((key) => TABS.find((tab) => tab.key === key));
+const TECH_TABS = ["sms", "emergency", "owed"].map((key) => TABS.find((tab) => tab.key === key));
 const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
 function parseCommunicationsHashTab(hashValue, tabs) {
@@ -711,7 +710,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
         </div>
       </div>
       {expanded && (
-        <div className="mt-2 ml-7 flex flex-wrap gap-2">
+        <div className="u-mobile-slider mt-2 ml-7 flex flex-wrap gap-2">
           {contactPhone && canCall && (
             <Button
               size="sm"
@@ -831,6 +830,48 @@ function ThreadLockNotice({ threadLock, onOverride }) {
       </Button>
     </div>
   );
+}
+
+// The number a text leaves from: every Waves number for the office, only their own and the offices for a technician.
+function SenderField({ threadLock, onOverride, fromNumber, onPick, groups, disabled }) {
+  return <>
+    <ThreadLockNotice threadLock={threadLock} onOverride={onOverride} />
+    <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
+    <Select
+      aria-label="Send from"
+      value={fromNumber}
+      onChange={(e) => onPick(e.target.value)}
+      disabled={disabled}
+      className={cn(
+        "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
+        "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
+        threadLock
+          ? "border-zinc-900 opacity-60 cursor-not-allowed"
+          : "border-zinc-300",
+      )}
+    >
+      <option value="" disabled>Choose a sending number</option>
+      {groups.map((group) => (
+        <optgroup key={group.group} label={group.group}>
+          {group.numbers.map((n) => (
+            <option key={n.number} value={n.number}>
+              {n.formatted} — {n.label}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+      {/* The From may not be in the client list: a thread-locked line
+          resolved from server config (e.g. a GBP tracking line), or a
+          reply-only line (REPLY_LINE_NUMBERS) still set after Override.
+          Render it, so the select always shows the line Send uses and
+          never a blank or another line. */}
+      {fromNumber
+        && !groups.some((g) => g.numbers.some((n) => n.number === fromNumber)) && (
+        <option value={fromNumber}>{threadLock?.label || NUMBER_LABEL_MAP[fromNumber] || fromNumber}</option>
+      )}
+    </Select>
+    </Field>
+  </>;
 }
 
 // A phone thread can cover several accounts. Never seed a booking from
@@ -1697,6 +1738,7 @@ export function SmsTab({
   useEffect(() => {
     if (smsIsTechnicianRole && sendTiming !== "now") setSendTiming("now");
   }, [smsIsTechnicianRole, sendTiming, setSendTiming]);
+  const technicianSenders = useTechnicianSenders(smsIsTechnicianRole, { fromNumber, setFromNumber, setThreadLock });
   const nameCheck = useGreetingNameCheck({ customerId: selectedCustomerId, text: msgBody, setText: setMsgBody });
   const [sending, setSending] = useState(false);
   // Mirrors `sending` for async code that must not act mid-send: canceling
@@ -1807,6 +1849,7 @@ export function SmsTab({
   // PR 4 — status filter chips, reply-from lock.
   const initialStatusFilter = routeNeedsResponse ? "unanswered" : place?.options.statusFilter ?? "all";
   const [statusFilter, setStatusFilter] = useState(initialStatusFilter);
+  const staffChat = useStaffChatInbox({ active, customer, isAdmin: smsIsAdminRole, hash: location.hash, pile: statusFilter, search: smsSearch });
   const statusFilterRef = useRef(initialStatusFilter);
   const routeLocationKeyRef = useRef(location.key);
   const [selected360Id, setSelected360Id] = useState(null);
@@ -1882,7 +1925,7 @@ export function SmsTab({
   const customerSender = customer && customerMessages.find((message) => message.channel === "sms"
     && message.ourEndpointId?.trim()
     && smsThreadKey(message.contactPhone) === smsThreadKey(customer.phone));
-  const customerSenderNumber = customerSender?.ourEndpointId;
+  const customerSenderNumber = technicianSenders.usable(customerSender?.ourEndpointId);
   const customerSenderLabel = customerSender?.ourEndpointLabel || customerSenderNumber;
   useEffect(() => {
     if (!customer) return;
@@ -1935,7 +1978,7 @@ export function SmsTab({
       .catch(() => {});
     return () => { cancelled = true; };
     // Recipient changes only: a later staff pick of a line must stand.
-  }, [toNumber, selectedCustomerId, loadedMessageDraft]);
+  }, [toNumber, selectedCustomerId, loadedMessageDraft, technicianSenders.ask]);
 
   const loadData = useCallback((search = "", options = {}) => {
     if (customer) return Promise.resolve();
@@ -3920,7 +3963,7 @@ export function SmsTab({
       } }} />
   );
   return (
-    <div className={customer ? undefined : "staff-inbox-sms"}>
+    <StaffInboxPane chat={staffChat} dictation={smsDict.dictation} className={customer ? undefined : "staff-inbox-sms"}>
       {spamDialog}
       {!customer && (
         <>
@@ -3948,42 +3991,10 @@ export function SmsTab({
         <fieldset disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
-        <ThreadLockNotice threadLock={threadLock} onOverride={() => setThreadLock(null)} />
-        <Field label={<>From{threadLock && " (locked to thread)"}</>} className="mb-3">
-        <Select
-          aria-label="Send from"
-          value={fromNumber}
-          onChange={(e) => setFromNumber(e.target.value)}
-          disabled={!!threadLock || sending || uploading || hearing}
-          className={cn(
-            "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
-            "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
-            threadLock
-              ? "border-zinc-900 opacity-60 cursor-not-allowed"
-              : "border-zinc-300",
-          )}
-        >
-          <option value="" disabled>Choose a sending number</option>
-          {ALL_NUMBERS.map((group) => (
-            <optgroup key={group.group} label={group.group}>
-              {group.numbers.map((n) => (
-                <option key={n.number} value={n.number}>
-                  {n.formatted} — {n.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-          {/* The From may not be in the client list: a thread-locked line
-              resolved from server config (e.g. a GBP tracking line), or a
-              reply-only line (REPLY_LINE_NUMBERS) still set after Override.
-              Render it, so the select always shows the line Send uses and
-              never a blank or another line. */}
-          {fromNumber
-            && !ALL_NUMBERS.some((g) => g.numbers.some((n) => n.number === fromNumber)) && (
-            <option value={fromNumber}>{threadLock?.label || NUMBER_LABEL_MAP[fromNumber] || fromNumber}</option>
-          )}
-        </Select>
-        </Field>
+        <SenderField
+          threadLock={threadLock} onOverride={() => setThreadLock(null)} fromNumber={fromNumber} onPick={setFromNumber}
+          groups={technicianSenders.groups} disabled={!!threadLock || sending || uploading || hearing}
+        />
         {!customer && <>
         <Field label="To">
         <Input
@@ -4481,6 +4492,7 @@ export function SmsTab({
             )}
           />
         )}
+        {smsIsTechnicianRole && fromNumber && <p className="mb-2 text-14 text-ink-secondary">Sends from {formatPhone(fromNumber)}</p>}
         <div className="grid grid-cols-2 gap-2">
           <Button
             variant="primary"
@@ -4594,14 +4606,13 @@ export function SmsTab({
         </div>
       )}
       {/* Thread list / log */}
+      {smsIsTechnicianRole && !customer && !chatOpen && <OwnLineMissedCalls />}
       {chatOpen ? null : smsView === "threads" ? (
         <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
-              <div className="p-5 text-center text-14 text-ink-secondary">
-                {smsLoadError ? "Messages are unavailable. Try refreshing the inbox." : "No conversations found."}
-              </div>
+              <EmptyTextList chat={staffChat} loadError={smsLoadError} />
             ) : (
               filteredThreads.map((t, i) => {
                 const hasUnseen = t.unread;
@@ -4609,7 +4620,7 @@ export function SmsTab({
                 const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    <SmsThreadSectionHeader waiting={waiting} index={i} />
+                    <InboxSectionStart chat={staffChat} waiting={waiting} index={i} />
                     <div
                       data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
                       data-place-detail={timeAgo(t.lastTimestamp)}
@@ -4652,6 +4663,7 @@ export function SmsTab({
                 );
               })
             )}
+            <InboxListEnd chat={staffChat} waiting={waiting} count={filteredThreads.length} />
           </div>{" "}
           {renderLoadMore("Load older conversations")}
         </Card>
@@ -4704,7 +4716,7 @@ export function SmsTab({
         </Suspense>
       )}
       </>}
-    </div>
+    </StaffInboxPane>
   );
 }
 

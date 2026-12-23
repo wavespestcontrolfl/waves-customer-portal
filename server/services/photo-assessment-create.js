@@ -243,7 +243,7 @@ async function loadAssessmentVisit(visitId) {
     .leftJoin('customers as c', 'c.id', 'ss.customer_id')
     .where('ss.id', visitId)
     .first(
-      'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.service_id',
+      'ss.id', 'ss.customer_id', 'ss.service_type', 'ss.service_id', 'ss.status',
       db.raw('COALESCE(ss.service_address_line1, c.address_line1) as line1'),
       db.raw('COALESCE(ss.service_address_city, c.city) as city'),
       db.raw('COALESCE(ss.service_address_state, c.state) as state'),
@@ -251,6 +251,20 @@ async function loadAssessmentVisit(visitId) {
     );
   if (!visit || !(await isAssessmentBooking(visit))) return { error: 'Visit not found', status: 404 };
   return { visit, photos: await visitPhotoRows(visit.id) };
+}
+
+// The assessments already built from this visit (analyzeAndStore stamps its id), newest first: the sheet offers their
+// review before another paid build.
+async function builtFromVisit(visit) {
+  if (!visit.customer_id) return [];
+  const lists = await Promise.all(['lawn', 'pest'].map(async (type) => {
+    const rows = await TYPES[type].scope(db(TYPES[type].table).where({ source: 'visit', customer_id: visit.customer_id }))
+      .whereRaw("ai_analysis->>'scheduled_service_id' = ?", [String(visit.id)])
+      .whereNot({ status: 'archived' })
+      .select('id', 'created_at');
+    return rows.map((row) => ({ type, ...row }));
+  }));
+  return lists.flat().sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).map(({ type, id }) => ({ type, id }));
 }
 
 // Resolves a visit_photos request ({ scheduled_service_id, photo_ids }) into
@@ -283,6 +297,7 @@ async function resolveVisitPhotos(body) {
   return {
     photos: normalizePhotos(photos),
     messageCustomerId: visit.customer_id,
+    visitId: visit.id,
     address: { line1: visit.line1, city: visit.city, state: visit.state, zip: visit.zip },
   };
 }
@@ -356,6 +371,30 @@ const TYPE_KEYS = ['lawn', 'pest', 'tree_shrub'];
 function configFor(type) {
   if (!TYPE_KEYS.includes(String(type || ''))) return null;
   return TYPES[type];
+}
+
+// The public /claim transaction is the ONLY writer of lead capture,
+// attribution, and the pricing snapshot — and it 409s once status='sent'.
+// Minting a token for a still-unclaimed public_funnel row would skip all of
+// that AND permanently lock the prospect's own unlock out, so admin minting
+// (Get link / Send report) requires the row to be claimed first. Admin-created
+// rows never claim and are always releasable.
+function isReleasable(row) {
+  return row.source !== 'public_funnel' || !!row.claimed_at;
+}
+const UNCLAIMED_ERROR = 'This prospect has not unlocked the report yet — sending now would skip lead capture and permanently block their claim. Link or create the lead via their unlock instead.';
+
+// The one release gate generate-link and send-report share: a type with no
+// customer report page, a non-releasable status, or an unclaimed public
+// funnel row all refuse (409) before anything is minted or sent. Returns
+// the refusal message, or null when the row may be released.
+function releaseRefusal(config, row, action) {
+  if (!config.reportPath) {
+    return `There is no customer report for ${config.label.toLowerCase()} yet — review it here and follow up directly.`;
+  }
+  if (!['analyzed', 'sent'].includes(row.status)) return `Cannot ${action} for a ${row.status} assessment`;
+  if (!isReleasable(row)) return UNCLAIMED_ERROR;
+  return null;
 }
 
 // The admin lane = prospect-mode rows. Internal tech diagnostics (mode
@@ -818,7 +857,7 @@ async function createAdminAssessment({ type, source, ...body }) {
   // error to tell a free failure from a spent one.
   try {
     return await analyzeAndStore({
-      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot,
+      type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId: requestPhotos.visitId,
     });
   } catch (err) {
     err.analysisStarted = true;
@@ -827,7 +866,7 @@ async function createAdminAssessment({ type, source, ...body }) {
 }
 
 async function analyzeAndStore({
-  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot,
+  type, source, config, photos, prospectNote, leadId, customerId, contactSnapshot, addressSnapshot, visitId,
 }) {
   const analysis = await config.analyze(photos, prospectNote, source);
   if (analysis.error) return { error: analysis.error, status: 503, analysisStarted: true };
@@ -841,6 +880,8 @@ async function analyzeAndStore({
     contact_snapshot: contactSnapshot ? JSON.stringify(contactSnapshot) : null,
     address_snapshot: addressSnapshot ? JSON.stringify(addressSnapshot) : null,
     ...analysis.insert,
+    // Staff-side only, like the rest of ai_analysis: which visit this was built from (builtFromVisit).
+    ...(visitId ? { ai_analysis: JSON.stringify({ ...JSON.parse(analysis.insert.ai_analysis), scheduled_service_id: visitId }) } : {}),
   }).returning(['id', 'created_at']);
 
   await storeFunnelPhotos({
@@ -869,6 +910,8 @@ module.exports = {
   cleanString,
   createAdminAssessment,
   loadAssessmentVisit,
+  builtFromVisit,
+  releaseRefusal,
   _test: {
     normalizePhotos,
     runPestAnalysis,

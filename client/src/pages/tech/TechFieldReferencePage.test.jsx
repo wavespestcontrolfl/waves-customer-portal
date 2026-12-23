@@ -555,6 +555,25 @@ describe('TechFieldReferencePage', () => {
       });
     });
 
+    it('shows our own approved picture next to the library one', async () => {
+      const both = withPhotos([PHOTO]);
+      both.species[0].photos = [{ id: 'own-1', caption: 'From one of our visits', photoUrl: 'https://photos.example.org/own-1.jpg' }];
+      fetch.mockImplementation(async (url, options) => (String(url).includes('/species-photos/') ? okPhoto() : referenceFetchImpl(both)(url, options)));
+      renderPage();
+      fireEvent.click(await screen.findByRole('button', { name: /German Cockroach/ }));
+      expect(screen.getByText('From one of our visits').closest('figure').querySelector('img')).toHaveAttribute('src', 'https://photos.example.org/own-1.jpg');
+      expect(screen.getByText('Photo: Pat Sample, Bugwood.org. Resized.')).toBeInTheDocument();
+    });
+
+    it('uses our own picture in the list when the library has none', async () => {
+      const own = withPhotos([]);
+      own.species[0].photos = [{ id: 'own-1', caption: null, photoUrl: 'https://photos.example.org/own-1.jpg' }];
+      fetch.mockImplementation(referenceFetchImpl(own));
+      renderPage();
+      const row = await screen.findByRole('button', { name: /German Cockroach/ });
+      expect(row.querySelector('img')).toHaveAttribute('src', 'https://photos.example.org/own-1.jpg');
+    });
+
     it('shows a list picture, then the credited photo, and enlarges it on tap', async () => {
       servePhotos([PHOTO], okPhoto);
       renderPage();
@@ -614,5 +633,28 @@ describe('TechFieldReferencePage', () => {
       expect(screen.queryByTestId('pest-photo-thumb')).not.toBeInTheDocument();
       expect(screen.queryByText(/Photo:/)).not.toBeInTheDocument();
     });
+  });
+
+  it('a link that searches a word finds it inside a program already listed as an SOP', async () => {
+    const pest = { ...SAMPLE_PAYLOAD.protocols[0], id: 'pest', title: 'Pest program text', notes: ['Fixture ants: bait only.'] };
+    fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, protocols: [pest] }));
+    renderPage('/admin/today/reference?q=fixture%20ants');
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/programs?services=1'), expect.anything()));
+    expect(await screen.findByRole('button', { name: /Pest program text/ })).toBeInTheDocument();
+    fireEvent.change(screen.getAllByRole('searchbox')[0], { target: { value: 'fixture' } });
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Pest program text/ })).not.toBeInTheDocument());
+  });
+
+  it('a lawn visit link opens on the guides, with live numbers marked tested or not and no invented steps', async () => {
+    const guide = { id: 'using-the-spreader', title: 'Using the spreader', category: 'Lawn', content: null, photos: [], numbers: { heading: 'Dial numbers', notes: ['Weigh test first.'], rows: [
+      { label: 'Fixture fertilizer', value: '#12', detail: '4.5 lb per 1,000 sq ft', basis: 'Field tested', cautions: [] }, { label: 'Fixture granules', value: '#9', detail: '3 lb per 1,000 sq ft', basis: 'Math estimate', cautions: ['Only for the Fixture spreader. Walk 7 ft apart.'] }] } };
+    fetch.mockImplementation(referenceFetchImpl({ ...SAMPLE_PAYLOAD, guides: [guide] }));
+    renderPage('/admin/today/reference?section=articles&visit=stop-1');
+    fireEvent.click(await screen.findByRole('button', { name: /Using the spreader/ }));
+    expect(screen.getByRole('heading', { name: 'Guides' })).toBeInTheDocument();
+    expect(screen.getByText(/not written yet/)).toBeInTheDocument();
+    expect(screen.getByText('Fixture fertilizer').parentElement).toHaveTextContent('#12 for 4.5 lb per 1,000 sq ft Field tested');
+    expect(screen.getByText('Fixture granules').parentElement).toHaveTextContent('Math estimateOnly for the Fixture spreader. Walk 7 ft apart.');
+    expect(screen.queryByText('Area Add-On Treatments')).not.toBeInTheDocument();
   });
 });

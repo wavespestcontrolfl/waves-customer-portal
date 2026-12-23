@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LeadsSection } from './LeadsTabs';
 import EstimatesPageV2 from './EstimatesPageV2';
+import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 const { openMessages } = vi.hoisted(() => ({ openMessages: vi.fn() }));
 vi.mock('../../components/admin/customer360/CustomerSmsPanel', () => ({
   useCustomerSms: () => openMessages,
@@ -148,6 +149,18 @@ describe('Pipeline queue navigation', () => {
     expect(calls.some(({path}) => path.includes('include_outcomes=1'))).toBe(false);
     fireEvent.click(screen.getByText('Linked visits and invoices'));
     expect(await screen.findByRole('link', { name: 'May 1 visit · pending' })).toHaveAttribute('href', '/admin/dispatch?tab=schedule&date=2022-05-01&appointment=visit-5');
+  });
+  it('tells Ask Waves which lead is open only while its details are on screen', async () => {
+    let leads = [lead];
+    fetch.mockImplementation(async (url) => ({ ok: true, json: async () => (String(url).includes('/admin/leads?') ? { leads, total: leads.length } : {}) }));
+    const OpenId = () => <output aria-label="Open lead">{useIntelligenceBarPageData()?.lead_id || 'none'}</output>;
+    render(<MemoryRouter initialEntries={['/admin/pipeline']}><IntelligenceBarPageDataProvider><LeadsSection /><OpenId /></IntelligenceBarPageDataProvider></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    await waitFor(() => expect(screen.getByLabelText('Open lead')).toHaveTextContent('lead-qa'));
+    leads = [{ ...lead, id: 'lead-other', first_name: 'Other' }];
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Other' } });
+    await screen.findByRole('button', { name: 'Other Prospect' });
+    expect(screen.getByLabelText('Open lead')).toHaveTextContent('none');
   });
   it('keeps legacy leadId alerts on the Leads tab instead of opening the estimate builder', async () => {
     mountWorkspace('/admin/pipeline?tab=leads&leadId=lead-qa&source=notification');
@@ -462,6 +475,28 @@ describe('Actions on an open lead', () => {
     expect(buttons.map((button) => button.textContent)).toEqual(['Message', 'Call', 'Create estimate', 'Consultation link']);
     expect(buttons.every((button) => button.classList.contains('ui-btn-primary'))).toBe(true);
     expect(row.compareDocumentPosition(screen.getByRole('heading', { name: 'Details' }))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it('deletes a lead only from the popup that names the action, with the button last and quiet', async () => {
+    const deletes = () => calls.filter(({ options }) => options?.method === 'DELETE');
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    const row = await actionRow();
+    const button = screen.getByRole('button', { name: 'Delete lead' });
+    expect(row).not.toContainElement(button);
+    expect(button).not.toHaveClass('ui-btn-primary');
+    expect(screen.getByRole('heading', { name: 'Details' }).compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(button);
+    let popup = within(screen.getByRole('dialog', { name: 'Delete lead' }));
+    expect(popup.getByText(/This removes QA Prospect from the pipeline/)).toBeVisible();
+    fireEvent.click(popup.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(deletes()).toHaveLength(0);
+    fireEvent.click(button);
+    popup = within(screen.getByRole('dialog', { name: 'Delete lead' }));
+    fireEvent.click(popup.getByRole('button', { name: 'Delete lead' }));
+    await waitFor(() => expect(deletes().map(({ path }) => path)).toEqual(['/api/admin/leads/lead-qa']));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'QA Prospect' })).toBeNull());
   });
 
   it('offers five stages, plus the one a lead already has', async () => {

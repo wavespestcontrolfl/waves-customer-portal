@@ -20,6 +20,8 @@ import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import FunnelBySource from "../FunnelBySource";
+import LeadSourceActions from "../LeadSourceActions";
+import LeadReportCards from "../LeadReportCards";
 import ServiceLineTiles from "../ServiceLineTiles";
 import {
   captureVerdict,
@@ -139,11 +141,9 @@ export default function GrowthSection({
   callsBySource,
   leadsBySource,
   channelMix,
-  attributionLoading,
-  attributionError,
-  leadFunnel,
-  serviceLines,
-  onDrillSource,
+  attributionLoading, attributionError,
+  leadFunnel, leadReports,
+  serviceLines, onDrillSource,
   pending = {},
   errors = {},
   onRetry,
@@ -223,6 +223,7 @@ export default function GrowthSection({
             onDrillSource={onDrillSource}
           />
         </DashboardFeed>
+        <LeadSourceActions onSaved={onRetry} />
       </FoldCard>
 
       <StaleNote {...stale("leadFunnel", leadFunnel, "Lead funnel")} />
@@ -231,6 +232,7 @@ export default function GrowthSection({
           <FunnelBySource data={leadFunnel} view={funnelView} onView={setFunnelView} />
         </DashboardFeed>
       </FoldCard>
+      <LeadReportCards reports={leadReports} feed={feed} />
     </DashboardSection>
   );
 }

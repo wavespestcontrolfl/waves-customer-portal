@@ -1247,7 +1247,7 @@ function resolveRodentUsageServiceType({
 } = {}) {
   const token = `${serviceKey || ''} ${serviceType || ''}`.trim();
   if (!token) return null;
-  if (/rodent.*(?:bait|station|monitor)|^rodent_bait/i.test(token)) return 'Rodent Bait';
+  if (/rodent.*(?:bait|station|monitor)|^rodent_bait/i.test(token)) return /commercial/i.test(token) ? 'Commercial Rodent Bait' : 'Rodent Bait';
   if (followupIncluded === true || Boolean(followupSourceServiceId)) return null;
   if (/rodent.*trapping|^rodent_trapping$/i.test(token) && !/follow[-_ ]?up|additional|check/i.test(token)) {
     return 'Rodent Trapping';
@@ -1264,9 +1264,19 @@ function normalizeDefaultUsageUnit(usageUnit, inventoryUnit, unitWeightOz) {
   return base;
 }
 
+// The stations the technician checked, from the report frozen on the visit's record (its own or a
+// companion section). The bait lists are per station; with no count the cost covers one.
+function rodentStationsChecked(record) {
+  const data = parseJsonObject(record?.service_data);
+  const report = [data.typedReportSnapshot, ...(data.companionReportSnapshots || [])]
+    .find((snapshot) => snapshot?.type === 'rodent_bait_station');
+  return Math.max(1, Math.floor(Number(report?.values?.stations_checked)) || 1);
+}
+
 async function calcDefaultRodentUsageCost(db, options = {}) {
   const usageServiceType = resolveRodentUsageServiceType(options);
   if (!usageServiceType) return { total: 0, breakdown: [] };
+  const stations = /Rodent Bait$/.test(usageServiceType) ? options.stations || 1 : 1;
   try {
     const rows = await db('service_product_usage as spu')
       .join('products_catalog as pc', 'pc.id', 'spu.product_id')
@@ -1275,7 +1285,7 @@ async function calcDefaultRodentUsageCost(db, options = {}) {
     let total = 0;
     const breakdown = [];
     for (const row of Array.isArray(rows) ? rows : []) {
-      const amount = Number(row.usage_amount) || 0;
+      const amount = (Number(row.usage_amount) || 0) * stations;
       if (!(amount > 0) || !row.product_id) continue;
       const inventoryUnit = row.inventory_unit || row.usage_unit;
       const amountUnit = normalizeDefaultUsageUnit(row.usage_unit, inventoryUnit, row.unit_weight_oz);
@@ -1515,6 +1525,7 @@ async function loadVisitProductsCost(db, svc, record) {
       serviceKey: scheduledServiceKey(svc),
       followupIncluded: svc.followup_included === true,
       followupSourceServiceId: svc.followup_source_service_id || null,
+      stations: rodentStationsChecked(record),
     }
     : {};
   if (!record?.id && !rodentOpts.serviceType && !rodentOpts.serviceKey) {

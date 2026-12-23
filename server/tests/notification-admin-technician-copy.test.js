@@ -42,3 +42,43 @@ test('an admin, and a caller with no role, read every row as stored', async () =
     expect(rows[0].metadata).toBe(VOICEMAIL.metadata);
   }
 });
+
+test('a technician reads that a billing text came, not its words, wherever the row keeps them', async () => {
+  const words = 'I mailed a check yesterday';
+  mockRows = [
+    { ...REPLY, body: words, metadata: { triggerKey: 'sms_reply', payload: { message: words, threadId: 'c-1' } } },
+    { ...REPLY, body: 'Hi there, a long text', detail: `Hi there, a long text\n${words}`, metadata: JSON.stringify({ triggerKey: 'sms_reply' }) },
+    // The stored words were cleaned, so only the flag says what the text was.
+    { ...REPLY, body: 'Please use ****1234 each month', metadata: { triggerKey: 'sms_reply', payload: { billing: true } } },
+  ];
+  const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(rows.map((r) => r.body)).toEqual(Array(3).fill('A billing message. The office has it.'));
+  expect(JSON.stringify(rows)).not.toMatch(/mailed a check|1234/);
+  const [asStored] = await NotificationService.getAdminNotifications(50, 0, { role: 'admin' });
+  expect(asStored.body).toBe(words);
+});
+
+test('a reschedule request that also talks about money keeps the request and the visit, not the words', async () => {
+  const ask = (message, extra = {}) => ({ id: message, category: 'schedule', title: 'Reschedule request: Pat Example', body: `${message} — Next visit: Jan 5`, link: '/admin/communications?thread=c-1',
+    metadata: { triggerKey: 'appointment_reschedule_intent', payload: { customerId: 'c-1', name: 'Pat Example', visitDate: 'Jan 5', message, ...extra } } });
+  mockRows = [ask('Move it, I mailed a check yesterday'), ask('Can we do Friday instead')];
+  const [money, plain] = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(money).toMatchObject({ title: 'Reschedule request: Pat Example', link: '/admin/communications?thread=c-1' });
+  expect(money.body).toMatch(/^A billing message\. The office has it\. — Next visit: Jan 5/);
+  expect(JSON.stringify([money.body, money.metadata])).not.toContain('mailed a check');
+  expect(plain).toEqual(mockRows[1]);
+});
+
+test('a follow-up reminder about a billing text reaches a technician without its words, alone or grouped', async () => {
+  const due = (over) => ({ id: 'f', category: 'alert', title: 'Follow up with Bill Example', link: '/admin/customers?customerId=c-1', metadata: { triggerKey: 'sms_operational_followup', billing: false }, ...over });
+  mockRows = [
+    due({ body: '“I mailed a check yesterday” (Dec 20) — still open.', detail: 'Bill Example: asked by text.\n“I mailed a check yesterday”' }),
+    due({ body: '“Spray the garage” (Dec 20) and 1 more — still open.', detail: 'Bill Example: asked in 2 texts.\n• “Spray the garage”\n• “I mailed a check yesterday”' }),
+    due({ body: '“Use ****1234 each month” (Dec 20) — still open.', detail: null, metadata: { triggerKey: 'sms_operational_followup', billing: true } }),
+    due({ body: '“Spray the garage” (Dec 20) — still open.', detail: 'Bill Example: asked by text.\n“Spray the garage”' }),
+  ];
+  const rows = await NotificationService.getAdminNotifications(50, 0, { role: 'technician', technicianId: 'tech-1' });
+  expect(rows.slice(0, 3).map((r) => [r.title, r.body, r.detail])).toEqual(Array(3).fill(['Follow up with Bill Example', 'A billing message. The office has it.', null]));
+  expect(rows[3]).toEqual(mockRows[3]);
+  expect((await NotificationService.getAdminNotifications(50, 0, { role: 'admin' }))).toEqual(mockRows);
+});

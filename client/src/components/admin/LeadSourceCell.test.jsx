@@ -4,6 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import LeadSourceCell from './LeadSourceCell';
+import { CardLabel, SourceLabel } from './brandMarks';
 
 afterEach(cleanup);
 const said = { who: 'customer', answer: 'Yelp' };
@@ -44,5 +45,36 @@ describe("LeadSourceCell logos", () => {
       expect(logo({ kind, label: kind, detail: "google.com" })).toBeNull();
     }
     expect(logo({ kind: "organic_search", label: "Organic search", detail: "DuckDuckGo" })).toBeNull();
+  });
+});
+
+describe("SourceLabel", () => {
+  const img = (kind) => render(<SourceLabel kind={kind}>Name</SourceLabel>).container.querySelector("img")?.getAttribute("src") || null;
+  it.each([
+    ["facebook", "/integrations/facebook.ico"],
+    ["claude", "/integrations/claude.svg"],
+    ["perplexity", "/integrations/perplexity.svg"],
+    ["google_ai_overview", "/integrations/google.svg"],
+    ["linkedin", "/integrations/linkedin.png"],
+  ])("shows the logo for %s", (kind, src) => expect(img(kind)).toBe(src));
+
+  it.each([undefined, null, "van_wrap"])("shows the name alone for %s", (kind) => {
+    const { container } = render(<SourceLabel kind={kind}>Name</SourceLabel>);
+    expect(container.querySelector("img")).toBeNull();
+    expect(container.textContent).toBe("Name");
+  });
+});
+
+describe("CardLabel", () => {
+  it.each([
+    ["VISA", "/card-brands/visa.svg"],
+    ["american_express", "/card-brands/amex.svg"],
+    ["mastercard", "/card-brands/mastercard.svg"],
+    ["jcb", null],
+    [null, null],
+  ])("puts the network logo before the saved card's text: %s", (brand, src) => {
+    const { container } = render(<CardLabel brand={brand}>Card ending 4242</CardLabel>);
+    expect(container.querySelector("img")?.getAttribute("src") || null).toBe(src);
+    expect(container).toHaveTextContent("Card ending 4242");
   });
 });

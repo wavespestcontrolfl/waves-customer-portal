@@ -1,5 +1,6 @@
-import { Button, Field, Input, Select, Textarea, Badge, Card, UiSurface, ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
-import { useState, useEffect, useCallback, useRef } from "react";
+import { MakerName } from "../../components/admin/BrandLogo";
+import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
+import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
@@ -11,7 +12,6 @@ import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFil
 // admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
-// STATUS_COLORS folds cleanly while keeping semantic green/amber/red distinct.
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -74,15 +74,6 @@ const EQ = {
   muted: "var(--text-tertiary)",
   border: "var(--border-default)",
   red: "var(--waves-ring-alert)"
-};
-const STATUS_COLORS = {
-  active: EQ.strong,
-  maintenance: EQ.secondary,
-  retired: EQ.muted,
-  sold: EQ.muted,
-  lost: EQ.red,
-  in_service: EQ.strong,
-  pending: EQ.strong
 };
 const EQUIPMENT_SECTIONS = [{
   key: "assets",
@@ -168,7 +159,7 @@ export default function EquipmentPage() {
   return <UiSurface density="comfortable" className="ui-workspace text-ui-body text-zinc-900">
       {" "}
       <AdminCommandHeader title="Equipment" icon={Wrench} sections={VISIBLE_EQUIPMENT_SECTIONS} activeKey={tab} onSectionChange={selectLeaf} ariaLabel="Equipment section" navGridClassName="grid-cols-3" action={tab === "assets" && isAdminRole ? {
-      label: "Add Equipment",
+      label: "Add",
       icon: Plus,
       onClick: event => {
         event.currentTarget.focus({
@@ -240,30 +231,27 @@ const EMPTY_EQUIP = {
   notes: ""
 };
 const vehicleLabel = v => [v.asset_tag, v.name].filter(Boolean).join(" · ");
-// The detail cells under an asset's name. Each shows only when the row
-// carries its value; the first two keep their darker ink.
+// Details of an opened row. Each shows only when the row carries its value.
 const ASSET_DETAIL_CELLS = [{
-  label: "Hours:",
+  label: "Hours",
   show: e => e.current_hours > 0,
-  value: e => e.current_hours,
-  color: EQ.ink
+  value: e => e.current_hours
 }, {
-  label: "Cost:",
+  label: "Cost",
   money: true,
   show: e => e.purchase_price > 0,
-  value: e => fmt(e.purchase_price),
-  color: EQ.strong
+  value: e => fmt(e.purchase_price)
 }, {
-  label: "Book:",
+  label: "Book",
   money: true,
   show: e => e.book_value > 0,
   value: e => fmt(e.book_value)
 }, {
-  label: "Condition:",
+  label: "Condition",
   show: e => e.condition_rating != null,
   value: e => `${e.condition_rating}/10`
 }, {
-  label: "Kept:",
+  label: "Kept",
   show: e => Boolean(e.location),
   value: e => e.location
 }];
@@ -286,8 +274,6 @@ const editableRow = e => ({
     expected_updated_at: e.updated_at ?? null,
     condition_rating: e.condition_rating ?? ""
                 });
-// Tag, truck and holder on one line; empty when the row carries none.
-const custodyLine = e => [e.asset_tag, e.assigned_vehicle_name && `Truck: ${e.assigned_vehicle_name}`, e.assigned_to && `Holder: ${e.assigned_tech_name}`].filter(Boolean).join(" · ");
 function formatSpecValue(value) {
   if (value == null) return "";
   if (Array.isArray(value)) {
@@ -302,8 +288,11 @@ function formatSpecValue(value) {
       .filter(Boolean)
       .join(", ");
   }
+  if (typeof value === "boolean") return value ? "Yes" : "No";
   return String(value).trim();
 }
+// "current_price_url" reads "Current price link".
+const specLabel = key => { const words = key.replace(/_/g, " ").replace(/\burl\b/i, "link").replace(/\bpsi\b/i, "PSI"); return words.charAt(0).toUpperCase() + words.slice(1); };
 function parseSpecEntries(specs) {
   if (!specs) return [];
   let parsed = specs;
@@ -316,8 +305,56 @@ function parseSpecEntries(specs) {
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return [];
   return Object.entries(parsed)
-    .map(([k, v]) => [k, k.replace(/_/g, " "), formatSpecValue(v)])
+    .map(([k, v]) => [k, specLabel(k), formatSpecValue(v)])
     .filter(([, , text]) => text !== "");
+}
+// What needs someone's attention on a row, or "" (owner 2026-12-22: a status shows only then).
+function attentionText(e) {
+  if (["retired", "sold"].includes(e.status)) return "";
+  if (e.status === "lost") return "Lost";
+  if (e.status === "maintenance") return "In repair";
+  const hoursLeft = e.next_service_hours ? e.next_service_hours - (e.current_hours || 0) : null;
+  if (hoursLeft === null || hoursLeft > 10) return "";
+  return hoursLeft > 0 ? `Service due in ${Math.round(hoursLeft)} hours` : "Service overdue";
+}
+const PLACES = ["Needs attention", "Trucks", "On the van", "In storage", "In the field", "No place set", "Retired or sold"];
+function placeOf(e) {
+  if (["retired", "sold"].includes(e.status)) return "Retired or sold";
+  if (attentionText(e)) return "Needs attention";
+  if (e.category === "vehicle") return "Trucks";
+  if (e.assigned_vehicle_id || e.location === "van") return "On the van";
+  return { storage: "In storage", field: "In the field" }[e.location] || "No place set";
+}
+const groupByPlace = items => PLACES.map(place => [place, items.filter(e => placeOf(e) === place)]).filter(([, rows]) => rows.length > 0);
+
+// One line per item; a tap opens the rest of what is stored, and Edit for the office.
+function EquipmentRow({ item: e, canEdit, saving, onEdit }) {
+  const [open, setOpen] = useState(false);
+  const attention = attentionText(e);
+  const maker = [e.make, e.model].filter(Boolean).join(" ");
+  const facts = [
+    ["Status", e.status], ["Tag", e.asset_tag], ["Truck", e.assigned_vehicle_name], ["Holder", e.assigned_to && e.assigned_tech_name],
+    ...ASSET_DETAIL_CELLS.filter(cell => (canEdit || !cell.money) && cell.show(e)).map(cell => [cell.label, cell.value(e)]),
+    ["Next service", e.next_service_type], ...parseSpecEntries(e.specs).map(([, label, value]) => [label, value]),
+  ].filter(([, value]) => value != null && value !== "");
+  return <li className="border-t border-zinc-200 first:border-t-0">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="u-focus-ring flex min-h-[48px] w-full items-center justify-between gap-3 border-0 bg-transparent px-3 py-2 text-left md:px-4">
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span className="block text-16 font-medium text-ink-primary">{e.name}</span>
+          {maker && <span className="block text-14 text-ink-secondary"><MakerName of={e.make}>{maker}</MakerName></span>}
+        </span>
+        {attention && <span className="shrink-0 text-14 font-medium text-alert-fg">{attention}</span>}
+      </button>
+      {open && <div className="px-3 pb-3 md:px-4">
+          <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-14">
+            {facts.map(([label, value], index) => <Fragment key={index}><dt className="text-ink-secondary">{label}</dt><dd className="m-0 min-w-0 text-ink-primary [overflow-wrap:anywhere]">{value}</dd></Fragment>)}
+          </dl>
+          {canEdit && <Button className="mt-3 w-full md:w-auto" disabled={saving} onClick={event => {
+          event.currentTarget.focus({ preventScroll: true });
+          onEdit();
+        }}>Edit</Button>}
+        </div>}
+    </li>;
 }
 function EquipmentTab({
   showToast,
@@ -327,7 +364,6 @@ function EquipmentTab({
 }) {
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
-  const isMobile = useIsMobile(640);
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -459,7 +495,7 @@ function EquipmentTab({
           {items.length > 0 && " Showing previously loaded equipment."}
         </ActionFeedback>}
       {!loading && !loadError && items.length === 0 && <Card className="p-6 text-zinc-500">
-          No equipment recorded.{canEdit && " Use Add Equipment to record an asset."}
+          No equipment recorded.{canEdit && " Use Add to record one."}
         </Card>}
       <EquipmentListFilters search={search} onSearch={setSearch} activeCount={Number(Boolean(vehicleFilter))} onClear={() => setVehicleFilter("")}>
         {vehicles.length > 0 && <Field label="Truck" className="max-w-xs">
@@ -473,104 +509,13 @@ function EquipmentTab({
       {!loading && !loadError && items.length > 0 && visibleItems.length === 0 && <Card className="p-6 text-zinc-500">
           Nothing matches.
         </Card>}
-      <div style={{
-      display: "grid",
-      gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(300px, 1fr))",
-      gap: 12
-    }}>
-        {visibleItems.map(e => {
-        const hoursLeft = e.next_service_hours ? e.next_service_hours - (e.current_hours || 0) : null;
-        const needsService = hoursLeft !== null && hoursLeft <= 10;
-        const specEntries = parseSpecEntries(e.specs);
-        return <Card key={e.id} style={{
-          marginBottom: 0,
-          borderLeft: `3px solid ${STATUS_COLORS[e.status] || EQ.muted}`
-        }} className="min-w-0 [overflow-wrap:anywhere] p-4 mb-3">
-              <div style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "flex-start",
-            marginBottom: 8,
-            gap: 8
-          }}>
-                <div style={{
-              minWidth: 0,
-              flex: 1
-            }}>
-                  <div style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: EQ.ink
-              }}>
-                    {e.name}
-                  </div>{" "}
-                  <div style={{
-                fontSize: 14,
-                color: EQ.muted
-              }}>
-                    {[e.make, e.model].filter(Boolean).join(" ")}
-                  </div>{" "}
-                  {custodyLine(e) && <div style={{
-                fontSize: 14,
-                color: EQ.secondary
-              }}>
-                      {custodyLine(e)}
-                    </div>}{" "}
-                </div>{" "}
-                <div style={{
-              display: "flex",
-              gap: 6,
-              alignItems: "center",
-              flexShrink: 0
-            }}>
-                  <Badge tone={STATUS_COLORS[e.status] === EQ.red ? "alert" : "neutral"}>
-                    {e.status}
-                  </Badge>{" "}
-                  {canEdit && <Button onClick={event => {
-                event.currentTarget.focus({
-                  preventScroll: true
-                });
-                setEditing(editableRow(e));
-              }} type="button" className="min-w-11" disabled={saving}>
-                    Edit
-                  </Button>}{" "}
-                </div>{" "}
-              </div>{" "}
-              <div style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: 4,
-            fontSize: 14
-          }}>
-                {ASSET_DETAIL_CELLS.filter(cell => (canEdit || !cell.money) && cell.show(e)).map(cell => <div key={cell.label}>
-                    <span style={{
-                color: EQ.muted
-              }}>
-                      {cell.label}
-                    </span>{" "}
-                    <span style={cell.color ? {
-                color: cell.color
-              } : undefined}>
-                      {cell.value(e)}
-                    </span>
-                  </div>)}
-              </div>
-              {specEntries.length > 0 && <div className="mt-2 flex flex-wrap gap-1">
-                  {specEntries.map(([key, label, value]) => <Badge key={key} tone="neutral" className="max-w-full whitespace-normal [overflow-wrap:anywhere]">
-                      {label}: {value}
-                    </Badge>)}
-                </div>}
-              {needsService && <div style={{
-            marginTop: 8,
-            fontSize: 14,
-            color: EQ.secondary,
-            fontWeight: 500
-          }}>
-                  {hoursLeft > 0 ? `Service due in ${Math.round(hoursLeft)} hours` : "Service overdue"}
-                  {e.next_service_type && ` — ${e.next_service_type}`}
-                </div>}
-            </Card>;
-      })}
+      <div className="space-y-3">
+        {groupByPlace(visibleItems).map(([title, rows]) => <Card key={title} className="overflow-hidden">
+            <h3 className="m-0 bg-[var(--waves-ice)] px-3 py-2 text-16 font-semibold text-[var(--waves-navy)] md:px-4">{title}</h3>
+            <ul className="m-0 list-none p-0">
+              {rows.map(e => <EquipmentRow key={e.id} item={e} canEdit={canEdit} saving={saving} onEdit={() => setEditing(editableRow(e))} />)}
+            </ul>
+          </Card>)}
       </div>
       {editing && <EquipmentEditModal equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => setEditing(null)} onSave={save} saving={saving} error={actionError} />}
     </>;

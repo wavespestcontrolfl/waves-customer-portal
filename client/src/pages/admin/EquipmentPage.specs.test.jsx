@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EquipmentPage from './EquipmentPage';
 
@@ -71,7 +71,13 @@ function mountAssets() {
   );
 }
 
-const cardOf = (name) => screen.getByText(name).closest('[class*="p-4"]');
+// The row, opened: its details and Edit show after a tap.
+const cardOf = (name) => {
+  const row = screen.getByText(name).closest('li');
+  const closed = within(row).queryByRole('button', { expanded: false });
+  if (closed) fireEvent.click(closed);
+  return row;
+};
 
 let errorSpy;
 
@@ -93,18 +99,18 @@ describe('Assets tab specs rendering', () => {
     await screen.findByText('Backpack sprayer');
 
     const nestedCard = within(cardOf('Backpack sprayer'));
-    const ordersBadge = nestedCard.getByText('orders: amazon: A, home depot: B, sprayer depot: C');
-    expect(ordersBadge).toBeInTheDocument();
-    expect(ordersBadge).toHaveClass('max-w-full', 'whitespace-normal', '[overflow-wrap:anywhere]');
-    expect(nestedCard.getByText('tips: flat fan, pin stream')).toBeInTheDocument();
-    expect(nestedCard.getByText('capacity: 4 gal')).toBeInTheDocument();
-    expect(nestedCard.getByText('psi: 45')).toBeInTheDocument();
-    expect(nestedCard.getByText('cordless: true')).toBeInTheDocument();
+    const fact = (card, label) => card.getByText(label).nextSibling;
+    expect(fact(nestedCard, 'Orders')).toHaveTextContent('amazon: A, home depot: B, sprayer depot: C');
+    expect(fact(nestedCard, 'Orders')).toHaveClass('[overflow-wrap:anywhere]');
+    expect(fact(nestedCard, 'Tips')).toHaveTextContent('flat fan, pin stream');
+    expect(fact(nestedCard, 'Capacity')).toHaveTextContent('4 gal');
+    expect(fact(nestedCard, 'PSI')).toHaveTextContent('45');
+    expect(fact(nestedCard, 'Cordless')).toHaveTextContent('Yes');
     expect(nestedCard.queryAllByRole('link')).toHaveLength(0);
 
     const jsonCard = within(cardOf('Handheld duster'));
-    expect(jsonCard.getByText('tank gal: 2')).toBeInTheDocument();
-    expect(jsonCard.getByText('orders: amazon: https://example.com/item')).toBeInTheDocument();
+    expect(fact(jsonCard, 'Tank gal')).toHaveTextContent('2');
+    expect(fact(jsonCard, 'Orders')).toHaveTextContent('amazon: https://example.com/item');
     expect(jsonCard.queryAllByRole('link')).toHaveLength(0);
 
     const badJsonCard = within(cardOf('Legacy spreader'));

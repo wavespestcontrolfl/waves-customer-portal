@@ -73,7 +73,7 @@ async function main() {
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
       else if (api === '/admin/voicemail/summary') body = { count: 0 };
-      else if (api === '/admin/messenger/summary') body = { enabled: true, unanswered: 0 };
+      else if (api === '/admin/staff-chat/threads') body = { enabled: false, threads: [] };
       else if (api === '/admin/communications/link-library') body = { receiptLinksEnabled, links: [
         { key: 'fixture-quote', name: 'Request a quote', category: 'booking', url: 'https://www.wavespestcontrol.com/quote/' },
       ] };

@@ -115,9 +115,6 @@
       "silenced-needs-you-bell": 1,
       "unknown-bell-category": 1
     },
-    "server/services/messenger-inbox.js": {
-      "silenced-needs-you-bell": 1
-    },
     "server/services/multi-home-discount-apply.js": {
       "silenced-needs-you-bell": 1
     },

@@ -31,6 +31,7 @@
  */
 const { findConflictingVisits, acquireOccupancyLock, acquireOccupancyLocks } = require('./occupancy');
 const { SHIFT, capacityEnabled, placementFitsShift } = require('./policy');
+const { warningDate } = require('./route-warning-detail');
 
 // Admin day END is the dispatch grid's bound (TimeGridDay DAY_END_HOUR = 20),
 // not the customer slot-finder's 18:00: operators legitimately book/move
@@ -130,7 +131,7 @@ const ADMIN_OCCUPANCY_EXCLUDE_STATUSES = ['cancelled', 'completed', 'skipped', '
 // One copy of the advisory-overlap warning every staff surface shows —
 // dates only, no customer data.
 function slotOverlapWarning(date) {
-  return `Heads up: this booking overlaps another appointment on the schedule${date ? ` on ${String(date).split('T')[0]}` : ''} — both are kept on the calendar.`;
+  return `Overlaps another appointment${date ? ` on ${warningDate(String(date).split('T')[0])}` : ''}.`;
 }
 
 /**

@@ -121,7 +121,7 @@ import {
   useVisitPhotos, useVisitPromises, useVisitTrace,
 } from './FastCompleteReport';
 import { promiseMarksPayload } from '../schedule/PromiseCheck';
-import { NO_STATION_GATE, NO_STATION_READ, StationCard, useStationChecks } from './FastCompleteStations';
+import { NO_STATION_GATE, NO_STATION_READ, NO_STATION_MAP, StationCard, stationMapOf, useStationChecks } from './FastCompleteStations';
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
 import {
@@ -716,8 +716,8 @@ function sheetTitle(reportFlow, visit, done) {
 // says the visit needs it or the sheet could not open the visit. A bait station
 // visit (`stationsFlow`, GATE_STATION_FAST_COMPLETE) and a rodent trapping
 // visit (`typedType === 'rodent_trapping'`, owner 2026-12-04) always offer it:
-// adding, moving or retiring a station/trap pin and the inspection-only outcome
-// stay on the full form, while the visit routes here whenever it is eligible.
+// the inspection-only outcome (and, for traps, adding, moving or retiring a pin)
+// stays on the full form, while the visit routes here whenever it is eligible.
 function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = false, typedType = null }) {
   if (!reportFlow || fullFormNeeded || stationsFlow || typedType === 'rodent_trapping') return true;
   return !!(ctx.loadError || ctx.blockedReason);
@@ -811,6 +811,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   return (
     <FastCompleteFrame
       suspended={sheetSuspended}
+      details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, photoBusy, voiceBusy, tracing].some(Boolean) }}
       isMobile={isMobile}
       darkSurface={isDiagnosticInspectionVisit(routedTypedOf(service))}
       dialogRef={dialogRef}
@@ -822,7 +823,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
         <TechServicePhotosModal serviceId={service?.id} customerName={customerNameOf(ctx.visit, service)} {...inspectionPhotoModalProps(service)} onClose={photoManager.close} />
       )) || sheetOverlay}
     >
-      <SheetHeader bodyContact titleId={titleId} title={sheetTitle(reportFlow, ctx.visit, done)} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onViewDetails={detailsHandler(ctx, onViewDetails)} onClose={close} fullFormOffered={fullFormOffered} />
+      <SheetHeader bodyContact titleId={titleId} title={sheetTitle(reportFlow, ctx.visit, done)} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onClose={close} fullFormOffered={fullFormOffered} />
       <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photoManager} onOverlay={setSheetOverlay} dictationPending={dictationPending} onDictationPending={setDictationPending} onPhotoBusy={setPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={setFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onVoiceBusy={setVoiceBusy} onWrapChecking={setWrapChecking} onTracing={setTracing} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
@@ -1942,6 +1943,7 @@ function useLaneRecord(service) {
     stationRead: NO_STATION_READ,
     stationGate: NO_STATION_GATE,
     stationsChanged: () => {},
+    ...NO_STATION_MAP,
     mode: lane ? 'lane' : null,
     record: lane ? laneRecord : null,
     // What the report is written from, for its stale check.
@@ -2043,7 +2045,7 @@ function useTypedRecord(service, request, note = '') {
     // How the report write reads the stations from the note (a no-op when not to).
     stationRead: stations.stationRead,
     // The server refused the completion: the stations changed since they were read.
-    stationsChanged: stations.rosterChanged,
+    stationsChanged: stations.rosterChanged, ...stationMapOf(stations),
     // What the stations allow now: Generate waits on the registry (a registry the
     // sheet cannot judge goes to the full form); Complete on the stations being
     // known (the note's read, or the tech's hand check), then on a consumption
@@ -2288,8 +2290,8 @@ function ReportFlowForm({
   // wait (a step change would remount it and drop its points, or a save in flight), and so do the header's Full form
   // and Close.
   const [tracerOpen, setTracerOpen] = useState(false); const outlineReuse = useOutlineReuseSkip(trace, traceAvailable, service);
-  const traceHold = tracerOpen ? 'Finish the trace first.' : '';
-  useEffect(() => { onTracing?.(tracerOpen); }, [tracerOpen, onTracing]);
+  const traceHold = tracerOpen ? 'Finish the trace first.' : ''; const mapOpen = [tracerOpen, recordState.stationMapOpen].some(Boolean);
+  useEffect(() => { onTracing?.(mapOpen); }, [mapOpen, onTracing]);
   useEffect(() => () => onTracing?.(false), [onTracing]);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const formWithAddons = addonCheck.withNote(form);
@@ -2506,7 +2508,7 @@ function ReportFlowForm({
         onWrite={write}
         onSubmit={submit}
         onTrace={() => openTracer()}
-        tracer={tracer} outlineReuse={outlineReuse}
+        tracer={tracer} outlineReuse={outlineReuse} mapOpen={mapOpen}
         onBack={() => setStep('visit')}
         onConfirm={() => submission.confirm(summary())}
         // A promise that changed after the report was written: the list
@@ -2554,7 +2556,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={<>{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2577,7 +2579,7 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 // prompt, write the report, or complete & send.
 function ReportStep({
   ctx, wrapUp, service, onSiteSince, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
-  blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
+  blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, mapOpen, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
   onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest,
 }) {
   const { draft, writing, writeError } = report;
@@ -2609,7 +2611,7 @@ function ReportStep({
         <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
-        <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || !!tracer} onClick={() => { setEditing(false); onBack(); }}>
+        <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || mapOpen} onClick={() => { setEditing(false); onBack(); }}>
           Back to the visit
         </Button>
         {writing && <WritingView sources={sources} />}

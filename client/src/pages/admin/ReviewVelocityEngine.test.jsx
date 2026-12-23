@@ -39,6 +39,40 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("shows review code scans by office and badge once the counting rows exist", async () => {
+  const analytics = { funnel: {}, googleByLocation: [], byChannel: [], byTemplate: [], velocity: [] };
+  let reviewCodeScans = null;
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("outreach-analytics") ? { ...analytics, reviewCodeScans } : { customers: [], items: [] },
+  ))));
+  const { unmount } = render(<ReviewVelocityEngine />);
+  expect(await screen.findByText("Reviews Landed")).toBeInTheDocument();
+  expect(screen.queryByText("Review Code Scans")).toBeNull();
+  unmount();
+
+  reviewCodeScans = { days: 90, scans: 3, offices: [{ name: "Parrish", scans: 3 }, { name: "Venice", scans: 0 }], badges: [{ tech: "sample", scans: 1 }] };
+  render(<ReviewVelocityEngine />);
+  expect(await screen.findByText("Review Code Scans")).toBeInTheDocument();
+  expect(screen.getByText("in last 90d · Parrish 3 · from badges: Sample 1")).toBeInTheDocument();
+});
+
+it("shows the Never asked list to the owner's login only", async () => {
+  let catchUpList = false;
+  vi.stubGlobal("fetch", vi.fn((input) => Promise.resolve(response(
+    String(input).includes("catch-up") ? { days: 180, more: false, customers: [] } : { customers: [], items: [], catchUpList },
+  ))));
+  const { unmount } = render(<ReviewVelocityEngine />);
+  expect(await screen.findByRole("button", { name: /^Pipeline/ })).toBeInTheDocument();
+  await waitFor(() => expect(screen.queryByText(/Loading outreach/)).toBeNull());
+  expect(screen.queryByRole("button", { name: "Never asked" })).toBeNull();
+  unmount();
+
+  catchUpList = true;
+  render(<ReviewVelocityEngine />);
+  fireEvent.click(await screen.findByRole("button", { name: "Never asked" }));
+  expect(await screen.findByText("Never asked for a review: 0")).toBeInTheDocument();
+});
+
 describe("Outreach dashboard when only the analytics read fails", () => {
   it("shows the failure with a Retry and dashes, never zeros, while candidates stay usable", async () => {
     let analyticsDown = true;

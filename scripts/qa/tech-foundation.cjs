@@ -23,6 +23,14 @@ const services = [
     technicianId: user.id, address: '200 Example Court, Example City, FL 34201',
     serviceType: 'Quarterly Pest Control', completionProfile: { category: 'pest_control' }, windowStart: '16:00', windowEnd: '18:00', traceEligible: false },
 ];
+// The "Customer info" card on the brief reads this for each visit.
+const customerInfoRoutes = Object.fromEntries(services.flatMap((service) => [[`/api/admin/visit-customer-info/${service.id}/contact`, { contact: {
+  customerId: service.customerId, contacts: [], request: null, canAsk: true, canDecide: false,
+} }], [`/api/admin/visit-customer-info/${service.id}`, { info: {
+  customerId: service.customerId, editable: true, reason: null, secondHome: false,
+  sprinklers: { irrigationInchesPerWeek: null, irrigationRunMinutes: 20, irrigationZones: 6, irrigationControllerBrand: null, irrigationControllerModel: null, wateringDays: ['Tue'], showInches: false, fromLastHome: false, version: 'example' },
+  pets: { pets: [{ name: 'Example dog', type: 'Dog', breed: '' }], petsSecuredPlan: '', petDetails: '', version: 'example' },
+} }]]));
 
 function writeGallery(report) {
   const titles = { today: 'Today', 'access-plan': 'Access and approved plan', photos: 'Visit photos',
@@ -71,7 +79,7 @@ async function main() {
         }, user);
         page.on('pageerror', (error) => state.errors.push(error.message));
         page.on('console', (message) => { if (message.type() === 'error') state.consoleErrors.push({ text: message.text(), url: message.location().url }); });
-        const routes = new Map(Object.entries({
+        const routes = new Map(Object.entries({ ...customerInfoRoutes,
           '/api/admin/auth/me': user,
           '/api/admin/feature-flags': { flags: {} },
           '/api/tech/staff-documents/availability': { available: false },
@@ -79,7 +87,7 @@ async function main() {
           '/api/admin/schedule/reminders': { reminders: [] },
           '/api/admin/schedule/reminders/teammates': { teammates: [] },
           '/api/tech/notifications': { notifications: [] },
-          '/api/tech/line': { line: null },
+          '/api/tech/line': { line: null }, '/api/tech/office-chat': { enabled: false },
           '/api/admin/intelligence-bar/quick-actions': { actions: [] },
           '/api/tech/answers': { kinds: [] },
           '/api/tech/snap-id': { enabled: false, modes: [] },

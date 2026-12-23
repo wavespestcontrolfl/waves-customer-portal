@@ -60,9 +60,9 @@ function callerTrx(parent = null) {
   return trx;
 }
 
-const bell = (opts = {}, body = 'Facebook: can you call me?') => NotificationService.notifyAdmin('alert', 'Reply to Pat S. on Facebook', body, {
-  dedupeKey: 'messenger-thread:t-1', refreshOnDedupe: true, bumpOnRefresh: true, bell: true, link: '/admin/communications#tab=messenger&thread=t-1',
-  metadata: { conversationId: 't-1', triggerKey: 'messenger_reply' }, ...opts,
+const bell = (opts = {}, body = 'Email: can you call me?') => NotificationService.notifyAdmin('alert', 'Call Pat S. about a new lead', body, {
+  dedupeKey: 'lead-email:t-1', refreshOnDedupe: true, bumpOnRefresh: true, bell: true, link: '/admin/leads?leadId=t-1',
+  metadata: { leadId: 't-1', triggerKey: 'new_lead_email' }, ...opts,
 });
 
 // Noon Eastern: inside the reminder window whatever time the suite runs. setImmediate stays real so flush() works.
@@ -79,13 +79,13 @@ afterEach(() => {
 
 test('a fresh keyed row sends one pushOnly banner with the row\'s own words, and the caller still gets the row', async () => {
   const result = await bell();
-  expect(result).toMatchObject({ id: 'n-1', deduped: false, title: 'Reply to Pat S. on Facebook' });
+  expect(result).toMatchObject({ id: 'n-1', deduped: false, title: 'Call Pat S. about a new lead' });
   await flush();
   expect(triggerNotification).toHaveBeenCalledTimes(1);
   const [key, payload, opts] = triggerNotification.mock.calls[0];
-  expect(key).toBe('messenger_reply');
+  expect(key).toBe('new_lead_email');
   expect(payload).toEqual({
-    alertRowId: 'n-1', alertTitle: 'Reply to Pat S. on Facebook', alertBody: 'Facebook: can you call me?', alertLink: '/admin/communications#tab=messenger&thread=t-1',
+    alertRowId: 'n-1', alertTitle: 'Call Pat S. about a new lead', alertBody: 'Email: can you call me?', alertLink: '/admin/leads?leadId=t-1',
   });
   expect(opts.pushOnly).toBe(true);
 });
@@ -105,14 +105,14 @@ test('a refresh that rang again sends one; a refresh that stayed quiet sends non
   await flush();
   triggerNotification.mockClear();
   mockRows.notifications[0].read_at = new Date('2026-11-03T12:00:00Z');
-  const rang = await bell({ dedupeVersion: 'm2' }, 'Facebook: are you still coming?');
+  const rang = await bell({ dedupeVersion: 'm2' }, 'Email: are you still coming?');
   expect(rang).toMatchObject({ deduped: true, refreshed: true, rung: true });
   await flush();
   expect(triggerNotification).toHaveBeenCalledTimes(1);
-  expect(triggerNotification.mock.calls[0][1]).toMatchObject({ alertRowId: 'n-1', alertBody: 'Facebook: are you still coming?' });
+  expect(triggerNotification.mock.calls[0][1]).toMatchObject({ alertRowId: 'n-1', alertBody: 'Email: are you still coming?' });
 
   triggerNotification.mockClear();
-  const quiet = await bell({ dedupeVersion: 'm3', ringOnRefresh: () => false }, 'Facebook: never mind');
+  const quiet = await bell({ dedupeVersion: 'm3', ringOnRefresh: () => false }, 'Email: never mind');
   expect(quiet).toMatchObject({ deduped: true, refreshed: true, rung: false });
   await flush();
   expect(triggerNotification).not.toHaveBeenCalled();
@@ -137,7 +137,7 @@ test('the call-commitment backlog summary (Activity-only) never sends', async ()
 });
 
 test('a write for a trigger that is not a banner kind sends nothing', async () => {
-  await bell({ metadata: { conversationId: 't-1', triggerKey: 'sms_reply' } });
+  await bell({ metadata: { leadId: 't-1', triggerKey: 'sms_reply' } });
   await flush();
   expect(triggerNotification).not.toHaveBeenCalled();
 });
@@ -187,7 +187,7 @@ describe('on the caller\'s transaction', () => {
     const outer = callerTrx();
     const savepoint = callerTrx(outer);
     jest.setSystemTime(new Date(NOON_ET.getTime() + 60000));
-    const refreshed = await bell({ trx: savepoint, dedupeVersion: 'm2' }, 'Facebook: words from a rolled-back refresh');
+    const refreshed = await bell({ trx: savepoint, dedupeVersion: 'm2' }, 'Email: words from a rolled-back refresh');
     expect(refreshed).toMatchObject({ deduped: true, refreshed: true, rung: true });
     // The savepoint rolls back: its writes are undone, and (knex doNotRejectOnRollback) its promise still resolves.
     restore(before);
@@ -215,14 +215,14 @@ describe('on the caller\'s transaction', () => {
     triggerNotification.mockClear();
     const trx = callerTrx();
     jest.setSystemTime(new Date(NOON_ET.getTime() + 60000));
-    await bell({ trx, dedupeVersion: 'm2' }, 'Facebook: are you still coming?');
+    await bell({ trx, dedupeVersion: 'm2' }, 'Email: are you still coming?');
     await flush();
     expect(triggerNotification).not.toHaveBeenCalled();
     trx.commit();
     await flush();
     await flush();
     expect(triggerNotification).toHaveBeenCalledTimes(1);
-    expect(triggerNotification.mock.calls[0][1]).toMatchObject({ alertRowId: 'n-1', alertBody: 'Facebook: are you still coming?' });
+    expect(triggerNotification.mock.calls[0][1]).toMatchObject({ alertRowId: 'n-1', alertBody: 'Email: are you still coming?' });
   });
 
   test('a repeat on the same transaction sends nothing at commit', async () => {

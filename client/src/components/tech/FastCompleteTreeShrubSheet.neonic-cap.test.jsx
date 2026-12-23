@@ -6,6 +6,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
 
 vi.mock('../../lib/completion-photo', () => ({
   prepareCompletionPhoto: vi.fn(async (file) => ({
@@ -18,8 +19,10 @@ vi.mock('../../lib/completion-photo', () => ({
 vi.setConfig({ testTimeout: 30000 });
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Photos left on the phone by an unfinished visit come back; not between tests.
+  await clearGuidedPhotoQueue('svc-ts');
   vi.restoreAllMocks();
 });
 
@@ -80,8 +83,7 @@ async function readyVisit(context) {
   render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} />);
   await screen.findByRole('button', { name: /^Chelated Iron Plus/ });
   await addPhoto('Front beds', 'front.jpg');
-  await addPhoto('Back or side landscape', 'back.jpg');
-  fireEvent.click(screen.getByRole('button', { name: 'Good' }));
+  await addPhoto('Palm or feature plant', 'palm.jpg');
   return request;
 }
 async function useMerit(amount) {

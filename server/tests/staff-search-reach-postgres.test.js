@@ -42,6 +42,8 @@ describeOrSkip('Staff search reach', () => {
     app.use('/api/admin/kb', require('../routes/admin-kb'));
     app.use('/api/admin/agents', require('../routes/admin-agents'));
     app.use('/api/admin/reviews', require('../routes/admin-reviews'));
+    app.use('/api/admin/careers', require('../routes/admin-careers'));
+    app.use('/api/admin/schedule', require('../routes/admin-schedule'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: String(err && err.message) }));
     server = http.createServer(app);
     await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -62,6 +64,18 @@ describeOrSkip('Staff search reach', () => {
     await db('knowledge_base').insert(['active', 'flagged', 'archived'].map((status) => ({
       path: `${tag}/${status}`, slug: `${tag}-${status}`, title: `${tag} rodenticide ${status}`, content: 'Synthetic', source: 'manual', category: 'general', status,
     })));
+    // Found by category or tag alone: neither word is in a title or the text.
+    const kb = (n, fields) => ({
+      path: `${tag}/more-${n}`, slug: `${tag}-more-${n}`, title: `${tag} entry ${n}`, content: 'Synthetic', source: 'manual', category: 'general', status: 'active', ...fields,
+    });
+    await db('knowledge_base').insert([
+      kb(1, { category: `${tag}-turfcare` }),
+      kb(2, { tags: JSON.stringify([`${tag}tagword`, 'synthetic']) }),
+      ...[3, 4, 5].map((n) => kb(n, { category: `${tag}-paged`, visible_to_techs: n !== 5 })),
+      { ...kb(6, { category: `${tag}-paged`, visible_to_techs: true }), path: `wiki/_${tag}-summary` },
+      // A written article filed under wiki/<name>: not one of the compiler's wiki/_ pages.
+      { ...kb(7, { category: `${tag}-ask` }), path: `wiki/${tag}-strategy.md` },
+    ]);
     await db('message_drafts').insert([
       { status: 'shadow', drafter: 'house_voice', customer_id: target, inbound_message: `${tag} gate question`, intent: 'general_question', created_at: '2020-01-01' },
       { status: 'shadow', drafter: 'house_voice', customer_id: crowd[0], inbound_message: 'newer text', intent: 'scheduling', created_at: '2090-01-01' },
@@ -70,9 +84,10 @@ describeOrSkip('Staff search reach', () => {
 
   afterAll(async () => {
     if (!db) return;
+    await db('job_applications').whereRaw("contact_snapshot->>'name' LIKE ?", [`%${tag}%`]).del();
     const people = [target, ...crowd];
     await db('message_drafts').whereIn('customer_id', people).del();
-    await db('knowledge_base').where('path', 'like', `${tag}/%`).del();
+    await db('knowledge_base').where('slug', 'like', `${tag}-%`).del();
     await db('customer_contracts').whereIn('customer_id', people).del();
     await db('referral_promoters').where({ last_name: tag }).del();
     await db('scheduled_services').whereIn('customer_id', people).del();
@@ -101,6 +116,54 @@ describeOrSkip('Staff search reach', () => {
     expect(await titles('&status=flagged')).toEqual(['flagged']);
   });
 
+  test('a knowledge base search finds an entry by its category or a tag, the words the removed Category filter offered', async () => {
+    const slugs = async (words) => (await get(`/kb/search?q=${q(words)}`)).results.map((r) => r.slug);
+    expect(await slugs(`${tag} turfcare`)).toEqual([`${tag}-more-1`]);
+    expect(await slugs(`${tag}tagword`)).toEqual([`${tag}-more-2`]);
+  });
+
+  test('a knowledge base search pages through every match and reports the full total', async () => {
+    const page = (n) => get(`/kb/search?q=${q(`${tag} paged`)}&limit=3&page=${n}`);
+    const [first, second] = [await page(1), await page(2)];
+    expect([first.total, first.results.length, second.total, second.results.length]).toEqual([4, 3, 4, 1]);
+    expect(new Set([...first.results, ...second.results].map((r) => r.slug)).size).toBe(4);
+  });
+
+  test('a technician search page and its total count only what a technician may read', async () => {
+    const [tech] = await db('technicians')
+      .insert({ name: 'Search Reach Tech', role: 'technician', employment_status: 'active', auth_token_version: 1 }).returning('*');
+    try {
+      const techToken = jwt.sign({ technicianId: tech.id, type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET);
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/kb/search?q=${q(`${tag} paged`)}&limit=3`, {
+        headers: { Authorization: `Bearer ${techToken}` },
+      });
+      const body = await res.json();
+      // Entry 5 is office-only and entry 6 is an internal wiki summary.
+      expect([body.total, body.results.map((r) => r.slug).sort()]).toEqual([2, [`${tag}-more-3`, `${tag}-more-4`]]);
+    } finally {
+      await db('technicians').where({ id: tech.id }).del();
+    }
+  });
+
+  test('Ask offers an article filed under wiki/<name> and still leaves out the wiki/_ pages', async () => {
+    const WikiQA = require('../services/knowledge/wiki-qa');
+    const hadKey = process.env.ANTHROPIC_API_KEY;
+    // A key only so the question takes the routing path; routing itself is stubbed, nothing is sent.
+    process.env.ANTHROPIC_API_KEY = hadKey || 'test-key-never-sent';
+    const route = jest.spyOn(WikiQA, 'routeArticlePaths').mockResolvedValue([]);
+    const quiet = ['speciesContext', 'liveOperationalContext'].map((name) => jest.spyOn(WikiQA, name).mockResolvedValue([]));
+    quiet.push(jest.spyOn(WikiQA, 'logQuery').mockResolvedValue());
+    try {
+      await WikiQA.query(`${tag} question`, { source: 'admin_manual' });
+      const offered = route.mock.calls[0][1].map((row) => row.path).filter((path) => path.includes(tag));
+      expect(offered).toContain(`wiki/${tag}-strategy.md`);
+      expect(offered).not.toContain(`wiki/_${tag}-summary`);
+    } finally {
+      [route, ...quiet].forEach((spy) => spy.mockRestore());
+      if (hadKey === undefined) delete process.env.ANTHROPIC_API_KEY;
+    }
+  });
+
   test('other knowledge base readers still get active entries only', async () => {
     const rows = await require('../services/knowledge-base').search(`${tag} rodenticide`);
     expect(rows.map((r) => r.status)).toEqual(['active']);
@@ -110,6 +173,27 @@ describeOrSkip('Staff search reach', () => {
     const inbound = async (extra) => (await get(`/agents/shadow-drafts?limit=1${extra}`)).drafts.map((d) => d.inboundMessage);
     expect(await inbound('')).toEqual(['newer text']);
     expect(await inbound(`&search=${tag}%20gate`)).toEqual([`${tag} gate question`]);
+  });
+
+  test('an applicant is found by phone however it is typed, by words in any order, and the counts agree', async () => {
+    const person = (name, fields) => ({ role: 'technician', status: 'new', contact_snapshot: JSON.stringify({ name, email: `${tag}@example.com`, ...fields }) });
+    await db('job_applications').insert([
+      person(`Quill ${tag}`, { phone: typed, city: 'Venice' }),
+      person(`Other ${tag}`, { phone: '(555) 000-1111', city: 'Sarasota' }),
+    ]);
+    for (const words of [typed, phone, phone.slice(2), `${tag} Quill`, `Venice ${tag}`]) {
+      const body = await get(`/careers?q=${q(words)}`);
+      expect(body.applications.map((a) => a.contact_snapshot.name)).toEqual([`Quill ${tag}`]);
+      expect(body.counts.new).toBe(1);
+    }
+    expect((await get(`/careers?q=${q(`Quill ${tag} Sarasota`)}`)).applications).toEqual([]);
+  });
+
+  test('a schedule search pages through every visit once, even when all share a date', async () => {
+    const page = (n) => get(`/schedule/list?search=${tag}&limit=50&page=${n}&suggest=1&status=all`);
+    const pages = await Promise.all([1, 2, 3, 4, 5].map(page));
+    const ids = pages.flatMap((p) => p.services.map((s) => s.id));
+    expect([pages[0].total, ids.length, new Set(ids).size]).toEqual([202, 202, 202]); // the crowd and the target;
   });
 
   test('a review request search reaches a customer outside the 200 listed, by phone or name', async () => {

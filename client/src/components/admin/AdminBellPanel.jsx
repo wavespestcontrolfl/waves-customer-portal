@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useState } from 'react';
 import { X } from 'lucide-react';
+import AdminLink from './AdminLink';
 import '../../styles/admin-bell.css';
 import { titleWithoutArea } from '../../lib/adminAlertRow';
 import AdminBellActions, { AdminVoicemailListen, MoreToggleButton } from './AdminBellActions';
@@ -21,9 +22,9 @@ function AdminPushStrip({ enabling, error, onClick }) {
 function AdminBellMetaRow({ n, area, customerName, timeAgo }) {
   const stop = (e) => e.stopPropagation();
   const customer = n.customer?.id ? (
-    <a href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
+    <AdminLink href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
       {customerName}
-    </a>
+    </AdminLink>
   ) : customerName;
   const parts = [
     area && <span key="area" data-testid="area-chip" className="admin-bell-area">{area}</span>,
@@ -230,14 +231,14 @@ function AdminBellBody({
             onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
             Schedule follow-ups
           </button>
-          <a href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
+          <AdminLink href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
             See all alerts {'\u2192'}
-          </a>
+          </AdminLink>
         </div>
       )}
       {settingsHref && (
         <div className="admin-bell-footer-block">
-          <a href={settingsHref} className="admin-bell-settings-link waves-focus-ring">Notification settings {'\u2192'}</a>
+          <AdminLink href={settingsHref} className="admin-bell-settings-link waves-focus-ring">Notification settings {'\u2192'}</AdminLink>
         </div>
       )}
     </>

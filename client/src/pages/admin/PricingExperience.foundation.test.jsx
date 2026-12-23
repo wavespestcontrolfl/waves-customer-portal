@@ -143,7 +143,7 @@ describe("Pricing admin new UI foundation", () => {
     tap(tab);
     await waitFor(() => expect(held).toHaveLength(1));
     await held[0].land({ error: "Synthetic refusal" }, 500);
-    expect(await screen.findByText("Save failed: Loaded labor rate. Synthetic refusal")).toBeVisible();
+    expect(await screen.findByText("Save failed: Labor. Synthetic refusal")).toBeVisible();
     expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
   });
 
@@ -155,7 +155,7 @@ describe("Pricing admin new UI foundation", () => {
     await marginTable();
     pricingConfig = [{ ...startingConfig[0], data: { value: 39, enabled: true } }]; // approved elsewhere meanwhile
     tap("Prices");
-    expect(await screen.findByText("39")).toBeVisible();
+    expect(await screen.findByText("$39")).toBeVisible();
     await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
     fireEvent.click(screen.getByRole("switch"));
     await waitFor(() => expect(held).toHaveLength(1));
@@ -193,7 +193,7 @@ describe("Pricing admin new UI foundation", () => {
   it("no longer asks the server to sync job timing or list products and proposals", async () => {
     renderPricing("?section=calibration");
     fireEvent.click(await screen.findByRole("button", { name: "Labor & fees" }));
-    expect(await screen.findByText("Loaded labor rate")).toBeInTheDocument();
+    expect(await screen.findByText("Labor")).toBeInTheDocument();
     const paths = fetch.mock.calls.map(([url]) => String(url));
     expect(paths.filter((url) => /pest-calibration|inventory|proposals/.test(url))).toEqual([]);
   });

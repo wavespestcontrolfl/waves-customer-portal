@@ -67,6 +67,8 @@ const {
   configFor,
   createAdminAssessment,
   loadAssessmentVisit,
+  builtFromVisit,
+  releaseRefusal,
 } = require('../services/photo-assessment-create');
 const staffEdits = require('../services/assessment-staff-edits');
 
@@ -452,30 +454,6 @@ router.delete('/:type/:id/estimate/:estimateId', async (req, res, next) => {
   }
 });
 
-// The public /claim transaction is the ONLY writer of lead capture,
-// attribution, and the pricing snapshot — and it 409s once status='sent'.
-// Minting a token for a still-unclaimed public_funnel row would skip all of
-// that AND permanently lock the prospect's own unlock out, so admin minting
-// (Get link / Send report) requires the row to be claimed first. Admin-created
-// rows never claim and are always releasable.
-function isReleasable(row) {
-  return row.source !== 'public_funnel' || !!row.claimed_at;
-}
-const UNCLAIMED_ERROR = 'This prospect has not unlocked the report yet — sending now would skip lead capture and permanently block their claim. Link or create the lead via their unlock instead.';
-
-// The one release gate generate-link and send-report share: a type with no
-// customer report page, a non-releasable status, or an unclaimed public
-// funnel row all refuse (409) before anything is minted or sent. Returns
-// the refusal message, or null when the row may be released.
-function releaseRefusal(config, row, action) {
-  if (!config.reportPath) {
-    return `There is no customer report for ${config.label.toLowerCase()} yet — review it here and follow up directly.`;
-  }
-  if (!['analyzed', 'sent'].includes(row.status)) return `Cannot ${action} for a ${row.status} assessment`;
-  if (!isReleasable(row)) return UNCLAIMED_ERROR;
-  return null;
-}
-
 // POST /api/admin/photo-assessments/:type/:id/edits
 //   lawn { hidden_findings?: [finding name], summary?: text }
 //   pest { species_slug?: library slug }
@@ -528,7 +506,7 @@ async function mintReportToken(config, rowId) {
     report_expires_at: expiresAt,
     status: 'sent',
     // Staff's working edits go out with the link (NULL stays NULL: no edits).
-    staff_edits: db.raw("jsonb_set(staff_edits, '{released}', COALESCE(staff_edits->'draft', 'null'::jsonb))"),
+    staff_edits: db.raw(staffEdits.RELEASE_DRAFT_SQL),
     updated_at: db.fn.now(),
   }).returning(['report_token']);
   return { reportToken: updated?.report_token || candidateToken, expiresAt };
@@ -731,10 +709,12 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
 });
 
 // GET /api/admin/photo-assessments/visit/:scheduledServiceId/photos
-// The photos on a Waves Assessment visit, for Send assessment on the Complete
-// assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE). The sheet asks after every
-// assessment it completes, so the switch being off is an ordinary answer,
-// { enabled: false }, and the sheet shows no section. Any other visit answers
+// The photos on a Waves Assessment visit, for the Complete assessment sheet
+// (GATE_ASSESSMENT_ESTIMATE_PAGE): it builds an assessment while the visit is
+// on site (on_site) and after it completes. `built` lists what was already
+// built from the visit, so nothing is built and paid for twice by accident.
+// The sheet asks on every assessment, so the switch being off is an ordinary
+// answer, { enabled: false }, and the sheet shows no section. Any other visit answers
 // 404, as does an unknown one. Read-only: nothing is analyzed until POST /:type.
 router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
   try {
@@ -744,7 +724,9 @@ router.get('/visit/:scheduledServiceId/photos', async (req, res, next) => {
     const photos = await Promise.all(loaded.photos.map(async (photo) => (
       { id: photo.id, caption: photo.caption || null, url: await signedViewUrl(photo.s3_key) }
     )));
-    return res.json({ enabled: true, photos, max_photos: MAX_PHOTOS });
+    return res.json({
+      enabled: true, photos, max_photos: MAX_PHOTOS, on_site: loaded.visit.status === 'on_site', built: await builtFromVisit(loaded.visit),
+    });
   } catch (err) {
     return next(err);
   }

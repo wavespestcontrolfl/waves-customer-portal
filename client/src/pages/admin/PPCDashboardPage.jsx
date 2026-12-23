@@ -1,8 +1,10 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useMemo } from "react";
+import AdminLink from "../../components/admin/AdminLink";
 import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
+import { SourceLabel } from "../../components/admin/brandMarks";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const PERIOD_METRICS = ["spend", "conversionValue", "conversions", "clicks", "impressions"];
@@ -39,12 +41,12 @@ function SyncHealthNotice({ loadErrors }) {
       )}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
         <span>Ad platform connections and sync status live in Settings &gt; Integrations.</span>
-        <a
+        <AdminLink
           href="/admin/settings?tab=integrations&category=ads"
           className="font-medium text-[var(--waves-ocean)] underline"
         >
           Open Integrations
-        </a>
+        </AdminLink>
       </div>
     </div>
   );
@@ -131,7 +133,7 @@ function CampaignRow({ campaign }) {
     <div className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-ui-body font-medium text-ink-primary">{campaign.campaign_name}</div>
+          <div className="text-ui-body font-medium text-ink-primary"><SourceLabel kind={campaign.platform}>{campaign.campaign_name}</SourceLabel></div>
           {subtitle && <div className="text-ui-body text-ink-secondary">{subtitle}</div>}
         </div>
         <div className="flex flex-wrap items-center gap-1.5">
@@ -218,7 +220,7 @@ function PlatformSplit({ campaigns, lsaSummary }) {
     const ld = typeCamps.reduce((s, c) => s + (c.last30d?.conversions || 0), 0);
     return (
       <UiCard key={type} data-qa={`platform-${type}`} className="p-4 flex flex-col gap-3">
-        <h2 className="m-0 text-18 font-medium text-ink-primary">{label}</h2>
+        <h2 className="m-0 text-18 font-medium text-ink-primary"><SourceLabel kind={type === "google_lsa" ? type : "google_ads"}>{label}</SourceLabel></h2>
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 u-nums">
           <div>
             <div className="text-22 font-medium text-ink-primary">{fmtMoney(sp)}</div>
@@ -347,9 +349,9 @@ function CallMatchingRow({ onOpenCallBridge }) {
       {onOpenCallBridge ? (
         <Button variant="ghost" onClick={onOpenCallBridge}>Open call matching</Button>
       ) : (
-        <a href="/admin/ppc?tab=call-bridge" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>
+        <AdminLink href="/admin/ppc?tab=call-bridge" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>
           Open call matching
-        </a>
+        </AdminLink>
       )}
     </UiCard>
   );

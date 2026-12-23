@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import FocusedBoxMic from "./FocusedBoxMic";
 import { Dialog } from "../ui/Dialog";
+import { SearchInput } from "../ui/SearchInput";
+import { InlineSearchInput } from "../InlineSearchInput";
 import useDictationPending from "../../hooks/dictationPending";
 import { forgetServerDictation } from "../../hooks/serverDictation";
 import { IntelligenceBarPageDataProvider, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -157,6 +159,52 @@ describe("FocusedBoxMic", () => {
     expect(screen.queryByRole("button", { name: MIC })).toBeNull();
   });
 
+  it("sits inside a search bar even with room beside it, and beside other one-line boxes", async () => {
+    stubServer({ available: true });
+    await mount(
+      <>
+        <SearchInput aria-label="shared search" value="" onChange={() => {}} />
+        <InlineSearchInput aria-label="legacy search" defaultValue="" />
+        <input type="text" aria-label="subject" />
+      </>,
+    );
+    // The mic draws where its style says: report that back, so no dialog shift is applied.
+    const faked = Element.prototype.getBoundingClientRect.getMockImplementation();
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      if (this.tagName !== "BUTTON") return faked.call(this);
+      const [left, top] = [parseFloat(this.style.left), parseFloat(this.style.top)];
+      return { top, left, right: left + 28, bottom: top + 28, width: 28, height: 28, x: left, y: top, toJSON() {} };
+    });
+    const right = async (label) => {
+      await focusBox(label);
+      const mic = await screen.findByRole("button", { name: MIC });
+      return parseFloat(mic.style.left) + 28;
+    };
+    // The mic is placed inside the box's own area, where the faked input spans 0 to 260.
+    expect(await right("shared search")).toBeLessThan(260);
+    expect(await right("legacy search")).toBeLessThan(260);
+    expect(await right("subject")).toBeGreaterThan(260);
+  });
+
+  // Owner 2026-12-22: "I see the microphone, it kind of jumps." A mic pinned to the window hops while a phone scrolls.
+  it("scrolls with its box: placed in the box's own area, not pinned to the window", async () => {
+    stubServer({ available: true });
+    await mount(<div data-testid="area"><textarea aria-label="notes" /><button type="button">Other</button></div>);
+    await focusBox();
+    const mic = await screen.findByRole("button", { name: MIC });
+    expect(mic).toHaveClass("absolute");
+    expect(mic).not.toHaveClass("fixed");
+    const area = screen.getByTestId("area");
+    expect(area).toHaveAttribute("data-box-area", "true");
+    expect(area).toContainElement(mic);
+    await act(async () => { fireEvent.click(mic); });
+    const bar = (await screen.findByRole("button", { name: "Finish dictation" })).closest(".absolute, .fixed");
+    expect(bar).toHaveClass("absolute");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
+    await act(async () => { screen.getByLabelText("notes").blur(); });
+    expect(area).not.toHaveAttribute("data-box-area");
+  });
+
   it("sits inside a search bar even with free space beside it, unlike a plain input", async () => {
     stubServer({ available: true });
     await mount(<><input type="search" aria-label="find" /><input type="text" aria-label="subject" /></>);
@@ -176,6 +224,8 @@ describe("FocusedBoxMic", () => {
     const onChange = vi.fn();
     await mount(<Controlled onChange={onChange} />);
     const box = screen.getByLabelText("notes");
+    const onDictated = vi.fn((event) => event.target.value);
+    box.parentElement.addEventListener("waves:dictated", onDictated);
     await focusBox();
     box.setSelectionRange(5, 5);
     const mic = await screen.findByRole("button", { name: MIC });
@@ -196,6 +246,8 @@ describe("FocusedBoxMic", () => {
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
     await waitFor(() => expect(box).toHaveValue("Hello world"));
     expect(onChange).toHaveBeenCalledWith("Hello world");
+    expect(onDictated).toHaveBeenCalledOnce();
+    expect(onDictated).toHaveReturnedWith("Hello world");
     await waitFor(() => expect(screen.getByText("Send")).toBeEnabled());
     expect(screen.queryByRole("button", { name: /Finish dictation/ })).toBeNull();
     expect(screen.queryByTestId("dictation-uploading-status")).toBeNull();
@@ -334,6 +386,15 @@ describe("FocusedBoxMic", () => {
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     expect(clipRequests[0]).toContain("channel=search");
+  });
+
+  it("sends a legacy search box as a search whatever its label says, so the closing period is dropped", async () => {
+    stubServer({ available: true });
+    await mount(<InlineSearchInput aria-label="Neighborhoods" defaultValue="" />);
+    await focusBox("Neighborhoods");
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(clipRequests[0]).toContain("channel=search"));
   });
 
   it("shows timer, level meter, and Cancel button while recording; Cancel and Escape discard without uploading", async () => {
@@ -594,6 +655,44 @@ describe("FocusedBoxMic", () => {
     });
     await waitFor(() => expect(screen.queryByTestId("focused-mic-undo")).toBeNull());
     expect(box).toHaveValue("Hello world — manually edited");
+  });
+
+  it("sits the Undo card just above the box, clear of the dictated words, when there is room", async () => {
+    stubServer({ available: true });
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      return this.tagName === "TEXTAREA"
+        ? { top: 400, left: 12, right: 378, bottom: 500, width: 366, height: 100, x: 12, y: 400, toJSON() {} }
+        : { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+    });
+    await mount(<textarea aria-label="notes" defaultValue="" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "running late" }) }); });
+    const card = await screen.findByTestId("focused-mic-undo");
+    expect(card.style.top).toBe("394px");
+    expect(card.style.left).toBe("12px");
+    expect(card.style.width).toBe("366px");
+    expect(card.style.transform).toBe("translateY(-100%)");
+    expect(card.style.bottom).toBe("");
+  });
+
+  it("floats the Undo card at the bottom when the iOS keyboard panned the page and left no visible room above the box", async () => {
+    stubServer({ available: true });
+    vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { offsetTop: 340, height: 400 }));
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      return this.tagName === "TEXTAREA"
+        ? { top: 400, left: 12, right: 378, bottom: 500, width: 366, height: 100, x: 12, y: 400, toJSON() {} }
+        : { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+    });
+    await mount(<textarea aria-label="notes" defaultValue="" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "running late" }) }); });
+    const card = await screen.findByTestId("focused-mic-undo");
+    expect(card.style.top).toBe("");
+    expect(card.style.bottom).toBe("var(--admin-float-bottom, 16px)");
   });
 
   it("restores pre-dictation text when Undo is tapped before any manual edit", async () => {

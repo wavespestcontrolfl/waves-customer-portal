@@ -1,7 +1,6 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const MODELS = require('../../config/models');
-const { etDateString } = require('../../utils/datetime-et');
 const { dispatchWithFallback } = require('../llm/call');
 const { isEnabled, kbSpeciesQaLive } = require('../../config/feature-gates');
 const { KNOWLEDGE_BASE_CUSTOMER_SAFE_CATEGORIES } = require('./customer-safe-categories');
@@ -200,7 +199,10 @@ class WikiQA {
     const indexQuery = db('knowledge_base')
       .whereRaw('active IS NOT FALSE') // NULL counts as on, the same rule as the article load below
       .whereRaw(MIRROR_EXCLUDE_SQL)
-      .whereNot('path', 'like', 'wiki/_%');
+      // The compiler's own wiki/_index and wiki/_summaries pages stay out. A literal
+      // prefix: in LIKE the underscore matches any character, which also dropped
+      // every article filed under wiki/<name>.
+      .whereRaw("LEFT(COALESCE(path, ''), 6) <> 'wiki/_'");
     limitToAudience(indexQuery, scope);
     const indexRows = await runRead(execution, indexQuery
       .select('path', 'title', 'summary', 'category', 'visible_to_techs', 'status', 'active')
@@ -247,8 +249,8 @@ class WikiQA {
       return { answer, articlesUsed: [] };
     }
 
-    // Step 2: Load articles. Knowledge-base paths stay first in the refs so
-    // fileBack (which appends to refs[0]) never targets a species or direct entry.
+    // Step 2: Load articles. Knowledge-base paths stay first in the refs so the
+    // file-back route (which appends to refs[0]) never targets a species or direct entry.
     let kbArticles = [];
     if (paths.length) {
       const articleQuery = db('knowledge_base')
@@ -594,34 +596,6 @@ ${liveIndex}`,
 
     await this.logQuery(question, answer, results.map(r => r.path), context?.source || 'keyword_fallback', null, execution);
     return { answer, articlesUsed: results.map(r => r.path) };
-  }
-
-  /**
-   * File an answer back into the wiki to enrich existing articles.
-   */
-  async fileBack(queryId) {
-    const q = await db('knowledge_queries').where('id', queryId).first();
-    if (!q) throw new Error('Query not found');
-
-    const refs = typeof q.articles_referenced === 'string' ? JSON.parse(q.articles_referenced) : (q.articles_referenced || []);
-    if (refs.length === 0) return { filed: false, reason: 'No articles referenced' };
-    if (this.drewOnCatalog(refs)) return { filed: false, reason: CATALOG_FILE_BACK_REASON };
-
-    // Append Q&A to the first referenced article
-    const article = await db('knowledge_base').where('path', refs[0]).first();
-    if (!article) return { filed: false, reason: 'Referenced article not found' };
-
-    const enrichment = `\n\n---\n\n### Q&A Addition (${etDateString()})\n\n**Q:** ${q.query}\n\n**A:** ${q.answer}\n`;
-
-    await db('knowledge_base').where('id', article.id).update({
-      content: article.content + enrichment,
-      word_count: (article.word_count || 0) + q.answer.split(/\s+/).length,
-      updated_at: new Date(),
-    });
-
-    await db('knowledge_queries').where('id', queryId).update({ filed_back: true });
-
-    return { filed: true, article: article.path };
   }
 
   /**

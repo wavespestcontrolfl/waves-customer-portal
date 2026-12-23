@@ -13,10 +13,16 @@ import { Textarea } from "../../../components/ui/Textarea";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { useUiDensity } from "../../../components/ui/UiSurface";
 import { cn } from "../../../components/ui/cn";
-import EmailQuickLinks from "../../../components/admin/EmailQuickLinks";
 import { appendStaticLinkClause } from "../../../lib/composerLinks";
+import { EMPTY_COMPOSE } from "../../../lib/emailDrafts";
 
+import useDictationPending from "../../../hooks/dictationPending";
+import { composeReady } from "./copies";
+import CopyFields from "./CopyFields";
 import EmailSendOutcome from "./EmailSendOutcome";
+import EmailSignature from "./EmailSignature";
+import ForwardedOriginal from "./ForwardedOriginal";
+import MessageEditor from "./MessageEditor";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
@@ -24,29 +30,26 @@ import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 // strip does not take taps, and the title's X already closes, so the row drops Close.
 export default function EmailComposer({ active, editor, onSent }) {
   const {
-    composeForm,
-    setComposeForm,
-    showCompose,
-    setShowCompose,
-    composeSending,
-    storageError,
-    recoveryNotice,
-    handleComposeSend,
+    composeForm, setComposeForm, showCompose, setShowCompose, composeSending,
+    storageError, recoveryNotice, handleComposeSend,
   } = editor;
   const isMobile = useIsMobile();
   const density = useUiDensity();
-  const close = () => {
-    if (!composeSending) setShowCompose(false);
-  };
-  const composeRef = useModalFocus(active && showCompose, close);
+  // Sending or scheduling: the draft must not change under the request.
+  const composeBusy = composeSending || editor.scheduling === "compose";
+  // Words still being transcribed: sending, closing or discarding would lose them.
+  const composeLocked = useDictationPending() || composeBusy;
+  // Keep a guide send and its outcome mounted while the email channel is
+  // hidden. The compose focus trap and Quick Links sheet follow visibility.
+  const visible = active && showCompose;
+  const close = () => { if (!composeLocked) setShowCompose(false); };
+  const composeRef = useModalFocus(visible, close);
   const [toResults, setToResults] = useState([]);
   const [toSearching, setToSearching] = useState(false);
   const [toDropdownOpen, setToDropdownOpen] = useState(false);
   const toFieldRef = useRef(null);
-  // Sending or scheduling: the draft must not change under the request.
-  const composeBusy = composeSending || editor.scheduling === "compose";
   const scheduleDisabled =
-    composeBusy || Boolean(editor.sendAttempts.compose) || !composeForm.to.trim() || !composeForm.body.trim();
+    composeLocked || Boolean(editor.sendAttempts.compose) || !composeReady(composeForm, editor.uploadsOf());
   // An unconfirmed schedule request blocks plain Send only; scheduling the
   // same email again reuses its key, so the server keeps one row.
   const sendDisabled = scheduleDisabled || editor.scheduleUnconfirmed();
@@ -99,13 +102,9 @@ export default function EmailComposer({ active, editor, onSent }) {
 
   const handleSelectCustomer = (customer) => {
     setComposeForm((f) => ({ ...f, to: customer.email }));
-    setToDropdownOpen(false);
-    setToResults([]);
+    setToDropdownOpen(false); setToResults([]);
   };
 
-  // Keep a guide send and its outcome mounted while the email channel is
-  // hidden. The compose focus trap and Quick Links sheet follow visibility.
-  const visible = active && showCompose;
   return createPortal(
     <div hidden={!visible} data-ui-density={density}
       className={cn("ui-dialog fixed inset-0 z-[1000] items-center justify-center bg-zinc-900/30", visible ? "flex" : "hidden", !isMobile && "p-4")}
@@ -119,7 +118,7 @@ export default function EmailComposer({ active, editor, onSent }) {
         } : undefined}>
         <div className="flex shrink-0 items-center justify-between gap-3 border-b-hairline border-zinc-200 px-4 py-3 max-md:order-first">
           <h2 id="email-compose-title" className="text-18 leading-[1.35] font-medium">New email</h2>
-          <Button variant="ghost" onClick={close} disabled={composeSending} aria-label="Close"><X size={20} aria-hidden /></Button>
+          <Button variant="ghost" onClick={close} disabled={composeLocked} aria-label="Close"><X size={20} aria-hidden /></Button>
         </div>
         <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4">
           <div ref={toFieldRef} className="relative">
@@ -138,24 +137,27 @@ export default function EmailComposer({ active, editor, onSent }) {
                   </button>)}
             </div>}
           </div>
+          <CopyFields id="email-compose" copies={composeForm} disabled={composeBusy} onChange={editor.setComposeCopies} />
           <Field id="email-compose-subject" label="Subject">
             <Input value={composeForm.subject} onChange={(event) => setComposeForm((form) => ({ ...form, subject: event.target.value }))} />
           </Field>
-          <Field id="email-compose-body" label="Message" required>
-            <Textarea rows={8} value={composeForm.body} onChange={(event) => setComposeForm((form) => ({ ...form, body: event.target.value }))} />
-          </Field>
+          <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor}
+            setText={(body) => setComposeForm((form) => ({ ...form, body }))}
+            onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))}>
+            <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
+              <Textarea rows={8} value={composeForm.body} placeholder="Type your email, or tap the mic and talk" onChange={(event) => setComposeForm((form) => ({ ...form, body: event.target.value }))} />
+            </Field>
+          </MessageEditor>
+          <ForwardedOriginal forward={composeForm.forward} />
           {!composeSending && <EmailSendOutcome attempt={editor.sendAttempts.compose} onResolve={outcome => editor.reconcileSend("compose", outcome)} />}
           {editor.sendFeedback.compose && <ActionFeedback error={editor.sendFeedback.compose.error}>{editor.sendFeedback.compose.message}</ActionFeedback>}
           <ActionFeedback error={storageError}>{recoveryNotice}</ActionFeedback>
           <ScheduleUnconfirmed editor={editor} />
-          <EmailQuickLinks active={visible} recipient={composeForm.to} disabled={composeSending}
-            onInsert={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))} />
+          <EmailSignature active={visible} />
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t-hairline border-zinc-200 px-4 py-3 max-md:order-first max-md:border-t-0 max-md:border-b-hairline">
-          <Button variant="ghost" onClick={close} disabled={composeSending} className="max-md:hidden">Close</Button>
-          <Button variant="ghost" disabled={composeBusy} onClick={() => {
-            setComposeForm(() => ({ to: "", subject: "", body: "" })); setShowCompose(false);
-          }}>Discard draft</Button>
+          <Button variant="ghost" onClick={close} disabled={composeLocked} className="max-md:hidden">Close</Button>
+          <Button variant="ghost" disabled={composeLocked} onClick={() => { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }}>Discard draft</Button>
           <div className="flex gap-px">
             <Button onClick={() => handleComposeSend(onSent)} loading={composeBusy} disabled={sendDisabled}>Send</Button>
             {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled} opensDown={isMobile}

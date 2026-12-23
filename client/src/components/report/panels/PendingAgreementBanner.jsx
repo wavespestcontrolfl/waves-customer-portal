@@ -1,17 +1,18 @@
 import { useState } from 'react';
-import { API_BASE } from './reportPanelUtils';
+import { API_BASE, staffViewTokens } from './reportPanelUtils';
 
 const CARD_STYLE = { background: '#FFFBEB', border: '1px solid #FDE68A', borderRadius: 12, padding: '16px 18px', marginTop: 14 };
 const ITEM_STYLE = { background: '#FFFFFF', border: '1px solid #FDE68A', borderRadius: 8, padding: '10px 12px' };
 const BTN_BASE = { padding: '9px 14px', fontSize: 14, fontWeight: 700, borderRadius: 8, border: '1px solid #0F6CBD', background: '#0F6CBD', color: '#FFFFFF' };
 
-function PendingAgreementItem({ item, sentTo, errorMsg, busy, onRequest }) {
+function PendingAgreementItem({ item, sentTo, errorMsg, busy, staffView, onRequest }) {
   return (
     <div style={ITEM_STYLE}>
       <div style={{ fontSize: 16, fontWeight: 700, color: '#0F172A' }}>{item.title}</div>
       {item.recipientEmailHint && <div style={{ fontSize: 14, color: '#64748B', marginTop: 2, overflowWrap: 'anywhere' }}>Sent to {item.recipientEmailHint}</div>}
       <div style={{ marginTop: 10 }}>
         {sentTo ? <div style={{ fontSize: 14, fontWeight: 600, color: '#166534' }}>Signing link emailed to {sentTo}. Check your inbox to review and sign.</div>
+          : staffView ? <div style={{ fontSize: 14, color: '#64748B' }}>Staff view: the customer gets the signing button here.</div>
           : <button type="button" disabled={busy} onClick={() => onRequest(item)} className="review-cta" style={{ ...BTN_BASE, cursor: busy ? 'wait' : 'pointer', opacity: busy ? 0.7 : 1 }}>{busy ? 'Emailing signing link…' : 'Email signing link'}</button>}
         {errorMsg && <div style={{ fontSize: 14, color: '#B91C1C', marginTop: 6 }}>{errorMsg}</div>}
       </div>
@@ -27,7 +28,7 @@ export default function PendingAgreementBanner({ data, token, mode }) {
   if (mode !== 'live' || !token || items.length === 0) return null;
 
   const handleRequestEmail = async (contract) => {
-    if (sendingId || !contract?.id) return;
+    if (sendingId || !contract?.id || staffViewTokens.has(token)) return;
     setSendingId(contract.id);
     setErrorMap((prev) => ({ ...prev, [contract.id]: null }));
     try {
@@ -44,7 +45,7 @@ export default function PendingAgreementBanner({ data, token, mode }) {
       <div style={{ fontSize: 14, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em', color: '#92400E' }}>Action needed — agreement awaiting signature</div>
       <p style={{ fontSize: 16, color: '#78350F', margin: '6px 0 12px', lineHeight: 1.5 }}>Your service agreement still needs a signature. Tap below to email a fresh signing link to the address on file.</p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {items.map((item) => <PendingAgreementItem key={item.id} item={item} sentTo={sentMap[item.id]} errorMsg={errorMap[item.id]} busy={sendingId === item.id} onRequest={handleRequestEmail} />)}
+        {items.map((item) => <PendingAgreementItem key={item.id} item={item} sentTo={sentMap[item.id]} errorMsg={errorMap[item.id]} busy={sendingId === item.id} staffView={staffViewTokens.has(token)} onRequest={handleRequestEmail} />)}
       </div>
     </section>
   );

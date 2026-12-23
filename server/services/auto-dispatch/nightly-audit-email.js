@@ -42,6 +42,11 @@ const {
   formatHighWasteLines,
   computeProjectedLateDays,
   formatProjectedLateLine,
+  buildUnnumberedStopIssues,
+  extractRefusedPlans,
+  buildRefusedPlanIssues,
+  formatRefusedPlanTag,
+  splitRepackMoves,
 } = require('./nightly-audit-phase1');
 const {
   detectProtectedMoves,
@@ -239,6 +244,8 @@ const UNAPPLIED_REASON_LABELS = {
   changed_since_plan: 'schedule changed before save — not applied',
   slot_taken: 'target time was taken — not applied',
   blackout_date: 'company closed that day — not applied',
+  route_order_not_coherent: 'the planned route failed its final check',
+  'visit_not_movable:reminder_24h_sent': 'a visit on that day already had its day-before reminder',
 };
 const parsePlanChanges = (changes) => {
   if (Array.isArray(changes)) return changes;
@@ -358,7 +365,7 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
   const [plans, healthRows] = await Promise.all([
     conn('day_replan_plans').where('created_at', '>=', dayStart).where('created_at', '<', dayEnd)
       .select(
-        'id', 'mode', 'service_date', 'technician_id', 'stop_count', 'current_drive_min', 'planned_drive_min', 'current_end_min',
+        'id', 'mode', 'service_date', 'technician_id', 'stop_count', 'current_drive_min', 'planned_drive_min', 'current_end_min', 'planned_end_min',
         'accepted', 'reason', 'saved_min', 'changes', 'close_gaps', 'apply_status', 'apply_reason', 'created_at', 'applied_at',
       ),
     conn('job_health').where({ job_name: 'day-replan-nightly' })
@@ -397,7 +404,7 @@ async function loadDayReplanAuditData(conn, dayStart, dayEnd, todayEt, modeOverr
     appliedCustomerCount: customerKeys.size, appliedLines, appliedServiceIds,
     unappliedOverlapCount: unappliedOverlapPlans.length,
     unappliedOverlapLines: unappliedOverlapPlans.map((p) => formatUnappliedOverlapLine(p, svcById)),
-    unplannablePlans, highWasteDays,
+    unplannablePlans, highWasteDays, refusedPlans: extractRefusedPlans(allPlans),
     impact: summarizeDayReplanImpact(appliedPlans),
     protectedMoves,
   };
@@ -837,7 +844,7 @@ function formatDayReplanStatusLine(dayReplan) {
   if (dayReplan.status === 'ran') {
     return dayReplan.mode === 'shadow'
       ? 'Overnight route re-plan: ran (shadow only — no visits moved).'
-      : 'Overnight route re-plan: ran.';
+      : `Overnight route re-plan: ran${formatRefusedPlanTag(dayReplan)}.`;
   }
   if (dayReplan.status === 'plans_failed') {
     const n = Number(dayReplan.failedPlanCount || 0);
@@ -871,6 +878,8 @@ function buildIssuesList(data) {
   return [
     ...runStatusIssues(data), ...buildDayReplanIssues(data.dayReplan, data.todayEt),
     ...buildUnplannableDayIssues(data.dayReplan, data.todayEt),
+    ...buildRefusedPlanIssues(data.dayReplan, formatUnappliedReason),
+    ...buildUnnumberedStopIssues(data.projectedLateDays, fmtTime),
     ...buildDoubleMoveIssues([...(data.moves || []), ...(data.repackMoves || [])], data.dayReplan),
     ...buildProtectedMoveIssues(data.protectedMoves),
     ...buildFailureIssues(data.failures), ...smsIssues,
@@ -923,7 +932,7 @@ function formatAuditSubject({ todayEt, issueCount, highCount, moveCount, netMin,
   return `Auto-Dispatch Audit (${todayEt}) — ${pluralMoves}, ${savings}`;
 }
 
-function formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount, totalCount }) {
+function formatSummaryLine(data, { moveCount, retimedCount, netMin, estDollars, measuredCount, totalCount }) {
   if (!data.run) return `No auto-dispatch run found for ${data.todayEt}.`;
   const durationSec = data.run.started_at && data.run.completed_at
     ? Math.round((new Date(data.run.completed_at) - new Date(data.run.started_at)) / 1000)
@@ -931,7 +940,7 @@ function formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount,
   const durTag = durationSec != null ? ` (${durationSec}s)` : '';
   const savings = formatSavings({ netMin, estDollars, measuredCount, totalCount }, false);
   const driveLabel = measuredCount > 0 && netMin < 0 ? 'Net drive added' : 'Net drive saved';
-  return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount} · Failed: ${data.run.total_failed || 0} · ${driveLabel}: ${savings}.`;
+  return `Run status: ${data.run.status}${durTag} · Evaluated: ${data.run.total_evaluated || 0} · Skipped: ${data.run.total_skipped || 0} · Moved: ${moveCount}${retimedCount ? ` · Re-timed to fit: ${retimedCount}` : ''} · Failed: ${data.run.total_failed || 0} · ${driveLabel}: ${savings}.`;
 }
 
 function dayReplanEmptyText(dayReplan, dayReplanStatusLine) {
@@ -942,9 +951,15 @@ function dayReplanEmptyText(dayReplan, dayReplanStatusLine) {
   return 'No visits moved overnight.';
 }
 
+const retimedHeading = (lines) => `Other stops re-timed to fit those moves (${lines.length})`;
+const retimedTextSection = (lines) => (lines.length ? ['', `${retimedHeading(lines)}:`, ...lines.map((l) => `- ${l}`)] : []);
+const retimedHtmlSection = (lines) => (lines.length
+  ? [`<h3>${retimedHeading(lines)}</h3>`, `<ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`]
+  : []);
+
 function renderAuditText({
   summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
-  unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
+  unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
 }) {
   const custWord = dayReplanCustomerCount === 1 ? 'customer' : 'customers';
@@ -963,6 +978,7 @@ function renderAuditText({
     '',
     `Moves Applied (${moveCount}):`,
     ...(moveLines.length ? moveLines.map((l) => `- ${l}`) : ['- No moves applied.']),
+    ...retimedTextSection(retimedLines),
     ...(showDayReplanSection ? [
       '', `Visits moved overnight (${dayReplanCustomerCount} ${custWord}):`, ...dayReplanImpactLines,
       ...(dayReplanLines.length ? dayReplanLines.map((l) => `- ${l}`) : [`- ${dayReplanEmptyText(dayReplan, dayReplanStatusLine)}`]),
@@ -977,7 +993,7 @@ function renderAuditText({
 
 function renderAuditHtml({
   summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
-  unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
+  unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
   showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines, morningOpsNote, lightDayLines,
 }) {
   const issueList = issues.length
@@ -1018,6 +1034,7 @@ function renderAuditHtml({
     ...rainSkippedSection,
     `<h3>Moves Applied (${moveCount})</h3>`,
     moveList,
+    ...retimedHtmlSection(retimedLines),
     ...replanSection,
     ...highWasteSection,
     ...lightDaysHtmlSection(lightDayLines, esc),
@@ -1036,10 +1053,12 @@ function composeNightlyAuditEmail(data) {
   const { netMin, measuredCount, totalCount } = summarizeDriveSavings(moves);
   const estDollars = Math.round(netMin * DRIVE_DOLLARS_PER_MIN);
   const moveCount = moves.length;
+  const { finalStarts, retimed } = splitRepackMoves(moves, data.repackMoves, customerLabel);
+  const retimedLines = retimed.map((r) => `${r.label}: ${fmtShortDate(r.new_scheduled_date)}, ${fmtTime(r.old_window_start)} → ${fmtTime(r.new_window_start)}.`);
   const subject = formatAuditSubject({ todayEt: data.todayEt, issueCount, highCount, moveCount, netMin, estDollars, measuredCount, totalCount });
-  const summaryLine = formatSummaryLine(data, { moveCount, netMin, estDollars, measuredCount, totalCount });
+  const summaryLine = formatSummaryLine(data, { moveCount, retimedCount: retimed.length, netMin, estDollars, measuredCount, totalCount });
   const moveLines = moves.map((m) => (
-    `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(m.new_window_start)} (${formatMoveDetail(m)}).`
+    `${customerLabel(m)} (${m.service_type || 'Visit'}): ${fmtDate(m.old_scheduled_date)} ${fmtTime(m.old_window_start)} → ${fmtDate(m.new_scheduled_date)} ${fmtTime(finalStarts.get(m) || m.new_window_start)} (${formatMoveDetail(m)}).`
   ));
   const dayReplan = data.dayReplan || null;
   const dayReplanStatusLine = formatDayReplanStatusLine(dayReplan);
@@ -1053,7 +1072,7 @@ function composeNightlyAuditEmail(data) {
   const showDayReplanSection = Boolean(dayReplanLines.length > 0 || (dayReplan && dayReplan.status !== 'off'));
   const sections = {
     summaryLine, dayReplanStatusLine, gpsRealityLine, projectedLateLine, dayReplan, issues, issueCount, manualOverlaps,
-    unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines,
+    unappliedOverlapLines, protectedHolds, rainSkippedNote, moveCount, moveLines, retimedLines,
     showDayReplanSection, dayReplanCustomerCount, dayReplanImpactLines, dayReplanLines, highWasteLines,
     morningOpsNote: data.morningOpsNote, lightDayLines: data.lightDayLines,
   };

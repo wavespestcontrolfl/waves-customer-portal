@@ -2,17 +2,9 @@
 .phone-day-tools {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
   gap: 2px;
-  font-size: 14px;
-  margin: -6px 0 5px;
-  background: var(--surface-primary);
-  box-shadow: var(--waves-shadow-panel);
-  border-radius: 12px;
   color: var(--waves-ocean);
 }
-.phone-day-tools > span { flex: 1 1 3rem; line-height: 1.2; font-weight: 700; color: var(--waves-navy); }
 .phone-day-tools button {
   display: inline-flex;
   align-items: center;
@@ -45,22 +37,52 @@
   padding: 6px 14px;
   line-height: 1.35;
   border-bottom: 1px solid var(--border-subtle, #e4e4e7);
-}
-.phone-drive-line:not([data-drive-late="true"]) {
   background: var(--surface-page, #fafafa);
 }
 [data-compact-day="true"] .phone-drive-line {
   border-bottom: 0;
-}
-[data-compact-day="true"] .phone-drive-line:not([data-drive-late="true"]) {
   background: transparent;
   padding: 2px 12px;
 }
-[data-compact-day="true"] .phone-drive-line[data-drive-late="true"] {
-  border-radius: 10px;
-  padding: 6px 12px;
-  margin-block: 4px;
+/* The gauge of a late drive and of a low product (owner 2026-12-22). */
+.phone-gauge { display: flex; align-items: center; gap: 3px; min-height: 22px; }
+.phone-gauge > [data-segment] {
+  flex: 1;
+  height: 10px;
+  box-sizing: border-box;
+  border: 1px solid var(--waves-ice-border);
+  border-radius: 5px;
+  background: var(--waves-ice);
 }
+.phone-gauge > [data-segment="filled"] { background: var(--waves-ocean); border-color: var(--waves-ocean); }
+.phone-gauge > [data-segment="past"] { background: var(--waves-gold); border-color: var(--waves-gold-border); }
+.phone-gauge-title { font-size: 16px; font-weight: 700; line-height: 1.35; color: var(--text-primary); }
+.phone-drive-late { gap: 14px; padding: 6px 14px; background: var(--surface-page, #fafafa); }
+[data-compact-day="true"] .phone-drive-late { background: transparent; }
+/* The car and only its ring moves. */
+.phone-drive-car {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: var(--surface-primary);
+  background: var(--waves-navy);
+}
+.phone-drive-car::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid var(--waves-ocean);
+  opacity: 0;
+  animation: phone-drive-pulse 2s ease-out infinite;
+}
+@keyframes phone-drive-pulse { 0% { transform: scale(1); opacity: .6; } 70%, 100% { transform: scale(1.4); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .phone-drive-car::after { animation: none; } }
 [data-compact-day="true"] { background: transparent; }
 [data-compact-day="true"] .open-hour-book { color: var(--waves-ocean); }
 [data-compact-day="true"] section > header {
@@ -125,10 +147,7 @@
 }
 @media (max-width: 359px) {
   .admin-phone-days { margin-inline: -12px; }
-  .phone-day-tools { flex-wrap: nowrap; }
   [data-compact-day="true"] .open-hour-row { padding-inline: 6px !important; gap: 6px !important; }
-  .phone-day-tools > span { flex-basis: 0; }
-  .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 6px; }
   :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { flex: 0 0 44px; min-width: 44px; width: 44px; padding: 0; }
 }

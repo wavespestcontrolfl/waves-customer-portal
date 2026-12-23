@@ -315,6 +315,8 @@ async function hasRecentVoicemailText(phoneFormatted, dbc = db, now = new Date()
       .whereIn('outcome', ACTIVE_VOICEMAIL_CLAIM_OUTCOMES)
       .first('phone');
     if (claimHit) return true;
+    // The quote link they asked for on a staff phone (owner 2026-12-21): the form must not add a second first text.
+    if (await require('./walkup-link-text').hasRecentLinkText(phoneFormatted, dbc)) return true;
 
     const hit = await excludeUnresolvedSendReservations(
       dbc('sms_log')
@@ -481,6 +483,8 @@ async function settleCurrentCustomerQuoteText(claimId, smsResult) {
 }
 
 async function sendCurrentCustomerQuoteText({ customer, phoneFormatted, location, leadSource }) {
+  // They already got the quote link by text on a staff phone: no second automatic text (the office alert still rings).
+  if (await require('./walkup-link-text').hasRecentLinkText(phoneFormatted)) return { sent: false, reason: 'quote_link_texted' };
   // Greeted by the first name on the customer row, never the typed one: the
   // form is public, so a typed "name" (a link, an instruction) must never reach
   // a customer's phone from our number. Rendered before the claim: a template
@@ -503,6 +507,9 @@ async function sendCurrentCustomerQuoteText({ customer, phoneFormatted, location
     customerId: customer.id,
     identityTrustLevel: 'phone_matches_customer',
     entryPoint: 'current_customer_quote_text',
+    // Again at the last step: the link may have been asked for while this text was being made.
+    preDispatchCheck: async () => (await require('./walkup-link-text').hasRecentLinkText(phoneFormatted)
+      ? { ok: false, code: 'QUOTE_LINK_TEXTED', reason: 'the quote link was just texted' } : { ok: true }),
     metadata: {
       original_message_type: 'auto_reply',
       customerLocationId: location.id,

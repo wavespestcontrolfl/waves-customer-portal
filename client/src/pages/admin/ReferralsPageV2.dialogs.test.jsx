@@ -56,7 +56,7 @@ afterEach(cleanup);
 
 async function renderPage() {
   render(<MemoryRouter><ReferralsPageV2 /></MemoryRouter>);
-  await screen.findByText('Dashboard');
+  await screen.findByText('Recent activity');
 }
 
 describe('Referrals dialogs and payout feedback', () => {
@@ -70,22 +70,22 @@ describe('Referrals dialogs and payout feedback', () => {
 
     const dialog = await screen.findByRole('dialog');
     expect(dialog).toHaveAttribute('aria-modal', 'true');
-    expect(dialog).toHaveAccessibleName('Convert Referral');
+    expect(dialog).toHaveAccessibleName('Convert referral');
     expect(dialog.contains(document.activeElement)).toBe(true);
-    expect(within(dialog).getByRole('combobox', { name: 'WaveGuard Tier' })).toBeInTheDocument();
+    expect(within(dialog).getByRole('combobox', { name: 'WaveGuard tier' })).toBeInTheDocument();
 
-    fireEvent.change(within(dialog).getByLabelText('Customer Search'), { target: { value: 'ada' } });
+    fireEvent.change(within(dialog).getByLabelText('Customer search'), { target: { value: 'ada' } });
     const result = await within(dialog).findByRole('button', { name: /Ada Lovelace/ });
     expect(result.tagName).toBe('BUTTON');
     fireEvent.click(result);
-    expect(within(dialog).getByLabelText('Customer Search')).toHaveValue('Ada Lovelace');
+    expect(within(dialog).getByLabelText('Customer search')).toHaveValue('Ada Lovelace');
 
     fireEvent.click(within(dialog).getByRole('button', { name: 'Convert' }));
     const alert = await within(dialog).findByRole('alert');
     expect(alert).toHaveTextContent('Customer already converted');
     // Dialog and its draft stay open; the primary action is usable again.
     expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('Customer Search')).toHaveValue('Ada Lovelace');
+    expect(within(dialog).getByLabelText('Customer search')).toHaveValue('Ada Lovelace');
     expect(within(dialog).getByRole('button', { name: 'Convert' })).toBeEnabled();
 
     fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
@@ -116,7 +116,7 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Promoters/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Enroll customer' }));
     const dialog = await screen.findByRole('dialog');
-    expect(dialog).toHaveAccessibleName('Enroll Customer as Promoter');
+    expect(dialog).toHaveAccessibleName('Enroll customer');
     fireEvent.change(within(dialog).getByLabelText('Search customers to enroll'), { target: { value: 'ada' } });
     const result = await within(dialog).findByRole('button', { name: /Ada Lovelace/ });
     expect(result.tagName).toBe('BUTTON');
@@ -200,7 +200,7 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Convert' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Customer Search');
+    const field = within(dialog).getByLabelText('Customer search');
 
     fireEvent.change(field, { target: { value: 'ada' } });
     fireEvent.click(await within(dialog).findByRole('button', { name: /Ada Lovelace/ }));
@@ -235,7 +235,7 @@ describe('Referrals dialogs and payout feedback', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Queue/ }));
     fireEvent.click(await screen.findByRole('button', { name: 'Convert' }));
     const dialog = await screen.findByRole('dialog');
-    const field = within(dialog).getByLabelText('Customer Search');
+    const field = within(dialog).getByLabelText('Customer search');
 
     fireEvent.change(field, { target: { value: 'ada' } });
     fireEvent.change(field, { target: { value: 'jor' } });

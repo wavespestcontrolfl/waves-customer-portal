@@ -419,6 +419,20 @@ function technicianCurrentVisitFilter(req, q) {
   return q;
 }
 
+// Visits made (done, or on site now; not declined or left incomplete), for a review link. A technician: his own, inside `days`.
+function staffPastVisitFilter(req, q, { days = null } = {}) {
+  q.whereIn('scheduled_services.status', ['completed', 'on_site', 'in_progress'])
+    .where('scheduled_services.scheduled_date', '<=', etDateString(new Date()))
+    .whereRaw(`NOT EXISTS (SELECT 1 FROM service_records sr WHERE sr.scheduled_service_id = scheduled_services.id
+      AND sr.structured_notes->>'visitOutcome' IN ('incomplete', 'customer_declined'))`);
+  require('./visit-hold').excludeHeld(q);
+  if (isTechnicianRequest(req)) {
+    q.where('scheduled_services.technician_id', req.technicianId)
+      .where('scheduled_services.scheduled_date', '>=', etDateString(addETDays(new Date(), -(days ?? TECH_ACCESS_WINDOW_DAYS))));
+  }
+  return q;
+}
+
 // Customer-level field access follows the same current/recent assignment
 // window, including post-visit paperwork. Call only after staff authentication.
 async function technicianServicesCustomer(req, customerId) {
@@ -593,4 +607,4 @@ async function technicianMayChargeCardOnFile(req, invoice, conn = null) {
   return !(await require('./payment-method-consents').autopayOptedOut(invoice.customer_id, { dbh: database }));
 }
 
-module.exports = { isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock };
+module.exports = { isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };

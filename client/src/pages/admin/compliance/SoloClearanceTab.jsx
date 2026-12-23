@@ -6,7 +6,7 @@ import { ActionFeedback, Badge, Button, Card, CardBody, Table, TBody, TD, TH, TH
 import { formatETDate } from "../../../lib/timezone";
 import { API, ErrorState, useFetch, useRecordSender } from "./complianceShared";
 
-const STATE_WORDS = { on_file: "on file", expired: "expired", no_expiry: "no expiry entered", not_entered: "not entered" };
+const STATE_WORDS = { on_file: "On file", expired: "Expired", no_expiry: "No expiry entered", not_entered: "Not entered" };
 const STATE_TONES = { on_file: "neutral", expired: "alert", no_expiry: "warn", not_entered: "warn" };
 
 function FieldDays({ service }) {
@@ -55,13 +55,15 @@ export default function SoloClearanceTab({ token }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const decide = async (person, service) => {
     const open = service.openItems.length ? `\n\nStill open: ${service.openItems.join(", ")}.` : "";
-    const note = service.cleared
-      ? await confirm(`Undo the ${service.label.toLowerCase()} clearance for ${person.name}? The history stays.`, { input: "Why", confirmLabel: "Undo clearance" })
-      : await confirm(`Clear ${person.name} to work alone on ${service.label.toLowerCase()} visits?${open}`, { input: "What they showed you", confirmLabel: "Clear" });
-    if (!note) return;
-    await send(`${API}/licenses/${person.id}/solo-clearances`, {
+    const [question, labels] = service.cleared
+      ? [`Undo the ${service.label.toLowerCase()} clearance for ${person.name}? The history stays.`, { input: "Why", confirmLabel: "Undo clearance" }]
+      : [`Clear ${person.name} to work alone on ${service.label.toLowerCase()} visits?${open}`, { input: "What they showed you", confirmLabel: "Clear" }];
+    const save = (note) => send(`${API}/licenses/${person.id}/solo-clearances`, {
       method: "POST", body: JSON.stringify({ service_family: service.family, decision: service.cleared ? "undone" : "cleared", note }),
     }, "Couldn't save it");
+    // A failed save asks again with the note still typed in.
+    let note = await confirm(question, labels);
+    while (note && !(await save(note))) note = await confirm(`It was not saved. Try again.\n\n${question}`, { ...labels, value: note });
   };
   if (error) return <ErrorState onRetry={reload} className="min-h-20">Couldn't load the list: {error}</ErrorState>;
   if (!data) return <ActionFeedback className="min-h-20">Loading…</ActionFeedback>;

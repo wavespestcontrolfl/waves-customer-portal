@@ -1,8 +1,8 @@
 // Turns each report response into the one shape StatementView draws:
-// { headline, amount, dates, status, alerts, revenue, blocks }
+// { headline, amount, dates, status, alerts, revenue, split, blocks }
 // A block is a group (rows that open under a total), a sum (highlighted) or a line.
 import { formatETDateOnly } from "../../../lib/timezone";
-import { formatCents } from "./api";
+import { ACCOUNT_TYPE_LABELS, formatCents } from "./api";
 
 const group = (name, rows, amount) => ({ kind: "group", name, rows, amount });
 const sum = (name, amount) => ({ kind: "sum", name, amount });
@@ -21,11 +21,19 @@ function taxNote(row) {
 
 function profitAndLoss(data) {
   const { sections, totals } = data;
+  const parts = [
+    { name: "Cost of goods", cents: totals.cogs_cents, tone: "bg-[var(--waves-navy)]" },
+    { name: "Operating", cents: totals.operating_expenses_cents, tone: "bg-[var(--waves-ocean)] opacity-60" },
+    { name: "Net income", cents: totals.net_income_cents, tone: "bg-[var(--waves-ocean)]" },
+  ];
+  // The bar only makes sense when the parts add up to revenue without a loss.
+  const divisible = totals.revenue_cents > 0 && parts.every((part) => part.cents >= 0);
   return {
     headline: "Net income",
     amount: totals.net_income_cents,
     dates: `${fromTo(data)}, ${data.basis === "cash" ? "cash" : "accrual"} basis`,
     revenue: totals.revenue_cents,
+    split: divisible ? parts : null,
     blocks: [
       group("Revenue", sections.revenue, totals.revenue_cents),
       group("Cost of goods sold", sections.cogs, totals.cogs_cents),
@@ -33,6 +41,31 @@ function profitAndLoss(data) {
       group("Operating expenses", sections.expenses.map((row) => ({ ...row, note: taxNote(row) })), totals.operating_expenses_cents),
       line("EBITDA, before interest and depreciation", totals.ebitda_cents),
       sum("Net income", totals.net_income_cents),
+    ],
+  };
+}
+
+const dollars = (value) => Math.round(Number(value || 0) * 100);
+const dollarRow = (name, value, note) => ({ name, amount_cents: dollars(value), note });
+
+// The tax figures (GET /admin/tax/pnl) come in dollars, with their own deductions section.
+export function taxIncome(pnl) {
+  const { revenue, cogs, operatingExpenses, deductions, payroll } = pnl;
+  const wages = payroll && `From ${payroll.checks} pay ${payroll.checks === 1 ? "check" : "checks"}: wages ${formatCents(dollars(payroll.wages))}, employer taxes ${formatCents(dollars(payroll.employerTaxes))}`;
+  const depreciation = deductions.depreciationComplete === false ? "Depreciation (incomplete)" : "Depreciation";
+  return {
+    headline: "Net income",
+    amount: dollars(pnl.netIncome),
+    dates: fromTo({ from: pnl.startDate, to: pnl.endDate }),
+    revenue: dollars(revenue.total),
+    blocks: [
+      group("Revenue", [dollarRow("Service revenue", revenue.serviceRevenue), dollarRow("Other revenue", revenue.otherRevenue)], dollars(revenue.total)),
+      line("Sales tax collected (liability, not income)", dollars(revenue.salesTaxCollected)),
+      group("Cost of goods sold", [dollarRow("Labor", cogs.labor, wages), dollarRow("Materials & supplies", cogs.materials)], dollars(cogs.total)),
+      sum("Gross profit", dollars(pnl.grossProfit)),
+      group("Operating expenses", operatingExpenses.categories.map((row) => dollarRow(row.name, row.amount)), dollars(operatingExpenses.total)),
+      group("Deductions", [dollarRow("Mileage deduction", deductions.mileage), dollarRow(depreciation, deductions.depreciation)], dollars(deductions.total)),
+      sum("Net income", dollars(pnl.netIncome)),
     ],
   };
 }
@@ -58,6 +91,31 @@ function balanceSheet(data) {
       group("Equity", equity, totals.total_equity_cents),
       sum("Total liabilities and equity", totals.liabilities_and_equity_cents),
     ].filter(Boolean),
+  };
+}
+
+// An amount with the word debit or credit, as the account register shows it.
+function sided(cents) {
+  if (!cents) return formatCents(0);
+  return `${formatCents(Math.abs(cents))} ${cents > 0 ? "debit" : "credit"}`;
+}
+
+function trialBalance(data) {
+  const rows = data.rows.map((row) => ({ ...row, amount_cents: row.debit_balance_cents - row.credit_balance_cents }));
+  const types = [...new Set(rows.map((row) => row.account_type))].map((type) => {
+    const accounts = rows.filter((row) => row.account_type === type);
+    return {
+      ...group(ACCOUNT_TYPE_LABELS[type] || type, accounts.map((row) => ({ ...row, text: sided(row.amount_cents) }))),
+      text: sided(total(accounts)),
+    };
+  });
+  return {
+    headline: "Difference",
+    amount: data.out_of_balance_cents,
+    dates: asOf(data),
+    status: data.balanced ? "Debits and credits match" : null,
+    alerts: data.balanced ? [] : ["Debits and credits do not match"],
+    blocks: [...types, sum("Total debits", data.total_debit_cents), sum("Total credits", data.total_credit_cents)],
   };
 }
 
@@ -105,7 +163,7 @@ function salesTax(data) {
   };
 }
 
-function closePacket(data) {
+export function closePacket(data) {
   const exceptions = data.exceptions || [];
   return {
     headline: "Net income",
@@ -125,7 +183,7 @@ function closePacket(data) {
 export const STATEMENT_MODELS = {
   pnl: profitAndLoss,
   "balance-sheet": balanceSheet,
+  "trial-balance": trialBalance,
   "cash-flow": cashFlow,
   "sales-tax": salesTax,
-  "monthly-packet": closePacket,
 };

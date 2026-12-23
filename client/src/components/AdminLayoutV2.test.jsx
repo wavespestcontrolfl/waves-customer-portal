@@ -6,9 +6,11 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { adminFetch } from "../utils/admin-fetch";
-import { loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
+import { clearEmailDrafts, holdEmail, loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
 import { registerLeaveGuard } from "../lib/navigation-guard";
 import TechNavigationLock, { useTechNavigationLock } from "./tech/TechNavigationLock";
+import { forgetFieldView, reloadAdmin } from "../lib/fieldViewRole";
+import { readLastAdminRoute } from "../lib/lastAdminRoute";
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock("../hooks/useIsMobile", () => ({ default: () => viewport.mobile }));
@@ -18,13 +20,15 @@ vi.mock("../hooks/useFeatureFlag", () => ({
   useFeatureFlagReady: () => ({ enabled: true, ready: true }),
 }));
 vi.mock("../utils/admin-fetch", async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
+vi.mock("../lib/fieldViewRole", async (importOriginal) => ({ ...(await importOriginal()), reloadAdmin: vi.fn() }));
 vi.mock("./NotificationBell", () => ({ default: () => null }));
+const askEnter = vi.hoisted(() => vi.fn());
 vi.mock("./admin/GlobalCommandPalette", async () => {
   const ReactModule = await import("react");
   return {
-    default: ReactModule.forwardRef(function PaletteMock(_props, ref) {
+    default: ReactModule.forwardRef(function PaletteMock({ hold }, ref) {
       ReactModule.useImperativeHandle(ref, () => ({ open: vi.fn() }));
-      return null;
+      return <section aria-label="Ask Waves" {...hold}><textarea aria-label="Ask box" onKeyDown={(event) => askEnter(event.key)} /></section>;
     }),
   };
 });
@@ -60,6 +64,7 @@ describe("AdminLayoutV2", () => {
   });
 
   afterEach(() => {
+    forgetFieldView();
     viewport.mobile = false;
     cleanup();
     vi.clearAllMocks();
@@ -159,20 +164,20 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText(path.startsWith("/admin/schedule") ? "Schedule content" : "Today content");
     // No menu button and no side menu on a phone: the Settings tab is the one
-    // full menu (owner 2026-10-29). The top bar keeps search, Quote and the bell.
+    // full menu (owner 2026-10-29). The top bar keeps search, the codes and the bell.
     expect(screen.queryByRole("button", { name: "Open menu" })).not.toBeInTheDocument();
     expect(document.getElementById("admin-sidebar")).toBeNull();
     expect(screen.getByRole("button", { name: "Search pages" })).toBeInTheDocument();
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
     expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
-    // Ask is a bar under the header, Quote took its icon, and the trophy is gone (owner 2026-12-21).
+    // Ask is the box above the page, the codes took its icon, and the trophy is gone (owner 2026-12-21).
     const main = document.getElementById("admin-main");
-    expect(within(main).getByRole("button", { name: "Ask Waves" })).toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Ask Waves" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Quote" })).toBeInTheDocument();
+    expect(within(main).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Ask Waves" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Show a code" })).toBeInTheDocument();
     expect(document.getElementById("tech-today-score")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Quote" }));
-    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Show a code" }));
+    expect(await screen.findByRole("dialog", { name: "Show a code" }, { timeout: 4000 })).toBeInTheDocument();
     const padding = document.getElementById("admin-main").style;
     expect(padding.paddingTop).toMatch(/68px/);
     expect(padding.paddingBottom).toMatch(/72px/);
@@ -189,7 +194,7 @@ describe("AdminLayoutV2", () => {
     expect(tabs).toEqual(["Schedule", "Messages", "Quotes", "Customers", "Menu"]);
   });
 
-  it("puts Today in Quotes' slot for an admin whose Field view is on", async () => {
+  it("gives an admin whose Field view is on a technician's tabs, and a strip back to admin", async () => {
     viewport.mobile = true;
     localStorage.setItem("waves_admin_navigation:1", JSON.stringify({ version: 2, fieldView: true }));
     render(<MemoryRouter initialEntries={["/admin/schedule"]}><Routes><Route element={<AdminLayoutV2 />}>
@@ -197,7 +202,13 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Schedule content");
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Today", "Schedule", "Messages", "Customers", "Menu"]);
+    expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
+    expect(JSON.parse(localStorage.getItem("waves_admin_user")).role).toBe("admin");
+    const strip = screen.getByRole("region", { name: "Field view" });
+    fireEvent.click(within(strip).getByRole("button", { name: "Back to admin" }));
+    expect(reloadAdmin).toHaveBeenCalledTimes(1);
+    expect(readLastAdminRoute("1", "admin")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("waves_admin_navigation:1")).fieldView).toBe(false);
   });
 
   // A top-level menu row is a link (workspace with a default page) or a
@@ -215,7 +226,7 @@ describe("AdminLayoutV2", () => {
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field", "Team & System"]) {
+    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
     for (const name of ["Dashboard", "Quotes", "Money", "Growth"]) {
@@ -223,14 +234,14 @@ describe("AdminLayoutV2", () => {
     }
   });
 
-  it.each(["technician", "admin"])("keeps the Quote code in the sidebar on a wider screen for a %s login", async (role) => {
+  it.each(["technician", "admin"])("keeps the codes in the sidebar on a wider screen for a %s login", async (role) => {
     adminFetch.mockResolvedValue({ id: 2, name: "Fixture staff", role });
     render(<MemoryRouter initialEntries={["/admin/customers"]}><Routes><Route element={<AdminLayoutV2 />}>
       <Route path="/admin/customers" element={<div>Customers content</div>} />
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Customers content");
-    fireEvent.click(within(document.getElementById("admin-sidebar")).getByRole("button", { name: "Quote" }));
-    expect(await screen.findByRole("dialog", { name: "Quote" }, { timeout: 4000 })).toBeInTheDocument();
+    fireEvent.click(within(document.getElementById("admin-sidebar")).getByRole("button", { name: "Codes" }));
+    expect(await screen.findByRole("dialog", { name: "Show a code" }, { timeout: 4000 })).toBeInTheDocument();
   });
 
   it("gives an admin login the consolidated 5-group sidebar menu", async () => {
@@ -241,7 +252,7 @@ describe("AdminLayoutV2", () => {
     expect(screen.queryByRole("navigation", { name: "Admin sections" })).not.toBeInTheDocument();
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Team & System"]) {
+    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
   });
@@ -263,9 +274,9 @@ describe("AdminLayoutV2", () => {
       expect(labelSpan, link.textContent).toBeTruthy();
       expect(labelSpan.style.fontSize).toBe("14px");
     }
-    // The phone top bar always offers page search and the assistant.
+    // The phone top bar offers page search; Ask Waves is the box above the page.
     expect(screen.getAllByRole("button", { name: "Search pages" }).length).toBeGreaterThan(0);
-    expect(screen.getAllByRole("button", { name: "Ask Waves" }).length).toBeGreaterThan(0);
+    expect(within(screen.getByRole("main")).getByRole("region", { name: "Ask Waves" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Intelligence Bar" })).not.toBeInTheDocument();
   });
 
@@ -471,7 +482,14 @@ describe("AdminLayoutV2", () => {
       </TechNavigationLock>,
     );
     await screen.findByRole("button", { name: "Start contact" });
+    const askBox = screen.getByLabelText("Ask box");
+    askEnter.mockClear();
+    fireEvent.keyDown(askBox, { key: "Enter" });
     fireEvent.click(screen.getByRole("button", { name: "Start contact" }));
+    // Typing goes on, but Enter no longer reaches the box: it would send the question.
+    fireEvent.keyDown(askBox, { key: "a" });
+    fireEvent.keyDown(askBox, { key: "Enter" });
+    expect(askEnter.mock.calls).toEqual([["Enter"], ["a"]]);
     const sidebar = document.getElementById("admin-sidebar");
     expect(sidebar).toHaveAttribute("aria-busy", "true");
     const customersLink = within(sidebar).getAllByRole("link", { name: /Customers/ })[0];
@@ -510,6 +528,32 @@ describe("AdminLayoutV2", () => {
     fireEvent.click(within(tabBar).getByRole("link", { name: /Schedule/ }));
     expect(screen.getByTestId("where")).toHaveTextContent("/admin/today");
     expect(screen.queryByText("Schedule page")).not.toBeInTheDocument();
+  });
+
+  it("sign-out waits for a held email, and opens Email instead when it was not sent", async () => {
+    localStorage.setItem("waves_admin_token", "desktop-jwt");
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    let settle;
+    try {
+      render(
+        <MemoryRouter initialEntries={["/admin/dashboard"]}>
+          <Routes>
+            <Route element={<AdminLayoutV2 />}>
+              <Route path="/admin/dashboard" element={<div>Admin child</div>} />
+              <Route path="/admin/email" element={<div>Email page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByText("Admin child");
+      holdEmail(loadEmailDrafts("fixture-owner"), "reply:a", () => new Promise((resolve) => { settle = resolve; }));
+      fireEvent.click(screen.getByRole("button", { name: /Sign out/i }));
+      settle(false);
+      expect(await screen.findByText("Email page")).toBeInTheDocument();
+      expect(localStorage.getItem("waves_admin_token")).toBe("desktop-jwt");
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/logout"))).toEqual([]);
+    } finally { clearEmailDrafts(); vi.unstubAllGlobals(); }
   });
 
   it("sign-out notifies /admin/auth/logout and unsubscribes Web Push with the bearer token before deleting waves_admin_token", async () => {

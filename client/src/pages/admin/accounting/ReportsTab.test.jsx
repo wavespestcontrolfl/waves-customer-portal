@@ -6,6 +6,7 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import ReportsTab from "./ReportsTab";
 
 vi.mock("./api", () => ({
+  ACCOUNT_TYPE_LABELS: { asset: "Assets", liability: "Liabilities" },
   getJson: vi.fn(),
   downloadCsv: vi.fn().mockResolvedValue("waves-gl-cash-flow.csv"),
   formatCents: (cents) => {
@@ -13,11 +14,16 @@ vi.mock("./api", () => ({
     const abs = Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return n < 0 ? `($${abs})` : `$${abs}`;
   },
-  ACCOUNT_TYPE_LABELS: { asset: "Assets", liability: "Liabilities" },
 }));
 
 import { getJson, downloadCsv } from "./api";
 import { fireEvent } from "@testing-library/react";
+
+// The page keeps the basis in the address; here it is plain state.
+function Income({ start }) {
+  const [basis, setBasis] = React.useState(start);
+  return <ReportsTab reportType="pnl" basis={basis} onBasisChange={setBasis} />;
+}
 
 describe("ReportsTab", () => {
   beforeEach(() => {
@@ -102,19 +108,25 @@ describe("ReportsTab", () => {
     });
 
     render(<ReportsTab reportType="trial-balance" />);
-    const checking = (await screen.findByText("Operating Checking")).closest("tr");
-    expect(checking).toHaveTextContent("1010");
-    expect(checking).toHaveTextContent("$1,500.00 debit");
-    expect(screen.getByText("Credit Cards").closest("tr")).toHaveTextContent("$1,500.00 credit");
-    expect(screen.getByText("Accounts Receivable").closest("tr")).toHaveTextContent(/\$0\.00$/);
-    expect(screen.getAllByText("Assets")).toHaveLength(1);
-    expect(screen.getByText("Liabilities")).toBeInTheDocument();
-    expect(screen.getByText("Total debits").closest("tr")).toHaveTextContent("$1,500.00");
-    expect(screen.getByText("Total credits").closest("tr")).toHaveTextContent("$1,500.00");
-    expect(screen.getByText("As of 12/19/2026")).toBeInTheDocument();
+    await screen.findByText("Operating Checking");
+    const row = (name) => screen.getByText(name).parentElement.parentElement;
+    expect(row("Operating Checking")).toHaveTextContent("1010$1,500.00 debit");
+    expect(row("Credit Cards")).toHaveTextContent("$1,500.00 credit");
+    expect(row("Accounts Receivable")).toHaveTextContent(/\$0\.00$/);
+    expect(screen.getByRole("button", { name: /^Assets/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Liabilities/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /^Assets/ })).toHaveTextContent("$1,500.00 debit");
+    expect(row("Total debits")).toHaveTextContent("$1,500.00");
+    expect(row("Total credits")).toHaveTextContent("$1,500.00");
+    expect(screen.getByText("As of 12/19/2026")).toBeVisible();
+
+    getJson.mockResolvedValueOnce({ opening_balance_cents: 0, closing_balance_cents: 150000, total: 0, transactions: [] });
+    fireEvent.click(screen.getByRole("button", { name: /^Operating Checking/ }));
+    expect((await screen.findByText("Closing balance")).nextSibling).toHaveTextContent("$1,500.00");
+    expect(getJson.mock.calls.at(-1)[0]).toMatch(/^\/accounts\/a1\/register\?.*statement=trial-balance&to=[\d-]+$/);
   });
 
-  it("exports the active report CSV and the ledger CSV via authenticated downloadCsv", async () => {
+  it("exports the active report CSV and Ledger CSV via authenticated downloadCsv", async () => {
     getJson.mockResolvedValueOnce({
       from: "2026-01-01",
       to: "2026-12-19",
@@ -154,7 +166,7 @@ describe("ReportsTab", () => {
     });
   });
 
-  it("omits hidden from-date when exporting the ledger CSV from the point-in-time balance sheet", async () => {
+  it("omits hidden from-date when exporting Ledger CSV from point-in-time Balance Sheet", async () => {
     getJson.mockResolvedValueOnce({
       as_of: "2026-12-19",
       sections: { current_assets: [], fixed_assets: [], other_assets: [], current_liabilities: [], long_term_liabilities: [], equity: [] },
@@ -198,20 +210,103 @@ describe("ReportsTab", () => {
     },
   });
 
-  it("shows profit and loss sections with tax notes", async () => {
-    getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
-    render(<ReportsTab />);
-    expect(await screen.findByText("Gross profit")).toBeVisible();
-    expect(screen.getByText("11/1/2026 to 11/30/2026, accrual basis")).toBeVisible();
-    expect(screen.getByRole("button", { name: /Cost of goods sold/ })).toHaveTextContent("25.0%");
-    expect(screen.getByText("6100, Schedule C line 24b, 50% deductible")).toBeVisible();
+  it("opens on last month and opens an account's register for the same dates", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-01-15T17:00:00Z") });
+    try {
+      getJson.mockResolvedValueOnce(pnl("2025-12-01", "2025-12-31"));
+      render(<Income />);
+      expect(await screen.findByText("Schedule C line 24b, 50% deductible", { exact: false })).toBeVisible();
+      expect(getJson).toHaveBeenCalledWith("/reports/pnl?from=2025-12-01&to=2025-12-31&basis=accrual");
+      expect(screen.getByLabelText("Period")).toHaveDisplayValue("December 2025");
+
+      getJson.mockResolvedValueOnce({ opening_balance_cents: 900000, closing_balance_cents: 925000, total: 0, transactions: [] });
+      fireEvent.click(screen.getByRole("button", { name: /^Chemicals/ }));
+      expect((await screen.findByText("Total for these dates")).nextSibling).toHaveTextContent("$250.00");
+      expect(screen.queryByText(/^Closing balance/)).toBeNull();
+      expect(getJson.mock.calls.at(-1)[0]).toMatch(/^\/accounts\/chem\/register\?.*statement=pnl&from=2025-12-01&to=2025-12-31$/);
+
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      getJson.mockResolvedValueOnce(pnl("2025-10-01", "2025-12-31"));
+      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "last-quarter" } });
+      expect(getJson.mock.calls.at(-1)[0]).toBe("/reports/pnl?from=2025-10-01&to=2025-12-31&basis=accrual");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it("lists what blocks the close in the packet", async () => {
-    getJson.mockResolvedValueOnce({ exceptions: ["Stripe clearing is not zero"], pnlAccrual: { totals: { net_income_cents: 100 } }, unreviewedBankCount: 3 });
-    render(<ReportsTab reportType="monthly-packet" linkedMonth="2026-11" />);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Stripe clearing is not zero");
-    expect(getJson).toHaveBeenCalledWith("/reports/monthly-packet?month=2026-11");
-    expect(screen.queryByText("Ready to close")).toBeNull();
+  it("does not link cash-basis figures to accrual registers, or draw a split for a loss", async () => {
+    getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
+    render(<Income />);
+    expect(await screen.findByText("Operating")).toBeVisible();
+    getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30", { net_income_cents: -500 }));
+    expect(screen.getByText("11/1/2026 to 11/30/2026, accrual basis")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Basis"), { target: { value: "cash" } });
+    expect(await screen.findAllByText("($5.00)")).toHaveLength(2);
+    expect(screen.queryByText("Operating")).toBeNull();
+    expect(screen.getByText("Chemicals")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Chemicals/ })).toBeNull();
+  });
+
+  it("waits for both custom dates and retries a failed load", async () => {
+    getJson.mockRejectedValueOnce(new Error("Statement unavailable"));
+    render(<Income />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Statement unavailable");
+    getJson.mockResolvedValueOnce(pnl("2026-11-01", "2026-11-30"));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("Gross profit")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Period"), { target: { value: "custom" } });
+    const calls = getJson.mock.calls.length;
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "" } });
+    expect(screen.getByText("Choose the dates to see this statement.")).toBeVisible();
+    expect(getJson).toHaveBeenCalledTimes(calls);
+  });
+
+  it("shows the tax figures as a third basis, to the cent, for the same dates as the other bases, and says why they differ", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-22T17:00:00Z") });
+    const asked = [];
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      asked.push(String(url).replace(/^\/api/, ""));
+      return { ok: true, json: async () => ({
+        startDate: "2026-12-01", endDate: "2026-12-22",
+        revenue: { serviceRevenue: 1000.1, otherRevenue: 0, total: 1000.1, salesTaxCollected: 12.35 },
+        cogs: { labor: 200, materials: 100.05, total: 300.05 }, grossProfit: 700.05,
+        operatingExpenses: { categories: [{ name: "Fuel", amount: 80.29 }], total: 80.29 },
+        deductions: { mileage: 0, depreciation: 1.15, depreciationComplete: false, total: 1.15 }, netIncome: 618.61,
+        payroll: { checks: 1, wages: 180, employerTaxes: 20 },
+        coverage: { note: "Refunds are not in yet." }, depreciationDisclosure: { note: "One asset is left out." },
+        vehicleDeduction: { method: null, standardMileageComputed: 45.5 },
+      }) };
+    }));
+    try {
+      render(<Income start="tax" />);
+      expect(await screen.findAllByText("$618.61")).toHaveLength(2);
+      ["$1,000.10", "$300.05", "$700.05", "$80.29", "$12.35", "$1.15"].forEach((amount) => expect(screen.getAllByText(amount).length).toBeGreaterThan(0));
+      ["70.0% of revenue", "61.9% of revenue"].forEach((margin) => expect(screen.getByText(margin)).toBeInTheDocument());
+      expect(screen.getByText("Depreciation (incomplete)")).toBeVisible();
+      expect(screen.getByText("From 1 pay check: wages $180.00, employer taxes $20.00")).toBeVisible();
+      expect(screen.getByText("Refunds are not in yet.")).toBeVisible();
+      expect(screen.getByText("One asset is left out.")).toBeVisible();
+      expect(screen.getByText(/Standard mileage for the period would be \$45.50/)).toBeVisible();
+      expect(screen.getByText(/totals can differ from Accrual and Cash/)).toBeVisible();
+      expect(getJson).not.toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "last-year" } });
+      await waitFor(() => expect(asked).toEqual([
+        "/admin/tax/pnl?period=custom&start_date=2026-12-01&end_date=2026-12-22",
+        "/admin/tax/pnl?period=custom&start_date=2025-01-01&end_date=2025-12-31",
+      ]));
+
+      getJson.mockResolvedValue(pnl("2025-01-01", "2025-12-31"));
+      fireEvent.change(screen.getByLabelText("Basis"), { target: { value: "accrual" } });
+      await waitFor(() => expect(getJson).toHaveBeenLastCalledWith("/reports/pnl?from=2025-01-01&to=2025-12-31&basis=accrual"));
+      fireEvent.change(screen.getByLabelText("Period"), { target: { value: "custom" } });
+      fireEvent.change(screen.getByLabelText("From"), { target: { value: "2025-03-05" } });
+      fireEvent.change(screen.getByLabelText("Basis"), { target: { value: "tax" } });
+      expect(screen.getByLabelText("From")).toHaveValue("2025-03-05");
+      await waitFor(() => expect(asked.at(-1)).toBe("/admin/tax/pnl?period=custom&start_date=2025-03-05&end_date=2025-12-31"));
+    } finally {
+      vi.useRealTimers();
+      getJson.mockReset();
+      vi.unstubAllGlobals();
+    }
   });
 });

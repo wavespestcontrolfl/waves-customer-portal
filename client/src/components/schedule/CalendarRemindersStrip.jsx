@@ -129,7 +129,7 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
           )}
           {item.notes && <p className="mt-1 text-[14px] text-ink-secondary">{item.notes}</p>}
         </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="u-mobile-slider flex flex-wrap items-center gap-1.5">
           {isPending && isAdmin && (
             <>
               <Button density="comfortable"
@@ -354,7 +354,7 @@ function AddReminderForm({
       <ReminderFormFields state={form} setField={setField} allowReassign={allowReassign} teammates={teammates} />
       {needsApproval && <div role="note" className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-[14px] text-warn-fg">Assigning to a teammate sends this to the office bell for approval first.</div>}
       {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="u-mobile-slider flex flex-wrap items-center gap-2">
         <Button type="submit" disabled={submitting || !form.title.trim()}>{submitText}</Button>
         <Button variant="ghost" disabled={submitting} onClick={onCancel}>Cancel</Button>
         {onDismiss && <Button variant="ghost" disabled={submitting} onClick={onDismiss} className="ml-auto">Dismiss</Button>}

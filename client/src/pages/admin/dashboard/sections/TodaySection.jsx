@@ -1,6 +1,5 @@
 // admin-ui-standard: v1
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
-import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
 import { ChartCard, fmtMoney } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
@@ -23,6 +22,7 @@ const CHECK_NAMES = new Map([
   ["leads_awaiting_contact", "people waiting for first contact"],
   ["estimates_expiring", "estimates expiring within 3 days"],
   ["estimate_drafts_unsent", "estimate drafts waiting to be sent"],
+  ["quiet_callers", "quiet callers with no quote yet"],
 ]);
 
 function failedChecksMessage(failures) {
@@ -174,7 +174,6 @@ export default function TodaySection({
       <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <PaceCard data={compare} pending={pending.compare} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
-      <FillOpenHoursPanel />
       <div className="mb-4">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (

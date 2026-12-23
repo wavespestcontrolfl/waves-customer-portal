@@ -288,6 +288,9 @@ const FIXTURES = {
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
   "/admin/dashboard/leads-by-source": { sources: [], period: {} },
   "/admin/dashboard/channel-mix": { channels: [] },
+  "/admin/leads/analytics/lost": { reasons: [] },
+  "/admin/leads/analytics/quote-paths": { rows: [] },
+  "/admin/consultations/stats": { booked: 0 },
   "/admin/dashboard/lead-funnel": {
     period: { label: "Month to Date" },
     sources: [
@@ -311,7 +314,7 @@ function mockFetchWithFixtures() {
 
 function renderPage() {
   return render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={["/admin/dashboard?tab=today"]}>
       <DashboardPageV2 />
     </MemoryRouter>,
   );
@@ -382,10 +385,6 @@ describe("DashboardPageV2 sections", () => {
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
-    );
-    // The only screen that shows it.
-    expect(document.getElementById("today")).toContainElement(
-      screen.getByTestId("fill-open-hours-panel"),
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByText("Weekly ops scoreboard"),

@@ -142,7 +142,7 @@ describe("invoice list paging", () => {
   it("reads each section by its own name and puts a search on top of it", async () => {
     await openPage("/admin/invoices");
     expect(latest().has("status")).toBe(false);
-    for (const [name, status] of [["Overdue", "overdue"], ["Unpaid", "unpaid"], ["Drafts", "draft"], ["Needs receipt", "needs_receipt"], ["Paid", "paid"], ["Prepaid", "prepaid"]]) {
+    for (const [name, status] of [["Overdue", "overdue"], ["Unpaid", "unpaid"], ["Drafts", "draft"], ["Receipts", "needs_receipt"], ["Paid", "paid"], ["Prepaid", "prepaid"]]) {
       section(name);
       await waitFor(() => expect(latest().get("status")).toBe(status));
       expect(screen.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");

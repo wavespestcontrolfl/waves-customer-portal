@@ -96,6 +96,29 @@ describe("Referrals queue: inbound referrals", () => {
     expect(JSON.parse(confirms()[0][1].body)).toEqual({ referrerCustomerId: OTHER });
   });
 
+  it("new search text drops the last search's rows at once, and a late older answer never fills it", async () => {
+    await openQueue(/Queue \(1\)/);
+    const real = fetch.getMockImplementation();
+    const answers = {};
+    fetch.mockImplementation((url, ...rest) => {
+      const term = new URLSearchParams(String(url).split("?")[1]).get("search");
+      if (!term) return real(url, ...rest);
+      return new Promise((resolve) => {
+        answers[term] = (firstName) => resolve(response({ customers: [{ id: OTHER, firstName, lastName: "Neighbor" }] }));
+      });
+    });
+    const box = screen.getByRole("searchbox", { name: "Search referrers" });
+    fireEvent.change(box, { target: { value: "smi" } });
+    fireEvent.change(box, { target: { value: "smith" } });
+    answers.smith("Newest");
+    expect(await screen.findByText("Newest Neighbor")).toBeInTheDocument();
+    answers.smi("Older");
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(screen.queryByText("Older Neighbor")).toBeNull();
+    fireEvent.change(box, { target: { value: "jones" } });
+    expect(screen.queryByText("Newest Neighbor")).toBeNull();
+  });
+
   it("shows the server's reason when a confirm is refused", async () => {
     confirmResponse = () => response({ error: "A referral already names this customer", code: "ALREADY_REFERRED" }, 409);
     await openQueue(/Queue \(1\)/);
@@ -109,7 +132,7 @@ describe("Referrals queue: inbound referrals", () => {
     expect(await screen.findByText("Needs confirmation (1)")).toBeInTheDocument();
   });
 
-  it("ignores an unknown ?tab= value and opens the Dashboard", async () => {
+  it("ignores an unknown ?tab= value and opens Overview", async () => {
     renderPage("/admin/referrals?tab=constructor");
     await screen.findByRole("button", { name: /Queue \(1\)/ });
     expect(screen.queryByText("Needs confirmation (1)")).not.toBeInTheDocument();

@@ -1,0 +1,5 @@
+# Recruiting, Matching and the Timesheet join the screens they belong to
+
+**Decision** Recruiting is a section of Staff, with the applicant stages as its second row (`?tab=recruiting&stage=`). Matching is a section of Inventory, beside Prices, Approvals and Vendors (`?tab=price-match`). Staff's Timesheet and Approvals are one screen, Timesheets (`?tab=approvals`): the approval cards, then the week by day. The Team & System menu group is Company, and every section name in Staff and Inventory is one word.
+**Why** The owner asked to combine sections that cover the same work and to name each category in one professional word (2026-12-22).
+**Retained** Every record, action, server route and role guard. The day grid lists technicians with no time that week, and an opened day still names each customer. `/admin/recruiting`, `/admin/price-match` and `?tab=timesheet` redirect: a bell's `?application=` opens the applicant, an old stage link opens its stage, and an old Timesheet link opens the current week. Entries stays the one place to add, edit or void time.

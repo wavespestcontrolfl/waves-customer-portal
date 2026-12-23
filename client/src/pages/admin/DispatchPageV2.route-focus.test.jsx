@@ -16,7 +16,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }),
 }));
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
-vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
+vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: ({ tools }) => <div><div>Day strip</div>{tools}</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
 vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
@@ -171,13 +171,12 @@ describe('Today on an office phone', () => {
     expect(adminFetch.mock.calls.filter(([, options]) => options?.method && options.method !== 'GET')).toEqual([]);
   });
 
-  it('shares one set of arrows with the calendar and appointment search', async () => {
+  it('uses the day strip as the only date picker, with appointment search beside it', async () => {
     appointments = [NEXT];
     renderPage({ role: 'admin' });
     expect(await screen.findByText('Day strip')).toBeVisible();
     expect(screen.queryByText(/(Money|Hold) queue/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Previous day' })).toBeEnabled();
-    expect(screen.getByRole('button', { name: 'Next day' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /(Previous|Next) day/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
     expect(screen.getByText('Day strip')).toBeVisible();
     expect(screen.getByRole('button', { name: 'Search appointments' })).toBeEnabled();

@@ -41,6 +41,7 @@ import {
   useState,
   useEffect,
   useLayoutEffect,
+  useReducer,
   useRef,
   useCallback,
   useMemo,
@@ -66,7 +67,8 @@ import { withVisitProducts } from "../../components/schedule/VisitProductCatalog
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
-import { buildScheduleQuickReplies } from "../../lib/scheduleQuickReplies";
+import { runningLateText } from "../../lib/lateText";
+import { lateTextFigures } from "../../components/schedule/DriveLine";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
@@ -76,13 +78,16 @@ import {
 import TimeGridDay from "../../components/schedule/TimeGridDay";
 import RouteListDay, { DayLayoutToggle, useDayLayout } from "../../components/schedule/RouteListDay";
 import TimeGridDays from "../../components/schedule/TimeGridDays";
-import PhoneScheduleDay from "../../components/schedule/PhoneScheduleDay";
+import PhoneScheduleDay, { PhoneViewSwitch, isPhoneView } from "../../components/schedule/PhoneScheduleDay";
+import ScheduleTotals from "../../components/schedule/ScheduleTotals";
+import { plannedMinutes, rangeTotals } from "../../components/schedule/rangeTotals";
 import MobileDayStrip from "../../components/schedule/MobileDayStrip";
 import MobileDispatchList, { formatWindow, sortByWindow } from "../../components/schedule/MobileDispatchList";
 import RouteFocus, { PendingDayControls, selectRouteLayout } from "../../components/schedule/RouteFocus";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
+import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
 import { completionBillingFacts, wrapUpSheetFields } from "../../lib/completion-billing-facts";
@@ -101,6 +106,7 @@ import { computeDispatchInlineIds, mergeScheduleFeedReminders } from "../../comp
 import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
+import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
@@ -270,6 +276,25 @@ function shouldOpenMobileCompletion(service) {
 function openMobileRouteStop(service, handleComplete, setDetailService) {
   if (shouldOpenMobileCompletion(service)) handleComplete(service);
   else setDetailService(service);
+}
+
+// The office edits a List row in place on desktop; everyone else gets the detail
+// sheet. A List row leaves out the visit note, and the sheet saves the note it
+// shows, so read the whole visit before opening the sheet.
+function useListVisitDetails({ viewMode, isMobile, isAdminRole, onEdit, onOpen }) {
+  const seq = useRef(0);
+  useEffect(() => () => { seq.current += 1; }, [viewMode]);
+  return async (row) => {
+    if (isAdminRole && !isMobile) return onEdit(row);
+    const request = ++seq.current;
+    let visit = null;
+    try {
+      const day = await adminFetch(`/admin/schedule?date=${row.scheduledDate}`);
+      visit = day?.services?.find((service) => service.id === row.id);
+    } catch { /* the notice below covers it */ }
+    if (request !== seq.current) return undefined;
+    return visit ? onOpen(visit) : showScheduleSaveNotice("Couldn't open that visit. Try again.");
+  };
 }
 
 function projectCompletionIsClosed(service) {
@@ -474,13 +499,16 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
 }
 
 function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, viewMode,
-  setViewMode, isMobile, shiftDate, onAppointment, children }) {
+  setViewMode, isMobile, shiftDate, onAppointment, totals, children }) {
+  const viewSwitch = <PhoneViewSwitch viewMode={viewMode} onViewModeChange={setViewMode} />;
   if (phoneDay) return (
-    <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
-      onWeek={() => setViewMode("week")} onAppointment={onAppointment}>
+    <PhoneScheduleDay date={date} onSelect={setDate}
+      viewSwitch={viewSwitch} onAppointment={onAppointment}>
       {children}
     </PhoneScheduleDay>
   );
+  // The phone List has its own dates and search, so the page's step aside.
+  if (isMobile && activeTab === "board" && viewMode === "list") return <>{children}{viewSwitch}</>;
   const arrow = "min-w-11 min-h-11 px-3 waves-seg-btn rounded-sm text-14 u-focus-ring";
   return (
     <>
@@ -504,19 +532,7 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
         </div>
       )}
       {isMobile && viewMode === "day" && <MobileDayStrip date={date} onSelect={setDate} />}
-      {isMobile && activeTab === "board" && (
-        <div className="md:hidden mb-3 grid grid-cols-2 gap-1.5">
-          {["day", "week"].map((mode) => (
-            <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
-              className={cn(
-                "inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
-                viewMode === mode ? "waves-pill-selected" : "waves-seg-btn",
-              )}>
-              {mode === "day" ? "Day" : "Week"}
-            </button>
-          ))}
-        </div>
-      )}
+      {isMobile && activeTab === "board" && <>{viewSwitch}{totals}</>}
     </>
   );
 }
@@ -554,19 +570,73 @@ function RainOutRouteDialog({ open, initialDate, todayDate, technicians, onClose
 
 export { buildScheduleMessageTarget };
 
-function ScheduleMessageSheet({ target, isAdmin, onClose }) {
-  const quickReplies = useMemo(
-    () => (target && !target.onSiteVisitId ? buildScheduleQuickReplies(target.greetingFirstName) : null),
-    [target],
+// The number a technician's text leaves from, named in the sheet and sent with the text (owner 2026-12-21).
+function useTechnicianSender(target, isAdmin) {
+  const [sender, setSender] = useState(null);
+  const phone = target?.customer.phone;
+  const customerId = target?.customer.id;
+  const skip = isAdmin || !phone || Boolean(target?.onSiteVisitId);
+  useEffect(() => {
+    setSender(null);
+    if (skip) return undefined;
+    let live = true;
+    adminFetch(`/admin/communications/sender?${new URLSearchParams({ phone, ...(customerId ? { customerId } : {}) })}`)
+      .then((r) => { if (live && r?.fromNumber) setSender(r.fromNumber); }).catch(() => {});
+    return () => { live = false; };
+  }, [skip, phone, customerId]);
+  return sender;
+}
+
+// Past this, a finished stop nobody marked done is the likelier cause than the day itself.
+const LATE_CHECK_MIN = 120;
+const LATE_REFRESH_WAIT_MS = 4000;
+const LATE_CHECK_NOTE = "Over 2 hours late. Check this number before you send: a finished stop not marked done makes it too high.";
+
+// The one message sheet of the schedule: who it is open for, and each way in.
+function useScheduleMessages(isAdminRole) {
+  const [messageTarget, setTarget] = useState(null);
+  // Every open or close takes a turn, so a late text still reading the day never replaces a choice made after it.
+  const turn = useRef(0);
+  const setMessageTarget = useCallback((next) => { turn.current += 1; setTarget(next); }, []);
+  const openCustomerMessages = useCallback(
+    (svc) => {
+      setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
+    },
+    [isAdminRole, setMessageTarget],
   );
+  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole, setMessageTarget]);
+  // The late line's Message (owner 2026-12-22): the text says how late the stop is at the tap, so the day is read again
+  // first. A slow or failed read falls back to the figure on the line; a stop no longer late opens with an empty box.
+  const openLateMessage = useCallback(async (svc, lineService, readDay) => {
+    turn.current += 1;
+    const mine = turn.current;
+    const fresh = await Promise.race([
+      readDay(),
+      new Promise((resolve) => { setTimeout(resolve, LATE_REFRESH_WAIT_MS); }),
+    ]);
+    if (turn.current !== mine) return;
+    const late = lateTextFigures(fresh?.services || [lineService], svc.id);
+    setMessageTarget((prev) => {
+      const next = buildScheduleMessageTarget(svc, isAdminRole);
+      return next ? { ...next, late: late && { ...late, text: runningLateText(next.customer.id && svc.customerFirstName, late) } } : prev;
+    });
+  }, [isAdminRole, setMessageTarget]);
+  const closeCustomerMessages = useCallback(() => setMessageTarget(null), [setMessageTarget]);
+  return { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages };
+}
+
+function ScheduleMessageSheet({ target, isAdmin, onClose }) {
+  const sender = useTechnicianSender(target, isAdmin);
   if (!target) return null;
   return (
     <CustomerSmsPanel
       key={target.onSiteVisitId ? `onsite:${target.onSiteVisitId}:${target.customer.phone}` : (target.customer.id || target.customer.phone)}
       customer={target.customer}
-      subtitle={target.subtitle}
+      subtitle={sender ? [target.subtitle, `From ${formatPhone(sender)}`].filter(Boolean).join(" · ") : target.subtitle}
+      fromNumber={sender || undefined}
       onSiteVisitId={target.onSiteVisitId || null}
-      quickReplies={quickReplies}
+      initialDraft={target.late?.text}
+      draftNote={target.late?.minutes > LATE_CHECK_MIN ? LATE_CHECK_NOTE : undefined}
       link={target.link}
       layout="sheet"
       isAdmin={isAdmin}
@@ -618,12 +688,12 @@ function dayLabels(services = []) {
   }));
 }
 
-function PendingSchedule({ date, place, recent, outlet, day, onShiftDay, onToday }) {
+function PendingSchedule({ date, place, recent, outlet, day, onToday }) {
   const phoneDay = outlet?.phoneLists && day;
   const preview = place?.options.date === date ? place : phoneDay ? recent : null;
   return (
     <>
-      {phoneDay && <PendingDayControls date={date} onShiftDay={onShiftDay} onToday={onToday} />}
+      {phoneDay && <PendingDayControls date={date} onToday={onToday} />}
       <PhoneListPreview place={preview} fallbackName="Visit">
         <PhoneListLoading>Loading schedule…</PhoneListLoading>
       </PhoneListPreview>
@@ -729,15 +799,7 @@ export default function DispatchPageV2({
   // cache write can leave it missing or stale), as fastCompleteOperatorOf reads.
   const verifiedRole = (outlet?.user?.id ? outlet.user : getAdminUser())?.role || null;
   const isAdminRole = verifiedRole === "admin";
-  const [messageTarget, setMessageTarget] = useState(null);
-  const openCustomerMessages = useCallback(
-    (svc) => {
-      setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
-    },
-    [isAdminRole],
-  );
-  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole]);
-  const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
+  const { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages } = useScheduleMessages(isAdminRole);
   const [closingVisitId, setClosingVisitId] = useState(null);
   const [projectService, setProjectService] = useState(null);
   // In-place project editor (owner ask 2026-07-13): a project-backed visit's
@@ -839,7 +901,7 @@ export default function DispatchPageV2({
   const openLinkedMessage = useCallback((target) => {
     setStopMenuService(null);
     setMessageTarget(target);
-  }, []);
+  }, [setMessageTarget]);
   const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
   const closeStopMenu = useCallback(() => {
     resetQuickLinks();
@@ -857,6 +919,9 @@ export default function DispatchPageV2({
     if (isAdminRole) setEditingService(svc);
     else setDetailService(svc);
   };
+  const openListVisit = useListVisitDetails({
+    viewMode, isMobile, isAdminRole, onEdit: setEditingService, onOpen: setDetailService,
+  });
   const [checkoutService, setCheckoutService] = useState(null);
   const [paymentData, setPaymentData] = useState(null);
   useDispatchVisitStepReloadHold([
@@ -1213,9 +1278,9 @@ export default function DispatchPageV2({
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
-  // Only Day and Week are reachable on a phone.
+  // A desktop-only view (5-Day) falls back to Week on a phone.
   useEffect(() => {
-    if (isMobile && !["day", "week"].includes(viewMode)) {
+    if (isMobile && !isPhoneView(viewMode)) {
       setViewMode("week");
     }
   }, [isMobile, viewMode]);
@@ -1530,7 +1595,7 @@ export default function DispatchPageV2({
   const phoneDay = isMobile && Boolean(verifiedRole) && onDayBoard;
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
-  const [lawnSaves, setLawnSaves] = useState(0);
+  const [lawnSaves, rereadChecks] = useReducer((n) => n + 1, 0);
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
   const dayServices = useMemo(() => (data?.services || []).map(service => ({
     ...service, readiness: readiness?.[service.id],
@@ -1539,7 +1604,7 @@ export default function DispatchPageV2({
   if (loading && !isReferencePanel)
     return (
       <PendingSchedule date={date} place={place} recent={recentDay} outlet={outlet} day={onDayBoard}
-        onShiftDay={shiftDate} onToday={() => setDate(formatDateISO(new Date()))} />
+        onToday={() => setDate(formatDateISO(new Date()))} />
     );
   if (error && !isReferencePanel) {
     if (isRateLimitError(error)) {
@@ -1616,48 +1681,17 @@ export default function DispatchPageV2({
     gridStats.dayCount === expectedDayCount;
   const statsAvailable = isDayView || useGridStats;
 
-  const totalCount = useGridStats ? gridStats.totalCount : services.length;
-  const completedCount = useGridStats
-    ? gridStats.completedCount
-    : services.filter((s) => s.status === "completed").length;
-  const skippedCount = useGridStats
-    ? gridStats.skippedCount
-    : services.filter((s) => s.status === "skipped").length;
-  const remainingCount = useGridStats
-    ? gridStats.remainingCount
-    : totalCount - completedCount - skippedCount;
-
-  // Totals reflect the actual planned figures on the visible services —
-  // no per-service averages or fallbacks. A service without a price /
-  // duration contributes 0 so 2 priced appts at $617 read as $617, not
-  // $617 plus a placeholder for every unpriced row.
-  const estTotalMin = useGridStats
-    ? gridStats.totalMin || 0
-    : services.reduce(
-        (sum, s) =>
-          sum +
-          (typeof s.estimatedDuration === "number" ? s.estimatedDuration : 0),
-        0,
-      );
-  const estTotalHrs = Math.floor(estTotalMin / 60);
-  const estTotalMinRemainder = estTotalMin % 60;
-  const estRemainingMin = useGridStats
-    ? gridStats.remainingMin || 0
-    : services.reduce((sum, s) => {
-        if (s.status === "completed" || s.status === "skipped") return sum;
-        return (
-          sum +
-          (typeof s.estimatedDuration === "number" ? s.estimatedDuration : 0)
-        );
-      }, 0);
+  // Totals reflect the actual planned figures on the visible services: one
+  // without a price or duration contributes 0 on Day.
+  const range = useGridStats ? gridStats : rangeTotals({ services, minutesOf: plannedMinutes });
   // ETA is "now + remaining time" — only meaningful when looking at a
   // single day; on multi-day views it's suppressed since the implied
   // finish time spans days. Hide it when no remaining time is known so
   // we don't render "ETA now".
   const estFinishTime =
-    isDayView && estRemainingMin > 0
+    isDayView && range.remainingMin > 0
       ? (() => {
-          const finish = new Date(Date.now() + estRemainingMin * 60000);
+          const finish = new Date(Date.now() + range.remainingMin * 60000);
           return finish.toLocaleTimeString("en-US", {
             hour: "numeric",
             minute: "2-digit",
@@ -1665,14 +1699,6 @@ export default function DispatchPageV2({
           });
         })()
       : null;
-  const estRevenue = useGridStats
-    ? gridStats.revenue
-    : services.reduce(
-        (sum, s) =>
-          sum + (typeof s.estimatedPrice === "number" ? s.estimatedPrice : 0),
-        0,
-      );
-
   const weatherData = safeData.weather || {};
   const rainProbability =
     weatherData.rainProbability ?? weatherData.rain_probability ?? null;
@@ -1705,6 +1731,14 @@ export default function DispatchPageV2({
           })()
         : formatETDate(dateAtNoonUTC(date), { month: "long", year: "numeric" });
 
+  // Day uses the single-day fetch; Week and 5-Day use the visible range's own
+  // totals, and show nothing while those load or after a failed load
+  // (statsAvailable). Month has its own summary; the phone Day list shows its
+  // totals in the status strip (dayPlan).
+  const totals = statsAvailable && activeTab === "board" && !(isMobile && isDayView) && (
+    <ScheduleTotals className={isMobile ? "mb-2" : "mb-4"} range={range} finishTime={estFinishTime} showRevenue={isAdminRole} />
+  );
+
   return (
     <VisitDetailsContext.Provider value={visitDetails}>
     <div className="min-h-full bg-surface-page font-sans text-zinc-900 [&_button]:appearance-none">
@@ -1734,65 +1768,7 @@ export default function DispatchPageV2({
         </div>
       )}
 
-      {/* Centered stats badges — schedule grid sub-tab on Day / 5-Day /
-          Week (Month uses MonthViewV2 which has its own summary), desktop
-          only. Day uses the single-day services fetch; multi-day views
-          use TimeGridDays' aggregated stats. The row hides on multi-day
-          while the week fetch is still loading or failed (statsAvailable
-          guards), instead of falling back to single-day numbers that
-          would mislabel the visible range. */}
-      {statsAvailable && activeTab === "board" && (
-        <div className="hidden md:flex justify-center mb-4">
-          {" "}
-          <div className="flex gap-3 items-center text-14 text-ink-secondary bg-white px-3 py-2 rounded-sm border-hairline border-zinc-200 flex-wrap">
-            {" "}
-            <span>
-              <span className="u-nums font-medium text-zinc-900">
-                {totalCount}
-              </span>{" "}
-              services
-            </span>{" "}
-            <span>
-              <span className="u-nums font-medium text-zinc-900">
-                {completedCount}
-              </span>{" "}
-              done
-            </span>{" "}
-            <span>
-              <span
-                className={cn(
-                  "u-nums font-medium",
-                  remainingCount > 0 ? "text-zinc-900" : "text-ink-secondary",
-                )}
-              >
-                {remainingCount}
-              </span>{" "}
-              left
-            </span>{" "}
-            <span className="pl-3 border-l-hairline border-zinc-200">
-              ~{estTotalHrs}h
-              {estTotalMinRemainder > 0 ? ` ${estTotalMinRemainder}m` : ""}{" "}
-              total
-            </span>
-            {estFinishTime && (
-              <span>
-                ETA{" "}
-                <span className="u-nums font-medium text-zinc-900">
-                  {estFinishTime}
-                </span>
-              </span>
-            )}
-            {isAdminRole && (
-              <span className="pl-3 border-l-hairline border-zinc-200">
-                <span className="u-nums font-medium text-zinc-900">
-                  ${estRevenue.toLocaleString()}
-                </span>{" "}
-                revenue
-              </span>
-            )}{" "}
-          </div>{" "}
-        </div>
-      )}
+      {!isMobile && totals}
 
       <RouteFocus
         layout={routeLayout} date={date} verifiedRole={verifiedRole}
@@ -1802,7 +1778,7 @@ export default function DispatchPageV2({
       >
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
-        isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
+        isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect} totals={totals}>
         <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
           activeTab={activeTab} viewMode={viewMode} onClick={() => setShowBatchRainOut(true)} />
         {!isReferencePanel && <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />}
@@ -1881,7 +1857,7 @@ export default function DispatchPageV2({
       {/* Week / 5-Day = multi-day time grid (drag to reschedule). Month = summary grid. */}
       {viewMode === "week" && isMobile && (
         <MobileDispatchList
-          mode="week" date={date} refreshKey={scheduleRefreshKey}
+          mode="week" date={date} refreshKey={scheduleRefreshKey} onStatsChange={handleGridStatsChange}
           outlet={outlet} place={place} onReschedule={setRescheduleService}
           technicians={technicians} canAssign={verifiedRole === "admin"} owesCompletion={completionResumeMarked}
           onReminderStatusChange={reminderCtx.viewProps.onReminderStatusChange} onEditReminder={reminderCtx.viewProps.onEditReminder} onReassignReminder={reminderCtx.viewProps.onReassignReminder} reminderBusyId={reminderCtx.viewProps.reminderBusyId}
@@ -1963,13 +1939,7 @@ export default function DispatchPageV2({
       {viewMode === "list" && (
         <ScheduleListView
           technicians={data?.technicians || []} onViewCustomer={openListCustomer}
-          onEdit={(svc) => {
-            if (isMobile) {
-              setDetailService(svc);
-            } else {
-              openVisitEditor(svc);
-            }
-          }}
+          onEdit={openListVisit}
           onRefresh={() => fetchSchedule(date)}
           refreshKey={scheduleRefreshKey}
           lastSave={lastSavedVisit}
@@ -2047,9 +2017,10 @@ export default function DispatchPageV2({
             )}{" "}
           </div>
           ) : (
-          <div>
+          <StockOrdersProvider isAdmin={isAdminRole} onStale={rereadChecks}>
             <MobileDispatchList
               mode="day" date={date} compactDay={compactDay} inlineVisit={routeLayout.inlineVisit} bookingHours={safeData.bookingHours || null}
+              dayPlan={{ range, finishTime: isToday(date) && estFinishTime, showRevenue: isAdminRole }}
               dayWeather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }}
               outlet={outlet} place={place} dayReady={dayReady} offlineSnapshotAt={offlineSnapshotAt}
               onReschedule={setRescheduleService}
@@ -2063,7 +2034,7 @@ export default function DispatchPageV2({
               onRefresh={() => fetchSchedule(date)}
               onEdit={reviewMobileStop}
               onEnRoute={handleEnRoute}
-              onMessage={openCustomerMessages}
+              onMessage={openCustomerMessages} onMessageLate={(svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }))}
               onOpenStopMenu={setStopMenuService}
               onProtocol={(svc) => setProtocolService(svc)}
               onViewAudit={(svc) =>
@@ -2072,8 +2043,8 @@ export default function DispatchPageV2({
                   scheduledServiceId: svc.id,
                 })
               }
-            />{" "}
-          </div>
+            />
+          </StockOrdersProvider>
           )}
         </div>
       )}
@@ -2549,7 +2520,7 @@ export default function DispatchPageV2({
         <ProtocolPanel
           service={protocolService}
           initialSection={protocolSection}
-          onLawnSaved={() => setLawnSaves((n) => n + 1)}
+          onLawnSaved={rereadChecks}
           onClose={() => { setProtocolService(null); setProtocolSection(null); }}
         />
       )}

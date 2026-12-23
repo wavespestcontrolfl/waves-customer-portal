@@ -189,7 +189,7 @@ function FieldCounts({ board, salesLadder }) {
 }
 
 // The field summary contains counts only. Keep it quiet while traveling or off shift.
-export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
+export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref = '/admin/dispatch?tab=scoreboard' }) {
   if (!leanV3?.dailyRings || leanV3.fieldPaused !== false) return null;
   const { dailyRings, salesLadder } = leanV3;
   const paused = compact || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';

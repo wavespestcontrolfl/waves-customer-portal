@@ -48,7 +48,7 @@ on exercising real customer records or payment flows with live credentials.
      - Check one visible title, no introductory copy and a full-width create action above the phone tabs. Switch sections and confirm the correct action appears once.
      - Check [sliders](../../../docs/design/admin-ui-consistency-contract.md#sliders) with short and long labels. Main rows fill the phone width (16px, 3px active underline). Center short subrows (14px, 2px underline). No icons, picker or More menu. Swipe each overflow row to both ends independently. Check deep links, focus, resize and page width.
      - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
-     - Check magnifier-only empty search and an accessible name. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
+     - Check empty search shows only the Waves face and an accessible name at rest, and a gray "Search" once tapped. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
      - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
 
    - Customer surfaces: warm tone per

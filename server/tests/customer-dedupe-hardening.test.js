@@ -9,6 +9,8 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 const mockAudit = jest.fn(async () => {});
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: (...a) => mockAudit(...a) }));
+const mockSupersedeContactRequest = jest.fn(async () => []);
+jest.mock('../services/customer-contact-requests', () => ({ supersedeForCustomer: (...a) => mockSupersedeContactRequest(...a) }));
 
 const dedupe = require('../services/customer-dedupe');
 
@@ -599,6 +601,8 @@ describe('PR 3 merge & undo table coverage', () => {
       'lose-1',
     );
     expect(expiredIds).toEqual(['acr-p']);
+    // A second-contact request waiting on the retired profile closes in the same step.
+    expect(mockSupersedeContactRequest).toHaveBeenLastCalledWith(expect.any(Function), 'lose-1', 'merged into another account');
   });
 
   test('predictCollisionFolds surfaces active review_sequences overlap with deterministic ids', async () => {
