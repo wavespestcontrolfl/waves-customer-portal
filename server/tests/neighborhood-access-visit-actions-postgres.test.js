@@ -31,6 +31,7 @@ const router = require('../routes/admin-neighborhood-access');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
 const { neighborhoodGateEntriesForVisits, gateActionVisitIds } = require('../services/neighborhood-access');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(30000);
 postgres('neighborhood gate codes from a visit', () => {
@@ -265,7 +266,7 @@ postgres('neighborhood gate codes from a visit', () => {
     const [bell, ...more] = await placeBells(none.property_id);
     expect(more).toEqual([]);
     expect(bell).toMatchObject({ recipient_type: 'admin', category: 'access_codes', title: "Customers — add Sample Owner's neighborhood", link: `/admin/customers?customerId=${none.customer_id}` });
-    expect(JSON.stringify(bell)).not.toContain('3030');
+    expect(withoutIds(bell)).not.toContain('3030');
     expect(await placeBells(inOff.property_id)).toEqual([]);
     // No directory entry is written, and a switched-off neighborhood's code still cannot be flagged.
     expect((await wrong(inOff.id, offEntry)).status).toBe(409);
