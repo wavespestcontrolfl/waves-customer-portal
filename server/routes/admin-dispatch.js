@@ -123,7 +123,7 @@ const {
   REENTRY_SEND_SEAL_TTL_MS,
 } = require('../services/service-report/email-delivery');
 
-const { previewTreeShrubAssessment, treeShrubReviewSignature, treeShrubPhotosHash, suggestLandscapeCondition } = require('../services/tree-shrub-assessment');
+const { previewTreeShrubAssessment, treeShrubReviewSignature, treeShrubPhotosHash } = require('../services/tree-shrub-assessment');
 const {
   resolveCompletionProfileForScheduledService,
   resolveCompletionProfileForServiceId,
@@ -5809,7 +5809,7 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
 
 // POST /api/admin/dispatch/:serviceId/tree-shrub/assess-preview
 // body: { photos: [{ data: <dataURL> }] }
-// Scores the closeout photos with dual-vision (NO persistence) and returns the
+// Reads the closeout photos (NO persistence, no score) and returns the
 // tech-facing findings the Tree & Shrub closeout summary renders. The tech then
 // confirms/hides/edits and the decisions are submitted with completion.
 router.post('/:serviceId/tree-shrub/assess-preview', async (req, res) => {
@@ -5852,20 +5852,17 @@ router.post('/:serviceId/tree-shrub/assess-preview', async (req, res) => {
       },
     });
     if (!result) {
-      return res.status(200).json({ scores: null, findings: [], aiSummary: 'AI photo review could not score these photos.', suggestedCustomerAction: 'No action needed', suggestedCondition: null, status: 'failed' });
+      return res.status(200).json({ signs: null, findings: [], aiSummary: 'AI photo review could not read these photos.', suggestedCustomerAction: 'No action needed', status: 'failed' });
     }
-    // Sign the scores + observation + the EXACT photo set so the completion handler
+    // Sign the signs + observation + the EXACT photo set so the completion handler
     // can verify the review came from this preview for these images.
     const photosHash = treeShrubPhotosHash(photos.map((p) => p && p.data));
-    result.signature = treeShrubReviewSignature(result.scores, result.scoredCount, req.params.serviceId, photosHash, result.observations);
+    result.signature = treeShrubReviewSignature(result.signs, result.scoredCount, req.params.serviceId, photosHash, result.observations);
     // GATE_TS_LIGHTING: the per-photo light read (present only while the gate is on)
     // is signed on its own, so the signature above is the same whether or not it is.
     if (Array.isArray(result.photoLights)) {
       result.lightSignature = require('../services/tree-shrub-lighting').lightSignature(result.photoLights, req.params.serviceId, photosHash);
     }
-    // Fast Complete's condition suggestion — the tech confirms it; not part of
-    // the signed review.
-    result.suggestedCondition = suggestLandscapeCondition(result.scores?.overallScore);
     return res.json({ ...result, photosHash, status: 'complete' });
   } catch (err) {
     return res.status(500).json({ error: 'Tree & shrub assessment preview failed', detail: err.message });
