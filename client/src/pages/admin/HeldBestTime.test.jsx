@@ -33,6 +33,13 @@ describe('HeldBestTime', () => {
     expect(bodyOf(fetcher)).toMatchObject({ dateFrom: today, dateTo: today });
   });
 
+  it('searches the next week for an overdue row, whatever its day was', async () => {
+    const fetcher = stub([slot('09:00')]);
+    render(<HeldBestTime row={{ ...row, kind: 'day_only', overdue: true, date_et: '2026-01-02' }} />);
+    await screen.findByText(/^Best time/);
+    expect(bodyOf(fetcher)).toMatchObject({ dateFrom: today, dateTo: etDateString(addETDays(new Date(), 7)) });
+  });
+
   it('prefers the part of the day asked for, and falls back to the best of all', async () => {
     stub([slot('14:00'), slot('09:00')]);
     const { rerender } = render(<HeldBestTime row={{ ...row, daypart: 'morning' }} />);

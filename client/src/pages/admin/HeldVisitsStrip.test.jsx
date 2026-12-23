@@ -3,6 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { etDateString } from '../../lib/timezone';
 import HeldVisitsStrip, { heldVisitFormDefaults, billingChoiceText, dismissQuestion } from './HeldVisitsStrip';
 import { callViaBridge } from '../../components/admin/CallBridgeLink';
 
@@ -59,6 +60,16 @@ describe('HeldVisitsStrip', () => {
     expect(screen.getByText('Needs a time')).toBeInTheDocument();
     expect(screen.getByText('Needs a time, asked for the morning')).toBeInTheDocument();
     expect(dismissQuestion(row)).toBe('Not booking it? The caller expects a visit time.');
+  });
+
+  it('marks a day that passed unbooked as overdue, and Book opens on today with no time picked', () => {
+    const late = { ...timed, overdue: true };
+    render(<HeldVisitsStrip heldVisits={[late, { ...dayOnly, overdue: true, daypart: 'morning' }]} onBook={() => {}} />);
+    expect(screen.getByText('Overdue, promised Wed, Oct 14, 11:00 AM')).toBeInTheDocument();
+    expect(screen.getByText('Overdue, asked for Wed, Oct 14, morning')).toBeInTheDocument();
+    const form = heldVisitFormDefaults(late);
+    expect(form).toMatchObject({ date: etDateString(), windowStart: undefined, requireTimeChoice: true });
+    expect(form.internalNotes).toContain('The caller expected Wed, Oct 14, 11:00 AM, and it was not booked.');
   });
 
   it('says an off-hour time cannot be booked as is', () => {

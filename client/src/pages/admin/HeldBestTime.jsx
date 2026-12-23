@@ -38,18 +38,20 @@ async function readBestSlot({ customerId, service, daypart, dateFrom, dateTo }, 
 
 export default function HeldBestTime({ row }) {
   const [slot, setSlot] = useState(null);
-  const { kind, customer_id: customerId, service, daypart, date_et: date } = row;
+  const { kind, overdue, customer_id: customerId, service, daypart } = row;
+  // An overdue row's own day has passed: it searches from today, like a caller who named no day.
+  const date = overdue ? etDateString() : row.date_et;
   // Only a known customer has an address on file to measure from.
-  const wanted = !!customerId && (kind === 'day_only' || kind === 'needs_time') && date >= etDateString();
+  const wanted = !!customerId && (overdue || kind === 'day_only' || kind === 'needs_time') && date >= etDateString();
   useEffect(() => {
     setSlot(null);
     if (!wanted) return undefined;
     const request = new AbortController();
     // A caller who asked for a day gets that day; one with no day gets the next week.
-    const dateTo = kind === 'day_only' ? date : etDateString(addETDays(new Date(), 7));
+    const dateTo = kind === 'day_only' && !overdue ? date : etDateString(addETDays(new Date(), 7));
     readBestSlot({ customerId, service, daypart, dateFrom: date, dateTo }, request.signal)
       .then((best) => { if (!request.signal.aborted) setSlot(best); }, () => {});
     return () => request.abort();
-  }, [wanted, kind, customerId, service, daypart, date]);
+  }, [wanted, kind, overdue, customerId, service, daypart, date]);
   return slot ? <div className="u-nums">Best time: {slotLabel(slot)}</div> : null;
 }

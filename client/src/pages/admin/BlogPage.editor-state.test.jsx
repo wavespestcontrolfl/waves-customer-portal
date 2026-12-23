@@ -264,6 +264,32 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
   });
 });
 
+describe("Optimization suggestions", () => {
+  const suggestions = {
+    suggested_title: "Better title", suggested_meta: "Better description", suggested_keyword: "better keyword",
+    seo_improvements: ["Add a table"], missing_internal_links: [{ anchor_text: "termite help", url: "/termite-control-venice-fl/" }],
+    estimated_new_score: 88,
+  };
+
+  it("shows every suggestion and applies only the description and keyword", async () => {
+    const title = await openEditor({ ...basePost, optimization_suggestions: JSON.stringify(suggestions) });
+    for (const text of [/Better title/, /Better description/, /better keyword/, /Add a table/, /termite help/, /\/termite-control-venice-fl\//, /88/])
+      expect(document.body).toHaveTextContent(text);
+
+    fireEvent.click(screen.getByRole("button", { name: /^Apply/ }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(/Applied suggested meta \+ keyword/);
+    expect(screen.getByLabelText("Meta description")).toHaveValue("Better description");
+    expect(screen.getByLabelText("Keyword")).toHaveValue("better keyword");
+    expect(title).toHaveValue(basePost.title);
+    expect(fetch.mock.calls.filter(([, options]) => options?.method === "PUT")).toEqual([]);
+  });
+
+  it.each([null, { parse_error: true, suggested_meta: "Broken" }])("stays hidden without usable suggestions (%j)", async (value) => {
+    await openEditor({ ...basePost, optimization_suggestions: value });
+    expect(screen.queryByRole("button", { name: /^Apply/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("Publish panel actions", () => {
   const PR = { astro_branch_name: "b-1", astro_pr_number: 7, astro_preview_url: "https://preview.invalid/p" };
   const LIVE = { status: "published", astro_live_url: "https://www.wavespestcontrol.invalid/synthetic/" };

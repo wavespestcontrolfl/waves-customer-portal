@@ -129,6 +129,50 @@ postgres('handled calls and quotes (PostgreSQL)', () => {
     expect(await listHeldVisits(day, { now })).toEqual([expect.objectContaining({ kind: 'confirmed' })]);
   });
 
+  describe('a day that passed, and a visit booked for another time', () => {
+    const past = (days) => etDateString(hours(-24 * days));
+    const askedFor = (days) => ({ status: 'requested', requested_date_range_start: past(days), requested_date_range_end: past(days) });
+    const service = { primary_service_category: 'pest_control', specific_service_name: 'General Pest Control' };
+    const list = (date = day) => listHeldVisits(date, { now });
+    async function heard(scheduling, customerId = null, ago = 200) {
+      const id = await call(customerId, scheduling);
+      const [row] = await mockTrx('call_log').where({ id }).select('ai_extraction_enriched');
+      await mockTrx('call_log').where({ id }).update({
+        created_at: hours(-ago), ai_extraction_enriched: JSON.stringify({ ...row.ai_extraction_enriched, service_request: service }),
+      });
+      return id;
+    }
+
+    test('an unbooked day stays on today as overdue for 7 days, once, and never on another day', async () => {
+      const yesterday = await heard(askedFor(1));
+      const weekAgo = await heard(askedFor(7));
+      await heard(askedFor(8));
+      const rows = await list();
+      expect(rows.map((row) => [row.call_log_id, row.date_et, row.overdue]).sort()).toEqual([[yesterday, past(1), true], [weekAgo, past(7), true]].sort());
+      expect(await list(etDateString(hours(24)))).toHaveLength(0);
+      expect((await list(past(1))).map((row) => row.overdue)).toEqual([false]);
+    });
+
+    test('an overdue request clears on any visit booked after the call', async () => {
+      const id = await customer();
+      await heard(askedFor(1), id);
+      await visit(id, { created_at: hours(-300), scheduled_date: past(12) });
+      expect(await list()).toHaveLength(1);
+      await visit(id, { created_at: hours(-20), scheduled_date: etDateString(hours(72)) });
+      expect(await list()).toHaveLength(0);
+    });
+
+    test('a promised time clears when the visit for that service is booked on another day, not for another service', async () => {
+      const id = await customer();
+      const callId = await heard({ status: 'confirmed', confirmed_start_at: `${day}T11:00:00-05:00` }, id, 2);
+      expect((await list()).map((row) => row.call_log_id)).toEqual([callId]);
+      await visit(id, { created_at: hours(-1), scheduled_date: etDateString(hours(48)), service_type: 'Lawn Care' });
+      expect(await list()).toHaveLength(1);
+      await visit(id, { created_at: hours(-1), scheduled_date: etDateString(hours(48)), service_type: 'General Pest Control' });
+      expect(await list()).toHaveLength(0);
+    });
+  });
+
   describe('a promised visit time with no day named', () => {
     const noDay = { status: 'requested' };
     async function promised(customerId, scheduling = noDay, promise = {}) {
