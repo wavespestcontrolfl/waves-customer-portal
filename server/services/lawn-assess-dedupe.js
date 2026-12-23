@@ -138,7 +138,7 @@ async function findRecentMatchingPendingAssess(deps, req, params) {
 async function buildReusedAssessPayload(deps, {
   assessment, visitRun, photoRows, scheduledService, photoCount,
 }) {
-  const { db, visitRuns, parseJsonObject, preSprayPhotoBriefField } = deps;
+  const { db, visitRuns, preSprayPhotoBriefField } = deps;
   let lastVisit;
   try {
     lastVisit = await require('./lawn-last-visit-scores')
@@ -152,9 +152,6 @@ async function buildReusedAssessPayload(deps, {
     ...(lastVisit === undefined ? {} : { lastVisit }),
     rawComposite: {},
     detectedGrassType: null,
-    displayScores: parseJsonObject(assessment.composite_scores, null),
-    adjustedScores: parseJsonObject(assessment.adjusted_scores, null),
-    overallScore: assessment.overall_score ?? null,
     season: assessment.season || null,
     isBaseline: assessment.is_baseline === true,
     divergenceFlags: [],
