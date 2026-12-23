@@ -7,6 +7,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingLogicPanel from "./PricingLogicPanel";
+import { settingTitle } from "./pricingWords";
 
 const CONFIGS = [
   { config_key: "pest_base", name: "Pest Control Base Price", category: "pest", data: { base: 1295 } },
@@ -58,9 +59,16 @@ function Location() {
 }
 const renderPanel = (search = "") => render(<MemoryRouter initialEntries={[`/admin/pricing-logic${search}`]}><PricingLogicPanel /><Location /></MemoryRouter>);
 const search = (text) => fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: text } });
-const cards = () => CONFIGS.map(({ name }) => name).filter((name) => screen.queryByText(name));
+const cards = () => CONFIGS.map(settingTitle).filter((name) => screen.queryByText(name));
 
 describe("Prices list", () => {
+  it("finds a setting by the label on its row, not only by its stored name", async () => {
+    renderPanel();
+    search("starting price");
+    expect(await screen.findByText("Regular visit")).toBeInTheDocument();
+    expect(cards()).toEqual(["Regular visit"]);
+  });
+
   it("opens every service from one list, and goes back to it", async () => {
     renderPanel();
     expect(screen.getByRole("searchbox")).not.toHaveAttribute("placeholder");
@@ -75,8 +83,8 @@ describe("Prices list", () => {
   it("shows only the open service, and the server's own categories without a row stay hidden", async () => {
     renderPanel();
     fireEvent.click(screen.getByRole("button", { name: "Rodent" }));
-    expect(await screen.findByText("Rodent Trapping")).toBeInTheDocument();
-    expect(cards()).toEqual(["Rodent Trapping", "Bait Setup Fee"]);
+    expect(await screen.findByText("Trapping")).toBeInTheDocument();
+    expect(cards()).toEqual(["Trapping", "Bait setup fee"]);
     expect(screen.getByTestId("search")).toHaveTextContent("?service=rodent");
   });
 
@@ -100,19 +108,19 @@ describe("Prices list", () => {
 
 describe("Prices search", () => {
   it.each([
-    ["trapping", ["Rodent Trapping"]],
-    ["RODENT", ["Rodent Trapping", "Bait Setup Fee"]],
-    ["$1,295", ["Pest Control Base Price"]],
-    ["350", ["Rodent Trapping"]],
-    ["pre slab", ["Pre-Slab Termiticide Treatment"]],
-    ["margin divisor", ["Pre-Slab Termiticide Treatment"]],
-    ["marginDivisor", ["Pre-Slab Termiticide Treatment"]],
-    ["35.0%", ["Pre-Slab Termiticide Treatment"]],
-    ["labor & fees", ["Loaded Labor Rate"]],
-    ["fee bait", ["Bait Setup Fee"]],
+    ["trapping", ["Trapping"]],
+    ["RODENT", ["Trapping", "Bait setup fee"]],
+    ["$1,295", ["Regular visit"]],
+    ["350", ["Trapping"]],
+    ["pre slab", ["Pre-slab termite treatment"]],
+    ["margin divisor", ["Pre-slab termite treatment"]],
+    ["marginDivisor", ["Pre-slab termite treatment"]],
+    ["35.0%", ["Pre-slab termite treatment"]],
+    ["labor & fees", ["Labor"]],
+    ["fee bait", ["Bait setup fee"]],
   ])("finds %s in every service by name, field or amount", async (text, expected) => {
     renderPanel("?service=pest");
-    await screen.findByText("Pest Control Base Price");
+    await screen.findByText("Regular visit");
     search(text);
     expect(cards()).toEqual(expected);
   });

@@ -33,7 +33,7 @@ import MorePage from "./MorePage";
 import { warmFieldViewLanding } from "../../lib/fieldView";
 import { reloadAdmin } from "../../lib/fieldViewRole";
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
-import { clearEmailDrafts, loadEmailDrafts, setEmailSending, updateEmailDrafts } from "../../lib/emailDrafts";
+import { clearEmailDrafts, holdEmail, loadEmailDrafts, setEmailSending, updateEmailDrafts } from "../../lib/emailDrafts";
 import { readLastAdminRoute, saveLastAdminRoute } from "../../lib/lastAdminRoute";
 
 function renderMore(role = "admin", navigation = true, name, extra = {}) {
@@ -44,6 +44,7 @@ function renderMore(role = "admin", navigation = true, name, extra = {}) {
           <Route path="/admin/more" element={<MorePage />} />
         </Route>
         <Route path="/admin/login" element={<div>Signed out</div>} />
+        <Route path="/admin/email" element={<div>Email page</div>} />
       </Routes>
     </MemoryRouter>,
   );
@@ -222,6 +223,18 @@ describe("MorePage — the compact phone Menu", () => {
     const leaving = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(leaving);
     expect(leaving.defaultPrevented).toBe(false);
+  });
+
+  it.each([[true, "Signed out"], [false, "Email page"]])("signs out only after a held email is settled (sent: %s)", async (sent, page) => {
+    localStorage.setItem("waves_admin_token", "fixture-token");
+    let settle;
+    holdEmail(loadEmailDrafts("fixture-owner"), "reply:a", () => new Promise((resolve) => { settle = resolve; }));
+    renderMore();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    expect(localStorage.getItem("waves_admin_token")).toBe("fixture-token");
+    settle(sent);
+    expect(await screen.findByText(page)).toBeInTheDocument();
+    expect(localStorage.getItem("waves_admin_token")).toBe(sent ? null : "fixture-token");
   });
 
   describe("Field view switch", () => {

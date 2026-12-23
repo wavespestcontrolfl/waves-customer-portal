@@ -64,8 +64,8 @@ html.admin-app .route-focus .route-focus-step { min-height: 56px; font-size: 18p
 html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: transparent; font-size: 15px; font-weight: 600; justify-content: center; }
 html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
 html.admin-app .route-focus .phone-drive-line { margin-top: 4px; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
-html.admin-app .route-focus .phone-drive-line:not([data-drive-late]) { color: #ffffff; }
-html.admin-app .route-focus .phone-drive-line[data-drive-late="true"] { margin-top: 8px; padding: 6px 10px; border-radius: 8px; background: var(--surface-primary); }
+html.admin-app .route-focus .phone-drive-line { color: #ffffff; }
+html.admin-app .route-focus .phone-drive-late { margin-top: 8px; padding: 8px 12px; border-radius: 10px; background: var(--surface-primary); color: var(--text-primary); }
 
 /* The dark theme's tints are see-through: they need the page's own surface under them, not the blue. */
 html.admin-app .route-focus .waves-tint-alert { background: linear-gradient(var(--waves-tint-alert-bg), var(--waves-tint-alert-bg)), var(--surface-primary); }

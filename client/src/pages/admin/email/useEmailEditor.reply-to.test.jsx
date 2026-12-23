@@ -11,6 +11,9 @@ vi.mock("./emailApi", () => ({ adminFetch: (...args) => adminFetch(...args) }));
 
 import useEmailEditor from "./useEmailEditor";
 
+// Leaving the page sends a held email at once, as at the end of the undo wait.
+const skipUndo = () => window.dispatchEvent(new Event("pagehide"));
+
 const json = (body) => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
 
 beforeEach(() => {
@@ -31,7 +34,7 @@ it("manual reply targets From, ignoring the stored Reply-To", async () => {
   };
   const { result } = renderHook(() => useEmailEditor("u1"));
   await act(async () => { result.current.setReplyDraft(email.id, "Thanks, we can come Tuesday."); });
-  await act(async () => { await result.current.handleReply(email, async () => {}); });
+  await act(async () => { await skipUndo(result.current.handleReply(email, async () => {})); });
 
   const sends = adminFetch.mock.calls.filter(([path, opts]) => path === "/api/admin/email/send" && opts?.method === "POST");
   expect(sends).toHaveLength(1);
@@ -50,7 +53,7 @@ it("a reply to our own sent email goes on to the person we wrote to, at once or 
   await act(async () => { await result.current.handleReplySchedule(email, "2026-12-20T09:00"); });
   await act(async () => { result.current.setReplyDraft(email.id, "One more thing."); });
   let shown;
-  await act(async () => { await result.current.handleReply(email, async (_, row) => { shown = row; }); });
+  await act(async () => { await skipUndo(result.current.handleReply(email, async (_, row) => { shown = row; })); });
 
   const posted = (path) => adminFetch.mock.calls.filter(([url, opts]) => url === path && opts?.method === "POST").map(([, opts]) => JSON.parse(opts.body).to);
   expect(posted("/api/admin/email/schedule")).toEqual(["Pat Sample <customer@example.com>"]);
@@ -72,7 +75,7 @@ it.each([
   };
   const { result } = renderHook(() => useEmailEditor("u1"));
   await act(async () => { result.current.setReplyDraft(email.id, "Thanks, we can come Tuesday."); });
-  await act(async () => { await result.current.handleReply(email, async () => {}); });
+  await act(async () => { await skipUndo(result.current.handleReply(email, async () => {})); });
 
   expect(JSON.parse(adminFetch.mock.calls.find(([url]) => url === "/api/admin/email/send")[1].body).to).toBe(expected);
 });
@@ -81,7 +84,7 @@ it("an immediate reply names the replied-to email so the server can add In-Reply
   const email = { id: "e2", from_address: "customer@example.com", subject: "Question", gmail_thread_id: "t2" };
   const { result } = renderHook(() => useEmailEditor("u1"));
   await act(async () => { result.current.setReplyDraft(email.id, "Yes, Tuesday works."); });
-  await act(async () => { await result.current.handleReply(email, async () => {}); });
+  await act(async () => { await skipUndo(result.current.handleReply(email, async () => {})); });
 
   const sends = adminFetch.mock.calls.filter(([path, opts]) => path === "/api/admin/email/send" && opts?.method === "POST");
   expect(sends).toHaveLength(1);
@@ -92,7 +95,7 @@ it("C2-28 & H01: does not prepend duplicate Re: and sends X-Idempotency-Key + id
   const email = { id: "e3", from_address: "customer@example.com", subject: "Re: Existing thread", gmail_thread_id: "t3" };
   const { result } = renderHook(() => useEmailEditor("u1"));
   await act(async () => { result.current.setReplyDraft(email.id, "Following up."); });
-  await act(async () => { await result.current.handleReply(email, async () => {}); });
+  await act(async () => { await skipUndo(result.current.handleReply(email, async () => {})); });
 
   const sends = adminFetch.mock.calls.filter(([path, opts]) => path === "/api/admin/email/send" && opts?.method === "POST");
   expect(sends).toHaveLength(1);

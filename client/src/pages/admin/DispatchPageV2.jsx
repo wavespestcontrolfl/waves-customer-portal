@@ -68,6 +68,8 @@ import { withVisitProducts } from "../../components/schedule/VisitProductCatalog
 import { canOpenMoveLink, compactDayStop } from "../../components/schedule/visitActions";
 import { withOfficeFields } from "../../components/schedule/useHydratedOfficeService";
 import { buildScheduleMessageTarget } from "../../components/schedule/customerMessageHref";
+import { runningLateText } from "../../lib/lateText";
+import { lateTextFigures } from "../../components/schedule/DriveLine";
 import CustomerSmsPanel from "../../components/admin/customer360/CustomerSmsPanel";
 import BatchRainOutSheet from "../../components/schedule/BatchRainOutSheet";
 import {
@@ -588,6 +590,44 @@ function useTechnicianSender(target, isAdmin) {
   return sender;
 }
 
+// Past this, a finished stop nobody marked done is the likelier cause than the day itself.
+const LATE_CHECK_MIN = 120;
+const LATE_REFRESH_WAIT_MS = 4000;
+const LATE_CHECK_NOTE = "Over 2 hours late. Check this number before you send: a finished stop not marked done makes it too high.";
+
+// The one message sheet of the schedule: who it is open for, and each way in.
+function useScheduleMessages(isAdminRole) {
+  const [messageTarget, setTarget] = useState(null);
+  // Every open or close takes a turn, so a late text still reading the day never replaces a choice made after it.
+  const turn = useRef(0);
+  const setMessageTarget = useCallback((next) => { turn.current += 1; setTarget(next); }, []);
+  const openCustomerMessages = useCallback(
+    (svc) => {
+      setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
+    },
+    [isAdminRole, setMessageTarget],
+  );
+  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole, setMessageTarget]);
+  // The late line's Message (owner 2026-12-22): the text says how late the stop is at the tap, so the day is read again
+  // first. A slow or failed read falls back to the figure on the line; a stop no longer late opens with an empty box.
+  const openLateMessage = useCallback(async (svc, lineService, readDay) => {
+    turn.current += 1;
+    const mine = turn.current;
+    const fresh = await Promise.race([
+      readDay(),
+      new Promise((resolve) => { setTimeout(resolve, LATE_REFRESH_WAIT_MS); }),
+    ]);
+    if (turn.current !== mine) return;
+    const late = lateTextFigures(fresh?.services || [lineService], svc.id);
+    setMessageTarget((prev) => {
+      const next = buildScheduleMessageTarget(svc, isAdminRole);
+      return next ? { ...next, late: late && { ...late, text: runningLateText(next.customer.id && svc.customerFirstName, late) } } : prev;
+    });
+  }, [isAdminRole, setMessageTarget]);
+  const closeCustomerMessages = useCallback(() => setMessageTarget(null), [setMessageTarget]);
+  return { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages };
+}
+
 function ScheduleMessageSheet({ target, isAdmin, onClose }) {
   const sender = useTechnicianSender(target, isAdmin);
   if (!target) return null;
@@ -598,6 +638,8 @@ function ScheduleMessageSheet({ target, isAdmin, onClose }) {
       subtitle={sender ? [target.subtitle, `From ${formatPhone(sender)}`].filter(Boolean).join(" · ") : target.subtitle}
       fromNumber={sender || undefined}
       onSiteVisitId={target.onSiteVisitId || null}
+      initialDraft={target.late?.text}
+      draftNote={target.late?.minutes > LATE_CHECK_MIN ? LATE_CHECK_NOTE : undefined}
       link={target.link}
       layout="sheet"
       isAdmin={isAdmin}
@@ -760,15 +802,7 @@ export default function DispatchPageV2({
   // cache write can leave it missing or stale), as fastCompleteOperatorOf reads.
   const verifiedRole = (outlet?.user?.id ? outlet.user : getAdminUser())?.role || null;
   const isAdminRole = verifiedRole === "admin";
-  const [messageTarget, setMessageTarget] = useState(null);
-  const openCustomerMessages = useCallback(
-    (svc) => {
-      setMessageTarget((prev) => buildScheduleMessageTarget(svc, isAdminRole) || prev);
-    },
-    [isAdminRole],
-  );
-  const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole]);
-  const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
+  const { messageTarget, setMessageTarget, openCustomerMessages, openOnSiteMessages, openLateMessage, closeCustomerMessages } = useScheduleMessages(isAdminRole);
   const [closingVisitId, setClosingVisitId] = useState(null);
   const [projectService, setProjectService] = useState(null);
   // In-place project editor (owner ask 2026-07-13): a project-backed visit's
@@ -870,7 +904,7 @@ export default function DispatchPageV2({
   const openLinkedMessage = useCallback((target) => {
     setStopMenuService(null);
     setMessageTarget(target);
-  }, []);
+  }, [setMessageTarget]);
   const { pending: linkPending, error: linkError, notice: linkNotice, mint: mintQuickLink, reset: resetQuickLinks } = useStopQuickLinks(openLinkedMessage);
   const closeStopMenu = useCallback(() => {
     resetQuickLinks();
@@ -1611,6 +1645,7 @@ export default function DispatchPageV2({
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
   const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
+  const messageLate = (svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }));
   const routeFocus = selectRouteFocus({ viewMode, activeTab, date, dataDate: safeData.date, loading, error,
     offlineSnapshotAt, verifiedRole, isMobile, services: scoped.services });
   const techSummary = safeData.techSummary || [];
@@ -1744,7 +1779,7 @@ export default function DispatchPageV2({
         isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
         {...stopStepsOf({ data, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}
         onProtocol={setProtocolService} owesCompletion={completionResumeMarked}
-        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}>
+        onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect} totals={totals}>
@@ -2001,8 +2036,7 @@ export default function DispatchPageV2({
             services={services} technicians={technicians} owesCompletion={completionResumeMarked} {...reminderCtx.viewProps}
             onRefresh={() => fetchSchedule(date)}
             onEdit={reviewMobileStop}
-            onEnRoute={handleEnRoute}
-            onMessage={openCustomerMessages}
+            onEnRoute={handleEnRoute} onMessage={openCustomerMessages} onMessageLate={messageLate}
             onOpenStopMenu={setStopMenuService}
             onProtocol={(svc) => setProtocolService(svc)}
             onViewAudit={(svc) =>
