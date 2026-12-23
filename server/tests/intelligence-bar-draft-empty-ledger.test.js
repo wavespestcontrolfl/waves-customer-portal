@@ -128,8 +128,12 @@ describe('draft_email_reply (email-tools.js)', () => {
     };
     expect(await answer('Yes, $45.00 stands. See you Tuesday, Dec 29 at 10 am.')).toEqual([]);
     expect(await answer('It is $39 a month. See you Friday, Jan 2 at 9am.')).toEqual(['$39', 'Jan 2', '9am']);
-    expect(await answer('See you on 12/29/2026 at 10:00, or 2026-12-29.')).toEqual([]);
+    expect(await answer('See you on 12/29 at 10:00.')).toEqual([]);
+    expect(await answer('See you on 12/29/2027.')).toEqual(['12/29/2027']);
     expect(await answer('See you on 1/2/2027 at 14:30, or 9pm. We answer 24/7.')).toEqual(['1/2/2027', '14:30', '9pm']);
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: 'You quoted $45.00. Is 12/29/2026 fine?' }] : []);
+    expect(await answer('See you Dec 29, or December 29th, 2026, or 12/29/26, or 2026-12-29.')).toEqual([]);
+    expect(await answer('See you 12/29/2027, or Dec 29, 2025, or 2028-12-29.')).toEqual(['12/29/2027', 'Dec 29, 2025', '2028-12-29']);
     expect(await answer('That is $45, as quoted.')).toEqual([]);
     expect(await answer('That is $4500, or $4,500.50.')).toEqual(['$4500', '$4,500.50']);
   });

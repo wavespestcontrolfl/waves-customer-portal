@@ -455,17 +455,20 @@ const DETAIL_RE = new RegExp([
   String.raw`\b(?<hour>\d{1,2})(?::(?<minute>\d{2}))?\s?(?<half>[ap])\.?m\b`,
   String.raw`\b(?<clock>(?:[01]?\d|2[0-3]):[0-5]\d)\b`,
   String.raw`\b(?<weekday>mon|tues|wednes|thurs|fri|satur|sun)day\b`,
-  String.raw`\b(?<month>${MONTHS.join('|')})[a-z]*\.?\s(?<day>\d{1,2})(?:st|nd|rd|th)?\b`,
-  String.raw`\b(?:\d{4}-(?=\d\d-))?(?<monthNumber>0?[1-9]|1[0-2])(?:/|(?<=\d{4}-\d\d)-)(?<dayNumber>0?[1-9]|[12]\d|3[01])(?:/\d{2,4})?\b`,
+  String.raw`\b(?<month>${MONTHS.join('|')})[a-z]*\.?\s(?<day>\d{1,2})(?:st|nd|rd|th)?\b(?:,?\s(?<year>20\d{2})\b)?`,
+  String.raw`\b(?:(?<isoYear>\d{4})-(?=\d\d-))?(?<monthNumber>0?[1-9]|1[0-2])(?:/|(?<=\d{4}-\d\d)-)(?<dayNumber>0?[1-9]|[12]\d|3[01])(?:/(?<slashYear>(?:20)?\d{2}))?\b`,
 ].join('|'), 'gi');
-function detailKey({ money, hour, minute = '00', half, clock, weekday, month, day, monthNumber, dayNumber }) {
+function detailKey({ money, hour, minute = '00', half, clock, weekday, month, day, year, monthNumber, dayNumber, isoYear, slashYear }) {
   if (money) return Number(money.replace(/,/g, ''));
   if (hour) return `${(hour % 12) + (/p/i.test(half) ? 12 : 0)}:${minute}`;
   if (clock) return clock.replace(/^0(?=\d)/, '');
   if (weekday) return weekday.toLowerCase();
-  return `${month ? MONTHS.indexOf(month.toLowerCase()) + 1 : Number(monthNumber)}/${Number(day || dayNumber)}`;
+  const written = year || isoYear || slashYear;
+  return [month ? MONTHS.indexOf(month.toLowerCase()) + 1 : Number(monthNumber), Number(day || dayNumber), ...(written ? [written.slice(-2)] : [])].join('/');
 }
 const detailsIn = (text) => new Map([...String(text).matchAll(DETAIL_RE)].map((found) => [detailKey(found.groups), found[0]]));
+// A day written without its year agrees with the same day of any year that was mentioned.
+const isKnown = (known, key) => known.has(key) || [...known.keys()].some((other) => String(other).startsWith(`${key}/`));
 
 // What the draft may state: the same company facts, records and rules as the automatic reply drafts.
 async function draftFactsFor(email) {
@@ -557,7 +560,7 @@ async function draftEmailReply(emailId, threadId, fromName, instructions, custom
       subject: email.subject?.startsWith('Re:') ? email.subject : `Re: ${email.subject}`,
       reply_draft: draft,
       // Prices, dates and times that are in neither the conversation nor our records: a person checks them.
-      check: [...detailsIn(draft)].filter(([key]) => !known.has(key)).map(([, found]) => found),
+      check: [...detailsIn(draft)].filter(([key]) => !isKnown(known, key)).map(([, found]) => found),
       note: 'This is a DRAFT. Say "send it" to deliver, or give instructions to revise. Point out anything listed in `check`: it is not in the conversation or our records.',
     };
   } catch (err) {
