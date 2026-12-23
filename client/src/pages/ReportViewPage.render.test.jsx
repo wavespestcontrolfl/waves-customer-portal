@@ -183,7 +183,7 @@ describe('ReportViewPage — Lawn Report V2 (the lawn report)', () => {
     await screen.findByText('Stable — watching thin areas');
 
     // Legacy lawn-assessment DOM must not render alongside V2.
-    expect(container.querySelector('.lawn-trend-chart')).toBeNull();
+
     expect(container.querySelector('.lawn-assessment-layout-no-trend')).toBeNull();
     // Shared sections still render exactly once in the V2 lead layout.
     expect(container.querySelectorAll('#products-applied')).toHaveLength(1);
@@ -1108,47 +1108,26 @@ describe('ReportViewPage — legacy lawn fallback (historical tokens, reportV2 n
     expect(safetyLink).toHaveAttribute('rel', 'noopener noreferrer');
   });
 
-  it('omits the lawn trend chart on a first assessment (single data point)', async () => {
-    // Fixture trend has one entry — nothing to trend yet.
-    const { container } = renderReport(legacyLawnReport);
-    await screen.findByText('Visit Summary');
-
-    expect(container.querySelector('.lawn-trend-chart')).toBeNull();
-    expect(container.querySelector('.lawn-assessment-layout-no-trend')).not.toBeNull();
-  });
-
-  it('names the weed score "Weed control" on the lawn metric rows (owner 2026-10-24, one name everywhere)', async () => {
-    const withWeed = {
+  it('prints no score, score row or trend, however many assessments the payload carries', async () => {
+    const scored = {
       ...legacyLawnReport,
       lawnAssessment: {
         ...legacyLawnReport.lawnAssessment,
-        scores: { ...legacyLawnReport.lawnAssessment.scores, weedSuppression: 88 },
+        scores: { ...legacyLawnReport.lawnAssessment.scores, overallScore: 83, weedSuppression: 88 },
+        trend: [
+          { date: '2026-05-25T00:00:00.000Z', overallScore: 72 },
+          { date: '2026-06-25T00:00:00.000Z', overallScore: 83 },
+        ],
+        beforeAfter: { improvement: { overall: 11 } },
       },
     };
-    const { container } = renderReport(withWeed);
+    const { container } = renderReport(scored);
     await screen.findByText('Visit Summary');
 
     const card = container.querySelector('[data-section="lawn-assessment"]');
-    expect(card.textContent).toContain('Weed control');
-    expect(card.textContent).not.toMatch(/Weed Cleanliness|Weed suppression/i);
-  });
-
-  it('shows the lawn trend chart once two or more assessments exist', async () => {
-    const twoPoint = {
-      ...legacyLawnReport,
-      lawnAssessment: {
-        ...legacyLawnReport.lawnAssessment,
-        trend: [
-          { date: '2026-05-25T00:00:00.000Z', overallScore: 72 },
-          { date: '2026-06-25T00:00:00.000Z', overallScore: 80 },
-        ],
-      },
-    };
-    const { container } = renderReport(twoPoint);
-    await screen.findByText('Visit Summary');
-
-    expect(container.querySelector('.lawn-trend-chart')).not.toBeNull();
-    expect(container.querySelector('.lawn-assessment-layout-no-trend')).toBeNull();
+    expect(card).not.toBeNull();
+    expect(card.textContent).not.toMatch(/83|88|72|\+11|%|score|Weed control|Overall lawn health/i);
+    expect(card.querySelector('svg')).toBeNull();
   });
 });
 
