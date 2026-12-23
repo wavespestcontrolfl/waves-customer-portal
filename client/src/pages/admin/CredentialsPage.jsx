@@ -118,7 +118,7 @@ function CredentialForm({ initial, onSave, onCancel, saving, error }) {
     {error && <ActionFeedback error className="shrink-0 px-5 py-2">{error}</ActionFeedback>}
     <DialogFooter>
       <Button variant="ghost" onClick={onCancel} disabled={saving}>Cancel</Button>
-      <Button type="submit" loading={saving}>{initial ? "Save changes" : "Create credential"}</Button>
+      <Button type="submit" loading={saving}>{initial ? "Save" : "Create credential"}</Button>
     </DialogFooter>
   </form>;
 }

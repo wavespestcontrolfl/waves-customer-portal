@@ -430,7 +430,7 @@ export default function MarkPrepaidModal({ service, onClose, onSaved }) {
           className="w-full rounded-full bg-zinc-900 text-white font-medium u-focus-ring"
           style={{ padding: '14px 20px', fontSize: 15, opacity: saving ? 0.6 : 1 }}
         >
-          {saving ? 'Saving…' : savedWithNote ? 'Done' : isExistingPrepayment ? 'Save changes' : 'Save prepayment'}
+          {saving ? 'Saving…' : savedWithNote ? 'Done' : isExistingPrepayment ? 'Save' : 'Save prepayment'}
         </button>
         </DialogFooter>
     </Dialog>

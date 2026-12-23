@@ -101,7 +101,7 @@ it("a failed customer read is a failure with Try again, not an empty schedule", 
   expect(await screen.findByText("Couldn't load today's lawn customers.")).toBeInTheDocument();
   expect(screen.queryByText(/No lawn visits left today/)).not.toBeInTheDocument();
   fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Alice Example")).toBeInTheDocument();
   expect(screen.queryByText("Couldn't load today's lawn customers.")).not.toBeInTheDocument();
 });

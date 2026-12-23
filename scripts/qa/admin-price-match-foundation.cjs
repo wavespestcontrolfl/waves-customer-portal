@@ -273,7 +273,7 @@ async function main() {
         .waitFor();
       failList = false;
       empty = true;
-      await page.getByRole("button", { name: "Try again", exact: true }).click();
+      await page.getByRole("button", { name: "Retry", exact: true }).click();
       await page.getByText("No drafts in this view.").waitFor();
       const small = await page
         .locator("main .ui-surface")

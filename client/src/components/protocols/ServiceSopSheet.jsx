@@ -34,7 +34,7 @@ function LoadError({ retry }) {
     <p className="m-0">{navigator.onLine === false
       ? "You are offline. This SOP opens when the connection is back."
       : "Could not load this SOP."}</p>
-    <Button variant="primary" density="touch" className="w-full" onClick={retry}>Try again</Button>
+    <Button variant="primary" density="touch" className="w-full" onClick={retry}>Retry</Button>
   </div>;
 }
 

@@ -195,7 +195,7 @@ async function main() {
     await scenario('settings mutations retain endpoint methods and payloads', async () => {
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=operating-costs`);
       await desktop.getByLabel('Office payroll').fill('1750.5');
-      await desktop.getByRole('button', { name: 'Save costs' }).click();
+      await desktop.getByRole('button', { name: 'Save', exact: true }).click();
       await desktop.getByText(/Saved\. The dashboard's EBITDA bridge/).waitFor();
 
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=blackout-days`);
@@ -215,7 +215,7 @@ async function main() {
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=kpi-targets`);
       await desktop.getByRole('table', { name: 'KPI targets' }).waitFor();
       await desktop.locator('input[aria-label$=" target"]').first().fill('95');
-      await desktop.getByRole('button', { name: 'Save targets' }).click();
+      await desktop.getByRole('button', { name: 'Save', exact: true }).click();
       await desktop.getByText(/Saved 1 target/).waitFor();
 
       const writes = report.requests.filter((request) => request.method !== 'GET');
@@ -234,10 +234,10 @@ async function main() {
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=service-reports`);
       await desktop.getByText('Service coverage', { exact: true }).waitFor();
       await desktop.getByRole('switch', { name: 'Show map' }).click();
-      await desktop.getByRole('button', { name: 'Save settings' }).nth(1).click();
+      await desktop.getByRole('button', { name: 'Save', exact: true }).nth(1).click();
       await desktop.getByText('Service Coverage settings saved.', { exact: true }).waitFor();
       await desktop.getByRole('switch', { name: 'Show duration when reliable' }).click();
-      await desktop.getByRole('button', { name: 'Save settings' }).nth(0).click();
+      await desktop.getByRole('button', { name: 'Save', exact: true }).nth(0).click();
       await desktop.getByText('Visit Timeline settings saved.', { exact: true }).waitFor();
       assert.ok(report.requests.some((request) => request.path === '/admin/settings/service-coverage' && request.method === 'PUT'
         && request.body.config.showMap === false));

@@ -32,7 +32,7 @@ export function SmsTriageActionButton({ thread, spamTagged, disabled = false, on
       title="Pin this thread back into Needs reply without texting the customer"
       onClick={() => onTriageThread(thread, "pin")}
     >
-      Keep on top
+      Pin
     </Button>
   );
 }

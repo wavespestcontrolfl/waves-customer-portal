@@ -54,7 +54,7 @@ describe('movement history', () => {
     expect(rows[0]).toHaveTextContent('10 → 14 · Shelf count');
     expect(rows[1]).toHaveTextContent('Damaged/Lost');
     expect(rows[1]).toHaveTextContent('-2 oz');
-    fireEvent.click(screen.getByRole('button', { name: 'Show all 12' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     expect(within(screen.getByRole('list')).getAllByRole('listitem')).toHaveLength(12);
   });
 

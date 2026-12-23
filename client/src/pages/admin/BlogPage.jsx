@@ -412,7 +412,7 @@ function PostList({ status, onSelectPost }) {
             onClick={() => setRetry((value) => value + 1)}
             style={btnAction}
           >
-            Try again
+            Retry
           </button>
         </div>
       ) : posts.length === 0 ? (
@@ -779,7 +779,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         onClick={onBack}
         style={{ ...btnQuiet, alignSelf: "flex-start" }}
       >
-        {"←"} Back to list
+        {"←"} Back
       </button>
       {/* Header */}
       <Card>
@@ -1641,7 +1641,7 @@ function PostEditor({ post, onBack, onUpdate }) {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {" "}
         <button onClick={handleSave} style={btnAction}>
-          Save Draft
+          Save
         </button>
         {/* Share only for LIVE posts — the server enforces the same gate
             (409 otherwise): sharing a draft/pending post publishes a dead
@@ -1778,7 +1778,7 @@ function AstroPublishPanel({
                 disabled={publishing}
                 style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
               >
-                {publishing ? "Retrying…" : "Retry publish"}
+                {publishing ? "Retrying…" : "Retry"}
               </button>
             )}
           </>
@@ -1891,7 +1891,7 @@ function AstroPublishPanel({
             disabled={publishing}
             style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
           >
-            {publishing ? "Retrying…" : "Retry publish"}
+            {publishing ? "Retrying…" : "Retry"}
           </button>
         )}
       </div>
@@ -2510,14 +2510,14 @@ function BlogPage() {
                 onClick={() => setPostRetry((value) => value + 1)}
                 style={btnAction}
               >
-                Try again
+                Retry
               </button>
               <button
                 type="button"
                 onClick={() => openPost(null)}
                 style={btnQuiet}
               >
-                Back to list
+                Back
               </button>
             </div>
           </div>

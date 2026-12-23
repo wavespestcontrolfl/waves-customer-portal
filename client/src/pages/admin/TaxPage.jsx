@@ -3586,7 +3586,7 @@ function ExportsTab() {
               loading={downloading === exp.type}
               className="min-w-11"
             >
-              {"Download CSV"}
+              {"Export"}
             </Button>{" "}
           </Card>
         ))}

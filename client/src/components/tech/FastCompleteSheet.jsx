@@ -1653,7 +1653,7 @@ function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = 
 // The report action both steps offer: write it the first time, or write it
 // again once the visit changed (a fresh draft); null while it is current.
 function writeAction(draft, stale, writeError) {
-  if (!draft) return { label: writeError ? 'Try again' : 'Generate AI report', fresh: false };
+  if (!draft) return { label: writeError ? 'Retry' : 'Generate AI report', fresh: false };
   return stale ? { label: 'Write it again', fresh: true } : null;
 }
 
@@ -2613,7 +2613,7 @@ function ReportStep({
           <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
         <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || mapOpen} onClick={() => { setEditing(false); onBack(); }}>
-          Back to the visit
+          Back
         </Button>
         {writing && <WritingView sources={sources} />}
         {writeError && !writing && <ActionFeedback error className="tech-visit-feedback">{writeError}</ActionFeedback>}

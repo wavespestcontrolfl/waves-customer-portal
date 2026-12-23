@@ -133,7 +133,7 @@ describe("CustomerGeocodeReviewPanel", () => {
   });
 
   it.each([
-    ["provider_unavailable", "Retry saved address", "retry"],
+    ["provider_unavailable", "Retry", "retry"],
     ["verified", "Revoke verification", "revoke"],
   ])("posts revision-only %s actions", async (status, buttonName, action) => {
     const detail = record({
@@ -397,11 +397,11 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     render(<CustomerGeocodeReviewPanel />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Retry saved address" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
 
     expect(screen.getAllByRole("button", { name: "Review location" })[1]).toBeDisabled();
-    expect(screen.getAllByRole("button", { name: "Retry saved address" })[1]).toBeDisabled();
-    fireEvent.click(screen.getAllByRole("button", { name: "Retry saved address" })[1]);
+    expect(screen.getAllByRole("button", { name: "Retry" })[1]).toBeDisabled();
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[1]);
     expect(posts).toBe(1);
 
     await act(async () => pendingSave.resolve(await response({ enabled: true, ...first })));
@@ -411,7 +411,7 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     expect(screen.getByText("Latest saved pin: No saved pin")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Review location" })).toBeDisabled();
-    expect(screen.getAllByRole("button", { name: "Retry saved address" }).at(-1)).toBeDisabled();
+    expect(screen.getAllByRole("button", { name: "Retry" }).at(-1)).toBeDisabled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Keep this row's draft.");
   });
 
@@ -511,7 +511,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(await screen.findByRole("button", { name: "Last Customer" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Retry saved address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Synthetic Customer" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Address review queue/ })).toHaveTextContent("25");
     expect(screen.queryByRole("button", { name: "Previous" })).not.toBeInTheDocument();
@@ -640,14 +640,14 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     render(<CustomerGeocodeReviewPanel />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Retry saved address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByText("200 Latest Ave, Bradenton, FL, 34205")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "I reviewed the latest record" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry saved address" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "I reviewed the latest record" }));
-    expect(screen.getByRole("button", { name: "Retry saved address" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
   });
 
@@ -731,7 +731,7 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     render(<CustomerGeocodeReviewPanel onSelectCustomer={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "Retry saved address" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
 
     // A missing single customer must not be treated like the whole route or
     // gate going away — the queue stays live and simply reloads.
@@ -797,7 +797,7 @@ describe("CustomerGeocodeReviewPanel", () => {
 
     render(<CustomerGeocodeReviewPanel onSelectCustomer={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Retry saved address" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
 
     // The vanished row's conflict must not linger: no orphaned acknowledgment
     // form, no panel-wide error, and the remaining row's own actions stay
@@ -806,7 +806,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     expect(screen.queryByRole("button", { name: "I reviewed the latest record" })).not.toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Other Queue" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Retry saved address" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeEnabled();
   });
 
   it("retries the failed profile refresh from the recovery action instead of clearing it via the queue reload", async () => {
@@ -1058,7 +1058,7 @@ describe("CustomerGeocodeReviewPanel", () => {
     }));
     const view = render(<CustomerGeocodeReviewPanel key="customer-1" customerId="customer-1" onResolved={onResolved} />);
     fireEvent.click(await screen.findByRole("button", { name: /Primary service location review/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Retry saved address" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     view.rerender(<CustomerGeocodeReviewPanel key="customer-2" customerId="customer-2" onResolved={onResolved} />);
     fireEvent.click(await screen.findByRole("button", { name: /Primary service location review/ }));
     expect(await screen.findByText("200 Current Ave, Bradenton, FL, 34205")).toBeInTheDocument();

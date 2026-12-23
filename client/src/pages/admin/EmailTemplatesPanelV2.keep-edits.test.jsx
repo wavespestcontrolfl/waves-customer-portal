@@ -260,7 +260,7 @@ it("finds a template of either kind by its words, and says when none matches", a
   // Searching keeps the open template.
   expect(screen.getByDisplayValue("Subject A")).toBeInTheDocument();
   fireEvent.change(search, { target: { value: "nothing like this" } });
-  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
   expect(screen.getAllByRole("button", { name: /^Open / })).toHaveLength(3);
 });
 
@@ -271,7 +271,7 @@ it("goes back to the list on a phone and opens the same template again without a
   fireEvent.change(await screen.findByDisplayValue("Subject B"), { target: { value: "Typed, not saved" } });
   const list = screen.getByRole("searchbox", { name: "Search email templates" }).closest(".xl\\:sticky");
   expect(list).toHaveClass("max-xl:hidden");
-  fireEvent.click(screen.getByRole("button", { name: "Back to email templates" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(list).not.toHaveClass("max-xl:hidden");
   fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -283,7 +283,7 @@ it("leaves no timer behind when the panel closes right after Back", async () => 
   await screen.findByDisplayValue("Subject A");
   fireEvent.click(screen.getByRole("button", { name: "Open Template B" }));
   await screen.findByDisplayValue("Subject B");
-  const back = screen.getByRole("button", { name: "Back to email templates" });
+  const back = screen.getByRole("button", { name: "Back" });
   vi.useFakeTimers();
   try {
     fireEvent.click(back);

@@ -135,7 +135,7 @@ it.each([
   listRows = [quote("live-1", "Live Customer")];
   const { container } = renderPage(width);
   await rowShown(container, "live-1");
-  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy estimate link" }));
+  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/estimate/token-live-1`));
   expect(await screen.findByText("Estimate link copied.")).toBeInTheDocument();
 });
@@ -159,7 +159,7 @@ it.each([
     expect(row.queryByRole("button", { name: / estimate to / })).not.toBeInTheDocument();
     expect(row.queryByRole("button", { name: /^(Send|Resend|Retry sending)$/ })).not.toBeInTheDocument();
     const menu = await openMenu(container, id);
-    expect(within(menu).queryByRole("button", { name: "Copy estimate link" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("button", { name: /^(Send|Resend|Retry sending) estimate$/ })).not.toBeInTheDocument();
     expect(Boolean(within(menu).queryByRole("button", { name: "Delete draft" }))).toBe(deletable);
     fireEvent.click(within(menu).getByRole("button", { name: "Close actions menu" }));
@@ -314,7 +314,7 @@ it("(mobile) Mark lost opens the lost-reason dialog and changes nothing by itsel
   listRows = [quote("lost-1", "Lost Customer")];
   const { container } = renderPage(390);
   await rowShown(container, "lost-1");
-  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Mark lost" }));
+  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Lost" }));
   expect(await screen.findByRole("dialog", { name: /lost/i })).toHaveTextContent("Lost Customer");
   expect(requests).toEqual([]);
 });

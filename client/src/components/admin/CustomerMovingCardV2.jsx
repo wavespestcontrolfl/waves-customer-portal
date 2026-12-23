@@ -387,7 +387,7 @@ export default function CustomerMovingCardV2({ customerId, onChanged }) {
             {busy === "email" ? "Sending" : "Email link"}
           </Button>
           <Button variant="primary" className="shrink-0" onClick={copyLink} disabled={!!busy}>
-            {busy === "copy" ? "Making link" : "Copy link"}
+            {busy === "copy" ? "Making link" : "Copy"}
           </Button>
           {textLink ? (
             <a className={buttonStyles({ variant: "primary", density, className: "no-underline shrink-0" })} href={textLink}>Text link</a>

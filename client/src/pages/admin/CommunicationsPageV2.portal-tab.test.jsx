@@ -75,7 +75,7 @@ describe("Communications Portal tab", () => {
     mount("admin", "/admin/communications#tab=portal");
     expect(await screen.findByText("Booking not finished")).toBeInTheDocument();
     expect(screen.getByText("Jo Visitor")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Jo Visitor")).not.toBeInTheDocument());
     const done = fetch.mock.calls.find(([url]) => String(url).includes("/admin/notifications/bell-1/done"));
     expect(done[1].method).toBe("PUT");
@@ -112,7 +112,7 @@ describe("Communications Portal tab", () => {
     expect(await screen.findByText("Jo Visitor")).toBeInTheDocument();
     const before = summaryCalls().length;
     summary = { enabled: true, count: 0 };
-    fireEvent.click(screen.getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     await waitFor(() => expect(summaryCalls().length).toBeGreaterThan(before));
     window.location.hash = "";
   });

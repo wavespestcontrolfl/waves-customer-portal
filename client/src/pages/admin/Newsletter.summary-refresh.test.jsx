@@ -79,7 +79,7 @@ it('shows a retryable upcoming-events error without a false empty state, then cl
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Event feed unavailable');
   expect(screen.queryByText('No upcoming events')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
   await screen.findByText('Recovered fall festival');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -167,7 +167,7 @@ it('ignores an older retry failure after a newer events refresh succeeds', async
 
   render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Initial event outage');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
   await screen.findByText('Newest community market');
   await waitFor(() => expect(finishRetry).toBeTypeOf('function'));
@@ -231,7 +231,7 @@ it('History shows a failed read with retry instead of an empty list', async () =
   render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage /></MemoryRouter>);
   expect(await screen.findByText('Campaigns could not be loaded.')).toBeInTheDocument();
   expect(screen.queryByText(/No campaigns yet/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Synthetic weekly issue')).toBeInTheDocument();
   expect(screen.queryByText('Campaigns could not be loaded.')).not.toBeInTheDocument();
 });
@@ -275,7 +275,7 @@ it('a failed A/B breakdown read shows an error with retry instead of loading for
   fireEvent.click(await screen.findByRole('button', { name: 'Show A/B breakdown' }));
   expect(await screen.findByText("Couldn't load the A/B breakdown.")).toBeInTheDocument();
   expect(screen.queryByText('Loading variant breakdown…')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(detailReads).toBe(2));
   expect(await screen.findByText('Synthetic subject B')).toBeInTheDocument();
   expect(screen.queryByText("Couldn't load the A/B breakdown.")).not.toBeInTheDocument();

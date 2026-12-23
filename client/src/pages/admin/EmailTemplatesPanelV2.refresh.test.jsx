@@ -40,7 +40,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
   await act(async () => finish({ ok: false, status: 503, json: async () => ({ error: "History unavailable" }) }));
   expect(await screen.findByRole("alert")).toHaveTextContent("History unavailable");
   expect(screen.getByText("Synthetic delivery")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await act(async () => {});
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(reads).toBe(3);

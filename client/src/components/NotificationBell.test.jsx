@@ -125,10 +125,10 @@ describe('NotificationBell panel', () => {
     try {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Load' }));
       const alert = await screen.findByText('Updated restock alert');
       expect(screen.getAllByText('Recent alert 29')).toHaveLength(1);
-      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
       fireEvent.click(alert);
       await waitFor(() => expect(global.fetch).toHaveBeenCalledWith('/api/admin/notifications/older-refreshed/read', expect.objectContaining({ method: 'PUT' })));
     } finally {
@@ -148,10 +148,10 @@ describe('NotificationBell panel', () => {
     });
     render(<NotificationBell type="admin" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load' }));
     expect(await screen.findByRole('alert')).toHaveTextContent("Older notifications couldn't be loaded.");
     expect(screen.getByText('Visit completed')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Older alert')).toBeInTheDocument();
     expect(attempts).toBe(2);
   });
@@ -1050,7 +1050,7 @@ describe('NotificationBell admin "Done" (docs/admin-notifications.md section 4.3
     const [firstDone] = await screen.findAllByRole('button', { name: 'Done' });
     fireEvent.click(firstDone);
     await waitFor(() => expect(screen.queryByText('Recent alert 0')).toBeNull());
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     await waitFor(() => expect(global.fetch.mock.calls.some(([url]) => String(url).includes(`page=2&before=${encodeURIComponent(cursor)}`))).toBe(true));
   });
 
@@ -1299,7 +1299,7 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
     expect(screen.queryByText('Closed by mistake')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Load more done' })).toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Fresh done alert')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
     expect(global.fetch.mock.calls.some(([url]) => String(url).includes('/done?before='))).toBe(false);
@@ -1332,7 +1332,7 @@ describe('NotificationBell admin "Recently done" (reopen an accidental Done)', (
     expect(await screen.findByRole('alert')).toHaveTextContent(/couldn.t load recently done/i);
     expect(screen.getByText('Closed by mistake')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Older done alert')).toBeInTheDocument();
     expect(screen.getByText('Closed by mistake')).toBeInTheDocument();
     expect(screen.queryByRole('alert')).toBeNull();
@@ -2481,7 +2481,7 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
   it('load more appends after the rows already shown, in the server order, and asks with the cursor', async () => {
     const calls = serve();
     await open();
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load' }));
     await screen.findByText('FYI today');
     expect(titlesOnScreen()).toEqual(['Old needs-you alert', 'Newer needs-you alert', 'Plain alert today', 'FYI today', 'FYI last week']);
     expect(calls.some((u) => u.includes('before=0~'))).toBe(true);
@@ -2533,7 +2533,7 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     });
     render(<NotificationBell type="admin" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Load' }));
     await waitFor(() => expect(calls.some((u) => u.includes('before=old-cursor'))).toBe(true));
     await screen.findByText(restarted[0].title);
     // replaced, not appended: only the served rows, each once
@@ -2543,7 +2543,7 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     if (endRanked) for (const band of ['Today', 'Older']) expect(screen.queryByText(band)).toBeNull();
     else { expect(screen.getByText('Today')).toBeInTheDocument(); expect(screen.getByText('Older')).toBeInTheDocument(); }
     // the old cursor is gone and there is nothing more to load
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
   });
 
   it('gate off (no order field): day bands as before, and no chip when the server sends none', async () => {

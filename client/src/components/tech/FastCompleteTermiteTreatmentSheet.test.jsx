@@ -151,6 +151,6 @@ describe('termite treatment short form', () => {
     expect(screen.getByText('This visit needs the full form.')).toBeTruthy();
     cleanup();
     await open({ eligible: false, reason: 'catalog_unavailable' });
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
   });
 });

@@ -78,12 +78,12 @@ it("keeps a mutation error while a later successful poll clears its read error",
   failRead = true;
   await act(async () => refresh.callback());
   expect(screen.getByText("Synthetic read failure")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
   failRead = false;
   await act(async () => refresh.callback());
   expect(screen.queryByText("Synthetic read failure")).toBeNull();
-  expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
   expect(screen.getByText("Synthetic action failure")).toBeInTheDocument();
 });
 

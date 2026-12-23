@@ -56,7 +56,7 @@ describe("CallLogTabV2 voicemail view", () => {
     // Each list load re-reads the tab count; a write reloads the list.
     await waitFor(() => expect(onVoicemailChange).toHaveBeenCalled());
     const loadsBefore = onVoicemailChange.mock.calls.length;
-    fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Voicemail from Nora Open marked done.")).toBeInTheDocument();
     expect(writes).toEqual(["POST /api/admin/voicemail/11111111-1111-4111-8111-111111111111/done"]);
     await waitFor(() => expect(onVoicemailChange.mock.calls.length).toBeGreaterThan(loadsBefore));
@@ -107,7 +107,7 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.queryByText("No open voicemails.")).not.toBeInTheDocument();
     expect(screen.queryByText(/open · .* done/)).not.toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
     expect(screen.queryByText("Could not load voicemail.")).not.toBeInTheDocument();
   });
@@ -134,12 +134,12 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.getByText("0 open · 1 done")).toBeInTheDocument();
   });
 
-  it("keeps Call back, Text back and Mark done on one swipe row (phone-first contract)", async () => {
+  it("keeps Call, Text and Done on one swipe row (phone-first contract)", async () => {
     stubFetch([]);
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     const row = await screen.findByRole("group", { name: "Voicemail actions" });
     expect(row).toHaveClass("u-mobile-slider");
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Call back", "Text back", "Mark done"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Call", "Text", "Done"]);
   });
 
   it("reads return evidence for every loaded voicemail, in batches of the route's 200", async () => {
@@ -156,7 +156,7 @@ describe("CallLogTabV2 voicemail view", () => {
     expect([...new Set(reads.map((u) => u.split("ids=")[1].split(",").length))].sort((a, b) => a - b)).toEqual([1, 200]);
   });
 
-  it("re-reads the list each minute while shown, so a text delivered after Text back moves the voicemail to Done", async () => {
+  it("re-reads the list each minute while shown, so a text delivered after Text moves the voicemail to Done", async () => {
     let returned = [];
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const path = String(url);
@@ -172,7 +172,7 @@ describe("CallLogTabV2 voicemail view", () => {
       const badgeReads = onVoicemailChange.mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(VOICEMAIL_POLL_MS); });
       expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
-      // The tab badge is re-read with the list, not only on Mark done.
+      // The tab badge is re-read with the list, not only on Done.
       expect(onVoicemailChange.mock.calls.length).toBeGreaterThan(badgeReads);
     } finally {
       vi.useRealTimers();
@@ -191,16 +191,16 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     expect(await screen.findByText("Could not load all voicemail. Some shown as open may already be done.")).toBeInTheDocument();
     fail = false;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load all voicemail/)).not.toBeInTheDocument();
   });
 
-  it("cancels a Call back confirmation when the view changes to Calls (Back/Forward), so it cannot be approved there", async () => {
+  it("cancels a Call confirmation when the view changes to Calls (Back/Forward), so it cannot be approved there", async () => {
     stubFetch([]);
     const { rerender } = render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     const row = await screen.findByRole("group", { name: "Voicemail actions" });
-    fireEvent.click(within(row).getByRole("button", { name: "Call back" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Call" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     rerender(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>);
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -212,7 +212,7 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(await screen.findByText("Call History")).toBeInTheDocument();
     const filters = screen.getByRole("group", { name: "Filter recent calls" });
     expect(within(filters).queryByRole("button", { name: /Voicemail/ })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
     expect(screen.queryByText(/open · .* done/)).not.toBeInTheDocument();
   });
 });

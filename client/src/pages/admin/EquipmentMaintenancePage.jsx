@@ -379,7 +379,7 @@ function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
                 </Button>)}
             </div>}
         </div>)}
-      {alerts.length > 5 && !showAll && <Button type="button" variant="ghost" className="mt-2" onClick={() => setShowAll(true)}>Show all {alerts.length} alerts</Button>}
+      {alerts.length > 5 && !showAll && <Button type="button" variant="ghost" className="mt-2" onClick={() => setShowAll(true)}>Load</Button>}
     </Card>;
 }
 function FleetTab({
@@ -1471,7 +1471,7 @@ export function MaintenanceForm({
     }}>
         {" "}
         <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="min-w-11">
-          {"Save Record"}
+          Save
         </Button>{" "}
       </div>{" "}
     </Card>;

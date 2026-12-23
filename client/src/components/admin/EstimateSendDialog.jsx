@@ -459,7 +459,7 @@ export default function EstimateSendDialog({ request, onClose }) {
         {error && <ActionFeedback error className="my-4">
           {error}
           {preview && !previewReady && !previewLoading && !outcome && (
-            <div className="mt-2"><Button className="w-full sm:w-auto" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry preview</Button></div>
+            <div className="mt-2"><Button className="w-full sm:w-auto" onClick={() => { setError(""); setPreviewRetryKey((k) => k + 1); }}>Retry</Button></div>
           )}
         </ActionFeedback>}
         {preview && <div className="space-y-5 mt-5">

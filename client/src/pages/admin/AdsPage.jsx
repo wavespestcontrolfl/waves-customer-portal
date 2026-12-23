@@ -162,7 +162,7 @@ function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, 
           <div className="text-ui-body font-medium text-ink-primary">Call matching (Bridge)</div>
           <div className="text-ui-body text-ink-secondary">Main call asset: {targetNumber}</div>
         </div>
-        {onBack && <Button variant="ghost" onClick={onBack}>Back to Dashboard</Button>}
+        {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} />

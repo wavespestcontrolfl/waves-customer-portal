@@ -44,7 +44,7 @@ function show({ type = "lawn", edits = lawnEdits(), assessment = {}, summary = O
   return { onChanged, view };
 }
 function openForm() {
-  fireEvent.click(screen.getByRole("button", { name: "Edit report" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit" }));
   return within(screen.getByRole("dialog", { name: "Edit report" }));
 }
 const save = (dialog) => act(async () => fireEvent.click(dialog.getByRole("button", { name: "Save" })));

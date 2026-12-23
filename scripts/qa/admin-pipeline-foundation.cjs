@@ -528,7 +528,7 @@ async function main() {
       await page.screenshot({ path: estimatesShot, fullPage: true });
       report.screenshots.push(estimatesShot);
       await customerSheet
-        .getByRole("button", { name: "Back to estimates" })
+        .getByRole("button", { name: "Back", exact: true })
         .click();
       assert.ok(
         await page.evaluate(

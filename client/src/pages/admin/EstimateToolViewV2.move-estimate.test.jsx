@@ -136,7 +136,7 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     expect(options).not.toHaveProperty('moveEstimateId');
   });
 
-  it.each(['Try again', 'Start a normal estimate instead'])('a move that fails to load keeps Generate off until "%s"', async (choice) => {
+  it.each(['Retry', 'Start a normal estimate instead'])('a move that fails to load keeps Generate off until "%s"', async (choice) => {
     let attempts = 0;
     const base = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => {
@@ -156,7 +156,7 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     expect(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Customer-visible notes'), { target: { value: 'Typed while the move failed' } });
     fireEvent.click(screen.getByRole('button', { name: choice }));
-    if (choice === 'Try again') {
+    if (choice === 'Retry') {
       await screen.findByDisplayValue('123 Palm Ave, Venice, FL 34285');
       expect(attempts).toBe(2);
     } else {
@@ -166,10 +166,10 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     }
     expect(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ })).not.toBeDisabled();
     // Either way the quote stays with the customer, and text typed before the choice is kept.
-    if (choice !== 'Try again') expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Typed while the move failed');
+    if (choice !== 'Retry') expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Typed while the move failed');
     fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2000' } });
     const options = await generate();
     expect(options.existingCustomerId).toBe('cust-1');
-    expect(options.moveId).toBe(choice === 'Try again' ? 'move-1' : undefined);
+    expect(options.moveId).toBe(choice === 'Retry' ? 'move-1' : undefined);
   });
 });
