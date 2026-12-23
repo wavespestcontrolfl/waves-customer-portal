@@ -356,6 +356,9 @@ router.get('/admin/escalations', adminAuthenticate, requireAdmin, async (req, re
 const ESCALATION_STATUSES = ['pending', 'claimed', 'resolved', 'dismissed'];
 
 // PUT /api/ai/admin/escalations/:id — claim, resolve, or dismiss (admin-only)
+// The record holds office notes, so a technician gets back only what changed.
+const escalationForLogin = (req, esc) => (isTechnicianRequest(req) ? { id: esc.id, status: esc.status } : esc);
+
 // A technician who may use office messages only marks a portal chat handled (services/tech-messages.js).
 router.put('/admin/escalations/:id', adminAuthenticate, officeMessagesAccess, async (req, res, next) => {
   try {
@@ -386,7 +389,7 @@ router.put('/admin/escalations/:id', adminAuthenticate, officeMessagesAccess, as
       await closePortalInboxAlerts('escalationId', esc.id, { technicianId: req.technicianId, role: bellRole(req) });
     }
 
-    res.json({ escalation: esc });
+    res.json({ escalation: escalationForLogin(req, esc) });
   } catch (err) { next(err); }
 });
 

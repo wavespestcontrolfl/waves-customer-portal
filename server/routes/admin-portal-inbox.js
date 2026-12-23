@@ -25,7 +25,7 @@ const portalInbox = require('../services/portal-inbox');
 const PortalMessages = require('../services/portal-messages');
 const { isTechnicianRequest } = require('../services/technician-visit-scope');
 const { officeMessagesAccess, bellRole, closedProfiles } = require('../services/tech-messages');
-const { textForTechnician } = require('../services/tech-visit-texts');
+const { textForTechnician, BILLING_NOTE } = require('../services/tech-visit-texts');
 
 // An admin, or a technician who may use office messages. A technician never sees an item about a bill or a payment
 // (services/portal-inbox.js), so one named by id is unknown to them.
@@ -35,6 +35,12 @@ async function officeItem(req, res, kind, id, options) {
   if (!isTechnicianRequest(req) || !(await portalInbox.isOfficeOnly(kind, id, options))) return false;
   res.status(404).json({ error: 'The office has this one.' });
   return true;
+}
+
+// An older message can be about a bill: a technician reads a note in its place, without its photos.
+function messageForTechnician(req, message) {
+  const body = textForTechnician(message.body, req.techRole);
+  return { ...message, body, ...(body === BILLING_NOTE ? { photos: [] } : {}) };
 }
 
 async function withClosedProfiles(req, list) {
@@ -127,9 +133,8 @@ router.get('/messages/:id', async (req, res, next) => {
   try {
     res.set('Cache-Control', 'private, no-store');
     const thread = await PortalMessages.staffThread(req.params.id, { before: value.before ? value.before.toISOString() : null });
-    // An older answer can be about a bill: a technician reads a note in its place.
     res.json(isTechnicianRequest(req)
-      ? { ...thread, messages: thread.messages.map((m) => ({ ...m, body: textForTechnician(m.body, req.techRole) })) }
+      ? { ...thread, messages: thread.messages.map((m) => messageForTechnician(req, m)) }
       : thread);
   } catch (err) {
     if (err instanceof PortalMessages.PortalMessageError) return res.status(err.status).json({ error: err.message, code: err.code });

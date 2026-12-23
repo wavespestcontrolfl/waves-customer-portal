@@ -87,6 +87,9 @@ async function officeRequest(req) {
   return db('service_requests').where({ id }).first();
 }
 
+// The saved row holds office notes, so a technician gets back only what changed.
+const requestForLogin = (req, row) => (isTechnicianRequest(req) && row ? { id: row.id, status: row.status } : row);
+
 // GET /api/admin/requests — list service requests for staff triage.
 router.get('/', requireAdmin, async (req, res, next) => {
   try {
@@ -224,7 +227,7 @@ router.patch('/:id', async (req, res, next) => {
       // Another writer transitioned this request first; surface the current
       // row without re-notifying.
       const current = await db('service_requests').where({ id: req.params.id }).first();
-      return res.json({ request: current, statusChanged: false });
+      return res.json({ request: requestForLogin(req, current), statusChanged: false });
     }
 
     // The writer that won the move to resolved also closes this request's
@@ -249,7 +252,7 @@ router.patch('/:id', async (req, res, next) => {
       }).catch((err) => logger.error(`[admin-requests] request-updated email failed for ${updated.id}: ${err.message}`));
     }
 
-    res.json({ request: updated, statusChanged });
+    res.json({ request: requestForLogin(req, updated), statusChanged });
   } catch (err) { next(err); }
 });
 
