@@ -36,37 +36,40 @@ async function readStores(products) {
 function cartLine(row, { product, order, store }) {
   const quantity = Number(row.requested_quantity);
   const amount = product && quantity > 0 ? inStockUnit(quantity, row.unit, product.unit) : null;
-  // Held fertilizer prices as nothing to buy; a person asked for this line, so it only loses its price.
-  const cost = amount > 0 ? lowItem({ product, need: amount, short: amount, size: order?.orderSize }).estCostCents : null;
+  // The summer fertilizer hold is for automatic buying: a line a person asked for keeps its price.
+  const cost = amount > 0 ? lowItem({ product: { ...product, hold: false }, need: amount, short: amount, size: order?.orderSize }).estCostCents : null;
   return {
     requestId: row.id, productId: String(row.product_id), name: row.name, order: order || null, store,
-    amountText: orderAmountText(row.requested_quantity, row.unit, row),
+    quantity, amountText: orderAmountText(row.requested_quantity, row.unit, row),
     costCents: cost, plusShipping: Boolean(cost != null && product.plusShipping),
     url: webLink(product?.picked?.row?.vendor_product_url),
   };
 }
 
-async function buildOrderCart({ now = new Date() } = {}) {
-  const readAt = now.toISOString();
-  const rows = await db('product_restock_requests as prr')
+/** Cart lines for the requests in `query` (product_restock_requests as prr), oldest first. */
+async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) {
+  const rows = await query.clone().clearSelect()
     .join('products_catalog as pc', 'pc.id', 'prr.product_id')
-    .where('prr.status', 'open')
-    .where((q) => q.whereNull('prr.source').orWhereNotIn('prr.source', DISPATCHABLE_SOURCES))
-    .whereNotExists(db('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(db.raw('1')))
     .orderBy('prr.created_at')
     .select('prr.id', 'prr.product_id', 'prr.requested_quantity', 'prr.unit', 'pc.inventory_unit', 'pc.container_size',
       db.raw("coalesce(nullif(pc.display_name, ''), pc.name) as name"));
   const ids = [...new Set(rows.map((row) => String(row.product_id)))];
-  if (!ids.length) return { readAt, lines: [] };
-  const [products, orders] = await Promise.all([readPlanProducts({ ids, now }), orderStateFor(ids, OFFICE)]);
+  if (!ids.length) return [];
+  const [products, orders] = await Promise.all([readPlanProducts({ ids, now }), orderStateFor(ids, viewer)]);
   const stores = await readStores(products);
-  return {
-    readAt,
-    lines: rows.map((row) => {
-      const product = products.get(String(row.product_id));
-      return cartLine(row, { product, order: orders.get(String(row.product_id)), store: stores.get(String(storeIdOf(product))) || null });
-    }),
-  };
+  return rows.map((row) => {
+    const product = products.get(String(row.product_id));
+    return cartLine(row, { product, order: orders.get(String(row.product_id)), store: stores.get(String(storeIdOf(product))) || null });
+  });
+}
+
+async function buildOrderCart({ now = new Date() } = {}) {
+  const open = db('product_restock_requests as prr')
+    .where('prr.status', 'open')
+    // A technician's cart is theirs until they ask, and then it waits under its own Approve.
+    .where((q) => q.whereNull('prr.source').orWhereNotIn('prr.source', [...DISPATCHABLE_SOURCES, 'tech_cart']))
+    .whereNotExists(db('vendor_orders as vo').whereRaw('vo.restock_request_id = prr.id').select(db.raw('1')));
+  return { readAt: now.toISOString(), lines: await readCartLines(open, { now }) };
 }
 
 const amount = (n, unit) => `${Number(Number(n).toFixed(2))} ${unitLabel(unit)}`;
@@ -104,4 +107,4 @@ async function buildCartSuggestions({ now = new Date() } = {}) {
   return { readAt, low: low.sort((a, b) => Number(b.out) - Number(a.out) || a.name.localeCompare(b.name)) };
 }
 
-module.exports = { buildOrderCart, buildCartSuggestions, suggestedItems };
+module.exports = { readCartLines, buildOrderCart, buildCartSuggestions, suggestedItems };
