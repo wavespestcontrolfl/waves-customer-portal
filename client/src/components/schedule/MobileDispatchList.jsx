@@ -452,7 +452,7 @@ function visitProgressTag(service, done) {
 
 // Everything else a tag can say: tier, closeout, report and prepaid.
 export function VisitFactTags({ service, done, owesCompletion }) {
-  const prepaidVal = service.prepaidAmount ?? service.checkoutPrepaidCredit;
+  const prepaidVal = service.prepaidAmount;
   const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
   return (
     <>

@@ -270,7 +270,9 @@ Texts and portal items about bills or payments, job applicants, company email,
 templates, call routing, scheduled sends, blocking a number and exports stay
 admin-only. Such a technician hears whole recordings, and a call can include
 billing talk. Calling back rings their own cell, so the **Phone** on their Team
-row must be filled in. Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
+row must be filled in. A technician sees the prices on their own visits: the visit,
+its add-ons and discounts, the plan rate, prepayments and the accepted estimate
+(owner 2026-12-23). Vendor prices, job costs, other invoice work, pricing, revenue, marketing, settings and the
 estimates pipeline are admin-only. The allow-list is enforced when
 `GATE_STAFF_DEFAULT_DENY` is on (a technician gets a 403 off the list); with
 it off the same list only drives a "would-deny" log. The full rendered list
