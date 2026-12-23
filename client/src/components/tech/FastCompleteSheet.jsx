@@ -1657,7 +1657,7 @@ function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = 
 // again once the visit changed (a fresh draft); null while it is current.
 function writeAction(draft, stale, writeError) {
   if (!draft) return { label: writeError ? 'Retry' : 'Generate AI report', fresh: false };
-  return stale ? { label: 'Write it again', fresh: true } : null;
+  return stale ? { label: 'Rewrite', fresh: true } : null;
 }
 
 function writerSources({ productCount, photoCount, marked, rated }) {
@@ -2924,7 +2924,7 @@ function ProductsSection({
   };
   const editAmountsButton = (
     <Button type="button" variant="ghost" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>
-      {editAmounts ? 'Done' : 'Edit amounts'}
+      {editAmounts ? 'Done' : 'Edit'}
     </Button>
   );
   return (
@@ -3145,7 +3145,7 @@ function PhotosSection({ serviceId, request, photos, locked }) {
         <span className="tech-visit-muted">{count ? `${count} added` : 'Optional'}</span>
       </div>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={photos.open} disabled={locked}>
-        {count ? 'Add or view photos' : 'Add photos'}
+        Photos
       </Button>
     </section>
   );

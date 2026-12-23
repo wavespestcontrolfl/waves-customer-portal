@@ -236,7 +236,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     await act(async () => rejectFirstPut(new Error('Field upload interrupted')));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('field-recovery.jpg');
-    fireEvent.click(screen.getByRole('button', { name: 'Retry upload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(putCount).toBe(2));
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith?.('/recap-media/presign'))).toHaveLength(1);
     expect(fetchMock.mock.calls.filter(([path]) => path.endsWith?.('/recap-one/confirm'))).toHaveLength(1);

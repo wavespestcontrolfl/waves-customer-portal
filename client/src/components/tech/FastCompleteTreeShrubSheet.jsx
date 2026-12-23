@@ -862,7 +862,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked }) {
       </div>
       {photos.analysis.error && <p className="tech-visit-muted" role="status">{photos.analysis.error}</p>}
       {!result && hasRequiredPhotos(photos.list) && (
-        <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze photos</Button>
+        <Button aria-label="Analyze photos" type="button" variant="secondary" className="tech-visit-action tech-visit-wide" loading={photos.analysis.busy} disabled={locked || photos.busy} onClick={photos.analyze}>Analyze</Button>
       )}
       {result && (
         <div className="tech-ts-findings">
