@@ -28,6 +28,7 @@ import { lazyPanel } from "../LazyPanel";
 import { useLocation } from "react-router-dom";
 import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import DictationButton from "../tech/DictationButton";
+import useSendWhenSpoken from "../../hooks/useSendWhenSpoken";
 import useDictationPending from "../../hooks/dictationPending";
 import { useSendToClaudeIdea, SendToClaudeButton, SendToClaudeNote, SendAnswerToClaude, useSendAnswerToClaude, pickIds } from "./SendToClaudeIdea";
 const PendingActionsCardLazy = lazyPanel(() => import("./PendingActionsCard"));
@@ -74,6 +75,7 @@ import AskBarTools from "./AskBarTools";
 import { WavesFace } from "../WavesIcons";
 import useAskDraftHold from "../../hooks/useAskDraftHold";
 import useAskAttachments from "../../hooks/useAskAttachments";
+import useAskText from "../../hooks/useAskText";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // Thread id the operator dismissed with "New chat" — a reload must not
@@ -361,7 +363,8 @@ function stuckAnswerFrom(data, { ask, held, taskId, exchange }) {
 }
 
 // ─── MAIN COMPONENT ─────────────────────────────────────────────
-function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
+// `askDraft`: the unsent question carried across pages (useAskText). Photos stay with their page.
+function GlobalCommandPalette({ user, onNavigate, hold, askDraft }, ref) {
   const isTechnician = user?.role === "technician" || (!user && getAdminUser()?.role === "technician");
   const canFindPages = Boolean(useAdminNavigation());
   const [navigationOpen, setNavigationOpen] = useState(false);
@@ -374,8 +377,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   // The answer or History is unfolded under the box. Folding it keeps the conversation.
   const [panelOpen, setPanelOpen] = useState(false);
   const [question, setQuestion] = useState(null);
-  const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
+  const { prompt, setPrompt, sentRef, dictationUsedRef, pastedRef } = useAskText(askDraft, loading);
   const [response, setResponse] = useState(null);
   const [pendingActions, setPendingActions] = useState([]);
   // Tap-to-answer buttons from the live reply (payload `choices`, server
@@ -409,8 +412,6 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   const answerSeqRef = useRef(0);
   const answerClaudeRef = useRef(null);
   answerClaudeRef.current = answerClaude;
-  const dictationUsedRef = useRef(false); // a dictated chunk is in the message being composed
-  const pastedRef = useRef(false); // text pasted or dropped into the message being composed
   dictationPendingRef.current = dictationPending;
   // Operator-facing lines for what this exchange ran.
   const [toolActivity, setToolActivity] = useState([]);
@@ -808,6 +809,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
       const busy = [loading, submittingRef.current, attachmentsLoadingRef.current, dictationPendingRef.current].some(Boolean);
       if (!q || busy) return;
       submittingRef.current = true;
+      sentRef.current = q;
       // Always the thread this palette holds: the server alone decides whether
       // an idle thread starts a new conversation (threadRolledOver on the reply),
       // so a retry goes out byte for byte as first sent.
@@ -882,6 +884,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
         if (answered) {
           dictationUsedRef.current = false;
           pastedRef.current = false;
+          sentRef.current = "";
           setPrompt("");
           resetAttachments();
         }
@@ -977,6 +980,7 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
   // composer, so a failed request keeps it for a retry like typed text.
   const chooseAnswer = (label) => { setPrompt(label); submit(label); };
   const choicesDisabled = loading || attachmentsLoading || dictationPending;
+  const sendSpoken = useSendWhenSpoken(() => submit(), choicesDisabled);
   const hasAnswer = Boolean(response || pendingActions.length > 0);
   // Never beside a confirmation card or a receipt, whichever request made it:
   // a legacy card retained across requests (pendingActions) or the open
@@ -1121,9 +1125,8 @@ function GlobalCommandPalette({ user, onNavigate, hold }, ref) {
             addAttachments={addAttachments} onSend={() => submit()}>
             <DictationButton
               key={micKey}
-              onAppend={appendTranscript}
-              title="Tap to talk"
-              size={38}
+              onAppend={appendTranscript} onDone={sendSpoken}
+              title="Tap to talk" size={38}
               dictationContext={dictationContext}
               resendWanted={PROMPT_TAKES_WORDS}
             />

@@ -18,6 +18,7 @@ const mockDbState = {
   technician: null,
   fieldLeadSource: { id: 'ls-field-obs' },
   existingCustomer: null,
+  linkText: null,
   inserts: {},
 };
 
@@ -40,6 +41,7 @@ function mockMakeChain(table) {
       if (table === 'technicians') return mockDbState.technician;
       if (table === 'lead_sources' && chain._where.channel === 'field_observation') return mockDbState.fieldLeadSource;
       if (table === 'customers') return mockDbState.existingCustomer;
+      if (table === 'walkup_link_texts') return mockDbState.linkText;
       return null;
     }),
     insert: jest.fn((payload) => {
@@ -107,7 +109,7 @@ const router = require('../routes/lead-webhook');
 const { triggerNotification } = require('../services/notification-triggers');
 
 const {
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   normalizeWalkupTechId,
   resolveWalkupTech,
   resolveWalkupLeadSourceId,
@@ -154,11 +156,17 @@ const walkupBody = (extra = {}) => ({
   ...extra,
 });
 
+// The page opened from the texted link instead of a scan.
+const textedBody = (extra = {}) => walkupBody({
+  attribution: { ...walkupBody().attribution, utm: { source: 'tech_walkup', medium: 'sms', campaign: null, term: null, content: null } }, ...extra,
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockDbState.technician = null;
   mockDbState.fieldLeadSource = { id: 'ls-field-obs' };
   mockDbState.existingCustomer = null;
+  mockDbState.linkText = null;
   mockDbState.inserts = {};
 });
 
@@ -237,6 +245,38 @@ describe('resolveWalkupTech, resolveWalkupLeadSourceId & walkupBellSource', () =
 });
 
 describe('POST /api/leads walkup attribution', () => {
+  test('a form with no code finds the technician whose phone texted this number the link', async () => {
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText');
+    expect((await post(textedBody())).statusCode).toBe(200);
+    const [lead] = mockDbState.inserts.leads;
+    expect(lead.assigned_to).toBe(TECH_UUID);
+    expect(JSON.parse(lead.extracted_data).walkup_tech).toMatchObject({ id: TECH_UUID, via: 'text' });
+    expect(lookup.mock.calls[0][1].receivedAt).toBeInstanceOf(Date); // the 14 days count from the form's arrival
+    lookup.mockRestore();
+    expect(triggerNotification).toHaveBeenCalledWith('new_lead', expect.objectContaining({ source: 'Texted quote link (Jordan)' }));
+  });
+
+  test('a form held for a missing bot check keeps its arrival time too', async () => {
+    const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText').mockResolvedValue(null);
+    await resolveUnverifiedHoldAttribution(buildLeadWebhookIntake(textedBody()), new Date(0));
+    expect(lookup.mock.calls[0][1].receivedAt).toEqual(new Date(0));
+    lookup.mockRestore();
+  });
+
+  test.each([
+    ['the walk-up page under another form name', { form_name: 'Neighbor quote' }, true],
+    ['the code of an office login, which names nobody', { attribution: walkupBody().attribution }, false],
+    ['a code that cannot be read still wins', { walkup_tech_id: 'not-a-code' }, false],
+    ['another form that borrows the name', { source: 'astro-contact', form_name: 'astro-walkup' }, false],
+  ])('a texted link counts by where the form came from: %s', async (_label, extra, counts) => {
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    expect((await post(textedBody(extra))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech?.id).toBe(counts ? TECH_UUID : undefined);
+  });
+
   test('active walkup_tech_id sets assigned_to, extracted_data.walkup_tech, note, and bell source', async () => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee' };
     const res = await post(walkupBody({ walkup_tech_id: TECH_UUID }));

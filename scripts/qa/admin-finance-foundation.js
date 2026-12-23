@@ -379,15 +379,6 @@ function fixtures(state) {
       () => ({ updated: 1, deductionTotal: 8.61 }),
     ],
     [
-      "GET /api/admin/tax/revenue/reconcile",
-      () => ({
-        totalRevenue: 5000,
-        taxCollected: 100,
-        taxOwed: null,
-        difference: null,
-      }),
-    ],
-    [
       "GET /api/admin/tax/revenue/quarterly-estimate",
       () => ({
         quarter: "Q3",
@@ -400,18 +391,8 @@ function fixtures(state) {
     ["GET /api/admin/tax/pnl", () => pnl],
     ["PUT /api/admin/revenue/settings", () => ({ success: true })],
     [
-      "GET /api/admin/tax/accounts-receivable",
-      () => ({
-        summary: {
-          total: 120,
-          current: 0,
-          days_30: 0,
-          days_60: 120,
-          days_90: 0, over_90: 0,
-          count: 1,
-        },
-        invoices: state.empty ? [] : [receivable],
-      }),
+      "GET /api/admin/billing-recovery/aging",
+      () => ({ total_outstanding: 120, invoice_count: 1, aging: { days_60: 120, over_90: 0 } }),
     ],
     [
       "GET /api/admin/tax/bank-import/status",
@@ -756,14 +737,12 @@ async function views(page, server, state, report, device) {
     ["Setup", "Exemptions", "exemptions"],
     ["Expenses", null, "expenses"],
     ["Expenses", "Import", "bank-import"],
-    ["Revenue", null, "revenue"],
     ["Assets", null, "equipment"],
     ["Assets", "Mileage", "mileage"],
     ["Reports", null, "pnl"],
     ["Reports", "Filings", "filings"],
     ["Reports", "Advisor", "advisor"],
-    ["Compliance", null, "exports"],
-    ["Compliance", "A/R", "receivables"],
+    ["Exports", null, "exports"],
   ]) {
     await taxSection(page, group, leaf);
     await widths(page, state, `Taxes ${key}`);

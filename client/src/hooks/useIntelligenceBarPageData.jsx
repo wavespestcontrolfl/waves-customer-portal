@@ -1,10 +1,14 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 const PageDataContext = createContext(null);
 
-export function IntelligenceBarPageDataProvider({ children }) {
+// `pathname`: the page on screen. A saved result is news only to the page it was
+// saved on, never to one opened later.
+export function IntelligenceBarPageDataProvider({ pathname = null, children }) {
   const [scopes, setScopes] = useState([]);
-  const [lastMutation, notifyMutation] = useState(null);
+  const [mutation, setMutation] = useState(null);
+  const notifyMutation = useCallback((value) => setMutation({ pathname, value }), [pathname]);
+  const lastMutation = mutation?.pathname === pathname ? mutation.value : null;
   // Where a record open over the page wants the Ask Waves box (it covers the page's own).
   const [askSlot, setAskSlot] = useState(null);
   // Closes that record. Its box is not inside it for React, so the record never sees a link followed there.
@@ -12,7 +16,7 @@ export function IntelligenceBarPageDataProvider({ children }) {
   // Hands a photo picked in the Schedule search, and its words, to the Waves AI box. Returns false when the box is busy.
   const askPhotoRef = useRef(null);
   const value = useMemo(() => ({ pageData: (scopes.filter(scope => scope.overlay).at(-1) || scopes.at(-1))?.data || null,
-    setScopes, askSlot, setAskSlot, closeRecordRef, askPhotoRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation]);
+    setScopes, askSlot, setAskSlot, closeRecordRef, askPhotoRef, lastMutation, notifyMutation }), [scopes, askSlot, lastMutation, notifyMutation]);
   return <PageDataContext.Provider value={value}>{children}</PageDataContext.Provider>;
 }
 

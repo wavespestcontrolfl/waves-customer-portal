@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
@@ -12,8 +12,9 @@ import { boxArea, fitsUncut, insideArea, isCovered, onScrollRest } from "../../l
  * Tap to start: the shared Claude-style Waves talk bar covers the ask line (or
  * docks along the bottom of a non-empty text box) with Cancel (X), a moving
  * sound wave, timer, and a yellow Check button. Tapping Check finishes the
- * recording so words land in the field; the caller's Ask / Send stays a
- * separate tap.
+ * recording so words land in the field. A caller that passes `onDone` hears
+ * once those words are in (a Waves AI box sends then); everywhere else Send
+ * stays a separate tap.
  */
 export function dictationButtonLabel({ starting, uploading, listening, title = "Dictate" }) {
   if (uploading) return "Transcribing";
@@ -226,8 +227,23 @@ function useDictationPendingSync(pending, onPendingChange) {
   useEffect(() => { setDictationPending(pendingId, pending); return () => setDictationPending(pendingId, false); }, [pending, pendingId]);
 }
 
+// Calls `onDone` once per recording: the user tapped Check and its words have
+// landed. A cancel, or a recording that ended by itself, leaves the words in
+// the field for the user to read and send.
+function useDone(onDone, landed, setLanded, phase) {
+  const finishedRef = useRef(false);
+  useEffect(() => {
+    if (!landed || phase) return;
+    setLanded(false);
+    if (finishedRef.current) onDone?.();
+    finishedRef.current = false;
+  }, [landed, phase, onDone, setLanded]);
+  return finishedRef;
+}
+
 export default function DictationButton({
   onAppend,
+  onDone,
   title = "Dictate",
   size = 44,
   disabled = false,
@@ -239,13 +255,19 @@ export default function DictationButton({
 }) {
   const spacerRef = useRef(null);
   const finishRef = useRef(null);
-  const dict = useSpeechDictation(onAppend, { uploadServiceId, clipHandler, dictationContext, resendWanted, micRef: finishRef });
+  const [landed, setLanded] = useState(false);
+  const append = (...args) => { onAppend?.(...args); setLanded(true); };
+  const dict = useSpeechDictation(append, { uploadServiceId, clipHandler, dictationContext, resendWanted, micRef: finishRef });
 
   const phase = talkBarPhase(dict);
+  const finishedRef = useDone(onDone, landed, setLanded, phase);
+  const start = (event) => { finishedRef.current = false; dict.toggle(event); };
+  const finish = (event) => { finishedRef.current = true; dict.toggle(event); };
   useDictationPendingSync(Boolean(dict.mode === "upload" && phase), onPendingChange);
   useEffect(() => { if (disabled && dict.listening) dict.cancel(); }, [disabled, dict.listening, dict.cancel]);
 
-  const cancelActive = (phase === "starting" || dict.mode === "speech") ? dict.cancel : dict.abandon;
+  const stopActive = (phase === "starting" || dict.mode === "speech") ? dict.cancel : dict.abandon;
+  const cancelActive = useCallback(() => { finishedRef.current = false; stopActive(); }, [finishedRef, stopActive]);
   useEscapeAbandon(phase === "starting" || phase === "recording", cancelActive);
 
   const barSize = size >= 48 ? "default" : "slim";
@@ -258,13 +280,13 @@ export default function DictationButton({
         spacerRef={spacerRef}
         size={size}
         overlay={overlay}
-        barProps={{ phase, size: barSize, elapsedSeconds: dict.elapsedSeconds, audioLevel: dict.audioLevel, liveText: dict.liveText, onCancel: cancelActive, onFinish: dict.toggle, finishRef }}
+        barProps={{ phase, size: barSize, elapsedSeconds: dict.elapsedSeconds, audioLevel: dict.audioLevel, liveText: dict.liveText, onCancel: cancelActive, onFinish: finish, finishRef }}
       />
     );
   }
   const label = dictationButtonLabel({ starting: dict.starting, uploading: dict.uploading, listening: dict.listening, title });
   return (
-    <button ref={spacerRef} type="button" onClick={dict.toggle} disabled={disabled} title={label} aria-label={label} aria-pressed={false} className="ui-mic u-focus-ring" style={{ "--mic-size": `${size}px` }}>
+    <button ref={spacerRef} type="button" onClick={start} disabled={disabled} title={label} aria-label={label} aria-pressed={false} className="ui-mic u-focus-ring" style={{ "--mic-size": `${size}px` }}>
       <MicGlyph size={Math.round(size * 0.52)} />
     </button>
   );

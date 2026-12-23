@@ -400,6 +400,7 @@ describe('the injection record', () => {
     expect(screen.getByLabelText('Plant').selectedOptions[0].textContent).toBe(PHOSPHO_RATE.bands[1].label);
     // No tree rate per inch of trunk is shown for a palm.
     expect(screen.getByText("palms are dosed per palm from the label's canopy-spread table")).toBeTruthy();
+    expect(screen.getByText(/4 tsp for a 6 to 12 ft canopy, 1\.3 fl oz for 13 to 24 ft, 2 fl oz over 24 ft/)).toBeTruthy();
     // (Only the picker's Tree option still names the tree rate.)
     expect(screen.queryAllByText(/per inch of trunk/).every((node) => node.tagName === 'OPTION')).toBe(true);
   });

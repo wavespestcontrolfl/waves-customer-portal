@@ -2,8 +2,9 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminPageBoundary, RoutesErrorBoundary } from "../App";
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { adminFetch } from "../utils/admin-fetch";
 import { forgetFieldView } from "../lib/fieldViewRole";
@@ -16,17 +17,28 @@ vi.mock("../hooks/useFeatureFlag", () => ({
 vi.mock("../utils/admin-fetch", async (load) => ({ ...(await load()), adminFetch: vi.fn() }));
 vi.mock("./admin/GlobalCommandPalette", () => ({ default: React.forwardRef(() => null) }));
 
-// App's page error boundary remounts all routes with each new pathname.
+let pageMounts = 0;
+function Inbox() {
+  React.useEffect(() => { pageMounts += 1; }, []);
+  return <div>Inbox content</div>;
+}
+function Broken() { throw new Error("Fixture page error"); }
+
+// The app's own boundaries: the frame stays mounted, each pathname is a new page.
 function Pages() {
-  const { pathname } = useLocation();
   return (
-    <Routes key={pathname}>
-      <Route element={<AdminLayoutV2 />}>
-        <Route path="/admin/pipeline" element={<div>Quotes content</div>} />
-        <Route path="/admin/more" element={<div>Menu content</div>} />
-        <Route path="/admin/communications" element={<div>Inbox content</div>} />
-      </Route>
-    </Routes>
+    <RoutesErrorBoundary>
+      <Routes>
+        <Route path="/admin/login" element={<div>Staff login</div>} />
+        <Route path="/admin" element={<AdminLayoutV2 pageBoundary={AdminPageBoundary} />}>
+          <Route path="pipeline" element={<div>Quotes content</div>} />
+          <Route path="more" element={<div>Menu content</div>} />
+          <Route path="communications" element={<Inbox />} />
+          <Route path="customers" element={<Broken />} />
+          <Route path="dispatch" element={<div>Schedule content</div>} />
+        </Route>
+      </Routes>
+    </RoutesErrorBoundary>
   );
 }
 
@@ -42,9 +54,10 @@ const checks = () => adminFetch.mock.calls.filter(([url]) => url === "/admin/aut
 const mount = () => render(<MemoryRouter initialEntries={["/admin/more"]}><Pages /></MemoryRouter>);
 
 let verify;
+let refuse;
 function deferChecks() {
   adminFetch.mockImplementation((url) => url === "/admin/auth/me"
-    ? new Promise((resolve) => { verify = resolve; })
+    ? new Promise((resolve, reject) => { verify = resolve; refuse = (status) => reject(Object.assign(new Error("refused"), { status })); })
     : Promise.resolve({ conversations: 108 }));
 }
 
@@ -57,6 +70,7 @@ async function switchTabs(profile) {
 
 describe("Phone navigation during staff checks", () => {
   beforeEach(() => {
+    pageMounts = 0;
     const store = new Map([["waves_admin_token", "test-1"]]);
     vi.stubGlobal("localStorage", {
       getItem: (key) => store.get(key) ?? null,
@@ -80,47 +94,108 @@ describe("Phone navigation during staff checks", () => {
     ["office", admin, false, office],
     ["Field view", admin, true, technician],
     ["technician", tech, false, technician],
-  ])("keeps %s positions and the new highlight without enabling unverified destinations or showing counts", async (_, profile, fieldView, expected) => {
+  ])("opens the next page at once for %s and checks the login behind it", async (_, profile, fieldView, expected) => {
     localStorage.setItem("waves_admin_navigation:one", JSON.stringify({ version: 2, fieldView }));
     await switchTabs(profile);
-    expect(labels()).toEqual(expected);
-    expect(bar().querySelector('[aria-current="page"]')).toHaveTextContent("Messages");
-    expect(within(bar()).queryByRole("link", { name: /Quotes|Today|Inventory/ })).toBeNull();
-    expect(bar()).not.toHaveTextContent("99+");
-    expect(screen.getByRole("status")).toHaveTextContent("Verifying staff access");
-    expect(screen.queryByText("Inbox content")).toBeNull();
+    expect(screen.getByText("Inbox content")).toBeVisible();
     expect(screen.queryByText("Menu content")).toBeNull();
-    expect(screen.queryByRole("button", { name: /Notifications/ })).toBeNull();
-    expect(checks()).toBe(2);
-    expect(counts()).toBe(1);
-    await act(async () => verify(profile));
-    await screen.findByText("Inbox content");
+    expect(screen.queryByText(/Verifying staff access/)).toBeNull();
     expect(labels()).toEqual(expected);
     expect(within(bar()).getAllByRole("link")).toHaveLength(5);
+    expect(bar().querySelector('[aria-current="page"]')).toHaveTextContent("Messages");
     expect(bar()).toHaveTextContent("99+");
-    expect(counts()).toBe(2);
+    expect(checks()).toBe(2);
+    await act(async () => verify({ ...profile }));
+    expect(labels()).toEqual(expected);
+    expect(counts()).toBe(1);
+    expect(pageMounts).toBe(1);
   });
 
-  it("highlights Quotes on tap and keeps the last selection if another tab opens before verification", async () => {
+  it("keeps the same menu bar and mounts each page fresh", async () => {
+    await switchTabs(admin);
+    const sameBar = bar();
+    fireEvent.click(within(bar()).getByRole("link", { name: "Quotes" }));
+    expect(screen.getByText("Quotes content")).toBeVisible();
+    fireEvent.click(within(bar()).getByRole("link", { name: /Messages/ }));
+    expect(bar()).toBe(sameBar);
+    expect(pageMounts).toBe(2);
+  });
+
+  it("ignores a late answer to an earlier page's check", async () => {
     mount();
     await act(async () => verify(admin));
-    await screen.findByText("Menu content");
     fireEvent.click(within(bar()).getByRole("link", { name: "Quotes" }));
-    const quotes = bar().querySelector('[aria-current="page"]');
-    expect(quotes).toHaveTextContent("Quotes");
-    expect(quotes).not.toHaveAttribute("href");
-    expect(screen.queryByText("Quotes content")).toBeNull();
     const finishQuotes = verify;
     fireEvent.click(within(bar()).getByRole("link", { name: /Messages/ }));
-    expect(labels()).toEqual(office);
-    expect(bar().querySelector('[aria-current="page"]')).toHaveTextContent("Messages");
     expect(checks()).toBe(3);
     await act(async () => verify(admin));
-    await screen.findByText("Inbox content");
     await act(async () => finishQuotes(tech));
     expect(labels()).toEqual(office);
     expect(screen.getByText("Inbox content")).toBeVisible();
-    expect(counts()).toBe(2);
+  });
+
+  it("signs out a login that was switched off", async () => {
+    await switchTabs(admin);
+    await act(async () => refuse(401));
+    expect(await screen.findByText("Staff login")).toBeVisible();
+    expect(localStorage.getItem("waves_admin_token")).toBeNull();
+  });
+
+  it("applies a changed role to the menu and closes an owner-only page", async () => {
+    mount();
+    await act(async () => verify(admin));
+    fireEvent.click(within(bar()).getByRole("link", { name: "Quotes" }));
+    await act(async () => verify({ ...admin, role: "technician" }));
+    expect(labels()).toEqual(technician);
+    expect(screen.queryByText("Quotes content")).toBeNull();
+    expect(screen.getByText("Schedule content")).toBeVisible();
+  });
+
+  it.each([undefined, 429, 502])("keeps the page open when the check gets no verdict (%s)", async (status) => {
+    await switchTabs(admin);
+    await act(async () => refuse(status));
+    expect(screen.getByText("Inbox content")).toBeVisible();
+    expect(labels()).toEqual(office);
+  });
+
+  it("closes the page when the server refuses the login's access", async () => {
+    await switchTabs(admin);
+    await act(async () => refuse(403));
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to verify staff access");
+    expect(screen.queryByText("Inbox content")).toBeNull();
+  });
+
+  it("a failed first check runs again on the next page", async () => {
+    mount();
+    await act(async () => refuse(502));
+    expect(screen.getByRole("alert")).toHaveTextContent("Unable to verify staff access");
+    fireEvent.click(within(bar()).getByRole("link", { name: /Messages/ }));
+    expect(screen.getByRole("status")).toHaveTextContent("Verifying staff access");
+    await act(async () => verify(admin));
+    expect(screen.getByText("Inbox content")).toBeVisible();
+  });
+
+  it("shows a crashed page inside the frame, and the menu leaves it", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    window.history.replaceState(null, "", "/admin/customers");
+    mount();
+    await act(async () => verify(admin));
+    fireEvent.click(within(bar()).getByRole("link", { name: "Customers" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Fixture page error");
+    fireEvent.click(within(bar()).getByRole("link", { name: /Messages/ }));
+    expect(screen.getByText("Inbox content")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    window.history.replaceState(null, "", "/");
+  });
+
+  it("closes the open bell panel on a page move", async () => {
+    mount();
+    await act(async () => verify(admin));
+    const bell = screen.getByRole("button", { name: /Notifications/ });
+    await act(async () => { fireEvent.click(bell); });
+    expect(bell).toHaveAttribute("aria-expanded", "true");
+    await act(async () => { fireEvent.click(within(bar()).getByRole("link", { name: /Messages/ })); });
+    expect(screen.getByRole("button", { name: /Notifications/ })).toHaveAttribute("aria-expanded", "false");
   });
 
   it("does not start the bell or guess a role from the stored profile on first load", () => {
@@ -131,15 +206,7 @@ describe("Phone navigation during staff checks", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Verifying staff access");
   });
 
-  it("drops the office layout on a failed check", async () => {
-    await switchTabs(admin);
-    await act(async () => verify(null));
-    expect(screen.getByRole("alert")).toHaveTextContent("Unable to verify staff access");
-    expect(bar()).not.toHaveTextContent("Quotes");
-    expect(counts()).toBe(1);
-  });
-
-  it("discards the pending layout immediately when a different login takes over", async () => {
+  it("closes the page at once when a different login takes over in another tab", async () => {
     await switchTabs(admin);
     const resolveOld = verify;
     localStorage.setItem("waves_admin_token", "test-2");

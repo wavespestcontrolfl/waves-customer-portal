@@ -78,7 +78,7 @@ async function main() {
       else if (api === '/admin/email/blocked') body = { blocked: state.blocked };
       // Schedule send: an empty Scheduled list.
       else if (api === '/admin/email/scheduled') body = { emails: [] };
-      else if (api === '/admin/email/files') { await state.fileHold; const name = request.postDataBuffer().toString().match(/filename="([^"]+)"/)[1]; body = { file: { id: `file-${name}`, name, size: 245760 } }; }
+      else if (api === '/admin/email/files') { await state.fileHold; const name = request.postDataBuffer().toString().match(/filename="([^"]+)"/)[1]; const sent = request.postDataBuffer().length; body = { file: { id: `file-${name}`, name, size: sent > 20000 ? sent : 245760 } }; }
       else if (api === '/admin/email/send') { record.payload = request.postDataJSON(); state.sends.push(record.payload); await state.sendHold; body = { success: true, messageId: 'fixture-sent' }; }
       else if (api.startsWith('/admin/email/thread/')) { await state.threadHold; body = { thread: state.history || state.emails.filter((mail) => api.endsWith(mail.gmail_thread_id)) }; }
       else if (api.startsWith('/admin/email/message/')) {
@@ -445,10 +445,21 @@ async function main() {
           assert.equal(await send.isDisabled(), true, 'Send waits for the upload');
           release();
           await page.getByText('(240 KB)', { exact: true }).nth(1).waitFor();
+          // A real 12-megapixel photo, made smaller in the browser before it uploads.
+          const photo = Buffer.from(await page.evaluate(() => {
+            const canvas = Object.assign(document.createElement('canvas'), { width: 4032, height: 3024 });
+            const ctx = canvas.getContext('2d');
+            for (let i = 0; i < 60000; i += 1) { ctx.fillStyle = `hsl(${(i * 37) % 360} 60% ${30 + (i % 40)}%)`; ctx.fillRect((i * 7919) % 4032, (i * 6101) % 3024, 40, 24); }
+            return canvas.toDataURL('image/jpeg', 0.97).split(',')[1];
+          }), 'base64');
+          await attach(page, [{ name: 'lanai.jpg', mimeType: 'image/jpeg', buffer: photo }]);
+          const smaller = await page.getByText(/^\(.+, was .+ MB\)$/).textContent();
+          console.log(`  lanai.jpg ${smaller}`);
           await geometry(page, `Attached files ${width}`);
           await shot(page, `files-${width}`);
           await page.reload(); await openReply(page);
-          await page.getByRole('button', { name: 'Remove patio.jpg', exact: true }).click();
+          await page.getByText(smaller, { exact: true }).waitFor();
+          for (const name of ['patio.jpg', 'lanai.jpg']) await page.getByRole('button', { name: `Remove ${name}`, exact: true }).click();
           await send.click();
           await page.getByText('Reply sent.', { exact: true }).waitFor();
           assert.deepEqual(state.sends[0].fileIds, ['file-Service agreement for the Palmetto Street property 2026.pdf']);

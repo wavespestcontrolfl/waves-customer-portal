@@ -8283,6 +8283,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           <span aria-hidden="true">×</span>
         </button>{" "}
       </div>
+      {/* One scroll for the whole panel: the ask box and its answer, then the sections. The section row stays in reach. */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
       {/* Ask bar — the dispatch IB context, scoped to this stop */}
       {jobCardEnabled && (
         <div style={{ padding: "12px 16px 0" }}>
@@ -8295,8 +8297,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
               serviceType: panelServiceType,
               date: service.scheduledDate || service.date || null,
             })}
-            placeholder="Ask about this stop…"
-            responseMaxHeight="320px"
+            dictationContext={{ customerId: service.customerId }}
+            placeholder="Ask about this stop"
           />
         </div>
       )}
@@ -8304,15 +8306,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         role="group"
         aria-label="Service sections"
         style={{
-          display: "flex",
-          flexShrink: 0,
-          gap: 8,
-          padding: "0 16px",
-          borderBottom: `1px solid ${D.border}`,
-          overflowX: "auto",
-          WebkitOverflowScrolling: "touch",
-          scrollbarWidth: "none",
-          flexWrap: "nowrap",
+          position: "sticky", top: 0, zIndex: 1, background: D.card,
+          display: "flex", gap: 8, padding: "0 16px", borderBottom: `1px solid ${D.border}`,
+          overflowX: "auto", WebkitOverflowScrolling: "touch", scrollbarWidth: "none", flexWrap: "nowrap",
         }}
       >
         {SECTIONS.map((s) => {
@@ -8345,7 +8341,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         })}
       </div>
       {/* Content */}
-      <div style={{ flex: 1, overflowY: "auto", padding: "16px 20px" }}>
+      <div style={{ padding: "16px 20px" }}>
         {loadErrors.length > 0 && activeSection !== "job_card" && activeSection !== "visit_protocol" && activeSection !== "lawn_plan" && (
           <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
@@ -9139,6 +9135,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
             )}
           </>
         )}
+      </div>
       </div>{" "}
       </section>
     </div>,
@@ -10769,12 +10766,14 @@ function InjectionLabelFields({ rate, band, pickKey, onPick, select, colors }) {
   const hint = { fontSize: 14, color: colors.muted };
   // A palm is dosed from the label's canopy-spread table, never the tree
   // rate per inch of trunk.
-  const palm = Boolean(pickedBand(rate, pickKey)?.palm);
+  const picked = pickedBand(rate, pickKey);
+  const palm = Boolean(picked?.palm);
   return (
     <>
       {palm ? (
         <div style={hint}>
           Label: <strong style={{ color: colors.text }}>palms are dosed per palm from the label's canopy-spread table</strong>
+          {picked.palmDose && ` (${picked.palmDose})`}
         </div>
       ) : (
         <div style={hint}>

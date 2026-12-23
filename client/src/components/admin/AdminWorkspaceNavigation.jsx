@@ -118,6 +118,7 @@ export function PinnedWorkspaceLinks({ onNavigate, source = 'sidebar' }) {
 export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, onSearch, codesAction, onLogout, unreadCount }) {
   const darkModeLabelId = useId();
   const navigation = useAdminNavigation();
+  const { pathname } = useLocation();
   if (!navigation) return null;
   const { groups, darkMode, setDarkMode } = navigation;
   return <UiSurface density="compact" className="flex min-h-0 flex-1 flex-col text-zinc-900">
@@ -125,7 +126,7 @@ export default function AdminWorkspaceNavigation({ user, sessionReady, onClose, 
       <img src="/waves-logo-ui.png" alt="Waves" className="h-9 w-auto shrink-0" />
       <span className="admin-brand-wordmark text-16 font-semibold" aria-hidden>Waves</span>
       <span className="flex-1" />
-      <NotificationBell type="admin" sessionReady={sessionReady} />
+      <NotificationBell type="admin" sessionReady={sessionReady} pathname={pathname} />
     </div>
     <div className="shrink-0 space-y-1.5 px-3 py-2">
       <Button variant="primary" onClick={onSearch} className="min-h-11 w-full !justify-start" aria-label="Search pages"><WavesFace /><span className="flex-1 text-left">Search</span><kbd className="text-14 font-normal">⌘K</kbd></Button>

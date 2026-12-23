@@ -3682,7 +3682,7 @@ function protocolLineForService(serviceType) {
   if (value.includes("mosquito")) return "mosquito";
   if (value.includes("rodent")) return "rodent";
   if (value.includes("lawn")) return "lawn";
-  if (value.includes("tree") || value.includes("shrub")) return "tree_shrub";
+  if (/tree|shrub|palm/.test(value)) return "tree_shrub";
   return "pest";
 }
 const DEFAULT_PROTOCOL_SERVICE = {
