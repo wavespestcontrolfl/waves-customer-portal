@@ -10,8 +10,7 @@ import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import usePortalRead, { PortalReadProvider, READ_TIMEOUT_MS, usePortalRefresh } from '../hooks/usePortalRead';
 import { homeIdentityKey, readHomeReads } from '../lib/homeSnapshot';
-import { formatFrameMeta, resolveProgressionSelection } from '../lib/lawn-slider';
-import LawnSliderControls from '../components/lawn/LawnSliderControls';
+import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
 import PropertySelectionRevalidator from '../components/portal/PropertySelectionRevalidator';
 import { PortalRefreshArea, SavedPortalRead } from '../components/portal/PortalRefresh';
 import { formatAddress } from '../utils/format-address';
@@ -997,7 +996,7 @@ function PortalInlineState({ icon = 'document', title, message, tone = 'brand', 
 function useLawnHealth(customerId, scope = null) {
   const [data, setData] = useState({
     scores: null, initialScores: null, hasLawnCare: false, loading: true,
-    photos: [], beforeAfter: null, trend: [], recommendations: null,
+    photos: [], progressSlider: null, trend: [], recommendations: null,
     assessmentCount: 0, nextMilestone: null,
     seasonalContext: null, neighborBenchmark: null,
   });
@@ -1020,7 +1019,7 @@ function useLawnHealth(customerId, scope = null) {
         hasLawnCare: d.hasLawnCare,
         loading: false,
         photos: d.photos || [],
-        beforeAfter: d.beforeAfter || null,
+        progressSlider: d.progressSlider || null,
         trend: d.trend || [],
         recommendations: d.recommendations || null,
         assessmentCount: d.assessmentCount || 0,
@@ -1033,7 +1032,7 @@ function useLawnHealth(customerId, scope = null) {
   }, [customerId]);
 
   if (scopeStale) {
-    return { ...data, scopeStale: true, hasLawnCare: false, scores: null, initialScores: null, photos: [], beforeAfter: null, trend: [], recommendations: null };
+    return { ...data, scopeStale: true, hasLawnCare: false, scores: null, initialScores: null, photos: [], progressSlider: null, trend: [], recommendations: null };
   }
   return data;
 }
@@ -1165,185 +1164,6 @@ function usePropertyAlerts() {
     return () => { cancelled = true; };
   }, []);
   return data;
-}
-
-// =========================================================================
-// BEFORE / AFTER PHOTO COMPARISON SLIDER — real S3 photos or gradient fallback
-// =========================================================================
-function resolvePortalSliderFrames(beforeAfter, selectedBeforeIdx, showLightMatched) {
-  const sel = resolveProgressionSelection(beforeAfter?.progression, {
-    selectedBeforeIdx,
-    defaultBeforeIndex: beforeAfter?.defaultBeforeIndex ?? null,
-    showLightMatched,
-  });
-  if (sel) {
-    return {
-      priors: sel.priors, activeIdx: sel.activeIdx, hasLightMatch: sel.hasLightMatch,
-      beforePhotoUrl: sel.beforeSrc, afterPhotoUrl: sel.afterSrc,
-      beforeDate: sel.before.date, afterDate: sel.after.date,
-      beforeScore: sel.before.score, afterScore: sel.after.score,
-      beforeMeta: formatFrameMeta(sel.before), afterMeta: formatFrameMeta(sel.after),
-    };
-  }
-  return {
-    priors: [], activeIdx: 0, hasLightMatch: false,
-    beforePhotoUrl: beforeAfter?.before?.photoUrl || null,
-    afterPhotoUrl: beforeAfter?.after?.photoUrl || null,
-    beforeDate: beforeAfter?.before?.date, afterDate: beforeAfter?.after?.date,
-    beforeScore: beforeAfter?.before?.overallScore, afterScore: beforeAfter?.after?.overallScore,
-    beforeMeta: '', afterMeta: '',
-  };
-}
-
-function BeforeAfterSlider({ beforeAfter }) {
-  const [position, setPosition] = useState(50);
-  const [selectedBeforeIdx, setSelectedBeforeIdx] = useState(null);
-  const [showLightMatched, setShowLightMatched] = useState(true);
-  useEffect(() => { setSelectedBeforeIdx(null); }, [beforeAfter]);
-  const containerRef = useRef(null);
-  const dragging = useRef(false);
-  // rAF-throttled writes — a state set per pointermove re-rendered the card
-  // every few ms and read as lag on phones (owner 2026-07-28; same fix as the
-  // report's LawnProgressionSlider).
-  const pendingPos = useRef(50);
-  const rafId = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(rafId.current), []);
-
-  const updatePosition = useCallback((clientX) => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const x = Math.max(0, Math.min(clientX - rect.left, rect.width));
-    pendingPos.current = (x / rect.width) * 100;
-    if (!rafId.current) {
-      rafId.current = requestAnimationFrame(() => {
-        rafId.current = 0;
-        setPosition(pendingPos.current);
-      });
-    }
-  }, []);
-
-  const onPointerDown = useCallback((e) => {
-    dragging.current = true;
-    try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) { /* noop */ }
-    updatePosition(e.clientX);
-  }, [updatePosition]);
-
-  const onPointerMove = useCallback((e) => {
-    if (dragging.current) updatePosition(e.clientX);
-  }, [updatePosition]);
-
-  const onPointerUp = useCallback(() => {
-    dragging.current = false;
-  }, []);
-
-  const view = resolvePortalSliderFrames(beforeAfter, selectedBeforeIdx, showLightMatched);
-
-  const beforeStyle = view.beforePhotoUrl
-    ? { backgroundImage: `url(${view.beforePhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-    : { background: `linear-gradient(135deg, ${B.grayDark} 0%, ${B.grayMid} 60%, ${B.grayLight} 100%)` };
-
-  const afterStyle = view.afterPhotoUrl
-    ? { backgroundImage: `url(${view.afterPhotoUrl})`, backgroundSize: 'cover', backgroundPosition: 'center' }
-    : { background: `linear-gradient(135deg, ${B.wavesBlue} 0%, ${B.sky} 100%)` };
-
-  return (
-    <>
-    <LawnSliderControls
-      priors={view.priors}
-      activeIdx={view.activeIdx}
-      onSelectIdx={setSelectedBeforeIdx}
-      formatLabel={(frame, idx) => {
-        const lbl = frame.date ? fmtDate(frame.date, { month: 'short', day: 'numeric' }) : `Visit ${idx + 1}`;
-        return idx === 0 ? `Visit 1 · ${lbl}` : lbl;
-      }}
-      hasLightMatch={view.hasLightMatch}
-      showLightMatched={showLightMatched}
-      onToggleLightMatch={() => setShowLightMatched((v) => !v)}
-      accentColor={B.navy}
-      borderColor={B.grayLight}
-      textColor={B.navy}
-    />
-    <div
-      ref={containerRef}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
-      /* pan-y, not none: 'none' hijacked vertical swipes over the photo and
-         froze page scrolling — the slider read as broken on phones (owner
-         2026-07-28). pan-y keeps page scroll; horizontal drags still drive
-         the divider, and pointercancel resets the drag when the browser
-         claims a vertical gesture. */
-      style={{
-        position: 'relative', width: '100%', aspectRatio: '4 / 3', minHeight: 220, maxHeight: 380, borderRadius: 14,
-        overflow: 'hidden', cursor: 'ew-resize', userSelect: 'none', touchAction: 'pan-y',
-      }}
-    >
-      {/* BEFORE layer */}
-      <div style={{
-        position: 'absolute', inset: 0, ...beforeStyle,
-        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end',
-        paddingBottom: 16,
-      }}>
-        <div style={{
-          background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
-          borderRadius: 10, padding: '8px 14px', textAlign: 'center',
-        }}>
-          <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>
-            BEFORE {view.beforeDate ? `— ${fmtDate(view.beforeDate, { month: 'short', day: 'numeric' })}` : ''}
-          </div>
-          {view.beforeMeta ? <div style={{ color: '#e2e8f0', fontSize: 14, marginTop: 2 }}>{view.beforeMeta}</div> : null}
-          {view.beforeScore != null && (
-            <div style={{ color: B.yellow, fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              Score: {view.beforeScore}%
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* AFTER layer */}
-      <div style={{
-        position: 'absolute', inset: 0,
-        clipPath: `inset(0 ${100 - position}% 0 0)`,
-        ...afterStyle,
-        display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end',
-        paddingBottom: 16,
-        transition: dragging.current ? 'none' : 'clip-path 0.05s ease-out',
-      }}>
-        <div style={{
-          background: 'rgba(0,0,0,0.55)', backdropFilter: 'blur(4px)', WebkitBackdropFilter: 'blur(4px)',
-          borderRadius: 10, padding: '8px 14px', textAlign: 'center',
-        }}>
-          <div style={{ color: '#fff', fontWeight: 700, fontSize: 14 }}>
-            AFTER {view.afterDate ? `— ${fmtDate(view.afterDate, { month: 'short', day: 'numeric' })}` : ''}
-          </div>
-          {view.afterMeta ? <div style={{ color: '#e2e8f0', fontSize: 14, marginTop: 2 }}>{view.afterMeta}</div> : null}
-          {view.afterScore != null && (
-            <div style={{ color: B.glassNavy, fontSize: 14, fontWeight: 700, marginTop: 2 }}>
-              Score: {view.afterScore}%
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Slider handle */}
-      <div style={{
-        position: 'absolute', top: 0, bottom: 0, left: `${position}%`,
-        transform: 'translateX(-50%)', width: 3, background: '#fff',
-        boxShadow: '0 0 8px rgba(0,0,0,0.4)',
-      }}>
-        <div style={{
-          position: 'absolute', top: '50%', left: '50%',
-          transform: 'translate(-50%, -50%)',
-          width: 36, height: 36, borderRadius: '50%', background: '#fff',
-          boxShadow: '0 2px 10px rgba(0,0,0,0.3)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          fontSize: 16, color: B.navy,
-        }}>⇔</div>
-      </div>
-    </div>
-    </>
-  );
 }
 
 // =========================================================================
@@ -2642,7 +2462,7 @@ function PortalMowingHeight({ mowing }) {
   );
 }
 
-function LawnHealthCard({ customerId, scores, initialScores, photos, beforeAfter, trend, recommendations, seasonalContext, neighborBenchmark, mowingHeight, embedded = false }) {
+function LawnHealthCard({ customerId, scores, initialScores, photos, progressSlider, trend, recommendations, seasonalContext, neighborBenchmark, mowingHeight, embedded = false }) {
   const [showTrend, setShowTrend] = useState(false);
 
   const metrics = [
@@ -2845,42 +2665,7 @@ function LawnHealthCard({ customerId, scores, initialScores, photos, beforeAfter
         </div>
       )}
 
-      {/* Before / After Slider */}
-      {beforeAfter && (
-        <div style={{ marginTop: 18 }}>
-          <div style={{
-            padding: '6px 10px', borderRadius: 8, background: PORTAL_SHELL.soft, border: `1px solid ${PORTAL_SHELL.softBorder}`, color: B.glassNavy, fontSize: 14, fontWeight: 700, marginLeft: -10, marginBottom: 8,
-            display: 'flex', justifyContent: 'space-between', alignItems: 'center',
-          }}>
-            <span>Before &amp; After</span>
-            {beforeAfter.improvement?.overall != null && beforeAfter.improvement.overall > 0 && (
-              <span style={{
-                fontSize: 14, fontWeight: 700, color: B.glassNavy,
-                background: `${B.green}12`, padding: '2px 8px', borderRadius: 6,
-              }}>
-                +{beforeAfter.improvement.overall} pts improvement
-              </span>
-            )}
-          </div>
-          <BeforeAfterSlider beforeAfter={beforeAfter} />
-          {beforeAfter.improvement?.daysSinceStart > 0 && (
-            <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 6, textAlign: 'center' }}>
-              {beforeAfter.improvement.daysSinceStart} days of progress
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* Before/After fallback for single assessment */}
-      {!beforeAfter && (
-        <div style={{ marginTop: 18 }}>
-          <PortalInlineState
-            icon="camera"
-            title="Before and after photos coming soon"
-            message="Comparison photos will appear after there are enough lawn assessments to show progress."
-          />
-        </div>
-      )}
+      <ProgressSliderCard slider={progressSlider} embedded />
 
       {/* Neighbor comparison */}
       {neighborBenchmark && neighborBenchmark.percentile && (
@@ -13783,7 +13568,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                                 scores={lawnHealth.scores}
                                 initialScores={lawnHealth.initialScores}
                                 photos={lawnHealth.photos}
-                                beforeAfter={lawnHealth.beforeAfter}
+                                progressSlider={lawnHealth.progressSlider}
                                 trend={lawnHealth.trend}
                                 recommendations={lawnHealth.recommendations}
                                 seasonalContext={lawnHealth.seasonalContext}
@@ -13835,7 +13620,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                 scores={lawnHealth.scores}
                 initialScores={lawnHealth.initialScores}
                 photos={lawnHealth.photos}
-                beforeAfter={lawnHealth.beforeAfter}
+                progressSlider={lawnHealth.progressSlider}
                 trend={lawnHealth.trend}
                 recommendations={lawnHealth.recommendations}
                 seasonalContext={lawnHealth.seasonalContext}

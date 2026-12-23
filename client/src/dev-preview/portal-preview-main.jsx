@@ -703,7 +703,7 @@ Object.assign(api, {
 
   // lawn health
   getLawnHealth: async () => ({
-    scores: null, initialScores: null, hasLawnCare: false, photos: [], beforeAfter: null,
+    scores: null, initialScores: null, hasLawnCare: false, photos: [], progressSlider: null,
     trend: [], recommendations: null, assessmentCount: 0, nextMilestone: null,
     seasonalContext: null, neighborBenchmark: null, mowingHeight: null,
   }),
