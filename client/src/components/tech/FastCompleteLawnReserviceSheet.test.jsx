@@ -118,7 +118,7 @@ const where = (product, ...names) => {
   for (const name of names.length ? names : ['Front lawn']) fireEvent.click(within(whereGroup(product)).getByRole('button', { name }));
 };
 const wherePressed = (product) => within(whereGroup(product)).getAllByRole('button').filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.textContent);
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
   fireEvent.click(completeButton());
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
@@ -706,7 +706,7 @@ describe('+ Other product is lawn-aware', () => {
     expect(within(group('Lawn products')).getByRole('button', { name: /Wetting Agent X/ })).toBeTruthy();
     expect(within(picker).queryByText('Ant Bait Station')).toBeNull();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
-    fireEvent.click(within(picker).getByRole('button', { name: 'Show other products' }));
+    fireEvent.click(within(picker).getByRole('button', { name: 'More' }));
     expect(within(group('Other products')).getByRole('button', { name: /Ant Bait Station/ })).toBeTruthy();
     expect(within(picker).queryByText('Yard Sign')).toBeNull();
   });
@@ -861,7 +861,7 @@ describe('the /complete body', () => {
     expect(body.products[1]).toMatchObject({ productId: 'talak', totalAmount: 0.5, amountUnit: 'fl_oz', applicationMethod: 'broadcast_spray' });
   });
 
-  test('after Complete the saved view shows the summary, and Next stop closes the sheet', async () => {
+  test('after Complete the saved view lists no products, and Next stop closes the sheet', async () => {
     const onCompleted = vi.fn();
     const request = makeRequest();
     await openSheet(request, { onCompleted });
@@ -872,8 +872,8 @@ describe('the /complete body', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     where('Celsius WG');
     fireEvent.click(completeButton());
-    expect(await screen.findByText('Celsius WG · Dollarweed')).toBeTruthy();
-    expect(screen.getByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(await screen.findByRole('heading', { name: 'Lawn re-service complete' })).toBeTruthy();
+    expect(screen.queryByText('Celsius WG · Dollarweed')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Next stop' }));
     expect(onCompleted).toHaveBeenCalled();
   });
@@ -1019,7 +1019,7 @@ describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard
       },
     });
     await readyVisit(request);
-    const completeBtn = screen.getByRole('button', { name: 'Complete lawn re-service' });
+    const completeBtn = screen.getByRole('button', { name: 'Send and finish' });
     expect(completeBtn.disabled).toBe(true);
     expect(screen.getByText('Confirm report details reviewed above before sending.')).toBeTruthy();
 
@@ -1028,7 +1028,7 @@ describe('Phase 1 handoff, 60-second Undo Send, and Tech #2 30-day preview guard
 
     fireEvent.click(completeBtn);
     await screen.findByRole('status', { name: 'Undo send countdown' });
-    expect(screen.getByRole('button', { name: 'Undo / Edit' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send now' })).toBeTruthy();
     expect(request.calls.filter((c) => c.path.endsWith('/stage-complete'))).toHaveLength(1);
     expect(request.calls.filter((c) => c.path.endsWith('/complete'))).toHaveLength(0);

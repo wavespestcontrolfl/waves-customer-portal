@@ -36,7 +36,7 @@ export default function OnboardingCard({ available, base, visitSearch = '' }) {
     <div className="tf-card-main">
       <h2>{outstandingLabel(outstanding.length)}</h2>
       <p className="tf-muted">Next: {outstanding[0].title}</p>
-      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(base, visitSearch, outstanding[0])}>Open {outstanding[0].title}</Link></div>
+      <div className="tf-actions"><Link className="tf-button tf-primary" to={onboardingLink(base, visitSearch, outstanding[0])}>Open</Link></div>
     </div>
   </section>;
 }

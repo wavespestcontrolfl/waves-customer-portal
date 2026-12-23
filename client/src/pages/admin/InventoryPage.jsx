@@ -2545,7 +2545,8 @@ function RestockRequestRow({
 
 // Everything else the office may want to know about a request, in the order they ask it.
 function RestockRequestFacts({ request }) {
-  const vendorHref = safeExternalHref(request.vendorProductUrl);
+  const productHref = safeExternalHref(request.vendorProductUrl);
+  const vendorHref = productHref || safeExternalHref(request.vendorSearchUrl);
   const visitDay = formatETDateOnly(request.scheduledDate, { month: "short", day: "numeric" });
   const facts = [
     request.shortName && request.shortName !== request.productName && request.productName,
@@ -2561,7 +2562,7 @@ function RestockRequestFacts({ request }) {
       {vendorHref && (
         <a href={vendorHref} target="_blank" rel="noopener noreferrer"
           className="inline-flex min-h-11 items-center underline underline-offset-2">
-          Open order page ↗
+          {productHref ? "Open order page" : `Find it at ${request.vendor}`} ↗
         </a>
       )}
     </div>

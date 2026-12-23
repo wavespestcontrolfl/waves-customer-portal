@@ -30,6 +30,7 @@
  * sent and no bell rings; logs carry counts only, never an address or a name.
  */
 
+const { notHeldBySecondPhoneSql } = require('./call-second-phone');
 const db = require('../models/db');
 const logger = require('./logger');
 const {
@@ -177,6 +178,7 @@ function sameLocality(call, home) {
 async function communityFromCalls(home) {
   const calls = await whereNotSandboxCall(db('call_log'), 'source')
     .where({ customer_id: home.customer_id })
+    .whereRaw(notHeldBySecondPhoneSql())
     .whereRaw("btrim(coalesce(ai_extraction_enriched #>> '{property,service_address,subdivision_or_community}', '')) <> ''")
     .orderBy('created_at', 'desc')
     .limit(20)

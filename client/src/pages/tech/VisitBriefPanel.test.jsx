@@ -137,11 +137,11 @@ describe('VisitBriefPanel', () => {
     const onRetry = vi.fn();
     render(
       <VisitBriefPanel
-        stop={stopOf(BASE_SERVICE)} detail={detailFor({})} request={vi.fn(async () => ({}))}
+        stop={stopOf({ ...BASE_SERVICE, customer_id: 'cust-1' })} detail={detailFor({})} request={vi.fn(async () => ({}))}
         onRetry={onRetry} onPhotos={vi.fn()} onProject={vi.fn()} onZone={vi.fn()} onLead={vi.fn()}
       />,
     );
-    expect(infoCard.props).toMatchObject({ serviceId: 'svc-1' });
+    expect(infoCard.props).toMatchObject({ serviceId: 'svc-1', customerId: 'cust-1' });
     infoCard.props.onChanged();
     expect(onRetry).toHaveBeenCalledOnce();
   });
@@ -705,7 +705,7 @@ describe('VisitBriefPanel', () => {
       visitCloseoutPacket: { id: 'packet', status: 'processing' } };
     const onProject = vi.fn();
     render(<VisitBriefPanel stop={stopOf(service)} detail={detailFor({})} onProject={onProject} />);
-    const open = screen.getByRole('button', { name: 'Open closeout' });
+    const open = screen.getByRole('button', { name: 'Closeout' });
     expect(open).toBeEnabled();
     fireEvent.click(open);
     expect(onProject).toHaveBeenCalledWith(service);
@@ -716,7 +716,7 @@ describe('VisitBriefPanel', () => {
       has_service_record: false, visitCloseoutPacket: null };
     const onProject = vi.fn();
     render(<VisitBriefPanel stop={stopOf(service)} detail={detailFor({})} onProject={onProject} />);
-    const open = screen.getByRole('button', { name: 'Open closeout' });
+    const open = screen.getByRole('button', { name: 'Closeout' });
     expect(open).toBeEnabled();
     fireEvent.click(open);
     expect(onProject).toHaveBeenCalledWith(service);
@@ -726,7 +726,7 @@ describe('VisitBriefPanel', () => {
     const onProject = vi.fn();
     render(<VisitBriefPanel stop={stopOf({ ...BASE_SERVICE, status })} detail={detailFor({})}
       onRetry={vi.fn()} onPhotos={vi.fn()} onProject={onProject} onZone={vi.fn()} onLead={vi.fn()} />);
-    const report = screen.getByRole('button', { name: /Report|Completed|Sent|Continue|Open closeout/ });
+    const report = screen.getByRole('button', { name: /Report|Completed|Sent|Continue|Closeout/ });
     expect(report).toBeDisabled();
     fireEvent.click(report);
     expect(onProject).not.toHaveBeenCalled();

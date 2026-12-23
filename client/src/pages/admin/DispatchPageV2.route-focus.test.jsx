@@ -111,7 +111,7 @@ describe('DispatchPageV2 RouteFocus integration', () => {
 
     const hero = await screen.findByTestId('route-focus');
     expect(within(hero).getByRole('heading', { name: '5518 Tidewater Loop' })).toBeInTheDocument();
-    expect(within(hero).getByTestId('schedule-access-line')).toHaveTextContent('#4812');
+    expect(within(hero).getByTestId('stop-brief')).toHaveTextContent('#4812');
 
     // Close out opens CompletionPanel for an active stop (shouldOpenMobileCompletion = true)
     fireEvent.click(within(hero).getByRole('button', { name: 'Close out' }));
@@ -143,7 +143,7 @@ describe('DispatchPageV2 RouteFocus integration', () => {
     renderPage({ role: 'admin', isMobile: true });
 
     const hero = await screen.findByTestId('route-focus');
-    fireEvent.click(await within(hero).findByRole('button', { name: 'Order Taurus SC' }));
+    fireEvent.click(await within(hero).findByRole('button', { name: 'Add Taurus SC' }));
     await waitFor(() => expect(screen.getAllByLabelText('1 on the order list')).toHaveLength(2));
     expect(within(hero).getAllByLabelText('1 on the order list')).toHaveLength(1);
   });

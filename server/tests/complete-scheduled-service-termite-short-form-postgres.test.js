@@ -1,7 +1,7 @@
 /**
- * The termite treatment short form's body through the real completeScheduledService transaction: a foam visit
+ * The termite, trapping and mosquito short forms' bodies through the real completeScheduledService transaction: a foam visit
  * with no termite type, no feet and no activity score completes, writes no activity point, and keeps its typed
- * findings; a trench visit still needs its feet and the posted notice. Runs against a migrated, private Postgres.
+ * findings; a trench visit still needs its feet and the posted notice; an inspection completes from its four taps. Runs against a migrated, private Postgres.
  *
  * Wiring copied from complete-scheduled-service-invoiced-visit-postgres.test.js.
  */
@@ -99,15 +99,15 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
-const complete = (f, values, products = []) => require('../services/complete-scheduled-service').completeScheduledService({
+const complete = (f, values, products = [], type = 'termite_treatment', quoted = undefined, extra = {}) => require('../services/complete-scheduled-service').completeScheduledService({
   serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
   body: {
     visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products, completionPhotos: [], customerInteraction: 'not_home', techTips: [],
-    structuredFindings: { type: 'termite_treatment', values }, sendCompletionSms: false, requestReview: false,
+    structuredFindings: { type, values, quoted }, sendCompletionSms: false, requestReview: false, ...extra,
   },
 });
 
-postgres('the termite treatment short form, through the real completion', () => {
+postgres('the termite short forms, through the real completion', () => {
   beforeAll(() => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
@@ -142,5 +142,68 @@ postgres('the termite treatment short form, through the real completion', () => 
       expect(stored).toMatchObject({ application_method: 'soil_drench', area_unit: 'linear_ft' });
       expect([Number(stored.total_amount), Number(stored.area_value ?? stored.linear_ft)]).toEqual([51.2, 160]);
     } finally { await cleanup(f); }
+  });
+
+  test('an inspection completes from its taps with an unknown type, and is refused without the posted notice', async () => {
+    const f = await seedVisit('termite_inspection');
+    const values = { areas_inspected: 'Garage, Attic', areas_not_inspected: 'None', termite_type: 'Unknown', activity_status: 'Active infestation', inspection_notice_affixed: 'Yes' };
+    try {
+      expect((await complete(f, { ...values, inspection_notice_affixed: 'No' }, [], 'termite_inspection')).status).toBe(400);
+      expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
+      // Text the app quoted from the note takes the full customer-copy screen.
+      const unsafe = await complete(f, { ...values, treatment_recommendation: 'Recommend a non-toxic treatment.' }, [], 'termite_inspection', ['treatment_recommendation']);
+      expect([unsafe.status, unsafe.body.code]).toEqual([422, 'typed_recommendations_banned_copy']);
+      const out = await complete(f, { ...values, treatment_recommendation: 'Recommend a liquid treatment.' }, [], 'termite_inspection', ['treatment_recommendation']);
+      expect(out.body).not.toHaveProperty('code');
+      expect(out.status).toBe(200);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      expect(JSON.stringify(record)).toContain('Garage, Attic');
+      expect(await mockPg('service_products').where({ service_record_id: record.id })).toEqual([]);
+    } finally { await cleanup(f); }
+  });
+
+  test('a trapping check keeps its counts, score and quoted lines; a refused recommendation stops it', async () => {
+    const f = await seedVisit('rodent_trapping');
+    const values = { species: 'Roof rat', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '2', trap_actions: 'Traps reset', trap_activity_locations: 'Two caught in the attic.' };
+    const send = (recommendations) => complete(f, values, [], 'rodent_trapping', ['trap_activity_locations', 'recommendations'], { activityScore: 2, recommendations });
+    try {
+      const refused = await send(['Recommend sealing the gap to stop the infestation.']);
+      expect([refused.status, refused.body.code]).toEqual([422, 'typed_recommendations_banned_copy']);
+      expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
+      const out = await send(['Recommend sealing the roof gap.']);
+      expect(out.body).not.toHaveProperty('code');
+      expect(out.status).toBe(200);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      const notes = typeof record.structured_notes === 'string' ? JSON.parse(record.structured_notes) : record.structured_notes;
+      expect(notes.formRecommendations).toEqual(['Recommend sealing the roof gap.']);
+      expect(JSON.stringify(record)).toContain('Two caught in the attic.');
+      expect((await mockPg('service_activity_scores').where({ customer_id: f.customerId })).map((row) => Number(row.score))).toEqual([2]);
+    } finally { await cleanup(f); }
+  });
+
+  test('a mosquito plan visit and a one-time spray complete with no mosquito level, and keep their amounts', async () => {
+    const [plan, event] = [await seedVisit('mosquito_monthly'), await seedVisit('mosquito_one_time')];
+    const poly = await mockPg('products_catalog').where({ name: 'Suspend Polyzone' }).first('id');
+    const row = (applicationArea) => ({ productId: poly.id, applicationMethod: 'foliar_spray', totalAmount: 4.7, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal', applicationArea, targets: ['Mosquitoes'], areaValue: 6500, areaUnit: 'sqft' });
+    const recommendations = ['Recommend cleaning the back gutters.'];
+    try {
+      const planned = await complete(plan, null, [row('Shrubs / landscape beds')], null, undefined, {
+        structuredFindings: undefined, recommendations, structuredObservations: ['Breeding source could not be removed'],
+        protocolActionsCompleted: ['Directed barrier treatment'], areasServiced: ['Shrubs / landscape beds'],
+      });
+      expect(planned.body).not.toHaveProperty('code');
+      expect(planned.status).toBe(200);
+      const sprayed = await complete(event, { standing_water: 'No', treatment_completed: 'Barrier treatment' }, [row('Backyard')], 'mosquito_event', ['recommendations'], { recommendations });
+      expect(sprayed.body).not.toHaveProperty('code');
+      expect(sprayed.status).toBe(200);
+      for (const f of [plan, event]) {
+        const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+        const notes = typeof record.structured_notes === 'string' ? JSON.parse(record.structured_notes) : record.structured_notes;
+        expect(notes.formRecommendations).toEqual(recommendations);
+        const [stored] = await mockPg('service_products').where({ service_record_id: record.id });
+        expect([stored.application_method, Number(stored.total_amount), stored.amount_unit, Number(stored.area_value), stored.area_unit]).toEqual(['foliar_spray', 4.7, 'fl_oz', 6500, 'sqft']);
+        if (f === plan) expect(notes.formObservations).toEqual(['Breeding source could not be removed']);
+      }
+    } finally { await cleanup(plan); await cleanup(event); }
   });
 });

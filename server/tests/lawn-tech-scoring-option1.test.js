@@ -146,7 +146,6 @@ jest.mock('../config/feature-gates', () => ({
   lawnPhotoLabelPickLive: jest.fn(() => false),
   lawnPhotoLightMatchLive: jest.fn(() => false),
   lawnScoreScaleV2Live: jest.fn(() => mockGates.GATE_LAWN_SCORE_SCALE_V2 === true),
-  lawnNoSeasonBoostLive: jest.fn(() => true),
 }));
 jest.mock('../middleware/admin-auth', () => {
   const actual = jest.requireActual('../middleware/admin-auth');
@@ -260,8 +259,7 @@ describe('Option 1 tech scoring mode on POST /assess', () => {
     expect(res.body.success).toBe(true);
     expect(res.body.scoringMode).toBe('tech');
     expect(res.body.aiAvailable).toBe(false);
-    expect(res.body.displayScores).toBeNull();
-    expect(res.body.overallScore).toBeNull();
+    for (const key of ['displayScores', 'adjustedScores', 'overallScore']) expect(res.body).not.toHaveProperty(key);
     expect(res.body.analyzedCount).toBe(0);
     expect(res.body.assessment.score_scale).toBe(2);
 
@@ -329,26 +327,6 @@ describe('Option 1 tech scoring mode on POST /assess', () => {
 });
 
 describe('Option 1 confirm provenance on tech_scored runs', () => {
-  test('confirmScores confirms all 4 tech entries with calibrationEligible: false', () => {
-    const decision = visitScores.confirmScores(
-      { id: 'la-tech-1', score_scale: 2, adjusted_scores: {}, confirmed_by_tech: false },
-      { id: 'run-tech-1', status: 'tech_scored', scores_adjusted: null, reconciliation: JSON.stringify({ score_source: 'tech' }) },
-      { turf_density: 80, weed_suppression: 75, color_health: 80, stress_damage: 80 },
-      { scoreValue: (v) => (v == null ? null : Number(v)), calculateOverallScore: (s) => Math.round((s.turf_density + s.weed_suppression + s.color_health + s.stress_damage) / 4) },
-    );
-
-    expect(decision.confirmed).toBe(true);
-    expect(decision.calibrationEligible).toBe(false);
-    expect(decision.finalScores).toMatchObject({
-      turf_density: 80,
-      weed_suppression: 75,
-      color_health: 80,
-      stress_damage: 80,
-    });
-    expect(decision.finalScores.fungus_control).toBeGreaterThanOrEqual(80);
-    expect(decision.finalScores.thatch_level).toBeGreaterThanOrEqual(80);
-  });
-
   test('confirmRun preserves score_source: tech in reconciliation.confirmation', async () => {
     const trx = (table) => {
       if (table === 'lawn_assessments') {
@@ -403,25 +381,13 @@ describe('Option 1 confirm provenance on tech_scored runs', () => {
 
     await visitRuns.confirmRun({
       assessmentId: 'la-confirm-1',
-      adjustedScores: { turf_density: 80, weed_suppression: 65, color_health: 80, stress_damage: 75 },
       technicianId: 'tech-1',
-      scoreValue: (v) => (v == null ? null : Number(v)),
-      calculateOverallScore: (s) => Math.round((s.turf_density + s.weed_suppression + s.color_health + s.stress_damage) / 4),
     }, trx);
 
     expect(updatedRuns.length).toBeGreaterThanOrEqual(1);
     const savedRec = JSON.parse(updatedRuns[0].reconciliation);
     expect(savedRec.score_source).toBe('tech');
-    expect(savedRec.confirmation).toMatchObject({
-      score_source: 'tech',
-      calibration_eligible: false,
-      final_scores: expect.objectContaining({
-        turf_density: 80,
-        weed_suppression: 65,
-        color_health: 80,
-        stress_damage: 75,
-      }),
-    });
+    expect(savedRec.confirmation).toEqual({ score_source: 'tech', calibration_eligible: false, technician_id: 'tech-1' });
   });
 });
 
@@ -489,8 +455,7 @@ describe('background lighting tagger', () => {
     });
     expect(res.status).toBe(200);
     expect(res.body.scoringMode).toBe('tech');
-    expect(res.body.displayScores.score_source).toBe('tech');
-    expect(res.body.displayScores.turf_density).toBeNull();
+    expect(res.body).not.toHaveProperty('displayScores');
     expect(lightingTagger.scheduleVisitPhotoLighting).toHaveBeenCalledWith(expect.objectContaining({
       runId: null,
       photoIds: expect.any(Array),
@@ -561,12 +526,9 @@ describe('background lighting tagger', () => {
     }));
     const commonArgs = {
       assessmentId: 'la-confirm-1',
-      adjustedScores: { turf_density: 68, weed_suppression: 68, color_health: 68, stress_damage: 68 },
       review: {},
       technicianId: 'tech-1',
       propertyHistoryEnabled: true,
-      scoreValue: (v) => Number(v),
-      calculateOverallScore: () => 68,
     };
     try {
       // 1. Tech-scored run -> autoResetPreTechBaseline: true

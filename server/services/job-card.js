@@ -69,6 +69,7 @@ const { isConsultation } = require('./truck-kit');
 const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
 const { loadLawnGrass } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
+const { lawnDoseForCard } = require('./lawn-dose-plan');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -350,8 +351,12 @@ function textsWindow(scheduledDate, now = new Date()) {
 const TEXTS_MAX = 3;
 const TEXTS_PAGE = 25;
 async function loadTextsSince(dbh, customerId, scheduledDate, now = new Date()) {
-  const { since, until } = textsWindow(scheduledDate, now);
+  const { since: windowSince, until } = textsWindow(scheduledDate, now);
   try {
+    // Nothing from before the last completed service (owner 2026-12-23).
+    const lastDay = await require('./tech-visit-texts').lastServiceDay(dbh, { customer_id: customerId, scheduled_date: scheduledDate });
+    const lastStart = lastDay ? parseETDateTime(`${lastDay}T00:00`) : windowSince;
+    const since = lastStart > windowSince ? lastStart : windowSince;
     // Typed reactions are dropped in SQL; a tapback that only its body
     // gives away is dropped here, so pages are read until three real texts
     // are kept or the window itself runs out — no run of reactions hides
@@ -1539,7 +1544,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
         planMix: item.mix || null,
         substitutedFor: item.substitution?.originalProductName || null,
         // The plan's own per-line state: a v13 line it marks unavailable (no linked row) gets no spreader number.
-        planUnavailable: Boolean(item.unavailable),
+        planUnavailable: Boolean(item.unavailable), unavailable: item.unavailable, gateNotes: item.gateNotes,
         // A spot row's own staged rate (the plan gives it no mix): the spreader number reads it before any fallback.
         planSpot: item.spot,
         // Only the primary lawn plan's lines take the "Use" tick: the ids ride to the plan engine, never to an add-on's protocol.
@@ -2178,6 +2183,7 @@ async function buildProductCards({ facts, lines, verdicts, packSizes, blocked = 
       forecastGap: verdict.forecastGap,
       ...(verdict.action ? { verdictAction: verdict.action } : {}),
       planned,
+      ...lawnDoseForCard(facts, line, isTankMixable),
       // A chemical area add-on's label text (rate, area, limit, safety).
       governed,
       // The plan's requirement for the shortage line — never an actionable
@@ -2348,6 +2354,19 @@ function stockLeft(item, optional) {
   return item.lowWhy ? { hold: false, share: share(4 * item.lowAt), note: `Low stock, ${lowDetail(item)}` } : null;
 }
 
+// What the visit takes along, for the Truck page: each planned product once. One used by two applications (the service and
+// an add-on) is their total, and has no amount unless the plan states one for both.
+function plannedProducts(selected) {
+  const byId = new Map();
+  for (const { productId, name, need, inventory } of selected.map(stockItem)) {
+    const amount = need > 0 ? need : null;
+    const had = byId.get(productId);
+    if (had) had.need = had.need && amount ? had.need + amount : null;
+    else byId.set(productId, { productId, name, need: amount, unit: String(inventory?.unit || '').replace(/_/g, ' ') });
+  }
+  return [...byId.values()];
+}
+
 function stockTiles(merged) {
   const planned = merged.filter((line) => line.selected !== false);
   const plannedIds = new Set(planned.map((line) => String(line.product.id)));
@@ -2391,7 +2410,7 @@ function dispatchReadiness({ facts, lines, products = [], blocks, lawnGrass = nu
   });
   if (!tank.calibrated && needsCarrier) issues.push({ kind: 'carrier', status: 'unknown', label: 'No carrier rate' });
   issues.push(...planIssues({ blocks, lawnGrass, planReason, stockHeld: stock.some((issue) => issue.status === 'hold') }));
-  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged) };
+  return { serviceId: facts.serviceId, checkedAt: now.toISOString(), issues: issues.filter(Boolean), stock: stockTiles(merged), products: plannedProducts(selected) };
 }
 
 // The warnings beside a month-reference mix (owner 2026-11-26: warned, never blocked), every check that used to withhold it
@@ -2458,12 +2477,13 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
 
   // The spray-check limits are judged from the appointment start.
   const serviceInstant = serviceDayInstant(facts.scheduledDate, now, facts.windowStart);
-  const [paragraph, catalog, calibrations, systems, { isToday, hourly }] = await Promise.all([
+  const [paragraph, catalog, calibrations, systems, { isToday, hourly }, pestSizing] = await Promise.all([
     readinessOnly ? null : paragraphForVisit(facts),
     loadCatalog(dbh),
     loadRigCalibrations(dbh),
     loadRigSystems(dbh),
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
+    require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);
   const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
@@ -2542,7 +2562,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: cards,
-    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)),
+    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)), ...pestSizing,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,

@@ -47,6 +47,7 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
   fireEvent.click((await screen.findAllByRole("button", { name: "Call", description: /rings your phone first/ }))[0]);
   await cancel();
+  fireEvent.click(screen.getByRole("button", { name: "Call intelligence" }));
   const wrong = screen.getByRole("button", { name: "Wrong" });
   fireEvent.click(wrong);
   expect(question().getByRole("textbox")).toHaveValue("routing");
@@ -78,7 +79,7 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     let rerender;
     await act(async () => { ({ rerender } = render(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>)); });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
+      fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
     });
     // The Voicemail tab reads its own list (?voicemail=1) once it opens.
     if (view === "voicemail") await act(async () => { rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>); });
@@ -86,7 +87,7 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     const buttons = screen.getAllByRole("button", { name: "Call", description: /rings your phone first/ });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
-    expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
+    expect(screen.getByRole("dialog")).toHaveTextContent("(555) 555-0101");
     const changed = source === "reassigned secondary number" ? { ...call, customer_id: "different" } : { ...call, from_phone: "+15555550102" };
     if (filtered) history = changed;
     else recent = changed;

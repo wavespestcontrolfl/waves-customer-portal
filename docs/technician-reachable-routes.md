@@ -37,6 +37,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/call-recordings/proposals/:id/preview` | admin-call-recordings |
 | GET | `/api/admin/communications/agent-draft` | admin-communications |
 | POST | `/api/admin/communications/ai-draft` | admin-communications |
+| POST | `/api/admin/communications/attach` | admin-communications-attach |
 | GET | `/api/admin/communications/blocked-numbers` | admin-communications |
 | POST | `/api/admin/communications/customer-link` | admin-communications |
 | GET | `/api/admin/communications/link-library` | admin-communications |
@@ -93,6 +94,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/dispatch/:serviceId/field-finding-photo` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/lane-facts` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/lawn-reservice/fast-context` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/mosquito/fast-context` | admin-dispatch |
 | PATCH | `/api/admin/dispatch/:serviceId/note` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/pest-recap` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/pest-recap/context` | admin-dispatch |
@@ -116,6 +118,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/dispatch/:serviceId/reorder` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/reschedule` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/reschedule-options` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/rodent-trapping/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/schedule-followup` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/series-move-preview` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/standard-wording` | admin-dispatch |
@@ -123,6 +126,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/dispatch/:serviceId/status` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-rating-allowed` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tech-tips` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/termite-inspection/fast-context` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/termite-treatment/fast-context` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/tree-shrub/assess-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/tree-shrub/fast-context` | admin-dispatch |
@@ -288,6 +292,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/schedule/:serviceId/property-areas/fertilizer-map` | admin-property-service-areas#serviceRouter |
 | POST | `/api/admin/schedule/:serviceId/property-areas/lookup` | admin-property-service-areas#serviceRouter |
 | PUT | `/api/admin/schedule/:serviceId/property-areas/tree-shrub-sizes` | admin-property-service-areas#serviceRouter |
+| GET | `/api/admin/schedule/:visitId/prepaid-year` | admin-prepaid-year |
+| POST | `/api/admin/schedule/:visitId/prepaid-year` | admin-prepaid-year |
 | GET | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | POST | `/api/admin/schedule/:visitId/visit-notes` | admin-visit-notes |
 | GET | `/api/admin/schedule/annual-prepay-preview` | admin-schedule |
@@ -445,6 +451,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| GET | `/api/tech/truck-day` | tech-truck-day |
 | POST | `/api/tech/truck-photo-check` | tech-truck-photo-check |
 | POST | `/api/tech/truck-photo-check/:checkId/disagree` | tech-truck-photo-check |
 | POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |
@@ -477,11 +484,19 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/communications/call` | admin-communications |
 | POST | `/api/admin/communications/conversations/triage` | admin-communications |
 | GET | `/api/admin/leads/followup-queue` | admin-leads |
+| PUT | `/api/admin/notifications/:id/done` | admin-notifications |
+| GET | `/api/admin/portal-inbox` | admin-portal-inbox |
+| GET | `/api/admin/portal-inbox/messages/:id` | admin-portal-inbox |
+| POST | `/api/admin/portal-inbox/messages/:id/handled` | admin-portal-inbox |
+| POST | `/api/admin/portal-inbox/reply` | admin-portal-inbox |
+| GET | `/api/admin/portal-inbox/summary` | admin-portal-inbox |
+| PATCH | `/api/admin/requests/:id` | admin-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | DELETE | `/api/admin/voicemail/:id/done` | admin-voicemail |
 | POST | `/api/admin/voicemail/:id/done` | admin-voicemail |
 | GET | `/api/admin/voicemail/returned` | admin-voicemail |
 | GET | `/api/admin/voicemail/summary` | admin-voicemail |
 | GET | `/api/ai/admin/calls` | ai-assistant |
+| PUT | `/api/ai/admin/escalations/:id` | ai-assistant |
 
 ## Open today, closed at the flip
 
@@ -584,6 +599,10 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/inventory/service-usage` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | DELETE | `/api/admin/inventory/service-usage/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/inventory/service-usage/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/inventory/tech-cart` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/tech-cart/:id/count` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/tech-cart/lines` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/tech-cart/order` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/unit-review` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/unit-review/:productId/fix` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/vendors` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |

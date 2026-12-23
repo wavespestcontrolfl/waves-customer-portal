@@ -360,7 +360,7 @@ async function main() {
           await mark.click();
           await marks.getByRole('img', { name: 'Treated area', exact: true }).click();
           await marks.getByText('1 mark', { exact: true }).waitFor();
-          await marks.getByRole('button', { name: 'Save marks', exact: true }).click();
+          await marks.getByRole('button', { name: 'Save', exact: true }).click();
           await marks.waitFor({ state: 'detached' });
           const markWrites = state.writes.filter((write) => write.endpoint.endsWith('/photo-marks'));
           assert.equal(markWrites.length, 1);

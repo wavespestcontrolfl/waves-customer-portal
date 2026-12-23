@@ -596,6 +596,51 @@ describe("Email draft and navigation preservation", () => {
     expect(other).toBeEnabled();
   });
 
+  it("words typed before an AI draft can come back, and details nobody mentioned are named", async () => {
+    draftResponse = async () => response({ reply_draft: "It is $39 a month.", check: ["$39"] });
+    mount(); const reply = await open(a);
+    fireEvent.change(reply, { target: { value: "My own words" } });
+    fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+    expect(await screen.findByText(/Check before sending, not in this conversation or our records: \$39\./)).toBeInTheDocument();
+    expect(reply).toHaveValue("It is $39 a month.");
+    fireEvent.click(screen.getByRole("button", { name: /^Send$/ }));
+    expect(screen.getByRole("button", { name: "Undo AI draft" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    fireEvent.click(screen.getByRole("button", { name: "Undo AI draft" }));
+    expect(reply).toHaveValue("My own words");
+    expect(screen.queryByText(/AI draft loaded/)).toBeNull();
+    fireEvent.change(reply, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+    expect(await screen.findByText(/AI draft loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo AI draft" })).toBeNull();
+  });
+
+  it("names a file that stays behind in the Gmail draft", async () => {
+    draftResponse = async () => response({ reply_draft: "Please see the attached.", files_in_gmail: ["Quote.pdf"] });
+    mount(); const reply = await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+    await waitFor(() => expect(reply).toHaveValue("Please see the attached."));
+    expect(screen.getByRole("alert")).toHaveTextContent("Only in the Gmail draft, not in this reply: Quote.pdf.");
+  });
+
+  it("an email with a waiting draft says so, and AI draft brings that one until there are words in the box", async () => {
+    const asked = () => JSON.parse(fetch.mock.calls.filter(([url]) => String(url).endsWith("/ai-draft")).at(-1)[1].body);
+    a.draft_ready = true;
+    try {
+      mount(); expect(await screen.findByText("Draft ready")).toBeInTheDocument();
+      const reply = await open(a);
+      expect(screen.getByText(/^Draft ready\. Tap AI draft/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+      await waitFor(() => expect(reply).toHaveValue("Synthetic AI suggestion"));
+      expect(asked()).toEqual({ useReady: true });
+      expect(screen.queryByText(/^Only in the Gmail draft/)).toBeNull();
+      expect(screen.queryByText(/^Draft ready/)).toBeNull();
+      await waitFor(() => expect(screen.getByRole("button", { name: "AI draft" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+      await waitFor(() => expect(asked()).toEqual({ useReady: false }));
+    } finally { delete a.draft_ready; }
+  });
+
   it("does not restore a discarded reply when an AI draft returns late", async () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });

@@ -333,8 +333,8 @@ function BuildAssessmentForm({ assessment, beforeComplete }) {
         {building ? 'Reading the photos. This can take a minute.' : `${missing || `${picked.length} of ${photos.length} photos picked.`}${limitNote}`}
       </p>
       {run.state === 'failed' && <ActionFeedback error className="tech-visit-feedback">{run.error}</ActionFeedback>}
-      <Button {...actionLook(beforeComplete)} onClick={build} loading={building} disabled={Boolean(missing)}>
-        Build assessment
+      <Button aria-label="Build assessment" {...actionLook(beforeComplete)} onClick={build} loading={building} disabled={Boolean(missing)}>
+        Build
       </Button>
     </>
   );
@@ -423,7 +423,7 @@ function SheetBody({ service, request, recorded, submission, locked, photos, dic
   const assessment = useVisitAssessment(service?.id, request);
   if (submission.done) {
     return (
-      <SavedView reviewCode={false} service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView reviewCode={false} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <VisitAssessment title="Send assessment" assessment={assessment} />
       </SavedView>
     );

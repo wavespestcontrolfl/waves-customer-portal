@@ -49,7 +49,7 @@ describe('next-step picker retirement (owner ruling 2026-09-27)', () => {
   });
 
   test('required fields exist and validate', () => {
-    expect(REQUIRED_FINDINGS_FIELDS.mosquito_event).toEqual(['activity_level', 'standing_water']);
+    expect(REQUIRED_FINDINGS_FIELDS.mosquito_event).toEqual(['standing_water']);
     expect(REQUIRED_FINDINGS_FIELDS.palm_injection).toEqual(['palm_condition']);
     expect(REQUIRED_FINDINGS_FIELDS.one_time_lawn_treatment).toEqual(['lawn_condition']);
     expect(REQUIRED_FINDINGS_FIELDS.wildlife_trapping).toEqual(['target_animal']);
@@ -57,7 +57,7 @@ describe('next-step picker retirement (owner ruling 2026-09-27)', () => {
       type: 'mosquito_event', values: {}, expectedType: 'mosquito_event', enforceRequired: true,
     });
     expect(missing.ok).toBe(false);
-    expect(missing.missing).toEqual(expect.arrayContaining(['activity_level', 'standing_water']));
+    expect(missing.missing).toEqual(['standing_water']);
   });
 });
 

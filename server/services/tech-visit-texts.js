@@ -1,8 +1,8 @@
 /**
  * Technician Visit Brief: the customer's texts since the last visit (GATE_TECH_VISIT_TEXTS).
  *
- * Read-only. One customer, one window (textWindowStart: ET midnight of the day of the customer's last completed visit, or of 7
- * days before the visit date when that reaches further back, never more than 120 days; up to now), sms_log only: no call_log,
+ * Read-only. One customer, one window (textWindowStart: ET midnight of the day of the customer's last completed service, never more
+ * than 120 days back, or of 7 days before the visit date when there is none; up to now), sms_log only: no call_log,
  * no transcript, no model call. Every row is sorted into one of three bins by textVerdict():
  *   show    a plain customer reply, or an office text of a visit-related type with no money word in it;
  *   hidden  money or unknown: counted, the body never leaves this module;
@@ -24,7 +24,7 @@ const psl = require('psl');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 
 const WINDOW_DAYS = 7;
-// Owner 2026-11-27: "any text from the last visit or 7 days before the visit". The window never reaches past this.
+// The window never reaches past this, however old the last service is.
 const MAX_WINDOW_DAYS = 120;
 const MAX_TEXTS = 40;
 const PAGE_SIZE = 200;
@@ -358,44 +358,40 @@ function windowStart(scheduledDate) {
   return parseETDateTime(`${etDateString(addETDays(noon, -WINDOW_DAYS))}T00:00`);
 }
 
-// Where the texts start (owner 2026-11-27): ET midnight of the customer's last completed visit before the viewed day (a
-// completed record or a completed appointment, the later of the two), or the 7-day start when that is earlier, never earlier than MAX_WINDOW_DAYS before the visit. A record of the viewed day is not "the
-// last visit". No earlier visit, or a failed read, keeps the 7-day start.
+// The ET day of the customer's last completed service of any type before the viewed day: a completed record or a completed
+// appointment (one can exist without the other), the later of the two. null = none, or either read failed: a partial answer could
+// name an older day. A service of the viewed day is not "the last service".
+async function lastServiceDay(db, svc) {
+  const day = dateOnlyString(svc.scheduled_date);
+  if (!day || !svc.customer_id) return null;
+  try {
+    const record = await db('service_records')
+      .where('customer_id', svc.customer_id)
+      .whereRaw("COALESCE(status, 'completed') = 'completed'")
+      .where('service_date', '<', day)
+      .max('service_date as last')
+      .first();
+    const visit = await db('scheduled_services')
+      .where('customer_id', svc.customer_id)
+      .where('status', 'completed')
+      .where('scheduled_date', '<', day)
+      .max('scheduled_date as last')
+      .first();
+    return [record, visit].map((row) => (row?.last ? dateOnlyString(row.last) : null)).filter(Boolean).sort().pop() || null;
+  } catch {
+    return null;
+  }
+}
+
+// Where the texts start (owner 2026-12-23: only messages since the last completed service): ET midnight of that service's day, never
+// earlier than MAX_WINDOW_DAYS before the visit. No earlier service, or a failed read, keeps the 7-day start.
 async function textWindowStart(db, svc) {
   const sevenDay = windowStart(svc.scheduled_date);
-  if (!sevenDay || !svc.customer_id) return sevenDay;
-  const day = dateOnlyString(svc.scheduled_date);
-  const noon = parseETDateTime(`${day}T12:00`);
-  const floor = parseETDateTime(`${etDateString(addETDays(noon, -MAX_WINDOW_DAYS))}T00:00`);
-  // Two sources: a completed record, and a completed appointment (one can exist without the other). The later day wins.
-  // Either read failing keeps the 7-day start: a partial answer could name an older day and widen the window.
-  let failed = false;
-  const lastOf = async (read) => {
-    try {
-      const row = await read();
-      return row?.last ? dateOnlyString(row.last) : null;
-    } catch {
-      failed = true;
-      return null;
-    }
-  };
-  const fromRecords = await lastOf(() => db('service_records')
-    .where('customer_id', svc.customer_id)
-    .whereRaw("COALESCE(status, 'completed') = 'completed'")
-    .where('service_date', '<', day)
-    .max('service_date as last')
-    .first());
-  const fromVisits = await lastOf(() => db('scheduled_services')
-    .where('customer_id', svc.customer_id)
-    .where('status', 'completed')
-    .where('scheduled_date', '<', day)
-    .max('scheduled_date as last')
-    .first());
-  if (failed) return sevenDay;
-  const last = [fromRecords, fromVisits].filter(Boolean).sort().pop() || null;
+  const last = sevenDay && await lastServiceDay(db, svc);
   if (!last) return sevenDay;
+  const noon = parseETDateTime(`${dateOnlyString(svc.scheduled_date)}T12:00`);
+  const floor = parseETDateTime(`${etDateString(addETDays(noon, -MAX_WINDOW_DAYS))}T00:00`);
   const lastStart = parseETDateTime(`${last}T00:00`);
-  if (!(lastStart < sevenDay)) return sevenDay;
   return lastStart < floor ? floor : lastStart;
 }
 
@@ -517,4 +513,4 @@ async function visitTexts(db, svc, { now = new Date(), sign = null, withPhotos =
   return { texts, hidden, since: etDateString(start) };
 }
 
-module.exports = { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft, sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceIds, hasLink, hasNumberRun, windowStart, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };
+module.exports = { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft, sequenceHeldIds, screenBodyForTechnician, readStoredCodes, textVerdict, hasMoneyWords, hasCardCredentials, isBillingBody, BILLING_NOTE, textForTechnician, isPieceOfNumber, incomingTextForTechnician, numberPieces, numberPieceIds, hasLink, hasNumberRun, windowStart, lastServiceDay, textWindowStart, visitTexts, WINDOW_DAYS, MAX_WINDOW_DAYS, MAX_TEXTS, MAX_PAGES, PAGE_SIZE };

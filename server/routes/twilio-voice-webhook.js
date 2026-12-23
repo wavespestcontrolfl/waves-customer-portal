@@ -124,6 +124,24 @@ async function findCustomerPhoneMatches(dbLike, phone) {
   return query.orderBy('updated_at', 'desc').limit(2);
 }
 
+// The customer to link a new inbound call to, and how the row says so: the main phone, else a second phone staff saved.
+async function findCallerCustomer(dbLike, phone) {
+  return require('../services/call-second-phone').callerMatch(dbLike, phone, await findSingleCustomerByPhone(dbLike, phone));
+}
+// The same while it rings, from the main-phone matches already read. A failed read never costs the caller the call.
+async function ringingCaller(phone, mainPhoneMatches) {
+  if (mainPhoneMatches.length > 1) {
+    logger.warn(`[voice] ${mainPhoneMatches.length} customers share caller phone ${maskPhone(phone)}; not auto-linking call_log`);
+    return { customer: null, linkStamp: {} };
+  }
+  try {
+    return await require('../services/call-second-phone').callerMatch(db, phone, mainPhoneMatches[0]);
+  } catch (err) {
+    logger.warn(`[voice] second-phone lookup failed: ${err.code || err.name || 'db_error'}`);
+    return { customer: null, linkStamp: {} };
+  }
+}
+
 async function findSingleCustomerByPhone(dbLike, phone) {
   const matches = await findCustomerPhoneMatches(dbLike, phone);
   if (matches.length === 1) return matches[0];
@@ -1504,10 +1522,7 @@ router.post('/voice', async (req, res) => {
 
     // Single customer match links call_log; 2+ matches still bypass screening.
     const customerPhoneMatches = replayedAnyChallenge ? [] : await findCustomerPhoneMatches(db, From);
-    let customer = customerPhoneMatches.length === 1 ? customerPhoneMatches[0] : null;
-    if (customerPhoneMatches.length > 1) {
-      logger.warn(`[voice] ${customerPhoneMatches.length} customers share caller phone ${maskPhone(From)}; not auto-linking call_log`);
-    }
+    const { customer, linkStamp } = await ringingCaller(From, customerPhoneMatches);
 
     let knownCaller = customerPhoneMatches.length > 0;
     let allUnknownTrigger = replayedScreen.replayedTrial;
@@ -1557,6 +1572,7 @@ router.post('/voice', async (req, res) => {
         addons: parseAddOnsForAudit(req.body.AddOns),
         ...preconnectScreenStamps({ screenDecision, allUnknownTrigger, smartTrigger, smartReason, silentVoicemailRoute }),
         ...promiseChaserEligibilityStamp(),
+        ...linkStamp,
       });
     await db.transaction(async (trx) => {
       // Same per-SID advisory lock as /call-status and /recording-status.
@@ -3899,7 +3915,7 @@ router.post('/recording-status', async (req, res) => {
             const fromPhone = toE164(recoveredFrom);
             const toPhone = toE164(recoveredTo);
             const numberConfig = TWILIO_NUMBERS.findByNumber(toPhone);
-            const customer = fromPhone ? await findSingleCustomerByPhone(trx, fromPhone) : null;
+            const { customer, linkStamp } = await findCallerCustomer(trx, fromPhone);
 
             const [created] = await trx('call_log').insert({
               customer_id: customer?.id || null,
@@ -3915,7 +3931,7 @@ router.post('/recording-status', async (req, res) => {
                 location: numberConfig?.label || 'unknown',
                 numberType: numberConfig?.type || 'unknown',
                 domain: numberConfig?.domain || null,
-                source: twilioCall ? 'twilio_recording_status_recovered' : 'twilio_studio_recording_status',
+                source: twilioCall ? 'twilio_recording_status_recovered' : 'twilio_studio_recording_status', ...linkStamp,
               }),
               ...recordingData,
             }, ['processing_generation']);
@@ -4482,7 +4498,6 @@ async function handleVoicemailDetected({ callLogId, customerNumber, callerIdNumb
     return;
   }
   const safeRow = row || {};
-  const safeCustomer = customer || {};
   const relatedCallId = foldVoiceMetadata(safeRow.metadata, {}).relatedCallId || null;
   // The customer number always comes from the TwiML query (the originator
   // set it) — never from call_log.to_phone, which on the auto-bridge rows
@@ -4490,8 +4505,7 @@ async function handleVoicemailDetected({ callLogId, customerNumber, callerIdNumb
   const why = await resolveOutboundCallReason({ call: safeRow, phone: customerNumber });
   const result = await sendOutboundVoicemailText({
     phone: customerNumber,
-    customerId: safeCustomer.id || safeRow.customer_id || null,
-    firstName: safeCustomer.first_name || '',
+    ...require('../services/call-second-phone').textedAs(safeRow, customer),
     callLogId: safeRow.id || null,
     callSid: childCallSid || null,
     callerId: callerIdNumber,
@@ -4734,9 +4748,7 @@ router.post('/call-status', async (req, res) => {
         });
         return;
       }
-      const customer = From
-        ? await findSingleCustomerByPhone(trx, From)
-        : null;
+      const { customer, linkStamp } = await findCallerCustomer(trx, From);
 
       await trx('call_log').insert({
         customer_id: customer?.id || null,
@@ -4757,6 +4769,7 @@ router.post('/call-status', async (req, res) => {
           // call's START, not post-call (codex #4919 round-14 P1; read by
           // call-timeline.js createdAfterTheCall).
           inserted_on_status: CallStatus || null,
+          ...linkStamp,
         }),
       });
 

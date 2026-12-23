@@ -31,20 +31,14 @@ import {
   LawnPhotoFindings,
   LawnPhotoStrip,
   LawnProgramLine,
-  LawnProgressionSlider,
-  LawnTrends,
   LawnWateringBanner,
   MowingHeightGauge,
   RainLast7DaysChart,
-  ScoreRing,
-  VisualDiagnosisCards,
   WaterIntakeBar,
   hasMowingContent,
   hasWaterIntakeContent,
   nextVisitSentence,
-  scoreStatus,
   sinceLastLabel,
-  statusMeta,
 } from './LawnReportV2';
 import {
   LAYOUT_COPY,
@@ -62,7 +56,6 @@ import {
   withoutRepeatedApplied,
 } from './lawnLayoutRules';
 
-const TEXT = 'var(--text)';
 const BODY = 'var(--text)';
 const MUTED = 'var(--muted)';
 const BORDER = CUSTOMER_SURFACE.border;
@@ -230,8 +223,6 @@ function StoryWhatWeDid({ data, slots }) {
   );
 }
 
-const isBaselineLawnPhotos = (v2) => !v2.beforeAfter && !(v2.progression?.length >= 2);
-
 // ── (d) photos + findings ───────────────────────────────────────────────────
 function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const v2 = data.reportV2;
@@ -240,11 +231,10 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const insights = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing });
   return (
     <>
-      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead baselineNote={isBaselineLawnPhotos(v2)} /> : null}
-      <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} />
+      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
       {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
-      {insights.length ? <LawnInsightCards insights={insights} lead={lead} /> : null}
+      {insights.length ? <LawnInsightCards insights={insights} intro={lead.why} lead={lead} /> : null}
       {slots.markedPhotos}
       {slots.highlights}
       {slots.recommendations}
@@ -252,39 +242,7 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
   );
 }
 
-// ── (e) score, collapsed ────────────────────────────────────────────────────
-function ScoreSection({ data }) {
-  const v2 = data.reportV2;
-  const { lead } = v2;
-  const snapshot = v2.snapshot || {};
-  const status = snapshot.status || scoreStatus(snapshot.overallScore);
-  const explanation = snapshot.scoreExplanation && snapshot.scoreExplanation !== lead.why ? snapshot.scoreExplanation : null;
-  const hasNext = Boolean(snapshot.nextVisit?.label && snapshot.nextVisit.label !== 'Invalid Date');
-  const scoreShownAbove = Number.isFinite(snapshot.overallScore);
-  const summary = scoreShownAbove ? (
-    <div data-testid="lawn-layout-score" className="lawn-story-summary-label">
-      {LAYOUT_COPY.scoreToggle} <Icon name="chevronDown" size={20} className="lawn-story-chevron" aria-hidden="true" />
-    </div>
-  ) : (
-    <div data-testid="lawn-layout-score" className="report-template-column" style={{ display: 'flex', gap: 16, alignItems: 'center' }}>
-      <div style={{ flex: 'none' }}><ScoreRing value={snapshot.overallScore} status={status} size={72} stroke={8} /></div>
-      <div style={{ flex: 1, minWidth: 0 }}>
-        <div data-gt="eyebrow" style={{ ...eyebrow, marginBottom: 2 }}>Overall Lawn Status</div>
-        <div style={{ fontFamily: FONTS.serif, fontSize: 19, fontWeight: 500, lineHeight: 1.2, color: TEXT }}>{lead.headline || statusMeta(status).label}</div>
-        <div style={{ fontSize: 14, color: MUTED, marginTop: 4 }}>{LAYOUT_COPY.scoreToggle} <span aria-hidden="true">▾</span></div>
-      </div>
-    </div>
-  );
-  return (
-    <Collapsible summary={summary} className="lawn-layout-score">
-      {lead.why ? <Card><p style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{lead.why}</p></Card> : null}
-      {v2.diagnosis?.length ? <VisualDiagnosisCards categories={v2.diagnosis} lead scoreExplanation={explanation} /> : null}
-      {v2.trends ? <LawnTrends trends={v2.trends} baselineScore={snapshot.overallScore} hasNextVisit={hasNext} /> : null}
-    </Collapsible>
-  );
-}
-
-// ── (f) what to expect, when to call ────────────────────────────────────────
+// ── (e) what to expect, when to call ────────────────────────────────────────
 function WhatToExpect({ data }) {
   const v2 = data.reportV2;
   const watching = watchingLine(v2.lead, v2.insights);
@@ -318,7 +276,7 @@ function WhenToCall({ treated }) {
   );
 }
 
-// ── (g) Lawn care this week (water, 7-day rain, mowing stacked in one card) ──
+// ── (f) Lawn care this week (water, 7-day rain, mowing stacked in one card) ──
 function WaterAndMowing({ data }) {
   const v2 = data.reportV2;
   const line = mowingLine(data.lawnLayout.mowingRange, v2.mowing);
@@ -345,11 +303,11 @@ function WaterAndMowing({ data }) {
 }
 
 // The ordered list. Hybrid Glass story order (owner 2026-12-21):
-//   status (unified hero + score), then review (Visit 3+) and technician note (personal)
+//   status, then review (Visit 3+) and technician note (personal)
 //   Your part (solid Waves Yellow action card), new sod
 //   photos, comparison slider, and findings first (above chemical specs), recap, treatment map
 //   what we did with compact tap-open product & safety details, program line, Visit Summary (collapsed)
-//   score (collapsed), cross-sell (middle ask — owner 2026-12-20 segmented front/middle/last)
+//   cross-sell (middle ask — owner 2026-12-20 segmented front/middle/last)
 //   what to expect, Lawn care this week (Water + Rain + Mowing stacked), Ask Waves
 //   plan, upcoming visits, next lawn visit, re-service
 //   when to call, near you, blog post, referral (last ask)
@@ -358,7 +316,7 @@ export const LAYOUT_ORDER = [
   'yourPart', 'newSod',
   'photos', 'recap', 'treatmentMap',
   'whatWeDidStory',
-  'score', 'crossSell',
+  'crossSell',
   'expect', 'water', 'ask',
   'plan', 'upcoming', 'nextVisit', 'reservice',
   'whenToCall', 'nearYou', 'blog', 'referral',
@@ -379,7 +337,6 @@ const SECTIONS = {
   photos: (props) => <PhotosAndFindings {...props} />,
   recap: ({ slots }) => slots.recap,
   treatmentMap: ({ data, slots }) => (data.treatmentMap?.traced?.snapshotUrl ? slots.tracedMap : null),
-  score: (props) => <ScoreSection {...props} />,
   expect: (props) => <WhatToExpect {...props} />,
   whenToCall: ({ data, slots }) => <WhenToCall treated={treatmentMayHaveBeenApplied(data, slots.productsKind)} />,
   crossSell: ({ slots }) => slots.crossSell,

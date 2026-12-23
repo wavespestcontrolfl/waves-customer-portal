@@ -88,7 +88,11 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('prints nothing for a home with no palms', async () => {
     installFetch();
     await openRecord('property');
-    expect((await screen.findByText('Property Details')).parentElement).toHaveTextContent(/^\s*Property Details\s*$/);
+    await screen.findByText('Access');
+    expect(screen.queryByText('Property Details')).not.toBeInTheDocument();
+    expect(screen.queryByText('Palm Count')).not.toBeInTheDocument();
+    // A lawn with nothing recorded is no section, not rows of zeros.
+    expect(screen.queryByText(/Nutrient Ledger|Application History/)).not.toBeInTheDocument();
   });
 
   it('shows the calendar day a lawn product went down', async () => {
@@ -132,7 +136,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
     const media = [{ type: 'image', url: '/synthetic.jpg' }];
     installFetch({ routes: { 'GET /comms': () => response({ comms: [{ id: 'm1', channel: 'sms', direction: 'inbound', body: 'See this', media, createdAt: '2026-12-01T15:00:00Z' }] }) } });
     await openRecord('overview');
-    fireEvent.click(screen.getByRole('button', { name: 'Message' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Text' }));
     expect(await screen.findByText('1 photo shown')).toBeInTheDocument();
   });
 
@@ -140,7 +144,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
     let fail = true;
     let release;
     installFetch({ routes: { 'PUT /customer-a': () => (fail ? response({ error: 'Not saved' }, 500) : new Promise((resolve) => { release = () => resolve(new Response('{}', { status: 200 })); })) } });
-    await openRecord('overview');
+    await openRecord('contacts');
     const toggle = await screen.findByRole('switch', { name: 'Already left a Google review' });
     fireEvent.click(toggle);
     expect(await screen.findByText('Not saved')).toBeInTheDocument();

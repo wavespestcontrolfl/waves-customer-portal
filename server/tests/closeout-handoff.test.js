@@ -1121,6 +1121,23 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         ],
       });
 
+      // A service of any type since then hides every older message (owner 2026-12-23).
+      const lastDaySpy = jest.spyOn(techVisitTexts, 'lastServiceDay').mockResolvedValue('2026-12-16');
+      try {
+        const sinceOut = await handoffContextField(knex, {
+          ok: true,
+          eligible: true,
+          service: { id: 'svc-comms', customerId: 'cust-1', propertyId: 'prop-1', serviceType: 'Quarterly Pest Control', scheduledDate: '2026-12-18' },
+        }, null, { includeRecentComms: true });
+        expect(sinceOut.recentCustomerComms).toEqual([
+          'Customer text 2026-12-17: Seeing ants by the kitchen pantry.',
+          'Call 2026-12-16: Customer reported ghost ants near sink.',
+        ]);
+        expect(sinceOut.customerMessages.messages.map((m) => m.day)).toEqual(['2026-12-17']);
+      } finally {
+        lastDaySpy.mockRestore();
+      }
+
       // When GATE_TECH_VISIT_TEXTS is off, SMS is withheld completely (never falls back to buildCustomerWordsContext SMS)
       visitTextsSpy.mockClear();
       process.env.GATE_TECH_VISIT_TEXTS = 'false';

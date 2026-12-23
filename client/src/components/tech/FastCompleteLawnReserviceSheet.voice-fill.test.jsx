@@ -93,7 +93,7 @@ async function fill(request, count = 1) {
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const editorFor = (name) => screen.getByRole('group', { name });
 const confirmList = () => screen.getByRole('region', { name: 'Confirm what I filled' });
-const completeButton = () => screen.getByRole('button', { name: 'Complete lawn re-service' });
+const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 
 describe('lawn re-service, voice fill off', () => {
   test('no fill button, and the mic is as it was', async () => {
@@ -235,7 +235,7 @@ describe('lawn re-service, voice fill on', () => {
     typeNote();
     await fill(request);
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(/the blue stuff/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
     await fill(request, 2);
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });

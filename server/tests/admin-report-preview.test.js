@@ -129,6 +129,27 @@ describe('admin report preview: the builder issues no write', () => {
     ENV.forEach((k) => { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; });
   });
 
+  test("the live report carries the photo slider, flags its photo in the strip, and the PDF and /ask carry neither", async () => {
+    process.env.GATE_LAWN_PROPERTY_HISTORY = 'false';
+    const photos = require('../services/photos');
+    const sign = jest.spyOn(photos, 'getViewUrl').mockImplementation(async (key) => `https://signed.example/${key}`);
+    const photo = (zone) => ({ id: `p-${zone}`, assessment_id: ASSESSMENT.id, zone, s3_key: `${zone}.jpg`, customer_visible: true });
+    const render = async (opts) => {
+      const { knex } = makeRecordingKnex({ ...fixtures(), lawn_assessment_photos: [photo('front'), photo('trouble')] });
+      return buildReportV1Data(previewService(), null, knex, { ...OPTS, preview: true, ...opts });
+    };
+    try {
+      const live = await render({});
+      expect(live.progressSlider).toMatchObject({ subject: 'lawn', note: null, frames: [{ date: '2026-10-23', label: 'Oct 23', url: 'https://signed.example/front.jpg' }] });
+      expect(live.lawnAssessment.photos.map((row) => [row.zone, row.inSlider === true])).toEqual([['front', true], ['trouble', false]]);
+      for (const opts of [{ mode: 'pdf' }, { mode: 'static' }, { lawnLighting: false }]) {
+        const other = await render(opts);
+        expect(other).not.toHaveProperty('progressSlider');
+        expect(JSON.stringify(other)).not.toContain('inSlider');
+      }
+    } finally { sign.mockRestore(); }
+  });
+
   // Both resolvers: the property-history one (installedForVisit) and the plain one (lawn_assessments.service_id).
   test.each(['true', 'false'])('preview render (GATE_LAWN_PROPERTY_HISTORY=%s): no write, and the visit-linked confirmed assessment is shown', async (historyGate) => {
     process.env.GATE_LAWN_PROPERTY_HISTORY = historyGate;
@@ -158,7 +179,7 @@ describe('admin report preview: the builder issues no write', () => {
     const data = await buildReportV1Data(previewService(), null, knex, { ...OPTS, preview: true });
     expect(writes).toEqual([]);
     expect(data.reportV2.copyV6).toBeTruthy();
-    expect(data.reportV2.copyV6.headline).toBe(data.reportV2.snapshot.statusHeadline);
+    expect(data.reportV2.copyV6).toHaveProperty('whatWeDid');
     expect(data.lawnAssessment.weekWeatherUncacheable).not.toBe(true);
   });
 

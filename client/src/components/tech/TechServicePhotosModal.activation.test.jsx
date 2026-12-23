@@ -126,11 +126,11 @@ it('uses receipt-aware recovery notices and close protection', async () => {
   expect(screen.getByRole('button', { name: 'issue', exact: true })).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByDisplayValue('East wall')).toBeDisabled();
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Dismiss saved notice' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
   expect(discard).toHaveBeenCalledTimes(1);
   rerender(<TechServicePhotosModal serviceId="visit-b" onClose={close} />);
   expect(screen.getByText(/notice belongs to another visit/)).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Dismiss saved notice' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Dismiss' })).not.toBeInTheDocument();
 
   recovery.value = controllerValue({
     pendingPhoto: photo,
@@ -186,8 +186,8 @@ it('uses receipt-aware recovery notices and close protection', async () => {
 });
 
 it.each([
-  ['reconciliation_handed_off', 'Dismiss saved notice'],
-  ['upload_failed', 'Discard saved photo'],
+  ['reconciliation_handed_off', 'Dismiss'],
+  ['upload_failed', 'Discard'],
 ])('clears restored metadata only after successful %s dismissal', async (stage, buttonName) => {
   const discard = vi.fn().mockResolvedValue(false);
   recovery.value = controllerValue({

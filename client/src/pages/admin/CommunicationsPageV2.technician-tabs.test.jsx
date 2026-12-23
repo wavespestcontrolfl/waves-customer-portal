@@ -4,13 +4,14 @@
 // owner-only, and there is no call bridge ("Call") for a technician.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
-import CommunicationsPageV2, { customerLinkRows } from "./CommunicationsPageV2";
+import CommunicationsPageV2 from "./CommunicationsPageV2";
+import { customerLinkRows } from "../../lib/customerComposerLinks";
 import { codeTitle } from "../../lib/quickLinkCodes";
 
 const line = "+19415550199";
@@ -34,11 +35,11 @@ afterEach(() => {
   window.history.pushState({}, "", "/");
 });
 
-function mount(role, entry = "/admin/communications") {
+function mount(role, entry = "/admin/communications", extra = {}) {
   render(
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
-        <Route element={<Outlet context={{ user: { id: `${role}-1`, role } }} />}>
+        <Route element={<Outlet context={{ user: { id: `${role}-1`, role, ...extra } }} />}>
           <Route path="/admin/communications" element={<CommunicationsPageV2 />} />
         </Route>
       </Routes>
@@ -54,6 +55,69 @@ describe("Communications tabs by role", () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
     expect(sections()).toEqual(["SMS", "Promises"]);
+  });
+
+  // Can use office messages (owner 2026-12-22): the office's tabs and actions, without what stays with an admin.
+  describe("a technician who may use office messages", () => {
+    const office = { canUseOfficeMessages: true };
+    const asked = () => fetch.mock.calls.map(([url]) => String(url));
+
+    it("gets Calls, Voicemail, Portal and Queue, and Done on a thread that waits", async () => {
+      const waiting = [{ ...MESSAGES[0], createdAt: new Date(Date.now() - 3600000).toISOString(), responseNeedsResponse: true }];
+      const base = fetch;
+      vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages: waiting })) : base(url, init))));
+      mount("technician", undefined, office);
+      await screen.findByText("Synthetic customer text");
+      expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Portal", "Queue", "Promises"]);
+      expect(screen.getByRole("button", { name: /^Mark .* done$/ })).toBeInTheDocument();
+      cleanup();
+      mount("technician");
+      await screen.findByText("Synthetic customer text");
+      expect(screen.queryByRole("button", { name: /^Mark .* done$/ })).not.toBeInTheDocument();
+    });
+
+    it("opens the call list with Call, and asks for no routing, pipeline or processing", async () => {
+      const call = { id: "c1", direction: "inbound", from_phone: "+15557654321", to_phone: line, answered_by: "human", duration_seconds: 60, twilio_call_sid: "CA1",
+        processing_status: "processed", created_at: "2024-01-01T12:00:00Z" };
+      // What the server leaves out for a technician (tech-messages-postgres.test.js).
+      const { twilio_call_sid: _sid, ...techCall } = call;
+      let shown = techCall;
+      const base = fetch;
+      vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/ai/admin/calls") ? Promise.resolve(Response.json({ calls: [shown] })) : base(url, init))));
+      mount("technician", "/admin/communications#tab=calls", office);
+      // One on the number box, one on the call itself.
+      await waitFor(() => expect(screen.getAllByRole("button", { name: "Call" })).toHaveLength(2));
+      for (const name of ["Create Lead", "Process", "Reprocess"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+      expect(screen.queryByText("Call analytics & pipeline")).not.toBeInTheDocument();
+      expect(asked().some((url) => /route-calibration|call-recordings\/stats/.test(url))).toBe(false);
+      cleanup();
+      shown = call;
+      mount("admin", "/admin/communications#tab=calls");
+      expect(await screen.findByRole("button", { name: "Reprocess" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
+    });
+
+    it("sends a closed tab's link to SMS", async () => {
+      for (const tab of ["email", "templates", "call_routing", "triage"]) {
+        mount("technician", `/admin/communications#tab=${tab}`, office);
+        await screen.findByText("Synthetic customer text");
+        cleanup();
+      }
+      expect(asked().some((url) => /\/admin\/(email|sms-templates|triage)/.test(url))).toBe(false);
+    });
+
+    it("shows a customer off their route by name, with no profile link", async () => {
+      const row = { ...MESSAGES[0], customerId: "cust-1", customerName: "Riley Offroute" };
+      const base = fetch;
+      const log = (messages) => vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages })) : base(url, init))));
+      log([{ ...row, profileClosed: true }]);
+      mount("technician", undefined, office);
+      expect(await screen.findByText("Riley Offroute")).not.toHaveAttribute("title", "Open customer profile");
+      cleanup();
+      log([row]);
+      mount("technician", undefined, office);
+      expect(await screen.findByText("Riley Offroute")).toHaveAttribute("title", "Open customer profile");
+    });
   });
 
   it("opens an old #tab=emergency link without loading or marking SMS read, and keeps an SMS draft across tab switches", async () => {

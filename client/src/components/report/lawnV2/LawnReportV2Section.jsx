@@ -19,8 +19,6 @@ import {
   LawnInsightCards,
   LawnPhotoStrip,
   LawnPhotoFindings,
-  LawnProgressionSlider,
-  VisualDiagnosisCards,
   WaterIntakeBar,
   RainLast7DaysChart,
   MowingHeightGauge,
@@ -32,10 +30,9 @@ import {
 // The lead card itself is mounted by ReportViewPage right under the watering
 // banner (the real top of the report, codex P1 #5496 r1), so this section
 // opens with the photo strip (its summary outside the lead's word budget) →
-// findings → water → progression → the score breakdown → rain → mowing →
-// trends. The findings, water card and photo notes fold their secondary text
-// into native <details> (open in print/PDF) and the Turf Health sub-line
-// carries the score breakdown. The follow-up card is mounted only when the
+// findings → water → rain → mowing → water and mowing history. The findings,
+// water card and photo notes fold their secondary text into native <details>
+// (open in print/PDF). The follow-up card is mounted only when the
 // lead could not carry its reason (otherwise that reason is lead.next). Without
 // `lead` the legacy layout below is untouched.
 function LawnReportV2LeadSection({ data, print }) {
@@ -51,12 +48,10 @@ function LawnReportV2LeadSection({ data, print }) {
       {data.followUp?.scheduled && data.followUp.reason && !data.lead.next ? <LawnFollowUpCard followUp={data.followUp} showYourPart={false} /> : null}
       {data.insights?.length ? <LawnInsightCards insights={data.insights} lead={data.lead} /> : null}
       {data.water ? <WaterIntakeBar water={data.water} aftercare={data.aftercare} lead coverageCardShown={(data.insights || []).some((card) => card && card.kind === 'coverage_watch')} /> : null}
-      {data.progression?.length >= 2 ? <LawnProgressionSlider frames={data.progression} note={data.progressionNote} /> : null}
-      {data.diagnosis?.length ? <VisualDiagnosisCards categories={data.diagnosis} lead scoreExplanation={data.snapshot?.scoreExplanation && data.snapshot.scoreExplanation !== data.lead.why ? data.snapshot.scoreExplanation : null} /> : null}
       {data.rain7d?.length ? <RainLast7DaysChart days={data.rain7d} confidence={data.rain7dConfidence} source={data.rain7dSource} /> : null}
       {data.mowing ? <MowingHeightGauge mowing={data.mowing} /> : null}
       <LawnProgramLine snapshot={data.snapshot} />
-      {data.trends ? <LawnTrends trends={data.trends} baselineScore={data.snapshot?.overallScore} hasNextVisit={Boolean(data.snapshot?.nextVisit?.label && data.snapshot.nextVisit.label !== 'Invalid Date')} /> : null}
+      {data.trends ? <LawnTrends trends={data.trends} /> : null}
     </div>
     </PrintContext.Provider>
   );
@@ -76,15 +71,10 @@ export default function LawnReportV2Section({ data, print = false }) {
       {data.insights?.length ? <LawnInsightCards insights={data.insights} /> : null}
       {!data.snapshot && (data.photos?.length || data.photoSet?.length || data.photoSummary) ? <LawnPhotoStrip photos={data.photos} photoSet={data.photoSet} summary={data.photoSummary} /> : null}
       {!data.snapshot && data.photoSet?.length && data.photoFindings?.length ? <LawnPhotoFindings findings={data.photoFindings} /> : null}
-      {data.progression?.length >= 2 ? <LawnProgressionSlider frames={data.progression} note={data.progressionNote} /> : null}
-      {data.diagnosis?.length ? <VisualDiagnosisCards categories={data.diagnosis} /> : null}
       {data.water ? <WaterIntakeBar water={data.water} aftercare={data.aftercare} /> : null}
       {data.rain7d?.length ? <RainLast7DaysChart days={data.rain7d} confidence={data.rain7dConfidence} source={data.rain7dSource} /> : null}
       {data.mowing ? <MowingHeightGauge mowing={data.mowing} /> : null}
-      {/* Mirrors LawnSnapshotHero's validity check — an 'Invalid Date' label
-          from an older cached payload must not make the baseline card promise
-          a next visit the hero itself suppresses (codex P2 r6). */}
-      {data.trends ? <LawnTrends trends={data.trends} baselineScore={data.snapshot?.overallScore} hasNextVisit={Boolean(data.snapshot?.nextVisit?.label && data.snapshot.nextVisit.label !== 'Invalid Date')} /> : null}
+      {data.trends ? <LawnTrends trends={data.trends} /> : null}
     </div>
     </PrintContext.Provider>
   );

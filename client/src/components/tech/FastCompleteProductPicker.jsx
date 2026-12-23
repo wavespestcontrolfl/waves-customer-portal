@@ -254,7 +254,7 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
       {!results && lists.other.length > 0 && (
         <div className="tech-product-picker-foot">
           <Button type="button" variant="ghost" className="w-full" onClick={() => setShowOther((on) => !on)}>
-            {showOther ? 'Hide other products' : 'Show other products'}
+            {showOther ? 'Less' : 'More'}
           </Button>
         </div>
       )}

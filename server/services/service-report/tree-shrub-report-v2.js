@@ -19,7 +19,8 @@
 
 const { buildTreeShrubVisualCategories, scoreStatus } = require('./tree-shrub-visual-categories');
 const { buildTreatmentSummary } = require('./treatment-summary');
-const { colorTrendComparable } = require('../tree-shrub-lighting');
+const { customerCopyViolations } = require('./technician-report-copy');
+const { ratesAnything } = require('./report-without-scores');
 const { buildTreeShrubInsightCards } = require('./tree-shrub-report-insights');
 const {
   applyTechFindingsToAssessment, diagnosisOverride,
@@ -70,25 +71,13 @@ const BANNED_CONFIRMED = /\b(infestation|infested|infection|infected|diseased|co
 function scrubObservations(value) {
   const t = String(value || '').trim();
   if (!t) return null;
-  return BANNED_CONFIRMED.test(t) ? null : t;
+  return BANNED_CONFIRMED.test(t) || customerCopyViolations(t).length || ratesAnything(t) ? null : t;
 }
 
 const cap = (s) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const uniq = (arr) => [...new Set(arr.filter(Boolean))];
 const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 const round1 = (v) => (v == null ? '' : String(Number(Number(v).toFixed(1))));
-
-function monthLabel(date) {
-  if (!date) return '';
-  // A DATE column / 'YYYY-MM-DD' string parses as UTC midnight; formatting that in ET
-  // would show the PREVIOUS day. Anchor date-only values at noon UTC first so the ET
-  // label lands on the correct calendar day (matches the lawn V2 / report-data pattern).
-  const s = String(date);
-  const m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
-  const d = m ? new Date(`${m[1]}T12:00:00Z`) : new Date(date);
-  if (Number.isNaN(d.getTime())) return s;
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' });
-}
 
 // "What Waves did" — solutions/products applied, in plain language, plus focus tags.
 function buildTreatment({ applications = [], actions = [] } = {}) {
@@ -181,77 +170,14 @@ function buildPlantGroups(plantGroups) {
     }));
 }
 
-// Per-category trends from the assessment history (2+ distinct visits required).
-function dedupeTrend(points) {
-  const out = [];
-  for (const p of points) {
-    const prev = out[out.length - 1];
-    if (prev && prev.label === p.label) { out[out.length - 1] = p; continue; }
-    out.push(p);
-  }
-  return out;
-}
-function seriesFrom(trend, field) {
-  return dedupeTrend(trend
-    .map((t) => ({ label: monthLabel(t.date), value: num(t[field]) }))
-    .filter((p) => p.value !== null));
-}
-function buildTrends(assessment) {
-  const trend = Array.isArray(assessment?.trend) ? assessment.trend : [];
-  const out = {};
-  const add = (key, series) => { if (series.length >= 2) out[key] = series; };
-  add('overall', seriesFrom(trend, 'overallScore'));
-  add('foliage', seriesFrom(trend, 'foliageFullness'));
-  // GATE_TS_LIGHTING (the loader sets colorTrendLightAware only while the gate is
-  // on): the color series states a latest-versus-previous reading, so it stays only
-  // when those two visits were read in known, compatible light. It is whole or
-  // absent, never rebuilt. The other series are raw readings and stay.
-  if (!assessment?.colorTrendLightAware || colorTrendComparable(trend, monthLabel)) {
-    add('color', seriesFrom(trend, 'leafColorVigor'));
-  }
-  add('pest', seriesFrom(trend, 'pestActivity'));
-  add('water', seriesFrom(trend, 'waterHeatStress'));
-  return out;
-}
-
-// Short topic phrase for the headline, from the top issue card's category.
-// No severity words here — the status prefix ("Needs attention — " / "Action
-// needed — ") carries severity, and a hardcoded "light" beside a heavy
-// infestation photo set understates what the customer can see (found in the
-// David Thomas dry-run: pest health 28 rendered "light pest pressure").
-const ISSUE_TOPIC = {
-  pest_pressure: 'pest pressure',
-  disease_leaf_spot: 'leaf-spot signals',
-  water_stress: 'water and heat stress',
-  color_vigor: 'color and fullness',
-  plant_group: 'one plant group',
-  customer_concern: 'what you flagged',
-};
-
-// Headline is driven by the most severe insight, falling back to the overall band.
-function statusHeadline(overallStatus, topIssue, hasScoredDetails = false) {
-  const topic = topIssue ? ISSUE_TOPIC[topIssue.category] : null;
-  if (topIssue && topIssue.status === 'needs_attention') return topic ? `Needs attention — ${topic}` : 'Needs attention this visit';
-  if (topIssue && topIssue.status === 'urgent') return topic ? `Action needed — ${topic}` : 'Action needed this visit';
-  if (topIssue && topIssue.status === 'watch') {
-    if (overallStatus === 'tracking') return topic ? `Monitoring ${topic}` : 'Recorded items to monitor';
-    return topic ? `Healthy — monitoring ${topic}` : 'Healthy — a couple of things to watch';
-  }
-  if (overallStatus === 'strong') return 'Landscape looking great';
-  if (overallStatus === 'healthy') return 'Landscape looking healthy';
-  if (overallStatus === 'tracking') return hasScoredDetails
-    ? 'Some plant-health scores are available'
-    : 'Plant-health details unavailable';
-  return 'Plant health tracked';
-}
-
+// The headline is the visit's own top finding, never a verdict or a score (owner 2026-12-22).
 function buildSmsSummary(snapshot) {
   if (!snapshot) return null;
-  const head = String(snapshot.statusHeadline || '').replace(/\s*—\s*/g, ' — ');
   const action = snapshot.customerAction
     ? ` ${snapshot.customerAction.replace(/\.$/, '')}.`
     : (snapshot.noActionNeeded ? ' No action needed on your end.' : '');
-  const line = `Your tree & shrub report is ready: ${head.charAt(0).toLowerCase()}${head.slice(1)}.${action}`;
+  const head = snapshot.statusHeadline;
+  const line = `Your tree & shrub report is ready${head ? `: ${head.charAt(0).toLowerCase()}${head.slice(1)}` : ''}.${action}`;
   return line.length > 280 ? `${line.slice(0, 277).trim()}…` : line;
 }
 
@@ -260,7 +186,7 @@ function buildSmsSummary(snapshot) {
  * @param {object} input.treeShrubAssessment  { assessmentDate, scores:{ foliageFullness,
  *   leafColorVigor, pestActivity, diseaseLeafSpot, waterHeatStress, overallScore },
  *   observations|aiSummary|customerSummary, photos:[{url,zone,isBest,qualityScore,caption}],
- *   plantGroups:[...], trend:[{date,overallScore,...}],
+ *   plantGroups:[...],
  *   techConfirmedPest?, techConfirmedDisease? }
  * @param {Array}  [input.applications]
  * @param {Array}  [input.actions]
@@ -366,20 +292,8 @@ function buildTreeShrubReportV2({
   );
   const heroPhoto = photos[0] || null;
 
-  const overallScore = num(scores.overallScore);
-  const status = scoreStatus(overallScore);
   const issues = insights.filter((i) => i.status === 'needs_attention' || i.status === 'watch' || i.status === 'urgent');
   const topIssue = issues[0] || null;
-
-  // "Why NN": name the category dragging the score down, reassure on the rest — but
-  // ONLY when the landscape really is stable overall (healthy band) and a SINGLE
-  // category is low. For a genuinely poor visit (low overall / several low categories)
-  // this reassurance would contradict the "Needs attention" headline, so suppress it.
-  const scored = diagnosis.filter((c) => Number.isFinite(num(c.score)));
-  const lowCats = scored.filter((c) => num(c.score) < 60);
-  const scoreExplanation = (overallScore != null && overallScore >= 70 && lowCats.length === 1 && scored.length > 2)
-    ? `Your landscape is stable overall — the score is mainly pulled down by ${lowCats[0].label.toLowerCase()}, while the other areas are generally in a healthy range.`
-    : null;
 
   // Action OWNERSHIP: customerAction is a REAL homeowner task only.
   const realCustomerAction = topIssue ? (topIssue.customerAction || null) : null;
@@ -393,25 +307,22 @@ function buildTreeShrubReportV2({
   // recorded, nothing applied) still returns a truthy focus-carrying object
   // (codex P2 #2824 r4).
   const productsApplied = Boolean(treatment && treatment.products.length);
-  const peaceOfMind = status === 'tracking'
-    ? (scored.length
-      ? 'Recorded plant-health scores are shown below. An overall score is unavailable for this visit.'
-      : 'Plant-health assessment details were not supplied for this visit.')
+  // The photo read came back with nothing to stand on (hidden or unread): claim nothing about the plants.
+  const unread = scoreStatus(scores.overallScore) === 'tracking';
+  const peaceOfMind = unread && !monitorCount
+    ? 'We checked your plants on this visit.'
     : hasUrgent
     ? (productsApplied
       ? `We found ${monitorCount} item${monitorCount === 1 ? '' : 's'} to address today and completed treatment for ${monitorCount === 1 ? 'it' : 'them'}.`
       : `We found ${monitorCount} item${monitorCount === 1 ? '' : 's'} to address today and documented ${monitorCount === 1 ? 'it' : 'them'} below.`)
     : monitorCount > 0
-      ? `No urgent plant decline was found today. We noted ${monitorCount} item${monitorCount === 1 ? '' : 's'} to monitor and will recheck ${monitorCount === 1 ? 'it' : 'them'} on future visits.`
+      ? `${unread ? '' : 'No urgent plant decline was found today. '}We noted ${monitorCount} item${monitorCount === 1 ? '' : 's'} to monitor and will recheck ${monitorCount === 1 ? 'it' : 'them'} on future visits.`
       : (productsApplied
         ? 'No urgent plant decline was found today. Your scheduled treatment is complete and your landscape plants are protected.'
         : 'No urgent plant decline was found today. We completed a full inspection of your landscape plants.');
 
   const snapshot = {
-    overallScore,
-    status,
-    statusHeadline: statusHeadline(status, topIssue, scored.length > 0),
-    scoreExplanation,
+    statusHeadline: topIssue ? topIssue.headline : null,
     peaceOfMind,
     todaysFocus: treatment ? treatment.focus : [],
     // Plain-language applied-solutions sentence for the hero card (owner
@@ -421,15 +332,13 @@ function buildTreeShrubReportV2({
     mainWatch: topIssue ? (topIssue.whatWeSaw || topIssue.headline) : null,
     wavesNext,
     customerAction: realCustomerAction,
-    noActionNeeded: status !== 'tracking' && !realCustomerAction,
+    noActionNeeded: !unread && !realCustomerAction,
   };
 
   const smsSummary = buildSmsSummary(snapshot);
-  const trends = buildTrends(treeShrubAssessment);
 
-  return {
+  const report = {
     snapshot,
-    diagnosis,
     insights,
     plantGroups,
     water,
@@ -437,9 +346,12 @@ function buildTreeShrubReportV2({
     heroPhoto,
     photos,
     photoSummary,
-    trends,
     smsSummary,
   };
+  // The scored category rows pick the cards above and feed the technician paragraph. They are
+  // for the server only: not enumerable, so no payload carries them.
+  Object.defineProperty(report, 'diagnosis', { value: diagnosis, enumerable: false });
+  return report;
 }
 
 module.exports = { buildTreeShrubReportV2, classifyProduct };

@@ -8,7 +8,7 @@ const root = path.resolve(__dirname, '../..');
 const baseline = process.argv.includes('--baseline');
 const output = path.join(root, '.tmp/email-workspace', baseline ? 'before' : 'after');
 // Inbox rows carry only what the real list route selects: a field it leaves out must be missing here too.
-const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g);
+const listColumns = fs.readFileSync(path.join(root, 'server/routes/admin-email.js'), 'utf8').match(/const LIST_COLUMNS = \[([^\]]+)\]/)[1].match(/\w+/g).concat('draft_ready');
 const listRow = (mail) => Object.fromEntries(Object.entries(mail).filter(([name]) => listColumns.includes(name)));
 const stamp = (minutes) => new Date(Date.now() - minutes * 60000).toISOString();
 const fixtureMail = [
@@ -88,7 +88,7 @@ async function main() {
         else if (api.endsWith('/star')) { if (mail && !state.fail.has(api)) mail.is_starred = !mail.is_starred; body = { is_starred: mail?.is_starred }; }
         else if (/\/(archive|trash)$/.test(api)) { if (!state.fail.has(api)) state.emails = state.emails.filter((message) => message.id !== id); body = { success: true }; }
         else if (api.endsWith('/reclassify')) body = { classification: { category: 'customer_request', person_name: 'Avery Sample', urgency: 'normal' } };
-        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.' }; }
+        else if (api.endsWith('/ai-draft')) { await state.draftHold; body = { reply_draft: 'Thanks for checking. We will review the access notes before your appointment.', check: ['$39', 'Jan 2'], files_in_gmail: ['Access notes.pdf'] }; }
         else if (api.includes('/attachment/')) return route.fulfill({ contentType: 'application/pdf', body: 'Synthetic attachment' });
         else { if (mail) mail.is_read = true; body = mail || { error: 'Message not found' }; status = mail ? 200 : 404; }
       }
@@ -737,11 +737,17 @@ async function main() {
           await scenario(`Email screens at ${width} in ${theme}`, async () => {
             const { page, state } = await openPage(width, { theme });
             state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
+            state.emails.find((mail) => mail.id === a.id).draft_ready = true;
             await inbox(page);
+            await page.getByText('Draft ready', { exact: true }).waitFor();
             await shot(page, `theme-inbox-${width}-${theme}`);
             await openMail(page);
+            await page.getByText(/^Draft ready\. Tap AI draft/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
-            await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
+            const reply = await openReply(page);
+            await page.getByText(/^Draft ready\. Tap AI draft/).scrollIntoViewIfNeeded();
+            await shot(page, `theme-draft-ready-${width}-${theme}`);
+            await reply.fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();
             await geometry(page, `reply ${width} ${theme}`);
             await attach(page, [{ name: 'patio.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('jpg') }]);
@@ -749,6 +755,13 @@ async function main() {
             await attach(page, [{ name: 'walkthrough.zip', mimeType: 'video/quicktime', buffer: Buffer.alloc(19 * 1024 * 1024) }]);
             await page.getByText(/^Not attached: walkthrough\.zip/).waitFor();
             await shot(page, `theme-reply-${width}-${theme}`);
+            await page.getByRole('button', { name: 'AI draft', exact: true }).click();
+            await page.getByText(/records: \$39, Jan 2\./).waitFor();
+            await page.getByText('Only in the Gmail draft, not in this reply: Access notes.pdf').waitFor();
+            await geometry(page, `AI draft ${width} ${theme}`);
+            await shot(page, `theme-ai-draft-${width}-${theme}`);
+            await page.getByRole('button', { name: 'Undo AI draft', exact: true }).click();
+            assert.equal(await page.getByRole('textbox', { name: 'Reply', exact: true }).inputValue(), 'Hi Avery, no need to move the furniture.');
             await page.close();
           });
         }

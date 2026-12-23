@@ -125,10 +125,10 @@ describe('a specialty visit, voice fill on', () => {
     // the row waits on ✓ before the send
     const confirms = screen.getByRole('region', { name: 'Confirm what I filled' });
     expect(within(confirms).getByText(/Temprid FX — 1 fl oz/)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm Temprid FX — 1 fl oz' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     expect(request.bodies('/complete')[0].products).toEqual([expect.objectContaining({ productId: 'temprid', totalAmount: 1, amountUnit: 'fl_oz' })]);
   });
@@ -167,9 +167,9 @@ describe('a specialty visit, voice fill on', () => {
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     // the note may name another product: it is not on the record unless the tech adds it
     expect(within(screen.getByRole('region', { name: 'Check' })).getByText(PRODUCT_READ_FAILED)).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: '✓ Got it' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Complete & send' }).disabled).toBe(false));
+    expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: '✓ Done' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   });
 
   test('no row follows a How here: the way said for a product is set on its row', async () => {

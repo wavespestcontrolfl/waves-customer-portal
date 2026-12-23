@@ -7,10 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { adminFetch } from "../../utils/admin-fetch";
 import PortalInboxTabV2 from "./PortalInboxTabV2";
 
-vi.mock("../../hooks/useStaffCallAccess", () => ({ useCanAccessCalls: () => true }));
+let mockTechnician = false;
+vi.mock("../../hooks/useStaffCallAccess", () => ({ useCanAccessCalls: () => true, useIsTechnicianLogin: () => mockTechnician }));
 vi.mock("../../utils/admin-fetch", () => ({ adminFetch: vi.fn(), isRateLimitError: () => false }));
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); mockTechnician = false; });
 
 const chat = {
   kind: "chat", id: "esc-1", createdAt: "2026-10-30T15:00:00.000Z",
@@ -796,5 +797,17 @@ describe("Portal inbox tab: answers in the portal", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Pat Synthetic")).toBeInTheDocument();
     expect(attempts).toBe(2);
+  });
+
+  it("gives a technician the same rows without Close all older or a profile off their route", async () => {
+    mockTechnician = true;
+    const offRoute = { ...chat, customer: { ...chat.customer, profileClosed: true } };
+    adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox" ? listing({ items: [offRoute], total: 1 }) : updated(url)));
+    mount();
+    const row = (await screen.findByText("Pat Synthetic")).closest("[data-testid]");
+    expect(within(row).getByRole("button", { name: "Done" })).toBeEnabled();
+    expect(within(row).getByRole("button", { name: "Open customer" })).toBeDisabled();
+    expect(screen.getByText(/Older than 14 days/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close all older" })).not.toBeInTheDocument();
   });
 });
