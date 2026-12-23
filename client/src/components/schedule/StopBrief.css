@@ -8,7 +8,7 @@
 .stop-brief dl { margin: 0; padding: 2px 12px; }
 .stop-brief-row { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 10px; padding: 6px 0; }
 .stop-brief-row + .stop-brief-row { border-top: 1px solid var(--border-subtle); }
-.stop-brief-row dt { color: var(--waves-ocean); font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.stop-brief-row dt { color: var(--text-secondary); overflow-wrap: anywhere; }
 .stop-brief-row dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; white-space: pre-line; }
 .stop-brief-row--warn { background: var(--waves-tint-warn-bg); color: var(--waves-tint-warn-ink); margin-inline: -12px; padding-inline: 12px; }
 .stop-brief-row--warn dt { color: inherit; }
