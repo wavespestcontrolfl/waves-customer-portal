@@ -1963,10 +1963,10 @@ const SPECIALTY = {
     defaultProductKey: 'taurus_sc',
     defaultIncludedProductKey: 'taurus_sc',
     defaultApplicationRate: 'standard',
-    // 6 in / 0.5 ft is the label-standard residential trench depth and the
-    // pricing baseline (see baselineTrenchDepthFt). Deeper trenches add a
-    // per-half-foot install premium; 0.5 ft leaves the LF model unchanged.
-    defaultTrenchDepthFt: 0.5,
+    // Treatment depth a quote starts at when nobody set one: 1 ft (owner 2026-12-23).
+    // The label's 4 gal per 10 LF is per foot of depth, so a 6 in start quoted half
+    // the product. The price multiplier still counts from baselineTrenchDepthFt.
+    defaultTrenchDepthFt: 1,
     finishedGallonsPer10LFPerFtDepth: 4,
     defaultConcreteVolumePadPct: 0.20,
     productPremiumMultiplier: 1.45,
