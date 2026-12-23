@@ -362,10 +362,11 @@ function scrubNumericRun(run) {
 // A card read with a pause: "4111 1111 uh 1111 1111", the way gemini-transcribe-1 writes it. Taking the
 // filler out lets the scrub below read it like any other card, expiry and code included. Only inside one
 // whole valid card in groups of four (or Amex 4-6-5): phone numbers are corrected across "uh" all the
-// time, often pass the card check when joined, and a hit deletes the recording. Matches may overlap, so a
+// time, often pass the card check when joined, and a hit deletes the recording. So a group of eight is
+// not joined: "4075 5501 uh 4075550100" is a restarted phone number. Matches may overlap, so a
 // false start ("4111, uh, 4111 1111 uh 1111 1111") does not hide the card after it.
 const PAUSE = '[\\s,./-]{1,5}(?:\\b(?:um+|uh+m*|erm|ah|hm+)\\b[\\s,./-]{1,5}){0,2}';
-const PAUSED_CARD_RE = new RegExp(`(?<!\\d)(?=((?:\\d{4}${PAUSE}){2}(?:\\d{4}${PAUSE}\\d{4}|\\d{8})|3[47]\\d\\d${PAUSE}\\d{6}${PAUSE}\\d{5})\\d{0,8}(?!\\d))`, 'gi');
+const PAUSED_CARD_RE = new RegExp(`(?<!\\d)(?=((?:\\d{4}${PAUSE}){3}\\d{4}|3[47]\\d\\d${PAUSE}\\d{6}${PAUSE}\\d{5})\\d{0,8}(?!\\d))`, 'gi');
 // The expiry and code read after the card, with or without one more pause: ", um, 12/28 uh 123".
 const PAUSED_CODE_RE = new RegExp(`^${PAUSE}(0[1-9]|1[0-2]|[1-9](?=\\D))[\\s/-]{0,3}((?:20)?[23]\\d)(?:${PAUSE})?(\\d(?:[\\s,-]{0,2}\\d){2,3})(?![\\s,.-]{0,2}\\d|[a-z])`, 'i');
 
