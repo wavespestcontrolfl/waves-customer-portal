@@ -2,7 +2,8 @@
 const { buildJobCard } = require('../services/job-card');
 const { lastProductsUsed } = require('../services/stop-reference');
 
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 describeDb('the last products used at an address', () => {
   let db;

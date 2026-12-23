@@ -49,7 +49,8 @@ async function readLastProducts({ serviceId, customerId, serviceLine, scheduledD
   const here = own ? (await resolveVisitPropertyScope(own, dbh, caches)).key : null;
   const { visit, unknown } = here ? await newestHere(visits, here, dbh, caches) : { unknown: true };
   if (!visit) return unknown ? { unknown: true } : null;
-  const lines = await dbh('service_products').where({ service_record_id: visit.id }).orderBy(['created_at', 'id'])
+  // Products saved together share one time, so the name keeps their order the same on every read.
+  const lines = await dbh('service_products').where({ service_record_id: visit.id }).orderBy(['created_at', 'product_name', 'id'])
     .select('id', 'product_id', 'product_name', 'total_amount', 'amount_unit');
   const flagged = flaggedDeductionsOf(visit.structured_notes);
   return {
