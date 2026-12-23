@@ -21,7 +21,7 @@ import { ReportGateSheet } from '../tech/GateNavigationPanel';
 
 const WARN = { background: '#FEF3C7', border: '#FCD34D', text: '#854D0E' };
 
-function lineTag(line) {
+export function lineTag(line) {
   if (!line.neighborhood) return null;
   return line.unconfirmed ? 'confirm on site' : 'neighborhood';
 }

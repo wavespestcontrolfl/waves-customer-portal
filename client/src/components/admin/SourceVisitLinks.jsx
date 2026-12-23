@@ -15,7 +15,7 @@ export default function SourceVisitLinks({ kind, id, read }) {
     let active = true;
     const key = encodeURIComponent(id);
     const path = kind === "call"
-      ? `/ai/admin/calls?id=${key}&include_outcomes=1&include_month=0`
+      ? `/ai/admin/calls?id=${key}&include_outcomes=1`
       : `/admin/leads/${key}?include_outcomes=1`;
     setResult(null);
     read(path).then((data) => {
