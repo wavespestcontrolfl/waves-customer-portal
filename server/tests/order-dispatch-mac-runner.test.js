@@ -333,6 +333,8 @@ describe('the Mac run', () => {
     expect(liveStopReason({ ...on, SITEONE_BOT_DRY_RUN: 'true' }, launch)).toMatch(/changed since launch/);
     expect(liveStopReason({ ...on, SITEONE_BOT_DRY_RUN: 'false ' }, launch)).toMatch(/changed since launch/); // a dry run now: no trim
     expect(liveStopReason({ ...on, SITEONE_CART_ISOLATED: 'true' }, launch)).toMatch(/SITEONE_CART_ISOLATED changed/);
+    // Technician ordering switched off while the Mac is at the checkout stops that order.
+    expect(liveStopReason({ ...on, GATE_TECH_CART_ORDERS: 'false' }, { ...launch, GATE_TECH_CART_ORDERS: 'true' })).toMatch(/GATE_TECH_CART_ORDERS changed/);
     const capped = { ...launch, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     const liveCapped = { ...on, AUTO_ORDER_MAX_PER_ORDER_CENTS: '35000', AUTO_ORDER_MAX_MONTHLY_CENTS: '40000' };
     expect(liveStopReason(liveCapped, capped)).toBeNull();
@@ -356,5 +358,20 @@ describe('the Mac run', () => {
     const exclusive = jest.fn(async () => ({ skipped: true, reason: 'lease_held' }));
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     await expect(macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: jest.fn() })).rejects.toThrow(/lease_held/);
+  });
+});
+
+describe("a technician's cart line (source cart_order)", () => {
+  afterEach(() => { delete process.env.GATE_TECH_CART_ORDERS; });
+  const cartRequest = () => request({ source: 'cart_order', requested_quantity: '1', metadata: { vendorId: 'v-siteone', cart: { state: 'approved', maxCents: 24000 } } });
+  const claim = async (state, env) => {
+    const registry = { siteone: { configured: () => true, quotesAtPlace: true, packagedQuantity: true, place: jest.fn() } };
+    return dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: registry, now: NOW, env });
+  };
+  test('switched off, nothing is claimed and the office gets the order manually bell', async () => {
+    const state = baseState({ request: cartRequest() });
+    const out = await claim(state, {});
+    expect(out).toMatchObject({ skipped: 'vendor_gated' });
+    expect(state.inserts.filter((i) => i.table === 'vendor_orders')).toEqual([]);
   });
 });

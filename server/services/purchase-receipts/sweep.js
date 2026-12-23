@@ -60,7 +60,7 @@ const { processReceiptLine, parseMultipack, PACK_CLAIM_RE } = require('./receipt
 const { alertUndeliveredShipments, closeDeliveredUndeliveredBells } = require('./undelivered-shipments');
 const siteOne = require('./siteone-invoices');
 const { reconcileFailedLineAlert, failedLineEntry, failedEmailEntry, lineKey, emailKey } = require('./failed-lines-alert');
-const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('../procurement/live-restock-request');
 const { raiseAdminAlert, breaksAlertRules, cutAtWord, MAX_WHY_CHARS } = require('../admin-alert-compose');
 const { raiserFor } = require('../admin-alert-injected');
 
@@ -473,7 +473,7 @@ async function closeLoggedDeliveryBells() {
     .select('id', 'body', 'detail', db.raw("metadata->>'productId' AS product_id"), db.raw("metadata->>'doneWhen' AS done_when"));
   const warned = open.filter((row) => row.done_when === 'restock_request_closed' || RESTOCK_WARNING_RE.test(`${row.body} ${row.detail}`));
   const live = warned.length
-    ? await db('product_restock_requests').whereIn('product_id', warned.map((row) => row.product_id)).whereIn('status', LIVE_RESTOCK_STATUSES).distinct('product_id')
+    ? await exceptDrafts(db('product_restock_requests').whereIn('product_id', warned.map((row) => row.product_id)).whereIn('status', LIVE_RESTOCK_STATUSES)).distinct('product_id')
     : [];
   const stillLive = new Set(live.map((row) => String(row.product_id)));
   const groups = [

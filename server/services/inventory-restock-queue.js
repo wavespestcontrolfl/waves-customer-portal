@@ -28,7 +28,7 @@ function whereActiveRestock(query, hasOrders) {
 
 const { buildOrderSize, loadVerifiedPackSizes, orderAmountText } = require('./inventory-order-sizes');
 const { loadVendorListings, orderLinkFields } = require('./vendor-order-links');
-const { LIVE_RESTOCK_STATUSES } = require('./procurement/live-restock-request');
+const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./procurement/live-restock-request');
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
 
@@ -44,12 +44,12 @@ async function countActiveRestockRequests({ createdBy } = {}) {
   if (createdBy !== undefined) {
     query.where('prr.created_by', UUID_RE.test(String(createdBy || '')) ? createdBy : ZERO_UUID);
   }
-  const row = await whereActiveRestock(query, hasOrders).countDistinct('prr.id as count').first();
+  const row = await whereActiveRestock(exceptDrafts(query, 'prr.'), hasOrders).countDistinct('prr.id as count').first();
   return Number(row?.count || 0);
 }
 
 function applyRestockQueueFilters(query, { status, hasOrders, requestId, productId, createdBy }) {
-  let next = query;
+  let next = exceptDrafts(query, 'prr.'); // a line still in a technician's cart is nobody's request yet
   if (status === 'active') next = whereActiveRestock(next, hasOrders);
   else if (status !== 'all') next = next.whereIn('prr.status', [status]);
   if (requestId) next = next.where('prr.id', requestId);
@@ -212,6 +212,7 @@ function orderProducts(isAdmin) {
 function onListLabel(requests, { isAdmin, actorId }) {
   const request = requests.find((row) => row.created_by === actorId) || requests[0];
   if (!request) return null;
+  if (request.source === 'cart_order') return request.status === 'ordered' ? 'Ordered' : 'Ordering';
   if (request.status === 'ordered') return 'Bought';
   if (!isAdmin) return request.created_by === actorId ? 'Asked' : 'On the list';
   if (request.source !== 'tech_order_ask') return 'On the list';
@@ -220,10 +221,12 @@ function onListLabel(requests, { isAdmin, actorId }) {
 
 // The request the office can change from the schedule: open, the product's only one, in whole containers of today's size,
 // and not automatic ordering's. The change itself is judged again by changeRestockCount.
-function changeableRequest(requests, orderSize, { isAdmin }) {
+function changeableRequest(requests, orderSize, { isAdmin, actorId }) {
   const [request] = requests;
   const { DISPATCHABLE_SOURCES } = require('./procurement/order-dispatch');
-  if (!isAdmin || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
+  // A technician changes only a line still in their own cart (tech-cart.js).
+  const mayChange = isAdmin ? request?.source !== 'tech_cart' : request?.source === 'tech_cart' && request.created_by === actorId && !request.cart_state;
+  if (!mayChange || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
   const quantity = Number(request.requested_quantity);
   const count = quantity / orderSize.amountPerUnit;
   return count >= 1 && Math.abs(count - Math.round(count)) < 0.001 ? { id: request.id, quantity, count: Math.round(count) } : null;
@@ -232,31 +235,34 @@ function changeableRequest(requests, orderSize, { isAdmin }) {
 // Ordering state for the schedule's low-stock tiles, by product id. A product this viewer may not order is left out.
 async function orderStateFor(productIds, viewer) {
   if (!productIds.length) return new Map();
-  const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds));
+  const cart = !viewer.isAdmin && require('../config/feature-gates').techCartOrdersLive();
+  const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds), viewer);
   return new Map(await Promise.all(products.map(async ({ product, orderSize, requests }) => [String(product.id), {
     orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer),
     photoUrl: await require('./product-photos').photoFor(product),
+    ...(cart ? { cart } : {}),
   }])));
 }
 
-// Each product with its size and its live requests.
-async function withRequests(products) {
+// Each product with its size and its live requests. A line someone else has not sent from their cart is not one yet.
+async function withRequests(products, viewer) {
   if (!products.length) return [];
   const ids = products.map((product) => product.id);
   const [packSizes, live] = await Promise.all([
     loadVerifiedPackSizes(db, ids),
     db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
-      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit'),
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit', db.raw("metadata->'cart'->>'state' as cart_state")),
   ]);
   return products.map((product) => ({
     product,
     orderSize: buildOrderSize(product, packSizes[product.id] || null),
-    requests: live.filter((row) => row.product_id === product.id),
+    requests: live.filter((row) => row.product_id === product.id
+      && (row.source !== SOURCE_TECH_CART || row.cart_state || row.created_by === viewer.actorId)),
   }));
 }
 
 async function decorateOrderProducts(products, viewer) {
-  return (await withRequests(products)).map(({ product, orderSize, requests }) => {
+  return (await withRequests(products, viewer)).map(({ product, orderSize, requests }) => {
     const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
     return {
       id: product.id,

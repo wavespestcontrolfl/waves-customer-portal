@@ -44,6 +44,7 @@ jest.mock('../models/db', () => {
     const q = {};
     q.where = () => q;
     q.whereIn = () => q;
+    q.whereRaw = () => q;
     q.first = async () => result();
     return q;
   };
