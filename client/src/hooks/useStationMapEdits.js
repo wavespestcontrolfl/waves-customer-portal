@@ -9,15 +9,16 @@ const NO_EDITS = Object.freeze({ added: [], moves: {}, retired: [] });
 const pinAt = ({ cx, cy }) => ({ type: 'circle', cx, cy, r: PIN_RADIUS });
 const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([id]) => id !== key));
 
-// The pins the map draws: the stations on record with the edits over them.
-export function editedStations(stations, edits) {
+// The pins the map draws: the stations on record with the edits over them. A new pin
+// shows the number the save will give it: the next free ones, in the order placed.
+export function editedStations(stations, edits, nextNumber) {
   return [
     ...stations.filter((station) => !edits.retired.includes(station.id)).map((station) => ({
       key: station.id, id: station.id, number: station.number, label: station.label,
       shape: edits.moves[station.id] || station.shape,
       stale: station.stale && !edits.moves[station.id],
     })),
-    ...edits.added.map((station) => ({ ...station, id: null, label: null, stale: false })),
+    ...edits.added.map((station, i) => ({ ...station, number: nextNumber + i, id: null, label: null, stale: false })),
   ];
 }
 
@@ -53,8 +54,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const add = (point) => {
     seqRef.current += 1;
     const key = `new-${seqRef.current}`;
-    // The number the save will give it, in the order they are placed.
-    setEdits((prev) => ({ ...prev, added: [...prev.added, { key, number: Math.max(registry.nextNumber, ...prev.added.map((s) => s.number + 1)), shape: pinAt(point) }] }));
+    setEdits((prev) => ({ ...prev, added: [...prev.added, { key, shape: pinAt(point) }] }));
   };
   const move = (key, point) => setEdits((prev) => (prev.added.some((s) => s.key === key)
     ? { ...prev, added: prev.added.map((s) => (s.key === key ? { ...s, shape: pinAt(point) } : s)) }
@@ -100,7 +100,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
     open, saving, error, retiring, count, program,
     image: registry.image,
     cap: registry.cap,
-    stations: editedStations(registry.stations, edits),
+    stations: editedStations(registry.stations, edits, registry.nextNumber),
     start: () => reset(true),
     cancel: () => reset(false),
     add, move, remove, answerRetire, save,

@@ -84,6 +84,12 @@ describe('the station map on the sheet', () => {
     await openMap();
     tap('tap ground');
     expect(screen.getByText('pin 7')).toBeTruthy();
+    // Removing the first of two leaves the other with the number the save will give it.
+    tap('tap ground');
+    expect(screen.getByText('pin 8')).toBeTruthy();
+    tap('remove 7');
+    expect(screen.getByText('pin 7')).toBeTruthy();
+    expect(screen.queryByText('pin 8')).toBeNull();
   });
 
   test('a station with no pin is placed on the map', async () => {
