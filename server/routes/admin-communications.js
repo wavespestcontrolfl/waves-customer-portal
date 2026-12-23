@@ -36,7 +36,7 @@ const {
 } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
-const { resolveVerifiedOutboundAttachments } = require('../services/sms-media');
+const { resolveStaffTextMedia } = require('../services/sms-media');
 const { alertTwilioFailure } = require('../services/twilio-failure-alerts');
 const { placeBridgeCall } = require('../services/call-bridge');
 const { etDateString, etParts } = require('../utils/datetime-et');
@@ -651,28 +651,11 @@ async function sendSmsHandler(req, res, next) {
     // email_leg_owed_at is never stamped.
     reviewRequestEmail = false;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
-    const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
-    const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
-    if (hasRawMediaUrls && rawAttachments.length === 0) {
-      return res.status(400).json({ error: 'Raw mediaUrls are not supported; upload attachments via /attach' });
-    }
-    const resolvedMedia = await resolveVerifiedOutboundAttachments(rawAttachments);
-    if (resolvedMedia.error) {
-      return res.status(resolvedMedia.status || 400).json({ error: resolvedMedia.error });
-    }
-    const { media, mediaUrls: verifiedMediaUrls } = resolvedMedia;
+    const resolvedMedia = await resolveStaffTextMedia({ mediaUrls, mediaAttachments });
+    if (resolvedMedia.error) return res.status(resolvedMedia.status).json({ error: resolvedMedia.error });
+    const { media, metadata: mediaMetadata } = resolvedMedia;
     if (!to || (!cleanBody && media.length === 0)) {
       return res.status(400).json({ error: 'to and body or media required' });
-    }
-    // Twilio caps a single MMS at 5MB total across all media (not per file), so
-    // a batch of otherwise-valid sub-5MB images can still be rejected at send.
-    // Reject here with a clear message instead of bubbling up a Twilio error.
-    const MAX_TOTAL_MEDIA_BYTES = 5 * 1024 * 1024;
-    const totalMediaBytes = media.reduce((sum, m) => sum + (Number(m.size) || 0), 0);
-    if (media.length > 0 && totalMediaBytes > MAX_TOTAL_MEDIA_BYTES) {
-      return res.status(413).json({
-        error: `Attachments total ${(totalMediaBytes / 1024 / 1024).toFixed(1)}MB, over Twilio's 5MB per-message limit`,
-      });
     }
     const { fromNumber, refusal } = await pickedSender(req, requestedFromNumber);
     if (refusal) return res.status(400).json(refusal);
@@ -1465,9 +1448,7 @@ async function sendSmsHandler(req, res, next) {
         agentDraft: verifiedAgentDraft || undefined,
         suggestedReply: verifiedAgentDraft || undefined,
         fromNumber: providerCoordinationFromNumber || fromNumber || homeLineSender || undefined,
-        mediaUrls: verifiedMediaUrls.length ? verifiedMediaUrls : undefined,
-        allowMediaUrls: verifiedMediaUrls.length > 0,
-        media,
+        ...mediaMetadata,
         // Operator hand-typed (or edited) this body in the Comms composer —
         // exempt it from the stale-month guard so an intentional reference to
         // a past visit ("Adam visited back in April") isn't rejected as a
