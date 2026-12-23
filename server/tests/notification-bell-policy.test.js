@@ -371,10 +371,15 @@ describe('codex r1 — converted raw-insert sites (gate off = identical rows, ga
     });
   });
 
-  test('morning email digest obeys the policy gate-on (suppressed, overridable)', async () => {
+  test('morning email digest obeys the policy gate-on (rings, and the owner can turn it off)', async () => {
     gateOn();
     const notifications = chainMock([{ id: 'd2' }]);
-    mockTables({ notifications, notification_preferences: chainMock([]) });
+    mockTables({
+      notifications,
+      notification_preferences: chainMock([
+        { trigger_key: 'category:email_digest', bell_enabled: false },
+      ]),
+    });
 
     const silenced = await NotificationService.notifyAdmin(
       'email_digest', 'Morning Email Digest', 'body', { link: '/admin/email' },
@@ -382,14 +387,9 @@ describe('codex r1 — converted raw-insert sites (gate off = identical rows, ga
     expect(notifications.insert).not.toHaveBeenCalled();
     expect(silenced.suppressed).toBe(true);
 
-    // Owner override re-enables it.
+    // Nothing saved: it rings.
     bellPolicy.clearOverrideCache();
-    mockTables({
-      notifications,
-      notification_preferences: chainMock([
-        { trigger_key: 'category:email_digest', bell_enabled: true },
-      ]),
-    });
+    mockTables({ notifications, notification_preferences: chainMock([]) });
     const rang = await NotificationService.notifyAdmin(
       'email_digest', 'Morning Email Digest', 'body', { link: '/admin/email' },
     );

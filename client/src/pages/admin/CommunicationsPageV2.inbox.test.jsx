@@ -968,18 +968,21 @@ it("shows Analyze photos for an admin operator with an inbound photo on the OPEN
   }];
   setupWithOwner("admin-analyze-photos"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   expect(screen.getByRole("button", { name: "Analyze photos" })).toBeInTheDocument();
 });
 
 it("hides Analyze photos for an admin operator when the open thread has no inbound photos", async () => {
   setupWithOwner("admin-analyze-photos-no-photos"); await tick();
   fireEvent.click(screen.getByText("Please check the gate"));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
 });
 
 it("hides Analyze photos for a technician — the endpoint is admin-only (403 otherwise)", async () => {
   render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id: "tech-1", role: "technician" } }} />}><Route path="*" element={<SmsTab active />} /></Route></Routes></MemoryRouter>);
   await tick();
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
 });
 
@@ -999,6 +1002,7 @@ it("blocks submit when the selected photos belong to different customers", async
   ];
   setupWithOwner("mixed-customer-owner"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   // photo-b (newest) starts pre-checked; check photo-a too so the selection
   // spans both customer-aaa and customer-bbb.
@@ -1026,6 +1030,7 @@ it("blocks submit when a linked photo is mixed with an UNLINKED one (null custom
   ];
   setupWithOwner("linked-unlinked-owner"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   // photo-unlinked (newest) starts pre-checked; check photo-linked too so
   // the selection spans a linked customer AND an unlinked (null) one.
@@ -1050,6 +1055,7 @@ it("a successful Analyze photos submit navigates to the new assessment and close
     : originalFetch(url, options));
   setupWithOwner("analyze-photos-success"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   fireEvent.click(screen.getByRole("button", { name: "Run analysis" })); await tick();
   expect(mockNavigate).toHaveBeenCalledWith("/admin/lawn-assessments?open=lawn:assessment-789");
@@ -1069,6 +1075,7 @@ it("a failed Analyze photos submit keeps the dialog open with the server's error
     : originalFetch(url, options));
   setupWithOwner("analyze-photos-failure"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   fireEvent.click(screen.getByRole("button", { name: "Run analysis" })); await tick();
   expect(screen.getByText("At least one photo is required")).toBeInTheDocument();
@@ -1089,6 +1096,7 @@ it("Analyze photos offers Tree & shrub and posts a tree_shrub assessment, then d
     : originalFetch(url, options));
   setupWithOwner("analyze-photos-tree-shrub"); await tick();
   fireEvent.click(screen.getByText(photoPhone));
+  fireEvent.focus(screen.getByRole("textbox", { name: "Text message" }));
   fireEvent.click(screen.getByRole("button", { name: "Analyze photos" }));
   const dialog = screen.getByRole("dialog", { name: "Analyze photos from this thread" });
   const typeSelect = within(dialog).getByDisplayValue("Lawn assessment");

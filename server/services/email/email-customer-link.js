@@ -67,6 +67,10 @@ function customerContactEmails(row) {
   return [...new Set([...scalar, ...irrigation])];
 }
 
+// The same addresses in SQL, each compared whole: narrows a customers query to who has `address` anywhere on file.
+const ADDRESSES_SQL = `regexp_split_to_array(LOWER(CONCAT_WS(' ', ${CUSTOMER_EMAIL_COLS.join(', ')}, irrigation_email_contacts::text)), '[][[:space:],;:<>(){}"]+')`;
+const whereCustomerAddress = (customers, address) => customers.whereRaw(`? = ANY(${ADDRESSES_SQL})`, [String(address).trim().toLowerCase()]);
+
 // Every recipient of a send: To, Cc AND Bcc, parsed the same way. A staff
 // send with customer A in To and customer B in Cc/Bcc reached both, so every
 // linkage check below runs against this full set (Codex, 2026-09-30).
@@ -153,5 +157,5 @@ async function emailCustomerLink(conn, row, { asOf } = {}) {
 
 module.exports = {
   personSentFilter, emailCustomerLink, extractEmailAddresses, capturedRecipients,
-  CUSTOMER_EMAIL_COLS, customerContactEmails,
+  CUSTOMER_EMAIL_COLS, customerContactEmails, whereCustomerAddress,
 };

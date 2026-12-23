@@ -25,7 +25,6 @@ const {
   addSourceRegistryJoin,
   applyCallListOrder,
   decorateCalls,
-  loadCurrentMonth,
   sourceSelectColumns,
 } = require('../services/call-log-analytics');
 const { loadRelatedVisits } = require('../services/related-visit-links');
@@ -480,9 +479,6 @@ router.post('/admin/conversations/:id/reply', adminAuthenticate, requireAdmin, a
 
 // =========================================================================
 // CALL LOG — admin view of all calls
-// The month's calls by lead source are an admin's numbers.
-const wantsMonth = (req) => req.query.include_month !== '0' && !isTechnicianRequest(req);
-
 // For the office, and for a technician whose Can use office messages switch is
 // on (owner 2026-12-22, services/tech-messages.js). Routing review stays admin.
 // =========================================================================
@@ -501,9 +497,6 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     if (exactId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(exactId)) {
       return res.status(400).json({ error: 'id must be a UUID' });
     }
-    // Exact-id reads support pinned calls and lazy row details; the ordinary
-    // list/search request owns the one full-company monthly aggregation.
-    const includeCurrentMonth = !exactId && wantsMonth(req);
 
     let q = db('call_log as cl')
       .leftJoin('customers as c', 'cl.customer_id', 'c.id')
@@ -558,12 +551,8 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
           return { status: 'unavailable', items: null };
         })
       : Promise.resolve(null);
-    const [calls, currentMonth, relatedOutcomes] = await Promise.all([
+    const [calls, relatedOutcomes] = await Promise.all([
       q.limit(effectiveLimit),
-      includeCurrentMonth ? loadCurrentMonth(db).catch((err) => {
-        logger.warn(`[ai-assistant] monthly call totals unavailable code=${err?.code || 'unknown'}`);
-        return null;
-      }) : Promise.resolve(null),
       outcomesPromise,
     ]);
     const callIds = calls.map((call) => call.id).filter(Boolean);
@@ -633,7 +622,6 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     res.json({
       calls: await callsForLogin(req, callsWithRouting),
       stats,
-      ...(includeCurrentMonth ? { current_month: currentMonth } : {}),
     });
   } catch (err) { next(err); }
 });

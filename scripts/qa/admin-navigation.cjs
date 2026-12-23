@@ -278,8 +278,8 @@ async function main() {
     check('Phone bottom bar shows Schedule, Messages, Quotes, Customers, Menu with Menu active',
       (await hrefs(mobileTabs.getByRole('link'))).join(',') === '/admin/dispatch?tab=schedule,/admin/communications,/admin/pipeline,/admin/customers,/admin/more'
       && await mobileTabs.getByRole('link', { name: 'Menu', exact: true }).getAttribute('aria-current') === 'page');
-    check('Phone Menu renders 5 business sections and System links without repeating bottom tabs',
-      (await workspaces.getByRole('button').allTextContents()).join('|') === 'Money|Field|Sales|Growth|Team'
+    check('Phone Menu renders 4 business sections and System links without repeating bottom tabs',
+      (await workspaces.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
       && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();

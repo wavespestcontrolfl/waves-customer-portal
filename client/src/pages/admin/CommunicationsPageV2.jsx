@@ -134,6 +134,7 @@ import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import SmsTemplatesScreen from "./SmsTemplatesScreen";
 import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
+import { useAutoGrowTextarea } from "../../hooks/useAutoGrowTextarea";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
@@ -182,7 +183,7 @@ import { usesOfficeMessages } from "../../hooks/useStaffRole";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { EmptyTextList, InboxListEnd, InboxSectionStart, StaffInboxPane, useStaffChatInbox } from "../../components/admin/StaffChatInbox";
-import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import SmsDictationAssist, { MESSAGE_BOX_MAX_HEIGHT, SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -1486,17 +1487,18 @@ function AnalyzePhotosAction({ active, isAdmin, activeThread, customerMessages, 
   if (!isAdmin || photos.length === 0) return null;
   return (
     <>
-      <Button
-        variant="primary"
+      <button
+        type="button"
         onClick={() => setOpen(true)}
         title="Run a lawn, pest, or tree & shrub assessment on photos from this thread"
         aria-label="Analyze photos"
-        className="sms-writing-tool ui-icon-action"
+        className="ui-mic u-focus-ring"
+        style={{ "--mic-size": "38px" }}
         aria-haspopup="dialog"
         aria-expanded={open}
       >
-        <ScanSearch size={16} strokeWidth={2.2} aria-hidden />
-      </Button>
+        <ScanSearch size={18} strokeWidth={2.2} aria-hidden />
+      </button>
       <AnalyzePhotosDialog
         open={active && open}
         onClose={() => setOpen(false)}
@@ -1547,7 +1549,7 @@ export function isStaffComposerActive(s) {
     s.selectedAgentDraft, s.agentDraft, s.agentDraftLoading, s.translationAssist,
     s.threadAssistDrafts?.length, s.recoveryWarning, s.sendResult, s.sending, s.uploading, s.compressing,
     s.rewritingSms, s.aiDrafting, s.hearing, s.insertingResched, s.insertingReservice, s.insertingMoving,
-    s.insertingCustomerLink, s.showLinkSheet, s.showAttachSheet, s.threadLock, s.replyContext, s.sendTiming
+    s.insertingCustomerLink, s.showLinkSheet, s.threadLock, s.replyContext, s.sendTiming
     && s.sendTiming !== "now", s.sendCustomAt, s.fromNumber?.trim(), s.selectedCustomerId,
     s.insertedResched, s.insertedReservice, s.insertedMoving, Object.keys(s.insertedCustomerLinks ||
     {}).length, hasComposerDeepLink(s.search), hasComposerDeepLink(typeof window !== "undefined" ?
@@ -1801,7 +1803,8 @@ export function SmsTab({
   // Scheduled rows land in sms_log with status='scheduled' and are picked up by
   // the /5min cron in server/services/scheduler.js.
   const smsComposerRef = useRef(null);
-  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled: sending });
+  const smsDict = useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody });
+  useAutoGrowTextarea(smsComposerRef, msgBody, MESSAGE_BOX_MAX_HEIGHT);
   const { listening, supported: dictationSupported, toggle: toggleDictation, cancel: cancelDictation, starting: dictationStarting } = smsDict.dictation;
   // The mic is open, opening or its clip is being transcribed: words are on the way, so Send waits.
   const hearing = smsDict.hearing;
@@ -1812,9 +1815,6 @@ export function SmsTab({
     if (listening) toggleDictation();
     else if (dictationStarting) cancelDictation();
   }, [active, listening, dictationStarting, toggleDictation, cancelDictation]);
-  const fileInputRef = useRef(null);
-  const cameraInputRef = useRef(null);
-  const [showAttachSheet, setShowAttachSheet] = useState(false);
   // Insert Link sheet — the searchable link library (customer links +
   // reviews + the whole website + app stores + socials).
   const [showLinkSheet, setShowLinkSheet] = useState(false);
@@ -3931,7 +3931,7 @@ export function SmsTab({
     loadedMessageDraft, selectedAgentDraft, agentDraft, agentDraftLoading, translationAssist,
     threadAssistDrafts: threadAssist.drafts, recoveryWarning, sendResult, sending, uploading, compressing,
     rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving,
-    insertingCustomerLink, showLinkSheet, showAttachSheet, threadLock, replyContext, sendTiming, sendCustomAt,
+    insertingCustomerLink, showLinkSheet, threadLock, replyContext, sendTiming, sendCustomAt,
     fromNumber, selectedCustomerId, insertedResched, insertedReservice, insertedMoving, insertedCustomerLinks,
     search: location.search,
   });
@@ -4280,136 +4280,85 @@ export function SmsTab({
             hasDraft={Boolean(msgBody.trim())}
             dictationSupported={dictationSupported}
             disabled={rewritingSms || smsDict.busy}
+            busy={linkBusy || insertingMoving || uploading || attachments.length > 0}
             onToggle={toggleDictation}
+            attaching={uploading}
+            // Photo upload is office-only (the upload route answers a technician 403).
+            addAttachments={smsIsTechnicianRole ? undefined : handleUpload}
+            extra={<>
+              <button
+                type="button"
+                onClick={handleRewriteSms}
+                disabled={
+                  rewritingSms ||
+                  hearing ||
+                  sending ||
+                  uploading ||
+                  !msgBody.trim()
+                }
+                aria-label="Rewrite message in Waves tone"
+                title="Rewrite in Waves tone"
+                className="ui-mic u-focus-ring"
+                style={{ "--mic-size": "38px" }}
+              >
+                {rewritingSms ? (
+                  <Loader2 size={18} strokeWidth={2.2} className="animate-spin" />
+                ) : (
+                  <Sparkles size={18} strokeWidth={2.2} />
+                )}
+              </button>
+              {/* Insert Link — opens the searchable link library sheet: the
+                  per-customer minted links, per-office review links, the whole
+                  website, app stores, and socials. */}
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  openLinkSheet();
+                }}
+                disabled={linkBusy || insertingMoving}
+                title="Quick Links — insert a link or send a prep guide"
+                aria-label="Quick Links"
+                className="ui-mic u-focus-ring"
+                style={{ "--mic-size": "38px" }}
+                aria-haspopup="dialog"
+                aria-expanded={showLinkSheet}
+              >
+                {insertingResched || insertingReservice || insertingMoving || insertingCustomerLink ? (
+                  <Loader2 size={18} strokeWidth={2.2} className="animate-spin" aria-hidden />
+                ) : (
+                  <Link2 size={18} strokeWidth={2.2} aria-hidden />
+                )}
+              </button>
+              {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
+                  which renders nothing for a technician or a photo-less thread. */}
+              <AnalyzePhotosAction
+                active={active}
+                isAdmin={smsIsAdminRole}
+                activeThread={activeThread}
+                customerMessages={customerMessages}
+                customer={customer}
+                onCreated={(type, id) => navigate(`/admin/lawn-assessments?open=${type}:${id}`)}
+              />
+            </>}
           >
-            <Textarea
-              id="sms-composer-message"
-              ref={smsComposerRef}
-              aria-label="Text message"
-              name="smsMessage"
-              data-own-mic="true"
-              placeholder="Type your message…"
-              value={msgBody}
-              onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
-              readOnly={rewritingSms || sending}
-              rows={3}
-              className="ui-talk-composer__input w-full text-16 md:text-ui-body text-zinc-900"
-            />
+            {(inUse) => (
+              <Textarea
+                id="sms-composer-message"
+                ref={smsComposerRef}
+                aria-label="Text message"
+                name="smsMessage"
+                data-own-mic="true"
+                placeholder={inUse ? "Type your message…" : undefined}
+                value={msgBody}
+                onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
+                readOnly={rewritingSms || sending}
+                rows={1}
+                className="ask-bar__input"
+              />
+            )}
           </SmsTalkComposer>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <div className={`mt-2 flex items-center gap-2${smsDict.hearing ? " opacity-40" : ""}`}>
-            <Button
-              variant="primary"
-              onClick={handleRewriteSms}
-              disabled={
-                rewritingSms ||
-                hearing ||
-                sending ||
-                uploading ||
-                !msgBody.trim()
-              }
-              aria-label="Rewrite message in Waves tone"
-              title="Rewrite in Waves tone"
-              className="sms-writing-tool ui-icon-action"
-            >
-              {rewritingSms ? (
-                <Loader2 size={16} strokeWidth={2.2} className="animate-spin" />
-              ) : (
-                <Sparkles size={16} strokeWidth={2.2} />
-              )}
-            </Button>
-            <Button variant="primary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
-            {/* Insert Link — opens the searchable link library sheet: the
-                per-customer minted links, per-office review links, the whole
-                website, app stores, and socials. */}
-            <Button
-              variant="primary"
-              onClick={(event) => {
-                event.currentTarget.focus({ preventScroll: true });
-                openLinkSheet();
-              }}
-              disabled={linkBusy || insertingMoving}
-              title="Quick Links — insert a link or send a prep guide"
-              aria-label="Quick Links"
-              className="sms-writing-tool ui-icon-action"
-              aria-haspopup="dialog"
-              aria-expanded={showLinkSheet}
-            >
-              {insertingResched || insertingReservice || insertingMoving || insertingCustomerLink ? (
-                <Loader2 size={16} strokeWidth={2.2} className="animate-spin" aria-hidden />
-              ) : (
-                <Link2 size={16} strokeWidth={2.2} aria-hidden />
-              )}
-            </Button>{" "}
-            {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
-                which renders nothing for a technician or a photo-less thread. */}
-            <AnalyzePhotosAction
-              active={active}
-              isAdmin={smsIsAdminRole}
-              activeThread={activeThread}
-              customerMessages={customerMessages}
-              customer={customer}
-              onCreated={(type, id) => navigate(`/admin/lawn-assessments?open=${type}:${id}`)}
-            />{" "}
-            {/* Plus — attachment menu. Photo upload is office-only (the upload route answers a technician 403). */}
-            {!smsIsTechnicianRole && (
-            <div className="relative">
-              {" "}
-              <Button
-                variant="primary"
-                onClick={() => setShowAttachSheet((v) => !v)}
-                disabled={uploading}
-                aria-label="Add attachment"
-                title="Add image"
-                className="sms-writing-tool ui-icon-action"
-              >
-                {" "}
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.25"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  {" "}
-                  <line x1="12" y1="5" x2="12" y2="19" />{" "}
-                  <line x1="5" y1="12" x2="19" y2="12" />{" "}
-                </svg>{" "}
-              </Button>
-              {showAttachSheet && (
-                <div
-                  className="absolute bottom-full right-0 mb-2 z-10 bg-white border-hairline border-zinc-300 rounded-sm shadow-lg overflow-hidden"
-                  style={{ width: 180 }}
-                >
-                  {" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAttachSheet(false);
-                      cameraInputRef.current?.click();
-                    }}
-                    className="block w-full min-h-11 text-left px-3 py-2.5 text-ui-body text-zinc-900 hover:bg-zinc-100 u-focus-ring"
-                  >
-                    Take photo
-                  </button>{" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowAttachSheet(false);
-                      fileInputRef.current?.click();
-                    }}
-                    className="block w-full min-h-11 text-left px-3 py-2.5 text-ui-body text-zinc-900 hover:bg-zinc-100 border-t border-hairline border-zinc-200 u-focus-ring"
-                  >
-                    Photo library
-                  </button>{" "}
-                </div>
-              )}
-            </div>
-            )}{" "}
-          </div>
           <SmsDictationAssist dict={smsDict} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} />
         </div>
         {/* Attachment tray */}
@@ -4452,29 +4401,6 @@ export function SmsTab({
           </span>{" "}
           <span>{rewritingSms ? "Rewriting…" : `${msgBody.length} chars`}</span>{" "}
         </div>
-        {/* Hidden file inputs, triggered by the + menu buttons. */}
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            handleUpload(e.target.files);
-            e.target.value = "";
-          }}
-        />{" "}
-        <input
-          ref={cameraInputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          className="hidden"
-          onChange={(e) => {
-            handleUpload(e.target.files);
-            e.target.value = "";
-          }}
-        />{" "}
         {!smsIsTechnicianRole && <Field label="Send" className={sendTiming === "custom" ? "mb-2" : "mb-3"}>
         <Select
           aria-label="Send timing"
