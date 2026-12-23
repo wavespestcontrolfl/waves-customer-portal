@@ -784,9 +784,8 @@ function PipelineStatusCard({ label, value }) {
 }
 const SOURCE_COLUMNS = [
   "Source", "Type", "Channel", "Monthly cost", "Leads this month", "Conversions", "Conversion rate", "Cost per lead",
-  "Cost per customer", "ROI",
+  "Cost per customer", "Revenue", "ROI",
 ];
-const PHONE_ROI_COLUMNS = ["Number", "Source", "Cost", "Leads", "Conversions", "Revenue", "ROI"];
 const SOURCE_READ_COPY = {
   roi: {
     loading: "Loading source ROI…",
@@ -1173,12 +1172,13 @@ const LEAD_TABLE_COLUMNS = [
 ];
 const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
 
-// Follow-Up, Sources and Analytics sit beside Leads in the page's one tab row. The address holds the choice, so Back,
-// refresh and a link all land on it.
-export const LEADS_PARTS = ["followup", "sources", "analytics"];
+// Followup and Sources sit beside Leads in the page's one tab row. The address holds the choice, so Back, refresh and a
+// link all land on it. Old `leadsTab=analytics` links open Sources, which holds those figures now.
+export const LEADS_PARTS = ["followup", "sources"];
 export function leadsPartFromParams(params) {
   if (params.get("followup") === "1") return "followup";
-  return LEADS_PARTS.find((part) => part === params.get("leadsTab")) || "";
+  const part = params.get("leadsTab") === "analytics" ? "sources" : params.get("leadsTab");
+  return LEADS_PARTS.includes(part) ? part : "";
 }
 
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
@@ -1291,10 +1291,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [sources, setSources] = useState([]);
   const [overview, setOverview] = useState(null);
   const [funnel, setFunnel] = useState([]);
-  const [bySource, setBySource] = useState([]);
-  // Sources-table ROI is kept separate from `bySource`: it includes inactive
-  // sources and is fetched only on the Sources tab, so a late-resolving response
-  // can never overwrite the Analytics tab's active-only `bySource`.
+  // ROI per source, inactive ones included; the ROI matrix leaves those out.
   const [sourcesRoi, setSourcesRoi] = useState([]);
   const [sourceRoiRead, setSourceRoiRead] = useState({
     loading: false,
@@ -1551,19 +1548,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     }
   }, []);
 
-  // Real revenue-based ROI for the Sources table (same backend as Analytics).
-  // Loaded only on the Sources tab — the Pipeline/Analytics tabs already get
-  // `bySource` via loadAnalytics, so this avoids double-running the expensive
-  // calculateAllSourceROI on those tabs.
+  // Real revenue-based ROI for the Sources table and the ROI matrix.
   const loadSourceROI = useCallback(async () => {
     const requestId = ++sourceRoiRequestRef.current;
     if (feedbackEnabledRef.current) {
       setSourceRoiRead({ loading: true, error: null });
     }
     try {
-      // include_inactive: the Sources table lists inactive sources too and needs
-      // their ROI. The Analytics tab (loadAnalytics) calls without it, so its
-      // ROI Matrix / Phone / Channel panels stay active-only and consistent.
+      // include_inactive: the table lists inactive sources too and needs their
+      // ROI. The flag only adds rows; an active source's figures are the same.
       const bs = await adminFetch(
         "/admin/leads/analytics/by-source?include_inactive=1",
       );
@@ -1572,11 +1565,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     } catch (e) {
       if (requestId !== sourceRoiRequestRef.current) return;
       console.error("loadSourceROI", e);
-      if (feedbackEnabledRef.current) {
-        setSourceRoiRead({ loading: false, error: e });
-      } else {
-        setSourceRoiRead({ loading: false, error: null });
-      }
+      // Shown whether or not the feedback flag is on, so the ROI matrix never reads as empty.
+      setSourceRoiRead({ loading: false, error: e });
       return;
     }
     if (requestId === sourceRoiRequestRef.current) {
@@ -1586,17 +1576,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const loadAnalytics = useCallback(async ({ silent = false } = {}) => {
     try {
       if (!silent) setLoadError(null);
-      const [ov, fn, bs, bc, rb, lr] = await Promise.all([
+      const [ov, fn, bc, rb, lr] = await Promise.all([
         adminFetch("/admin/leads/analytics/overview"),
         adminFetch("/admin/leads/analytics/funnel"),
-        adminFetch("/admin/leads/analytics/by-source"),
         adminFetch("/admin/leads/analytics/by-channel"),
         adminFetch("/admin/leads/analytics/response"),
         adminFetch("/admin/leads/analytics/lost"),
       ]);
       setOverview(ov);
       setFunnel(fn.funnel || []);
-      setBySource(bs.sources || []);
       setByChannel(bc.channels || []);
       setResponseBuckets(rb.buckets || []);
       setLostReasons(lr.reasons || []);
@@ -1632,8 +1620,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, [tab, loadLeads]);
   useEffect(() => {
     void loadSources();
-    if (tab === "sources") void loadSourceROI();
-    if (tab === "analytics") void loadAnalytics();
+    if (tab === "sources") {
+      void loadSourceROI();
+      void loadAnalytics();
+    }
   }, [tab, loadSources, loadSourceROI, loadAnalytics]);
   useEffect(() => {
     if (tab !== "pipeline") return undefined;
@@ -1846,9 +1836,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       setLoadError(null);
       loadSources();
       loadSourceROI();
-    }
-    if (tab === "analytics") {
-      setLoadError(null);
       loadAnalytics();
     }
   };
@@ -1908,6 +1895,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         // attributed payload now, so refreshing it reflects the just-logged cost
         // immediately (no tab reload, no separate /sources/:id refresh needed).
         loadSourceROI();
+        loadAnalytics();
       }
       setShowModal(null);
       setFormData({});
@@ -2879,7 +2867,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   };
   const renderSources = () => {
     // Real revenue-based ROI per source from /analytics/by-source (same backend
-    // as Channel Comparison / ROI Matrix / Phone Number ROI), keyed by id.
+    // as Channel comparison), keyed by id.
     const roiBySourceId = new Map(sourcesRoi.map((b) => [b.source?.id, b]));
     const expandedDetail =
       roiBySourceId.get(expandedSource) || sourceDetails[expandedSource];
@@ -2896,7 +2884,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           </MobileCreateAction>
         </div>
         <SourceReadFeedback
-          enabled={feedbackEnabled}
+          enabled={feedbackEnabled || sourceRoiRead.error}
           read={sourceRoiRead}
           hasData={sourcesRoi.length > 0}
           kind="roi"
@@ -2912,13 +2900,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         />
         <Card className="p-[0px] overflow-auto">
           {" "}
-          <Table className="lead-stack-table w-full md:min-w-[900px]">
+          <Table className="lead-stack-table w-full md:min-w-[1000px]">
             <THead>
               <TR>
                 {SOURCE_COLUMNS.map((h) => (
                   <TH
                     key={h}
-                    className="text-left text-ink-secondary whitespace-nowrap"
+                    className="text-left text-ink-secondary"
                   >
                     {h}
                   </TH>
@@ -2977,29 +2965,26 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                             {src.domain}
                           </div>
                         )}
+                        {src.twilio_phone_number && (
+                          <div className="text-ink-secondary text-ui-body whitespace-nowrap">
+                            {formatPhone(src.twilio_phone_number)}
+                          </div>
+                        )}
                       </TD>
                       <TD data-label="Type" className="text-zinc-900">{src.source_type ? stageLabel(src.source_type) : "--"}</TD>
                       <TD data-label="Channel" className="text-zinc-900">{src.channel || "--"}</TD>
                       <TD data-label="Monthly cost" className="text-zinc-900">{fmtMoney(mc)}</TD>
                       <TD data-label="Leads this month" className="text-zinc-900">{monthLeads}</TD>
                       <TD data-label="Conversions" className="text-zinc-700">{monthConv}</TD>
-                      <TD
-                        data-label="Conversion rate"
-                        className={
-                          convRate > 20
-                            ? "text-zinc-700"
-                            : convRate > 10
-                              ? "text-zinc-600"
-                              : "text-ink-secondary"
-                        }
-                      >
-                        {fmtPct(convRate)}
-                      </TD>
+                      <TD data-label="Conversion rate" className="text-zinc-700">{fmtPct(convRate)}</TD>
                       <TD data-label="Cost per lead" className="text-zinc-900">
                         {cpl > 0 ? fmtMoney(cpl) : "--"}
                       </TD>
                       <TD data-label="Cost per customer" className="text-zinc-900">
                         {cpa > 0 ? fmtMoney(cpa) : "--"}
+                      </TD>
+                      <TD data-label="Revenue" className="text-zinc-700">
+                        {r ? fmtMoney(r.totalRevenue) : "--"}
                       </TD>
                       <TD data-label="ROI" className={`font-medium ${hasRoiSignal ? roiColorClass(roi) : "text-ink-secondary"}`}>
                         {hasRoiSignal ? fmtPct(roi) : "--"}
@@ -3007,7 +2992,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                     </TR>
                     {isExp && detail && (
                       <TR>
-                        <TD colSpan={10} className="p-[0px]">
+                        <TD colSpan={11} className="p-[0px]">
                           {" "}
                           <div className="border-b border-solid border-zinc-200 bg-zinc-50 px-6 py-4">
                             {" "}
@@ -3089,7 +3074,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   };
 
   // ═════════════════════════════════════════════════════════════════════════
-  // ROI ANALYTICS TAB
+  // SOURCES TAB: the month's results, the source table, then the comparisons
   // ═════════════════════════════════════════════════════════════════════════
   const renderAnalytics = () => {
     const ov = overview || {};
@@ -3138,7 +3123,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     );
 
     // Scatter plot data
-    const scatterSources = bySource.filter((s) => s.totalLeads > 0);
+    const scatterSources = sourcesRoi.filter((s) => s.source?.is_active && s.totalLeads > 0);
     const maxCost = Math.max(...scatterSources.map((s) => s.totalCost), 1);
     const maxRev = Math.max(...scatterSources.map((s) => s.totalRevenue), 1);
     const maxLeads = Math.max(...scatterSources.map((s) => s.totalLeads), 1);
@@ -3165,8 +3150,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       "text-zinc-300",
     ];
 
-    // Phone number ROI
-    const phoneROI = bySource.filter((s) => s.source?.twilio_phone_number);
     return (
       <>
         {/* Metric Cards */}
@@ -3243,8 +3226,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             />
           ))}
         </div>
+        {renderSources()}
         {/* Channel Comparison */}
-        <Card className="mb-[24px] p-5">
+        <Card className="my-[24px] p-5">
           {" "}
           <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
             Channel comparison
@@ -3310,7 +3294,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
             Source ROI matrix
           </h2>
-          {scatterSources.length === 0 ? (
+          {scatterSources.length === 0 ? !sourceRoiRead.error && (
             <div className="text-ink-secondary text-ui-body">
               No source data with leads yet
             </div>
@@ -3568,57 +3552,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             )}
           </Card>{" "}
         </div>
-        {/* Phone Number ROI Table */}
-        <Card className="p-[0px] overflow-auto">
-          {" "}
-          <div className="border-b border-solid border-zinc-200 px-5 py-4">
-            {" "}
-            <h2 className="m-0 text-zinc-900 text-ui-body font-medium">
-              Phone number ROI
-            </h2>{" "}
-          </div>{" "}
-          <Table className="lead-stack-table w-full md:min-w-[700px]">
-            <THead>
-              <TR>
-                {PHONE_ROI_COLUMNS.map((h) => (
-                  <TH key={h} className="text-left text-ink-secondary">
-                    {h}
-                  </TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {phoneROI.map((s, i) => (
-                <TR key={i}>
-                  <TD className="text-zinc-900">{formatPhone(s.source?.twilio_phone_number)}</TD>
-                  <TD data-label="Source" className="text-zinc-900">{s.source?.name?.slice(0, 30)}</TD>
-                  <TD data-label="Cost" className="text-zinc-900">{fmtMoney(s.totalCost)}</TD>
-                  <TD data-label="Leads" className="text-zinc-900">{s.totalLeads}</TD>
-                  <TD data-label="Conversions" className="text-zinc-700">{s.conversions}</TD>
-                  <TD data-label="Revenue" className="text-zinc-700">{fmtMoney(s.totalRevenue)}</TD>
-                  {/* Main applied roiColor(s.roi) unconditionally (so a
-                      negative ROI showed red) but only displayed the
-                      percentage text when roi > 0 (otherwise "--") — the
-                      color and the value-guard are independent, not gated
-                      on the same condition. */}
-                  <TD data-label="ROI" className={`font-medium ${roiColorClass(s.roi)}`}>
-                    {s.roi > 0 ? fmtPct(s.roi) : "--"}
-                  </TD>
-                </TR>
-              ))}
-              {phoneROI.length === 0 && (
-                <TR>
-                  <TD
-                    colSpan={7}
-                    className="p-[30px] text-center text-ink-secondary"
-                  >
-                    No phone source data yet
-                  </TD>
-                </TR>
-              )}
-            </TBody>
-          </Table>{" "}
-        </Card>{" "}
         {/* Consultations (Waves Assessment outcomes) and quote paths: own fetch and
             states each, so a failure here never breaks the rest of this tab. */}
         <QuotePathPanel /><ConsultationStatsPanel />
@@ -3631,8 +3564,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   const saveOff = leadFormBlocked(showModal, formData, loading);
   const save = (label, disabled = saveOff) => ({ label, disabled, loading, onClick: submitForm });
-  // The Follow-Up panel loads and reports for itself.
-  const tabLoadError = { pipeline: pipelineLoadError, sources: loadError, analytics: loadError }[tab];
+  // The Followup panel loads and reports for itself.
+  const tabLoadError = { pipeline: pipelineLoadError, sources: loadError }[tab];
   const renderModal = () => {
     if (!showModal) return null;
     if (showModal === "newLead")
@@ -4187,7 +4120,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           navigate={navigate} pointedLeadId={linkedLeadId}
           onOpenLead={(leadId) => {
             openedLinkedLeadRef.current = null;
-            // A new step in the history: Back returns to Follow-Up.
+            // A new step in the history: Back returns to Followup.
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
               ["leadsTab", "followup", "leadId", "leadView"].forEach((key) => next.delete(key));
@@ -4197,8 +4130,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           }}
         />
       )}
-      {tab === "sources" && renderSources()}
-      {tab === "analytics" && renderAnalytics()}
+      {tab === "sources" && renderAnalytics()}
       {renderModal()}
       {confirmDialog}
     </UiSurface>

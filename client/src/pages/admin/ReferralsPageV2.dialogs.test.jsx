@@ -56,7 +56,7 @@ afterEach(cleanup);
 
 async function renderPage() {
   render(<MemoryRouter><ReferralsPageV2 /></MemoryRouter>);
-  await screen.findByText('Dashboard');
+  await screen.findByText('Recent activity');
 }
 
 describe('Referrals dialogs and payout feedback', () => {

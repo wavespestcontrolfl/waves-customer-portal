@@ -9,7 +9,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("./ContentCalendar", () => ({
@@ -183,6 +183,18 @@ describe("Blog workspace foundation", () => {
         ).length,
       ).toBeGreaterThan(1),
     );
+  });
+
+  it("sends an old Calendar link to the same calendar on Social", async () => {
+    render(
+      <MemoryRouter initialEntries={["/admin/blog?tab=calendar"]}>
+        <Routes>
+          <Route path="/admin/blog" element={<BlogPage />} />
+          <Route path="/admin/social-media" element={<LocationSearch />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("?tab=calendar")).toBeInTheDocument();
   });
 
   it("offers no manual create: an old Generate link opens Posts", async () => {

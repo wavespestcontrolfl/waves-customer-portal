@@ -166,7 +166,7 @@ function OnboardingChecklist({ tech, status, payrollAvailable, onOpenPayroll }) 
         </span>
       ))}
       {payrollAvailable && onOpenPayroll && <button type="button" className={LINK} onClick={onOpenPayroll}>Payroll setup</button>}
-      {status === "prospective" && <AdminLink href="/admin/recruiting" className={LINK}>Recruiting</AdminLink>}
+      {status === "prospective" && <AdminLink href="/admin/timetracking?tab=recruiting" className={LINK}>Recruiting</AdminLink>}
     </div>
   );
 }

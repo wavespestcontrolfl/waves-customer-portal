@@ -375,9 +375,10 @@ export default function JournalEntriesTab({ onChanged }) {
   }, [loadAccounts]);
 
   useEffect(() => {
-    const timer = setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
+    // Only new typing goes back to page one: on opening, this undid a quick tap on Next page.
+    const timer = search.trim() !== term && setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, term]);
 
   const check = analyzeEntryLines(lines);
 

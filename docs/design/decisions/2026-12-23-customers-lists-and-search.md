@@ -14,3 +14,7 @@ short list that a name finds.
 sort and the column picker; for a technician, the tier and last visited filters.
 
 **Revisit if:** the office misses one of these, in which case a search word is the first thing to try.
+
+**Kept on the server:** the `no_house_note` list still exists in `customer-status-search.js`, with no screen using it. That file is
+part of a hand-reviewed Intelligence Bar read (`/admin/customers`), so removing the line would drop the customer list from the
+bar until someone reviews it again. Remove it with the next review.

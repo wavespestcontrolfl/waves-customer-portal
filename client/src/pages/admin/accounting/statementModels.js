@@ -45,6 +45,31 @@ function profitAndLoss(data) {
   };
 }
 
+const dollars = (value) => Math.round(Number(value || 0) * 100);
+const dollarRow = (name, value, note) => ({ name, amount_cents: dollars(value), note });
+
+// The tax figures (GET /admin/tax/pnl) come in dollars, with their own deductions section.
+export function taxIncome(pnl) {
+  const { revenue, cogs, operatingExpenses, deductions, payroll } = pnl;
+  const wages = payroll && `From ${payroll.checks} pay ${payroll.checks === 1 ? "check" : "checks"}: wages ${formatCents(dollars(payroll.wages))}, employer taxes ${formatCents(dollars(payroll.employerTaxes))}`;
+  const depreciation = deductions.depreciationComplete === false ? "Depreciation (incomplete)" : "Depreciation";
+  return {
+    headline: "Net income",
+    amount: dollars(pnl.netIncome),
+    dates: fromTo({ from: pnl.startDate, to: pnl.endDate }),
+    revenue: dollars(revenue.total),
+    blocks: [
+      group("Revenue", [dollarRow("Service revenue", revenue.serviceRevenue), dollarRow("Other revenue", revenue.otherRevenue)], dollars(revenue.total)),
+      line("Sales tax collected (liability, not income)", dollars(revenue.salesTaxCollected)),
+      group("Cost of goods sold", [dollarRow("Labor", cogs.labor, wages), dollarRow("Materials & supplies", cogs.materials)], dollars(cogs.total)),
+      sum("Gross profit", dollars(pnl.grossProfit)),
+      group("Operating expenses", operatingExpenses.categories.map((row) => dollarRow(row.name, row.amount)), dollars(operatingExpenses.total)),
+      group("Deductions", [dollarRow("Mileage deduction", deductions.mileage), dollarRow(depreciation, deductions.depreciation)], dollars(deductions.total)),
+      sum("Net income", dollars(pnl.netIncome)),
+    ],
+  };
+}
+
 function balanceSheet(data) {
   const { sections, totals } = data;
   const otherAssets = sections.other_assets || [];

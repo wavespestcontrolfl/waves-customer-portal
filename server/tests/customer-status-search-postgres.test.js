@@ -155,6 +155,7 @@ test('a ZIP code and a visit phrase leave the status words alone; a house number
     ['owes', ['goldowes', 'leadowes']],
     // Health risk on a live customer: a churned or switched-off one is not one to save.
     ['at_risk', ['platinum']],
+    ['no_house_note', ['bronzewon', 'goldowes', 'platinum', 'stagerisk']],
     ['past', ['lost', 'pastrisk']],
   ])('the %s section holds the right customers, and search works inside it', async (section, keys) => {
     expect((await list({ section })).keys).toEqual(keys);

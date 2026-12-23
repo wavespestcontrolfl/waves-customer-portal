@@ -72,12 +72,11 @@ it('offers no Complete visit on a finished visit', async () => {
   expect(screen.queryByRole('button', { name: 'Complete visit' })).not.toBeInTheDocument();
 });
 
-it('saves a customer note from Add note', async () => {
+it('saves a customer note from the About this home bar', async () => {
   open();
-  fireEvent.click(await screen.findByRole('button', { name: 'Add note' }));
-  fireEvent.change(screen.getByRole('textbox', { name: 'About this home' }), { target: { value: 'Two dogs' } });
-  fireEvent.click(within(screen.getByTestId('home-note-editor')).getByRole('button', { name: 'Save' }));
-  await waitFor(() => expect(screen.queryByTestId('home-note-editor')).not.toBeInTheDocument());
+  fireEvent.change(await screen.findByRole('textbox', { name: 'About this home' }), { target: { value: 'Two dogs' } });
+  fireEvent.click(within(screen.getByTestId('home-note-section')).getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Saved.')).toBeInTheDocument();
   expect(screen.getByText('Two dogs')).toBeInTheDocument();
   expect(noteWrites()).toHaveLength(1);
   expect(noteWrites()[0][0]).toMatch(/\/admin\/customers\/fixture-account\/home-note$/);
