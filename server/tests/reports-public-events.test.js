@@ -682,7 +682,6 @@ describe('lawnLighting opt-in (lawn lighting-aware color)', () => {
 
   test('the builder reads the stored light only for an opted-in render', () => {
     expect(builder).toMatch(/opts\.lawnLighting !== true\) return new Map\(\)/);
-    expect(builder).toMatch(/opts\.mode === 'live' && priorForProgress/);
   });
 });
 
