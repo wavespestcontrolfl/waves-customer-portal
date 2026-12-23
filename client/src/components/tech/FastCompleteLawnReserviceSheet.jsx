@@ -703,7 +703,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} onFullForm={onFullForm} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
+          <ProductsSection ctx={ctx} form={form} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} heardLines={<ProductHeardLines voice={voice} rows={rows.filter((row) => row.active)} />} />
           <ChoiceSection title="Treating for" columns={2}>
             {TURF_ISSUE_OPTIONS.map((label) => (
               <Chip disabled={locked} key={label} label={label} pressed={form.issues.has(label)} onClick={() => toggleIssue(label)} />
@@ -758,7 +758,7 @@ function CustomerRequest({ request }) {
 }
 
 // The last lawn visit's products as suggestions, then anything the tech adds.
-function ProductsSection({ ctx, form, products, locked, onFullForm, other, popover, search, heardLines = null }) {
+function ProductsSection({ ctx, form, products, locked, fullForm, other, popover, search, heardLines = null }) {
   const { rows, updateRow, activate, removeRow } = products;
   const editor = (row) => (
     <ProductEditor
@@ -773,7 +773,7 @@ function ProductsSection({ ctx, form, products, locked, onFullForm, other, popov
       quickAmounts={ctx.fastCompletePhase1 === true}
       onChange={(patch) => updateRow(row.productId, inShownUnit(row, patch))}
       onRemove={() => removeRow(row.productId)}
-      onFullForm={onFullForm}
+      fullForm={fullForm}
     />
   );
   const mixCard = (mix) => {
@@ -847,10 +847,11 @@ function ProductTile({ row, locked, onClick }) {
   );
 }
 
+// `fullForm` ({ open, disabled }): leaving drops a dictated note still being taken, so the link waits for it.
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), then one section per fact the record needs: how it
 // went down, the rate, what it was for, the area and where.
-function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, quickAmounts = false, onChange, onRemove, onFullForm }) {
+function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, locked, quickAmounts = false, onChange, onRemove, fullForm }) {
   const nameId = useId();
   const amountId = useId();
   const part = { row, locked, onChange };
@@ -864,7 +865,7 @@ function ProductEditor({ row, methods, sqft, targetIssues, rate, note = null, lo
       <AmountEntry id={amountId} row={row} locked={locked} quickAmounts={quickAmounts} onChange={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
       <RateSection {...part} rate={rate} />
-      <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked} onClick={onFullForm}>Full form</button></>} />
+      <MethodSection {...part} methods={fittingChoices(methods, row.product, 'lawn', [row.method])} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />
       {targetIssues && <TargetsSection {...part} targetIssues={targetIssues} />}
       {!targetIssues && isNutritionRow(row) && <PurposeSection {...part} />}
       {sqft && <SqftSection {...part} />}
