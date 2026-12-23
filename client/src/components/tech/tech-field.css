@@ -601,13 +601,14 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 
 /* Office: one button that floats above the tab bar, under every sheet and window. The page ends with room to scroll past it. */
 .tech-field .tf-office-float { position: fixed; width: auto; right: max(16px, env(safe-area-inset-right, 0px)); bottom: var(--admin-float-bottom, 16px); z-index: 50; min-height: 52px; padding: 0 20px; border-radius: 26px; font-size: 17px; box-shadow: 0 4px 14px rgba(15, 23, 42, .28); }
+.tf-office-count { position: absolute; top: -8px; right: -4px; display: grid; place-items: center; min-width: 26px; height: 26px; padding: 0 6px; box-sizing: border-box; border: 2px solid var(--tf-surface); border-radius: 13px; background: #b91c1c; color: #fff; font-size: 14px; font-weight: 700; line-height: 1; }
 .admin-main:has(.tf-office-float)::after { content: ""; display: block; height: 72px; }
 /* Hidden while the keyboard is open, but still there to take focus back when its sheet closes. */
 html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
-.tf-ask-answer { margin-bottom: 12px; border: 2px solid var(--tf-ocean); background: var(--tf-ice); }
-.tf-ask-sent { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
+.tf-ask-sent { margin: 0; padding: 10px 12px; border: 1px solid var(--tf-ice-border); border-radius: 10px; background: var(--tf-ice); color: var(--tf-ink); }
 /* Send stays above the bottom 140px of an upright phone, which Safari's toolbar and the tab bar cover (12px are under the drawer). */
 @media (max-width: 767px) and (orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }
+.tf-drawer-body > [aria-label="Office answered"] > .tf-button { margin-top: 12px; }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* The alerts above the scoreboard, as one line that opens them. */

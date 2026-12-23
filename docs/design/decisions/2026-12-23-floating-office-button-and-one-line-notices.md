@@ -6,6 +6,7 @@
 
 **Reasoning:**
 - The name is Office because Message, on the same cards, texts the customer.
+- An answer from the office is a number on the button, not a card on the page (owner 2026-12-23). The window it opens shows the answer, with Done and a box to reply. The mic waits for a tap then, so the technician can read first.
 - Storm and heat warnings never fold: they expire on a timer that starts once they are seen. A card with a reply being written stays open too.
 - Folded alerts stay unread.
 - The button is left off Messages, where it could cover Send. It sits under every sheet and window and hides while the keyboard is open.
