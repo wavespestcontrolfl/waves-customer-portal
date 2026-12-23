@@ -26,6 +26,9 @@ Migrate one page or shared component at a time. Leave the surrounding style inta
 16. **Use one word for one thing on every screen.** Use the words staff say. Never show a database field name, such as "Tank capacity gal".
 17. **Drop counts, times and labels nobody acts on.** Keep amounts, deadlines, safety text and anything a decision needs. Do not move needed text into a hover tooltip, because phones have no hover.
 18. **Use the fewest lines and boxes.** Do not put a card inside a card. Add no colored card edge or bullet dot that carries no meaning.
+19. **Show the meaning, never the stored data.** Write each setting the way staff say it. Give every number its unit: $169, 1,500 sq ft, 8 visits. Write a range and its result on one line, such as "Under 1,500 sq ft: $169", "1,500 to 2,500 sq ft: $199", "Over 2,500 sq ft: $249". Check the code for where a range starts and stops. Never build labels from field names, or print a bare dash for "no limit".
+20. **One question per block.** Title a block with the question it answers, such as "German roach, first visit". Nest one level at most. Open a long screen as a short list of blocks, then show one at a time. Keep text or JSON editing out of the everyday view.
+21. **Take the five-second test.** Before pushing, look at the 390px screenshot for five seconds. You must be able to say what the screen is, what needs doing and where to tap. If not, remove or regroup until you can. Put the answers in the PR body.
 
 ## Header placement
 
