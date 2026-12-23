@@ -444,6 +444,18 @@ async function main() {
         `Generate tab still shown at ${width}`,
       );
 
+      const draft = { ...post };
+      const site = { astro_pr_number: 42, astro_branch_name: "content/blog-synthetic-termite-guide", astro_preview_url: "https://preview.invalid/p", astro_live_url: "https://live.invalid/p" };
+      for (const [status, button] of [["pr_open", "Approve & Go Live"], ["live", "Unpublish"], ["publish_failed", "Retry"]]) {
+        Object.assign(post, site, { astro_status: status, astro_publish_error: status === "publish_failed" ? "Synthetic build error" : null });
+        await page.goto(`${server.baseUrl}/qa-blog?post=post-17`, { waitUntil: "domcontentloaded" });
+        await page.getByRole("button", { name: button, exact: true }).waitFor();
+        await capture(`publish-${status}`);
+      }
+      for (const key of Object.keys(post)) delete post[key];
+      Object.assign(post, draft);
+      await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
+
       // Audit remains available by deep link only.
       assert.equal(await blogNav.getByRole("button", { name: "Audit" }).count(), 0);
       await page.goto(`${server.baseUrl}/qa-blog?tab=audit`);

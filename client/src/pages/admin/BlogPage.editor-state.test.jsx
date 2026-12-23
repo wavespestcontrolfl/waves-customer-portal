@@ -264,6 +264,47 @@ describe("Live posts publish in-place update PRs without unpublishing", () => {
   });
 });
 
+describe("Publish panel actions", () => {
+  const PR = { astro_branch_name: "b-1", astro_pr_number: 7, astro_preview_url: "https://preview.invalid/p" };
+  const LIVE = { status: "published", astro_live_url: "https://www.wavespestcontrol.invalid/synthetic/" };
+  const PANEL = /Publish|Refresh|Approve|Retry|Unpublish|Share/;
+  const posts = () =>
+    fetch.mock.calls.filter(([, options]) => options?.method === "POST").map(([url]) => String(url).split("/").at(-1))
+      .filter((name) => name.endsWith("-astro"));
+
+  it.each([
+    ["draft", {}, ["Publish to Astro (preview)"], null],
+    ["pr_open", PR, ["Refresh status", "Approve & Go Live"], "Open Preview"],
+    ["build_failed", PR, ["Refresh status", "Retry"], "Open Preview"],
+    ["merged", LIVE, [/^Refresh/, "Publish Update (preview)", "Unpublish"], "Expected Live URL"],
+    ["live", LIVE, ["Publish Update (preview)", "Unpublish", "Share to Social Media"], "View Live"],
+    ["unpublish_pending", PR, ["Refresh status", "Approve & Remove"], null],
+    ["publish_failed", {}, ["Retry"], null],
+  ])("%s offers only its own actions", async (status, fields, buttons, link) => {
+    await openEditor({ ...basePost, ...fields, astro_status: status });
+    const shown = screen.getAllByRole("button").map((node) => node.textContent.trim()).filter((name) => PANEL.test(name));
+    expect(shown).toEqual(buttons.map((name) => (name instanceof RegExp ? expect.stringMatching(name) : name)));
+    const links = screen.queryAllByRole("link").map((node) => node.textContent.trim());
+    expect(links).toEqual(link ? [link] : []);
+  });
+
+  it.each([
+    ["Approve & Go Live", { ...PR, astro_status: "pr_open" }, /go live on wavespestcontrol.com/, "Publish post", "merge-astro"],
+    ["Unpublish", { ...LIVE, astro_status: "live" }, /take this post offline/, "Open removal PR", "unpublish-astro"],
+  ])("%s sends nothing until staff confirm", async (button, fields, question, confirm, endpoint) => {
+    await openEditor({ ...basePost, ...fields });
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    expect(screen.getByRole("dialog")).toHaveTextContent(question);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(posts()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    fireEvent.click(screen.getByRole("button", { name: confirm }));
+    await waitFor(() => expect(posts()).toEqual([endpoint]));
+  });
+});
+
 describe("Approve & Remove shows the draft it left (BLOG-07)", () => {
   it("asks about removal and applies the row the server returns", async () => {
     const removing = {

@@ -10,6 +10,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PostList from "./blog/PostList";
 import PostByline from "./blog/PostByline";
 import { PostBasics, PostContent } from "./blog/PostDetails";
+import { EditorActions, PublishPanel } from "./blog/PostPublish";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -29,8 +30,6 @@ const D = {
   green: "var(--waves-ring-quality, #047857)",
   amber: "var(--waves-tint-warn-ink, #92400e)",
   red: "var(--waves-ring-alert, #c8312f)",
-  redBg: "var(--waves-tint-alert-bg, #fef2f2)",
-  redBorder: "var(--waves-tint-alert-border, #fecaca)",
   orange: "var(--waves-ring-reports, #b45309)",
   text: "var(--text-primary, #1b2c5b)",
   muted: "var(--text-secondary, #475569)",
@@ -134,19 +133,6 @@ function serverOwnedFields(row) {
     ),
   );
 }
-
-// Save Draft writes only the portal row. Once a post has a PR or a live
-// page, the site keeps its own copy, so the editor says where a saved edit
-// stops instead of letting a merge ship the older text silently.
-const SAVE_STOPS_AT_PORTAL = {
-  pr_open:
-    "Saved edits do not update this preview. Approving it publishes the preview as it is.",
-  merged:
-    "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.",
-  live: "Saved edits stay in the portal until you click Publish Update (preview). No need to unpublish the live page.",
-  unpublish_pending:
-    "Saved edits do not reach the site. This post is being removed.",
-};
 
 function Card({ children, style }) {
   return (
@@ -571,8 +557,9 @@ function PostEditor({ post, onBack, onUpdate }) {
       )}
       {/* Astro publish state + actions */}
       {editing.content && (
-        <AstroPublishPanel
+        <PublishPanel
           post={editing}
+          refreshError={refreshError}
           onPublish={handlePublishAstro}
           onMerge={handleMergeAstro}
           onRefresh={handleRefreshAstro}
@@ -583,324 +570,15 @@ function PostEditor({ post, onBack, onUpdate }) {
           unpublishing={astroUnpublishing}
         />
       )}
-      {refreshError && (
-        <p role="alert" style={{ margin: 0, fontSize: 14, color: D.red }}>
-          Couldn't refresh the publish status: {refreshError}
-        </p>
-      )}
-      {SAVE_STOPS_AT_PORTAL[editing.astro_status] && (
-        <p style={{ margin: 0, fontSize: 14, color: D.muted }}>
-          {SAVE_STOPS_AT_PORTAL[editing.astro_status]}
-        </p>
-      )}
-      {/* Actions */}
-      <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-        {" "}
-        <button onClick={handleSave} style={btnAction}>
-          Save
-        </button>
-        {/* Share only for LIVE posts — the server enforces the same gate
-            (409 otherwise): sharing a draft/pending post publishes a dead
-            404 link to every enabled platform. */}
-        {editing.astro_status === "live" && (
-          <button
-            onClick={() => handleShareSocial()}
-            disabled={sharing}
-            style={{ ...btnAction, opacity: sharing ? 0.5 : 1 }}
-          >
-            {sharing ? "Sharing..." : "Share to Social Media"}
-          </button>
-        )}
-      </div>{" "}
+      <EditorActions
+        status={editing.astro_status}
+        sharing={sharing}
+        onSave={() => handleSave()}
+        onShare={() => handleShareSocial()}
+      />
     </div>
   );
 }
-
-// ─── Astro publish panel ───────────────────────────────────────────
-// Visual state machine for the blog → GitHub PR → Cloudflare preview →
-// merge → live pipeline. Reads `astro_status` on the post and surfaces
-// the next actionable step only.
-function AstroPublishPanel({
-  post,
-  onPublish,
-  onMerge,
-  onRefresh,
-  onUnpublish,
-  publishing,
-  merging,
-  refreshing,
-  unpublishing,
-}) {
-  const status = post.astro_status || "draft";
-  const pill = ASTRO_PILLS[status] || ASTRO_PILLS.draft;
-
-  return (
-    <Card>
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-      >
-        {" "}
-        <div
-          style={{
-            display: "inline-flex",
-            alignItems: "center",
-            gap: 6,
-            fontSize: 14,
-            fontWeight: 500,
-            color: pill.fg,
-            textTransform: "uppercase",
-            letterSpacing: "0.06em",
-          }}
-        >
-          {" "}
-          <span
-            data-qa="blog-status-dot"
-            style={{
-              width: 5,
-              height: 5,
-              boxSizing: "border-box",
-              borderRadius: 999,
-              background: pill.filled ? pill.dot : "transparent",
-              border: pill.filled ? "none" : `1px solid ${pill.dot}`,
-              display: "inline-block",
-            }}
-          />
-          {pill.label}
-        </div>
-        {post.astro_pr_number && (
-          <div style={{ fontSize: 14, color: D.muted }}>
-            PR #{post.astro_pr_number}
-          </div>
-        )}
-        {post.astro_branch_name && (
-          <div style={{ fontSize: 14, color: D.muted, fontFamily: MONO }}>
-            {post.astro_branch_name}
-          </div>
-        )}
-        <div style={{ flex: 1 }} />
-        {status === "draft" && (
-          <button
-            onClick={onPublish}
-            disabled={publishing}
-            style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
-          >
-            {publishing ? "Opening PR…" : "Publish to Astro (preview)"}
-          </button>
-        )}
-        {(status === "pr_open" || status === "build_failed") && (
-          <>
-            {post.astro_preview_url && (
-              <a
-                href={post.astro_preview_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 10,
-                  border: `1px solid ${D.inputBorder}`,
-                  color: D.teal,
-                  fontSize: 14,
-                  textDecoration: "none",
-                }}
-              >
-                Open Preview
-              </a>
-            )}
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
-            >
-              {refreshing ? "Checking…" : "Refresh status"}
-            </button>
-            {status === "pr_open" && (
-              <button
-                onClick={onMerge}
-                disabled={merging}
-                style={{ ...btnAction, opacity: merging ? 0.5 : 1 }}
-              >
-                {merging ? "Merging…" : "Approve & Go Live"}
-              </button>
-            )}
-            {status === "build_failed" && (
-              <button
-                onClick={onPublish}
-                disabled={publishing}
-                style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
-              >
-                {publishing ? "Retrying…" : "Retry"}
-              </button>
-            )}
-          </>
-        )}
-        {status === "merged" && (
-          <>
-            {" "}
-            <div style={{ fontSize: 14, color: D.muted }}>
-              Merged. Live build in progress.
-            </div>
-            {post.astro_live_url && (
-              <a
-                href={post.astro_live_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 10,
-                  border: `1px solid ${D.green}`,
-                  color: D.green,
-                  fontSize: 14,
-                  textDecoration: "none",
-                  fontWeight: 500,
-                }}
-              >
-                Expected Live URL
-              </a>
-            )}
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
-            >
-              Refresh
-            </button>{" "}
-            <button
-              onClick={onPublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnAction, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
-            </button>{" "}
-            <button
-              onClick={onUnpublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnQuiet, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {unpublishing ? "Opening revert PR…" : "Unpublish"}
-            </button>{" "}
-          </>
-        )}
-        {status === "live" && (
-          <>
-            {post.astro_live_url && (
-              <a
-                href={post.astro_live_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  padding: "8px 14px",
-                  borderRadius: 10,
-                  border: `1px solid ${D.green}`,
-                  color: D.green,
-                  fontSize: 14,
-                  textDecoration: "none",
-                  fontWeight: 500,
-                }}
-              >
-                View Live
-              </a>
-            )}
-            <button
-              onClick={onPublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnAction, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {publishing ? "Opening Update PR…" : "Publish Update (preview)"}
-            </button>{" "}
-            <button
-              onClick={onUnpublish}
-              disabled={publishing || unpublishing}
-              style={{ ...btnQuiet, opacity: publishing || unpublishing ? 0.5 : 1 }}
-            >
-              {unpublishing ? "Opening revert PR…" : "Unpublish"}
-            </button>{" "}
-          </>
-        )}
-        {status === "unpublish_pending" && (
-          <>
-            {" "}
-            <button
-              onClick={onRefresh}
-              disabled={refreshing}
-              style={{ ...btnAction, opacity: refreshing ? 0.5 : 1 }}
-            >
-              {refreshing ? "Checking…" : "Refresh status"}
-            </button>{" "}
-            <button
-              onClick={onMerge}
-              disabled={merging}
-              style={{ ...btnAction, opacity: merging ? 0.5 : 1 }}
-            >
-              {merging ? "Removing…" : "Approve & Remove"}
-            </button>{" "}
-          </>
-        )}
-        {status === "publish_failed" && (
-          <button
-            onClick={onPublish}
-            disabled={publishing}
-            style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
-          >
-            {publishing ? "Retrying…" : "Retry"}
-          </button>
-        )}
-      </div>
-      {post.astro_publish_error &&
-        (status === "publish_failed" || status === "build_failed" || status === "live" || status === "merged") && (
-          <div
-            style={{
-              marginTop: 10,
-              padding: 10,
-              borderRadius: 10,
-              background: D.redBg,
-              border: `1px solid ${D.redBorder}`,
-              color: D.red,
-              fontSize: 14,
-              fontFamily: MONO,
-            }}
-          >
-            {post.astro_publish_error}
-          </div>
-        )}
-    </Card>
-  );
-}
-
-const ASTRO_PILLS = {
-  draft: { label: "DRAFT", fg: D.muted, dot: D.muted, filled: false },
-  pr_open: {
-    label: "PREVIEW OPEN",
-    fg: D.heading,
-    dot: D.heading,
-    filled: true,
-  },
-  build_failed: {
-    label: "BUILD FAILED",
-    fg: D.red,
-    dot: D.red,
-    filled: true,
-  },
-  merged: { label: "MERGED", fg: D.muted, dot: D.muted, filled: false },
-  live: { label: "LIVE", fg: D.muted, dot: D.muted, filled: false },
-  publish_failed: {
-    label: "PUBLISH FAILED",
-    fg: D.red,
-    dot: D.red,
-    filled: true,
-  },
-  unpublish_pending: {
-    label: "UNPUBLISH PENDING",
-    fg: D.text,
-    dot: D.text,
-    filled: false,
-  },
-};
 
 // =========================================================================
 // AUDIT TAB
