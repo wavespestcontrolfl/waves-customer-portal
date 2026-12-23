@@ -66,3 +66,4 @@ export function gallonsText(gallons) {
 // By stop: the feet a technician picked on the Job tab, and the feet its amounts were last shown for, which the close-out opens on.
 export const pickedFeetByStop = new Map();
 export const shownFeetByStop = new Map();
+export const shownTanks = (stopId) => (shownFeetByStop.has(stopId) ? pestTanks(shownFeetByStop.get(stopId)) : null);

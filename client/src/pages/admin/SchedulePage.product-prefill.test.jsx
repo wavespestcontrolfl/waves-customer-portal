@@ -5,6 +5,7 @@ import {
   isPerBasisUnit,
   resolveRatePrefill,
 } from "../../lib/product-rate-prefill";
+import { pestTanks } from "../../lib/pest-tanks";
 import {
   isPestDefaultMixVisit,
   pestDefaultMixSelections,
@@ -815,7 +816,7 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
   });
 
   it("takes the amounts of the home the Job tab showed, with the starting rate on the same number", () => {
-    const selections = pestDefaultMixSelections(CATALOG, 400);
+    const selections = pestDefaultMixSelections(CATALOG, pestTanks(400));
     expect(selections.map((s) => [s.product.name, s.totalAmount])).toEqual([
       ["Taurus SC", 0.5],
       ["LESCO Crosscheck Plus", 2.15],

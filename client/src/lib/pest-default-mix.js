@@ -1,4 +1,3 @@
-import { pestTanks } from "./pest-tanks";
 // client/src/lib/pest-default-mix.js
 //
 // Default tank mix for recurring general-pest, ONE-TIME pest, and pest
@@ -131,8 +130,8 @@ export function isPestDefaultMixVisit(service) {
 
 // Resolve the mix against the loaded catalog: first row matching each
 // entry's identity wins, no row claimed twice, missing entries skipped.
-// `feet`: amounts for that home; houseAmount starts the row's rate on the same number.
-export function pestDefaultMixSelections(products, feet = null) {
+// `tanks` (pestTanks): amounts for that home; houseAmount starts the row's rate on the same number.
+export function pestDefaultMixSelections(products, tanks = null) {
   const rows = Array.isArray(products) ? products : [];
   const used = new Set();
   const selections = [];
@@ -142,8 +141,8 @@ export function pestDefaultMixSelections(products, feet = null) {
     );
     if (match) {
       used.add(match.id);
-      const totalAmount = feet ? Math.round(pestTanks(feet)[entry.key] * 1000) / 1000 : entry.totalAmount;
-      selections.push({ product: feet ? { ...match, houseAmount: totalAmount } : match, totalAmount });
+      const totalAmount = tanks ? Math.round(tanks[entry.key] * 1000) / 1000 : entry.totalAmount;
+      selections.push({ product: tanks ? { ...match, houseAmount: totalAmount } : match, totalAmount });
     }
   }
   return selections;
