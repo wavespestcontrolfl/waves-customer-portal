@@ -506,11 +506,15 @@ export function getCallBackFromNumber(call) {
 // call that lands in a customer's carrier voicemail shows up in the
 // voicemail queue, and raw numbers made it read like an inbound
 // voicemail to Waves.
+function getWavesLineLabel(call) {
+  const wavesNumber = call.direction === "outbound" ? call.from_phone : call.to_phone;
+  return NUMBER_LABEL_MAP[wavesNumber] || formatPhone(wavesNumber) || "Waves";
+}
+
 function getCallPartyLine(call) {
   if (!call) return "";
   const isOutbound = call.direction === "outbound";
-  const wavesNumber = isOutbound ? call.from_phone : call.to_phone;
-  const wavesLabel = NUMBER_LABEL_MAP[wavesNumber] || formatPhone(wavesNumber) || "Waves";
+  const wavesLabel = getWavesLineLabel(call);
   const other = getCallDisplayName(call);
   return isOutbound
     ? `You (${wavesLabel}) → ${other}`
@@ -1258,19 +1262,17 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center gap-2">
                       <CallCallerLabel customerId={openableCustomer(c)} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
-                      <Badge tone={DIRECTION_TONE[c.direction]}>{DIRECTION_LABEL[c.direction]}</Badge>
+                      {c.direction === "outbound" && <Badge tone={DIRECTION_TONE.outbound}>{DIRECTION_LABEL.outbound}</Badge>}
                       {isDeadAirVm(c) && <Badge tone="neutral">Dead air</Badge>}
                     </div>
-                    <div className="text-14 text-ink-tertiary">{getCallPartyLine(c)} · {timeAgo(c.created_at)}</div>
+                    <div className="text-14 text-ink-tertiary">{getWavesLineLabel(c)} · {timeAgo(c.created_at)}</div>
                   </div>
                   <ActionSlider label="Voicemail actions" actions={((contact) => [contact[0], doneAction, contact[1]])(callAndText(c, true))} />
                 </div>
                 {c.recording_available && (
-                  <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
-                    <div className="text-14 text-ink-tertiary font-medium mb-1">
-                      Recording{recordingLength(c.recording_duration_seconds)}
-                    </div>
-                    <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full" />
+                  <div className="mt-2">
+                    <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full"
+                      loadLabel={`Listen${recordingLength(c.recording_duration_seconds)}`} />
                   </div>
                 )}
                 {transcriptText ? (
