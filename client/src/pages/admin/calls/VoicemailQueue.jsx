@@ -86,13 +86,6 @@ export default function VoicemailQueue({
     <Card>
       <CardBody>
         <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-          <div className="min-w-0">
-            <div className="text-16 font-medium text-ink-primary">Voicemail</div>
-            <div className="text-14 text-ink-tertiary">
-              {open.length} open · {done.length} done
-              {awaitingTranscript > 0 ? ` · ${awaitingTranscript} awaiting transcript` : ""}
-            </div>
-          </div>
           <div className="u-mobile-slider flex gap-2 flex-wrap" role="group" aria-label="Filter voicemail">
             <Button size="sm" aria-pressed={!showDone} onClick={() => setShowDone(false)}>
               Open<span className="ml-1.5 font-mono u-nums">{open.length}</span>
@@ -107,6 +100,7 @@ export default function VoicemailQueue({
               </Button>
             )}
           </div>
+          {awaitingTranscript > 0 && <div className="text-14 text-ink-tertiary">{awaitingTranscript} awaiting transcript</div>}
         </div>
         {notice && (
           <ActionFeedback error={notice.error} className="mb-3">

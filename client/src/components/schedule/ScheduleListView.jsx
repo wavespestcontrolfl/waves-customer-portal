@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
 import MobileListFilters from '../admin/MobileListFilters';
+import { TierMark } from '../admin/TierShield';
 import useIsMobile from '../../hooks/useIsMobile';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
@@ -107,7 +108,7 @@ function ListCustomer({ service, onViewCustomer, onEdit }) {
       >
         {linked ? <ClipboardList size={18} aria-hidden="true" /> : name}
       </button>
-      {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
+      <TierMark tier={service.tier} />
     </div>
   );
 }

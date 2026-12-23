@@ -65,11 +65,11 @@ describe("Calls reloads keep what the screen shows", () => {
   it("keeps the search when the list reloads three seconds after Make a Call", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     show();
-    await screen.findByRole("button", { name: "Create Lead" });
+    await screen.findByRole("button", { name: "Lead" });
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "Example" } });
     await act(() => vi.advanceTimersByTimeAsync(400));
     fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "9415550188" } });
-    fireEvent.click(screen.getByRole("button", { name: "Call", description: "" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Call" }).find((button) => !button.closest("[role=group]"))); // the dial form's
     await screen.findByText("Call initiated. Your phone will ring shortly.");
     const before = listUrls().length;
     await act(() => vi.advanceTimersByTimeAsync(3100));
@@ -79,10 +79,10 @@ describe("Calls reloads keep what the screen shows", () => {
 
   it("sends no From number, because the server picks the caller ID", async () => {
     show();
-    await screen.findByRole("button", { name: "Create Lead" });
+    await screen.findByRole("button", { name: "Lead" });
     expect(screen.queryByText("From")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "9415550188" } });
-    fireEvent.click(screen.getByRole("button", { name: "Call", description: "" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Call" }).find((button) => !button.closest("[role=group]"))); // the dial form's
     await waitFor(() => expect(posts("/admin/communications/call")).toHaveLength(1));
     expect(posts("/admin/communications/call")[0].body).not.toHaveProperty("fromNumber");
   });
@@ -93,7 +93,7 @@ describe("Calls reloads keep what the screen shows", () => {
     const waiting = { live_transcription: { stopped_at: "2026-11-17T15:00:00.000Z", early_summary_claimed_at: "2026-11-17T15:00:03.000Z" } };
     listed = [row({ metadata: waiting, created_at: "2026-11-17T14:58:00.000Z" })];
     const view = show({ active: true });
-    await screen.findByRole("button", { name: "Create Lead" });
+    await screen.findByRole("button", { name: "Lead" });
     await act(() => vi.advanceTimersByTimeAsync(20_500));
     const polled = listUrls().length;
     expect(polled).toBeGreaterThan(1);
@@ -199,7 +199,7 @@ describe("Call row actions", () => {
         </Routes>
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Create Lead" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Lead" }));
     expect((await screen.findByTestId("lead")).textContent).toBe("?phone=%2B19415550123");
   });
 

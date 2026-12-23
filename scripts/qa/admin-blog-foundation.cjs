@@ -108,6 +108,7 @@ function bodyFor(url, method) {
     return { post };
   if (url.pathname === "/api/admin/content/blog/post-17" && method === "GET")
     return { post };
+  if (url.pathname === "/api/admin/content/blog/missing") return {};
   if (url.pathname === "/api/admin/usage/track") return { ok: true };
   return null;
 }
@@ -132,7 +133,7 @@ function visibleTypography() {
 function tokenViolations() {
   const visible = (node) =>
     node.getClientRects().length > 0 && !node.closest("[hidden], [inert]");
-  const scope = document.querySelector(".admin-blog-token-scope, #root > *");
+  const scope = document.querySelector("#root");
   const variables = getComputedStyle(scope);
   const probe = document.createElement("span");
   scope.append(probe);
@@ -443,6 +444,25 @@ async function main() {
         0,
         `Generate tab still shown at ${width}`,
       );
+
+      const draft = { ...post };
+      const site = { astro_pr_number: 42, astro_branch_name: "content/blog-synthetic-termite-guide", astro_preview_url: "https://preview.invalid/p", astro_live_url: "https://live.invalid/p", optimization_suggestions: {
+        suggested_title: "Synthetic better title", suggested_meta: "Synthetic better description of a termite guide.", suggested_keyword: "synthetic termite signs",
+        seo_improvements: ["Add a synthetic comparison table", "Answer one more synthetic question"],
+        missing_internal_links: [{ anchor_text: "synthetic termite help", url: "wavespestcontrol.com/termite-control-venice-fl/" }], estimated_new_score: 88,
+      } };
+      for (const [status, button] of [["pr_open", "Approve & Go Live"], ["live", "Unpublish"], ["publish_failed", "Retry"]]) {
+        Object.assign(post, site, { astro_status: status, astro_publish_error: status === "publish_failed" ? "Synthetic build error" : null });
+        await page.goto(`${server.baseUrl}/qa-blog?post=post-17`, { waitUntil: "domcontentloaded" });
+        await page.getByRole("button", { name: button, exact: true }).waitFor();
+        await capture(`publish-${status}`);
+      }
+      for (const key of Object.keys(post)) delete post[key];
+      Object.assign(post, draft);
+      await page.goto(`${server.baseUrl}/qa-blog?post=missing`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("alert").waitFor();
+      await capture("load-error");
+      await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
 
       // Audit remains available by deep link only.
       assert.equal(await blogNav.getByRole("button", { name: "Audit" }).count(), 0);
