@@ -1,3 +1,4 @@
+import { ProductPhotoById } from "../../components/ProductPhoto";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -7418,7 +7419,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
     </>
   );
   return (
-    <JobCardCollapsible title={jobCardProductTitle(p)} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+    <JobCardCollapsible title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 13, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />

@@ -66,6 +66,7 @@
 // every Fast Complete sheet (FastCompleteParts.jsx), as is the /complete
 // submit (hooks/useFastCompleteSubmit.js); products, photos, pests and the
 // completion body are this sheet's own.
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -3037,6 +3038,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
   return (
     <div id={id} role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>

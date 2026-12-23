@@ -22,7 +22,7 @@ function Notes({ products }) {
 function SpreadRow({ product }) {
   return (
     <Row>
-      <Line big label={product.name} value={product.planned ? amountText(product.planned) : ""} />
+      <Line big productId={product.id} label={product.name} value={product.planned ? amountText(product.planned) : ""} />
       {product.spreader?.text && <div>{product.spreader.text}</div>}
       {!product.planned && <div role="alert" style={RED}>No amount planned. Check the warnings above.</div>}
       <Notes products={[product]} />
@@ -34,7 +34,7 @@ function SprayRow({ product, water, fills }) {
   const { amount, unit } = product.planned;
   return (
     <Row>
-      <Line big label={product.name} value={amountText({ amount: amount / fills, unit })} />
+      <Line big productId={product.id} label={product.name} value={amountText({ amount: amount / fills, unit })} />
       {fills === 1 && water > 0 && <div style={MUTED}>In a full {RIG_GAL} gal tank: {amountText({ amount: (amount * RIG_GAL) / water, unit })}</div>}
       <Notes products={[product]} />
     </Row>
@@ -69,7 +69,7 @@ function SpotRow({ mix, gallons }) {
   return (
     <Row>
       {reason && <div style={{ fontWeight: 500 }}>{reason}{mix.length > 1 && ", one mix"}</div>}
-      {mix.map((product) => <Line key={product.id} label={product.name} value={spotText(product.lawnDose, gallons) || "No rate on file"} />)}
+      {mix.map((product) => <Line key={product.id} productId={product.id} label={product.name} value={spotText(product.lawnDose, gallons) || "No rate on file"} />)}
       {covers.map((text) => <div key={text}>{text}</div>)}
       <Notes products={mix} />
     </Row>

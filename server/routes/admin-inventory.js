@@ -57,7 +57,7 @@ const STAFF_INVENTORY_REQUEST = (req) => {
     // projection on GET / (codex P0). Techs use /tech/protocols for
     // protocol reference.
     return p === '/' || p === '/stats' || p === '/waveguard-forecast'
-      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/tech-cart';
+      || p === '/unit-review' || p === '/restock-requests' || p === '/order-catalog' || p === '/photos' || p === '/tech-cart';
     // NOTE: /restock-requests/:id/order-evidence (adapter checkout
     // screenshots — billing account, totals) is owner-only, like every
     // other cost-bearing read here; the tab shows its button to admins only.
@@ -3209,6 +3209,13 @@ router.get('/order-catalog', async (req, res, next) => {
       search: req.query.search,
       isAdmin: req.techRole === 'admin', actorId: req.technicianId || null,
     }));
+  } catch (err) { next(err); }
+});
+
+// GET /photos — product pictures by id, and nothing else about a product (both roles).
+router.get('/photos', async (_req, res, next) => {
+  try {
+    res.json({ photos: await productPhotos.allProductPhotos() });
   } catch (err) { next(err); }
 });
 

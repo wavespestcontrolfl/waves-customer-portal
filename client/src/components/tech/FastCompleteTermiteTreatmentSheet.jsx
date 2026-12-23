@@ -18,6 +18,7 @@
 // Context, visit identity and the catalog come from GET
 // /admin/dispatch/:id/termite-treatment/fast-context. The sheet itself is shared
 // with the termite inspection (FastCompleteTermiteParts.jsx).
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useId, useMemo, useState } from 'react';
 import { amountText, categoryLabel, productUnits } from '../../lib/fast-complete-products';
 import {
@@ -204,6 +205,7 @@ function ProductEditor({ row, locked, onChange, onRemove, children }) {
   return (
     <div role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{categoryLabel(row.product)}</span>
       </div>

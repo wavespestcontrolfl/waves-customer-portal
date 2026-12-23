@@ -256,7 +256,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // jobs, aliases, movements (rows carry costUsed), service-usage,
   // protocol-health, the label tools and the unit-review queue (an admin-only
   // tab: its one action is an admin write) are admin-only.
-  { bucket: 'equipment-read', methods: READ, pattern: /^\/api\/admin\/inventory(\/(stats|waveguard-forecast|restock-requests|order-catalog))?$/ },
+  { bucket: 'equipment-read', methods: READ, pattern: /^\/api\/admin\/inventory(\/(stats|waveguard-forecast|restock-requests|order-catalog|photos))?$/ },
   // Two field writes a technician keeps (owner 2026-10-03; Order screen 2026-12-21).
   // Both file a restock REQUEST only: the route records the requesting technician
   // (created_by), dedupes against a live request, strips office/price fields, and
