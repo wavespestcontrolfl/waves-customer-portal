@@ -36,8 +36,8 @@ async function readStores(products) {
 function cartLine(row, { product, order, store }) {
   const quantity = Number(row.requested_quantity);
   const amount = product && quantity > 0 ? inStockUnit(quantity, row.unit, product.unit) : null;
-  // Held fertilizer prices as nothing to buy; a person asked for this line, so it only loses its price.
-  const cost = amount > 0 ? lowItem({ product, need: amount, short: amount, size: order?.orderSize }).estCostCents : null;
+  // The summer fertilizer hold is for automatic buying: a line a person asked for keeps its price.
+  const cost = amount > 0 ? lowItem({ product: { ...product, hold: false }, need: amount, short: amount, size: order?.orderSize }).estCostCents : null;
   return {
     requestId: row.id, productId: String(row.product_id), name: row.name, order: order || null, store,
     quantity, amountText: orderAmountText(row.requested_quantity, row.unit, row),

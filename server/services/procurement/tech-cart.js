@@ -26,26 +26,29 @@ const inCart = (query) => query.where({ 'prr.status': 'open', 'prr.source': SOUR
 const asked = (query) => query.whereRaw("prr.metadata->'cart'->>'state' = 'asked'");
 const notAsked = (query) => query.whereRaw("prr.metadata->'cart'->>'state' IS NULL");
 
-/** What each technician has committed this week (Monday to Sunday, Eastern): the store's total once placed, else our price. */
+/**
+ * What each technician has committed this week (Monday to Sunday, Eastern): the store's total once placed. Until then `cents`
+ * is our price, for the office to read, and `held` the most checkout may come to, which is what the limit is judged on.
+ */
 async function spentThisWeek(conn, { techId = null, now = new Date() } = {}) {
   const query = requests(conn).leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id')
     .whereNot('prr.status', 'cancelled')
     .whereRaw("prr.metadata->'cart'->>'state' = 'approved'")
     .whereRaw("(prr.metadata->'cart'->>'at')::timestamptz >= (?::date)::timestamp at time zone 'America/New_York'", [etWeekStart(now)])
     .groupBy('prr.created_by')
-    .select('prr.created_by as techId', conn.raw("sum(case when vo.placed_at is not null and vo.amount_cents is not null then vo.amount_cents else (prr.metadata->'cart'->>'cents')::int end)::int as cents"));
+    .select('prr.created_by as techId', ...[['cents', 'cents'], ['maxCents', 'held']].map(([field, as]) => conn.raw("sum(case when vo.placed_at is not null and vo.amount_cents is not null then vo.amount_cents else (prr.metadata->'cart'->>?)::int end)::int as ??", [field, as])));
   if (techId) query.where('prr.created_by', techId);
-  return new Map((await query).map((row) => [String(row.techId), row.cents]));
+  return new Map((await query).map(({ techId: id, cents, held }) => [String(id), { cents, held }]));
 }
 
 const isBuyable = (line) => line.costCents != null && !line.plusShipping && Boolean(line.store);
 const total = (lines) => lines.reduce((sum, line) => sum + (line.costCents || 0), 0);
 
 // Why the office has to look, or null when the technician's own tap is enough.
-function whyAsk({ lines, spent, storeOrders, coming }) {
+function whyAsk({ lines, held, storeOrders, coming }) {
   if (lines.some((line) => coming.has(line.productId))) return 'on_order';
   if (!lines.every(isBuyable)) return 'no_price';
-  if (spent + total(lines) > WEEK_LIMIT_CENTS) return 'over_limit';
+  if (held + total(lines) > WEEK_LIMIT_CENTS) return 'over_limit';
   return storeOrders ? null : 'store_by_hand';
 }
 
@@ -54,7 +57,10 @@ function decided(line, row, cart, source) {
   if (source === SOURCE_CART_ORDER) Object.assign(metadata, { vendorId: line.store.id });
   return { metadata: JSON.stringify(metadata), source, updated_at: new Date() };
 }
-const approvedCart = (line, by) => ({ state: 'approved', at: new Date().toISOString(), by, maxCents: Math.ceil((line.costCents || 0) * CHECKOUT_ROOM) });
+const roomFor = (line) => Math.ceil((line.costCents || 0) * CHECKOUT_ROOM);
+const approvedCart = (line, by, maxCents = roomFor(line)) => ({ state: 'approved', at: new Date().toISOString(), by, maxCents });
+// On the technician's own tap the lines share what is left of the week, so their checkouts together never pass the limit.
+const withinWeek = (lines, held) => (line) => Math.min(roomFor(line), Math.floor((line.costCents * (WEEK_LIMIT_CENTS - held)) / total(lines)));
 
 // Priced before the transaction (the reads need their own connections), on our numbers and never the screen's.
 async function priceShown({ ids, scope, now }) {
@@ -107,11 +113,12 @@ async function orderCart({ requestIds, techId, techName, now = new Date() }) {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`tech-cart:${techId}`]);
     await lockProducts(trx, lines);
     const shown = await lockShown(trx, { lines, scope });
-    const spent = (await spentThisWeek(trx, { techId, now })).get(String(techId)) || 0;
+    const held = (await spentThisWeek(trx, { techId, now })).get(String(techId))?.held || 0;
     const storeOrders = await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store?.id, adapters: cartAdapters() });
-    const why = whyAsk({ lines: shown.lines, spent, storeOrders, coming: await comingFrom(trx, shown.lines) });
+    const why = whyAsk({ lines: shown.lines, held, storeOrders, coming: await comingFrom(trx, shown.lines) });
     if (!why) {
-      await save(trx, shown, (line) => approvedCart(line, techId), SOURCE_CART_ORDER);
+      const most = withinWeek(shown.lines, held);
+      await save(trx, shown, (line) => approvedCart(line, techId, most(line)), SOURCE_CART_ORDER);
       return { state: 'approved', why: null };
     }
     await save(trx, shown, () => ({ state: 'asked', at: now.toISOString(), why }), SOURCE_TECH_CART);
@@ -182,7 +189,7 @@ async function readTechCart({ techId, now = new Date() }) {
     readAt: now.toISOString(),
     lines: mineNow.map((line) => {
       const group = mineNow.filter((other) => !other.state && other.store?.id === line.store?.id);
-      return { ...forTech(line), why: line.state ? null : whyAsk({ lines: group, spent: spent.get(String(techId)) || 0, storeOrders: orders.get(line.store?.id) === true, coming }) };
+      return { ...forTech(line), why: line.state ? null : whyAsk({ lines: group, held: spent.get(String(techId))?.held || 0, storeOrders: orders.get(line.store?.id) === true, coming }) };
     }),
   };
 }
@@ -195,7 +202,7 @@ async function readOfficeApprovals({ now = new Date() } = {}) {
   const known = new Set(rows.map((row) => row.id));
   return {
     limitCents: WEEK_LIMIT_CENTS, asked: withState(lines.filter((line) => known.has(line.requestId)), rows),
-    spent: names.map((tech) => ({ techId: String(tech.id), name: tech.name, cents: spent.get(String(tech.id)) })).sort((a, b) => b.cents - a.cents),
+    spent: names.map((tech) => ({ techId: String(tech.id), name: tech.name, cents: spent.get(String(tech.id)).cents })).sort((a, b) => b.cents - a.cents),
   };
 }
 
