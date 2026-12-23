@@ -23,6 +23,8 @@
 const logger = require('./logger');
 const { etOffsetIso, etParts, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { heatIndexF } = require('./heat-index');
+// Loaded here, not during a read: a read can outlive the test that started it, and Jest fails the whole run on a late require.
+const applicationConditions = require('./service-report/application-conditions');
 
 const NWS_BASE = 'https://api.weather.gov';
 const USER_AGENT = '(wavespestcontrol.com, contact@wavespestcontrol.com)';
@@ -110,8 +112,7 @@ function isThunderWmoCode(code) {
 }
 
 async function readOpenMeteoHours(latNum, lngNum, timeoutMs, fromMs = Math.floor(Date.now() / 3600000) * 3600000) {
-  const { fetchPropertyForecast } = require('./service-report/application-conditions');
-  const forecast = await fetchPropertyForecast({
+  const forecast = await applicationConditions.fetchPropertyForecast({
     latitude: latNum,
     longitude: lngNum,
     from: new Date(fromMs),

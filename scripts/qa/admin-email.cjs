@@ -426,7 +426,7 @@ async function main() {
       await recovery.getByRole('button', { name: /AI Draft/ }).click();
       await recovery.getByRole('button', { name: 'Drafting...', exact: true }).waitFor();
       await recovery.getByRole('textbox', { name: 'Reply' }).fill('Synthetic discarded reply');
-      await recovery.getByRole('button', { name: 'Discard reply', exact: true }).click();
+      await recovery.getByRole('button', { name: 'Discard', exact: true }).click();
       releaseDraft(); draftHold = undefined; releaseDraft = undefined;
       await recovery.getByRole('button', { name: /AI Draft/ }).waitFor();
       assert.equal(await recovery.getByRole('textbox', { name: 'Reply' }).inputValue(), '');
@@ -464,7 +464,7 @@ async function main() {
       await recovery.goBack();
       await recovery.getByRole('textbox', { name: 'Reply' }).waitFor();
       assert.equal(await recovery.getByRole('textbox', { name: 'Reply' }).inputValue(), 'Synthetic memory-only reply');
-      await recovery.getByRole('button', { name: 'Discard reply', exact: true }).click();
+      await recovery.getByRole('button', { name: 'Discard', exact: true }).click();
       await recovery.reload();
       await recovery.getByRole('textbox', { name: 'Reply' }).waitFor();
       assert.equal(await recovery.getByRole('textbox', { name: 'Reply' }).inputValue(), '');

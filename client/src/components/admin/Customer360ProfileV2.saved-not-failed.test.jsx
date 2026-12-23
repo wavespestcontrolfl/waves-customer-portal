@@ -207,7 +207,7 @@ describe('Saved work on the customer record never reads as failed', () => {
     await openRecord('contracts');
     const card = (await screen.findByText('Sample agreement')).closest('article');
     fireEvent.click(within(card).getByRole('button', { name: 'Link' }));
-    fireEvent.click(await within(card).findByRole('button', { name: 'Copy link' }));
+    fireEvent.click(await within(card).findByRole('button', { name: 'Copy' }));
     expect(await within(card).findByText('Could not copy. Select the link above and copy it.')).toBeInTheDocument();
     expect(screen.queryByText(/copied/)).not.toBeInTheDocument();
   });

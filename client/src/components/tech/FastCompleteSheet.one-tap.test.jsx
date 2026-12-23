@@ -104,7 +104,7 @@ describe('one-tap: Generate writes the report without product voice fill or acti
     expect(screen.queryByText("Check what I couldn't fill.")).toBeNull();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     // a change after the write makes the report stale as it always did
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Two nests.` } });
     expect(screen.getByRole('button', { name: 'Write it again' }).disabled).toBe(false);
     expect(reportCalls(request)).toHaveLength(1);

@@ -4,7 +4,8 @@
 //   1. The 3 best times for the route.
 //   2. A four-week calendar in date order, each open day with the minutes its
 //      best hour adds; tap a day to see it.
-//   3. Every open hour of the shown day.
+//   3. The shown day's open hours, stacked best first: 3, then "Show more times"
+//      (owner 2026-12-22).
 // Only open times: no verdict sentence and no "doesn't fit" anywhere.
 // Warn-only: tapping a time only fills fields (onPick), never saves.
 
@@ -12,6 +13,7 @@ import { useEffect, useRef, useState } from 'react';
 import { fmtDay, fmtHour } from './AvailabilityStrip';
 
 const SUGGESTIONS = 3;
+const DAY_TIMES = 3;
 // A day nobody could check: a far day whose lookup failed ('unchecked'), or
 // a route the engine cannot verify ('unverified': a route under way, a stop
 // with no map location). Neither is a day with no open times.
@@ -32,9 +34,12 @@ const sameStart = (a, b) => !!a && !!b && String(a).slice(0, 5) === String(b).sl
 // Mow days sort after non-mow days in Best (owner 2026-12-21); staff can still pick them.
 const tier = (hour) => (Number.isFinite(hour.rainTier) ? hour.rainTier : 0);
 const mowRank = (hour) => (hour?.mow ? 1 : 0);
-const byBestHour = (a, b) => tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.start.localeCompare(b.start);
-const byBestDate = (a, b) => mowRank(a) - mowRank(b) || tier(a) - tier(b) || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes) || a.date.localeCompare(b.date);
-const byClock = (a, b) => a.start.localeCompare(b.start) || finite(a.detourMinutes) - finite(b.detourMinutes);
+// Hours within the same minute of added drive: one the van reaches late in its window goes last.
+const lateRank = (hour) => (arrivesAtWindowEnd(hour) ? 1 : 0);
+const byRoute = (a, b) => tier(a) - tier(b) || Math.round(rankDetour(a)) - Math.round(rankDetour(b)) || lateRank(a) - lateRank(b)
+  || rankDetour(a) - rankDetour(b) || finite(a.detourMinutes) - finite(b.detourMinutes);
+const byBestHour = (a, b) => byRoute(a, b) || a.start.localeCompare(b.start);
+const byBestDate = (a, b) => mowRank(a) - mowRank(b) || byRoute(a, b) || a.date.localeCompare(b.date);
 
 // What the hour adds to the day's driving. The Dispatch board marks the
 // straight-line model with "~"; the box says "about". A number Google priced
@@ -62,7 +67,8 @@ function techsOf(days) {
 }
 
 const openHours = (day, techId) => (day.closed ? [] : day.hours.filter((hour) => !techId || String(hour.technicianId) === String(techId)));
-const bestHour = (day, techId) => [...openHours(day, techId)].sort(byBestHour)[0];
+const hoursBestFirst = (day, techId) => [...openHours(day, techId)].sort(byBestHour);
+const bestHour = (day, techId) => hoursBestFirst(day, techId)[0];
 
 /** The best hour of each of the best dates, best first. */
 export function suggestedTimes(days, techId = '') {
@@ -73,11 +79,11 @@ export function suggestedTimes(days, techId = '') {
   return picks.sort(byBestDate).slice(0, SUGGESTIONS);
 }
 
-/** One day's open hours by the clock: { hours, empty }. */
+/** One day's open hours, best first: { hours, empty }. */
 export function dayHours(days, date, techId = '') {
   const day = days.find((d) => d.date === date);
   if (NOT_CHECKED.has(day?.status)) return { hours: [], empty: 'Could not check this day' };
-  return { hours: day ? [...openHours(day, techId)].sort(byClock) : [], empty: 'No open times this day' };
+  return { hours: day ? hoursBestFirst(day, techId) : [], empty: 'No open times this day' };
 }
 
 // The weeks the answer covers, Sunday first: null pads the first week.
@@ -92,7 +98,7 @@ function calendarDates({ from, to }) {
 // The day's booked stops already arrive after their windows: plain note on the row.
 export const ALREADY_LATE_TAG = 'already late';
 // The van reaches this stop more than END_OF_WINDOW_MINUTES after the hour:
-// the box says when.
+// the hour loses a tie. No arrival time on screen (owner 2026-12-22).
 export const END_OF_WINDOW_MINUTES = 90;
 // Lawn Care Service mowing-day labels (owner 2026-12-21; warn-only, staff can still pick).
 export const MOW_DAY_TAG = 'mow day';
@@ -139,8 +145,6 @@ function tapStyle(selected, enabled) {
   };
 }
 
-const lateArrival = (hour) => (arrivesAtWindowEnd(hour) ? `arrives about ${fmtHour(hour.estimatedArrival)}` : null);
-
 function DayTags({ late, mow }) {
   const mowTag = mowTagFor(mow);
   return (
@@ -151,31 +155,40 @@ function DayTags({ late, mow }) {
   );
 }
 
+// One time as a full-width row: the time and what it adds. No technician name
+// (owner 2026-12-22): the Tech select and the form say who.
+function TimeRow({ testId, label, hour, current, onTake }) {
+  return (
+    <div role="listitem">
+      <button
+        type="button" data-testid={testId} aria-pressed={current} disabled={!onTake || current} onClick={() => onTake(hour)}
+        style={{ ...tapStyle(current, onTake && !current), width: '100%', textAlign: 'left', padding: '8px 12px' }}
+      >
+        <span style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 16 }}>
+          <strong style={{ fontWeight: 700 }}>{label}</strong>
+          <span style={{ whiteSpace: 'nowrap' }}>{addedDrive(hour)}</span>
+        </span>
+      </button>
+    </div>
+  );
+}
+
+// The same hour open on two routes is one row: the one in the fields, else the better one.
+const onePerStart = (hours, isCurrent) => hours.filter((hour, i) => isCurrent(hour)
+  || !hours.some((other, j) => sameStart(other.start, hour.start) && (j < i || isCurrent(other))));
+
 function Suggestions({ hours, isCurrent, onTake }) {
   return (
     <>
       <h3 style={heading}>Best for the route</h3>
       <div role="list" aria-label="Best for the route" style={gridOf(1, 8)}>
-        {hours.map((hour) => {
-          const current = isCurrent(hour);
-          return (
-            <div role="listitem" key={`${hour.date}-${hour.technicianId || ''}`}>
-              <button
-                type="button" data-testid="open-time-row" aria-pressed={current} disabled={!onTake || current} onClick={() => onTake(hour)}
-                style={{ ...tapStyle(current, onTake && !current), width: '100%', textAlign: 'left', padding: '8px 12px' }}
-              >
-                <span style={{ display: 'flex', justifyContent: 'space-between', gap: 12, fontSize: 16 }}>
-                  <strong style={{ fontWeight: 700 }}>{`${fmtDay(hour.date)}, ${fmtHour(hour.start)}`}</strong>
-                  <span style={{ whiteSpace: 'nowrap' }}>{addedDrive(hour)}</span>
-                </span>
-                <span style={muted}>
-                  {[hour.technicianName, lateArrival(hour)].filter(Boolean).join(' · ')}
-                  <DayTags late={hour.dayAlreadyLate} mow={hour.mow} />
-                </span>
-              </button>
-            </div>
-          );
-        })}
+        {hours.map((hour) => (
+          <TimeRow
+            key={`${hour.date}-${hour.technicianId || ''}`} testId="open-time-row"
+            label={<>{`${fmtDay(hour.date)}, ${fmtHour(hour.start)}`}<DayTags late={hour.dayAlreadyLate} mow={hour.mow} /></>}
+            hour={hour} current={isCurrent(hour)} onTake={onTake}
+          />
+        ))}
       </div>
     </>
   );
@@ -216,30 +229,32 @@ function Calendar({ range, days, techId, shownDate, onShow }) {
   );
 }
 
-function DayTimes({ date, day, hours, empty, showTech, isCurrent, onTake }) {
+function DayTimes({ date, day, hours, empty, isCurrent, onTake }) {
+  const [showAll, setShowAll] = useState(false);
+  // The time in the fields stays in view even when it is not one of the best.
+  const times = onePerStart(hours, isCurrent);
+  const shown = showAll ? times : times.filter((hour, i) => i < DAY_TIMES || isCurrent(hour));
   return (
     <>
       <h3 style={heading}>{fmtDay(date)}<DayTags late={day?.alreadyLate} mow={day?.mow} /></h3>
       {hours.length ? (
-        <div role="list" aria-label={`Open times ${fmtDay(date)}`} style={gridOf(3, 6)}>
-          {hours.map((hour) => {
-            const current = isCurrent(hour);
-            return (
-              <div role="listitem" key={`${hour.start}-${hour.technicianId || ''}`} style={{ display: 'grid' }}>
-                <button
-                  type="button" data-testid="open-hour" aria-pressed={current} disabled={!onTake || current} onClick={() => onTake(hour)}
-                  style={{ ...tapStyle(current, onTake && !current), padding: '6px 2px', lineHeight: 1.25 }}
-                >
-                  <span style={{ display: 'block', fontSize: 16, fontWeight: 700 }}>{fmtHour(hour.start)}</span>
-                  <span style={{ ...muted, display: 'block' }}>{addedDrive(hour)}</span>
-                  {lateArrival(hour) ? <span style={{ ...muted, display: 'block' }}>{lateArrival(hour)}</span> : null}
-                  {showTech ? <span style={{ ...muted, display: 'block', overflowWrap: 'anywhere' }}>{hour.technicianName}</span> : null}
-                </button>
-              </div>
-            );
-          })}
+        <div role="list" aria-label={`Open times ${fmtDay(date)}`} style={gridOf(1, 8)}>
+          {shown.map((hour) => (
+            <TimeRow
+              key={`${hour.start}-${hour.technicianId || ''}`} testId="open-hour" label={fmtHour(hour.start)}
+              hour={hour} current={isCurrent(hour)} onTake={onTake}
+            />
+          ))}
         </div>
       ) : <div style={panel}>{empty}</div>}
+      {shown.length < times.length ? (
+        <button
+          type="button" onClick={() => setShowAll(true)}
+          style={{ minHeight: 44, border: 0, background: 'transparent', color: OCEAN, fontFamily: 'inherit', fontSize: 16, fontWeight: 700, cursor: 'pointer' }}
+        >
+          Show more times
+        </button>
+      ) : null}
     </>
   );
 }
@@ -331,8 +346,9 @@ export default function OpenTimesBox({
       <Calendar range={availability.openTimes} days={view.days} techId={view.activeTech} shownDate={view.shownDate} onShow={setFocusDate} />
       {view.shownDate && (
         <DayTimes
+          key={`${view.shownDate}-${view.activeTech}`}
           date={view.shownDate} day={view.day} hours={view.hours} empty={view.empty}
-          showTech={view.techs.length > 1 && !view.activeTech} isCurrent={isCurrent} onTake={take}
+          isCurrent={isCurrent} onTake={take}
         />
       )}
       {view.limitNote ? <div data-testid="road-limit-note" style={muted}>{view.limitNote}</div> : null}

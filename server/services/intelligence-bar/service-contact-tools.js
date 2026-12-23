@@ -183,11 +183,16 @@ function duplicateOf(customer, slots, index, person) {
 }
 
 // What the contact gets by email, in the senders' own terms: appointment emails follow the account's notification
-// settings and the contact's own choices; service reports also skip a tenant (slotWithheldFromReports).
+// settings and the contact's own choices, and skip a seller or an agent (slotExcludedFromAppointments); service reports also
+// skip a tenant (slotWithheldFromReports).
 function emailLine(account, target) {
   if (!target.email) return null;
-  const { slotWithheldFromReports } = require('../customer-contact');
-  const reports = slotWithheldFromReports(account, { contactRole: target.role })
+  const { slotWithheldFromReports, slotExcludedFromAppointments } = require('../customer-contact');
+  const withheld = slotWithheldFromReports(account, { contactRole: target.role });
+  if (slotExcludedFromAppointments({ contactRole: target.role, phone: target.phone }, account)) {
+    return { kind: 'comms', text: `${target.email} gets no appointment emails (a seller or an agent)${withheld ? ' and no service reports' : ', but can get service reports, as the account\'s notification settings and the contact\'s own choices allow'}.` };
+  }
+  const reports = withheld
     ? 'but no service reports (a tenant, or an account a property manager holds)'
     : 'and service reports';
   return { kind: 'comms', text: `${target.email} can get this account's appointment emails ${reports}, as the account's notification settings and the contact's own choices allow.` };

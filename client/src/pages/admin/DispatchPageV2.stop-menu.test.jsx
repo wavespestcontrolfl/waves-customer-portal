@@ -19,7 +19,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true, known: true }),
 }));
 vi.mock('../../components/admin/AuthenticatedCallAudio', () => ({ default: () => null }));
-vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: () => <div>Day strip</div> }));
+vi.mock('../../components/schedule/MobileDayStrip', () => ({ default: ({ tools }) => <div><div>Day strip</div>{tools}</div> }));
 vi.mock('../../components/schedule/RecurringAlertsBannerV2', () => ({ default: () => null }));
 vi.mock('../../components/schedule/CalendarRemindersStrip', () => ({ default: () => null, ReminderModal: () => null, patchCalendarReminder: vi.fn() }));
 vi.mock('./HeldVisitsStrip', () => ({ default: () => null, heldVisitFormDefaults: () => ({}) }));
@@ -109,7 +109,7 @@ async function pickReview() {
   const menu = await openMenu();
   fireEvent.click(within(menu).getByRole('button', { name: 'Text Review request' }));
 }
-const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send text' }));
+const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
 // Every request the page made that could change a visit or reach the customer.
 function writes() {
@@ -163,10 +163,12 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Search appointments' }));
     const search = screen.getByRole('searchbox', { name: 'Search' });
     expect(search).toHaveFocus();
-    expect(search).not.toHaveAttribute('placeholder');
+    expect(search).toHaveAttribute('placeholder', 'Search');
     expect(screen.getByRole('button', { name: 'Block Time' })).toBeVisible();
     expect(adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/schedule?date='))).toHaveLength(1);
     expect(writes()).toEqual([]);
+    fireEvent.click(screen.getByRole('button', { name: 'List', exact: true }));
+    expect(await screen.findByRole('button', { name: 'Block Time' })).toBeVisible();
   });
 
   it('keeps the three common actions and the assigned name visible and opens the right protocol', async () => {

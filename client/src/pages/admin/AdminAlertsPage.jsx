@@ -17,10 +17,11 @@ import StaleVisitsCard from "./dashboard/StaleVisitsCard";
 import AlertsFeedTab from "./alerts/AlertsFeedTab";
 
 const TAB_KEY = "tab";
-const TABS = { NEEDS_YOU: "needs_you", DISPATCH: "dispatch", FEED: "feed" };
+const TABS = { NEEDS_YOU: "needs_you", FEED: "feed" };
+// Links saved when the board cards had their own tab open Action with those cards in view.
+const BOARD_LINK = "dispatch";
 const SECTIONS = [
-  { key: TABS.NEEDS_YOU, label: "Needs you" },
-  { key: TABS.DISPATCH, label: "Board" },
+  { key: TABS.NEEDS_YOU, label: "Action" },
   { key: TABS.FEED, label: "Feed" },
 ];
 const PROTECTED_DISPATCH_TYPES = new Set(["visit_not_closed_out", "follow_up_needed", "tech_out_overflow"]);
@@ -153,12 +154,9 @@ function DispatchAlertsSection({ query }) {
           <CardTitle>Board alerts</CardTitle>
           <Badge tone="neutral">{query ? visible.length : boardCount(alerts.length, openTotal, error)}</Badge>
         </div>
-        <div className="flex items-center gap-2">
-          <RowLink href="/admin/dispatch?tab=board" className={buttonStyles({ variant: "primary", density: "comfortable" })}>Open map</RowLink>
-          <Button type="button" variant="ghost" disabled={loading || clearing || alerts.length === 0} onClick={handleClear}>
-            {clearing ? "Clearing…" : "Clear"}
-          </Button>
-        </div>
+        <Button type="button" variant="ghost" disabled={loading || clearing || alerts.length === 0} onClick={handleClear}>
+          {clearing ? "Clearing…" : "Clear"}
+        </Button>
       </CardHeader>
       <CardBody className="space-y-2">
         {clearError && <ActionFeedback error>{clearError}</ActionFeedback>}
@@ -212,7 +210,17 @@ function useAlertsOverview(enabled) {
   return { ...state, refresh: load };
 }
 
-function NeedsYouTab({ overview, query }) {
+// Scrolls once, after the cards above have loaded and taken their height.
+function useScrollToBoard(wanted) {
+  const boardRef = useRef(null);
+  useEffect(() => {
+    if (wanted) boardRef.current?.scrollIntoView?.({ block: "start" });
+  }, [wanted]);
+  return boardRef;
+}
+
+function NeedsYouTab({ overview, query, showBoard }) {
+  const boardRef = useScrollToBoard(showBoard && !overview.loading);
   const rawAlerts = overview.alerts?.alerts;
   const filteredInboxAlerts = useMemo(() => {
     if (!Array.isArray(rawAlerts)) return rawAlerts ?? null;
@@ -248,6 +256,9 @@ function NeedsYouTab({ overview, query }) {
         onRetry={() => overview.refresh()}
         query={query}
       />
+      <div ref={boardRef} className="mt-4 scroll-mt-28 md:scroll-mt-36">
+        <DispatchAlertsSection query={query} />
+      </div>
     </>
   );
 }
@@ -288,13 +299,12 @@ export default function AdminAlertsPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Alerts sections"
-        navGridClassName="grid-cols-3"
+        navGridClassName="grid-cols-2"
       />
       <div className="mb-4">
         <SearchInput aria-label="Search" value={query} onChange={(e) => setQuery(e.target.value)} />
       </div>
-      {tab === TABS.NEEDS_YOU && <NeedsYouTab overview={overview} query={normalizedQuery} />}
-      {tab === TABS.DISPATCH && <DispatchAlertsSection query={normalizedQuery} />}
+      {tab === TABS.NEEDS_YOU && <NeedsYouTab overview={overview} query={normalizedQuery} showBoard={rawTab === BOARD_LINK} />}
       {tab === TABS.FEED && <AlertsFeedTab query={query} />}
     </UiSurface>
   );

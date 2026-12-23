@@ -37,7 +37,7 @@ export function useFetch(url, token, deps = []) {
   return { data, loading, error, reload };
 }
 
-// A failed load: the shared message with its "Try again" button.
+// A failed load: the shared message with its "Retry" button.
 export function ErrorState({ children, onRetry, className }) {
   return <ActionFeedback error onRetry={onRetry} className={className}>{children}</ActionFeedback>;
 }

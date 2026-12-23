@@ -98,6 +98,7 @@ const { buildRecapVisitContext } = require('../services/recap-visit-context');
 const CompletionAttempts = require('../services/completion-attempts');
 const PropertyZones = require('../services/property-zones');
 const TermiteStations = require('../services/termite-stations');
+const { saveStationMap, sendStationMapRefusal } = require('../services/station-map-save');
 const { resolveZoneRowsImageDrift } = require('../services/service-report/zone-drift');
 
 const { assignDispatchJob, emitDispatchJobUpdate, flushDispatchQualityDates } = require('../services/dispatch-assignment');
@@ -1547,61 +1548,30 @@ router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, 
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
-    const entries = req.body?.stations;
-    if (!Array.isArray(entries) || !entries.length) {
-      return res.status(400).json({ error: 'stations must be a non-empty array', code: 'termite_stations_invalid' });
-    }
-    // Program routes the save to the termite or rodent registry slice —
-    // explicit and validated, never inferred from pins.
-    const program = req.body?.program == null ? 'termite' : req.body.program;
-    if (!TermiteStations.STATION_PROGRAMS.includes(program)) {
-      return res.status(400).json({
-        error: `program must be one of: ${TermiteStations.STATION_PROGRAMS.join(', ')}`,
-        code: 'termite_stations_invalid',
-      });
-    }
-    const entriesError = TermiteStations.validateStationEntriesBody(entries, { allowStatus: false, program });
-    if (entriesError) {
-      return res.status(400).json({ error: entriesError, code: 'termite_stations_invalid' });
-    }
-    // Same pre-write cap rejection as the completion route — a silently
-    // skipped pin would leave the office view claiming a station the
-    // registry never got. Shared helper keeps the netting arithmetic
-    // aligned with the sync (validated retires only, replay-aware creates).
-    if (await TermiteStations.stationCapWouldOverflow(db, customer.id, entries, program)) {
-      return res.status(400).json({
-        error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — retire stations before adding more`,
-        code: 'termite_stations_cap',
-      });
-    }
-
-    const summary = await db.transaction(async (trx) => {
-      const result = await TermiteStations.upsertStationsForCustomer(trx, {
-        customerId: customer.id,
-        entries,
-        program,
-      });
-      // Unlike the completion's post-commit sync, this write IS the primary
-      // action and runs inside its own transaction — a cap skip under the
-      // lock (preflight raced another writer) fails loudly and rolls back
-      // rather than persisting a partial save the office view disagrees with.
-      if (result.skipped.includes('new:station-cap')) {
-        const capErr = new Error('station cap exceeded under lock');
-        capErr.code = 'termite_stations_cap';
-        throw capErr;
-      }
-      const { stationIdByIndex, ...counts } = result;
-      return counts;
-    });
+    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body });
     return res.json({ ok: true, summary });
   } catch (err) {
-    if (err && err.code === 'termite_stations_cap') {
-      return res.status(409).json({
-        error: `this property is at the ${TermiteStations.MAX_ACTIVE_STATIONS}-station cap — another save landed first; reload the map and retry`,
-        code: 'termite_stations_cap',
-      });
-    }
-    next(err);
+    if (sendStationMapRefusal(res, err)) return undefined;
+    return next(err);
+  }
+});
+
+// PUT /api/admin/dispatch/:serviceId/stations — the same save from a bait station
+// visit's Complete service sheet. A technician may edit the map only of a visit that
+// is currently theirs (the property-map read's own rule); any technician may retire.
+router.put('/:serviceId/stations', async (req, res, next) => {
+  try {
+    const visit = await db('scheduled_services')
+      .where('scheduled_services.id', req.params.serviceId)
+      .modify((q) => { if (isTechnicianRequest(req)) technicianCurrentVisitFilter(req, q); })
+      .first('id', 'customer_id');
+    if (!visit?.customer_id) return res.status(404).json({ error: 'Service not found' });
+    const summary = await saveStationMap(db, { customerId: visit.customer_id, body: req.body, strict: true });
+    logger.info('[dispatch] station map saved from a visit', { serviceId: visit.id, technicianId: req.technicianId, ...summary });
+    return res.json({ ok: true, summary });
+  } catch (err) {
+    if (sendStationMapRefusal(res, err)) return undefined;
+    return next(err);
   }
 });
 
@@ -5340,6 +5310,31 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       ...(handoff.lastTechHandoff ? { lastTechHandoff: handoff.lastTechHandoff } : {}),
       ...(handoff.customerMessages ? { customerMessages: handoff.customerMessages } : {}),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
+    });
+  } catch (err) { next(err); }
+});
+
+// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context
+// What the termite treatment short form loads (services/termite-treatment-fast-context.js).
+// Same refusals as the lawn re-service context above: 409 when the visit is another type.
+router.get('/:serviceId/termite-treatment/fast-context', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const ctx = await require('../services/termite-treatment-fast-context').buildTermiteTreatmentFastContext(req.params.serviceId);
+    if (!ctx.ok) {
+      const status = ctx.reason === 'not_termite_treatment' ? 409 : recapStatusForReason(ctx.reason);
+      return res.status(status).json({ error: ctx.reason, code: ctx.reason });
+    }
+    const { ok, ...body } = ctx;
+    const handoff = require('../services/closeout-handoff');
+    res.json({
+      enabled: true,
+      ...body,
+      ...handoff.phase1ContextField(),
+      ...await stripRecentCommsIfReassigned(req, body, await handoff
+        .handoffContextField(db, body, 'termite', { includeRecentComms: true, techRole: req.techRole })),
+      ...await handoff.treatmentAddonsContextField(db, req.params.serviceId),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'termite'),
     });
   } catch (err) { next(err); }
 });

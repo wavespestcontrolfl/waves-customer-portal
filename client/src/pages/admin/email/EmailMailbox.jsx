@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
@@ -137,7 +138,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="block truncate text-ink-secondary">{decodeHtmlEntities(email.snippet)}</span>
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
-            {extractedData?.vendor_name && <span>{extractedData.vendor_name}</span>}
+            {extractedData?.vendor_name && <span><PayeeName of={extractedData.vendor_name} /></span>}
           </span>}
           {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
         </span>
@@ -199,21 +200,24 @@ function EmailActions({ active, email, mailbox }) {
   </div>;
 }
 
-function ThreadMessage({ message, onDownload }) {
+function ThreadMessage({ message, onDownload, onForward }) {
   return <article className="border-t-hairline border-zinc-200 py-4">
     <div className="mb-2 flex flex-wrap justify-between gap-x-4 gap-y-1">
       <div className="min-w-0 break-words"><span className="font-medium">{message.from_name || message.from_address}</span>{message.from_address && <span className="text-ink-secondary"> &lt;{message.from_address}&gt;</span>}</div>
       <span className="u-nums text-ui-caption text-ink-secondary">{new Date(message.received_at).toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short", timeZone: "America/New_York" })}</span>
     </div>
-    {message.to_address && <p className="m-0 mb-3 break-words text-ui-caption text-ink-secondary">To: {message.to_address}</p>}
+    {[["To", message.to_address], ["Cc", message.cc_address], ["Bcc", message.bcc_address]].map(([label, line]) => line
+      && <p key={label} className="m-0 mb-1 break-words text-ui-caption text-ink-secondary last-of-type:mb-3">{label}: {line}</p>)}
     <EmailBody html={message.body_html} text={message.body_text} />
     {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
-      {message.attachments.map((attachment) => <button type="button" key={attachment.id}
+      {message.attachments.map((attachment) => <button type="button" key={attachment.id} disabled={String(message.id).startsWith("sent:")}
         onClick={() => onDownload(message, attachment)}
         className={buttonStyles({ density: "comfortable", className: "max-w-full whitespace-normal break-words text-left" })}>
         <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
       </button>)}
     </div>}
+    {/* A reply just sent has no saved copy to forward until the mail sync brings it. */}
+    {!String(message.id).startsWith("sent:") && <Button variant="ghost" className="-ml-4 mt-2" onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onForward(message); }}>Forward</Button>}
   </article>;
 }
 
@@ -227,7 +231,7 @@ function firstShownIndex(thread, openedId) {
   return Math.max(0, opened < 0 ? start : Math.min(start, opened));
 }
 
-function EmailHistory({ email, mailbox }) {
+function EmailHistory({ email, mailbox, onForward }) {
   const { thread, threadState, loadThread, handleDownloadAttachment } = mailbox;
   const [showEarlier, setShowEarlier] = useState(false);
   const earlier = firstShownIndex(thread, email.id);
@@ -239,7 +243,7 @@ function EmailHistory({ email, mailbox }) {
       {earlier > 0 && <Button variant="ghost" aria-expanded={showEarlier} onClick={() => setShowEarlier((shown) => !shown)} className="mb-2 w-full">
         {showEarlier ? "Hide earlier messages" : `${earlier} earlier ${earlier === 1 ? "message" : "messages"}`}
       </Button>}
-      {(showEarlier ? thread : thread.slice(earlier)).map((message) => <ThreadMessage key={message.id} message={message} onDownload={handleDownloadAttachment} />)}
+      {(showEarlier ? thread : thread.slice(earlier)).map((message) => <ThreadMessage key={message.id} message={message} onDownload={handleDownloadAttachment} onForward={onForward} />)}
     </div>
   </>;
 }
@@ -259,11 +263,11 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
   const sender = email.from_name || email.from_address;
   return <section ref={sectionRef} id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 scroll-mt-20 rounded-md border-hairline border-zinc-200 bg-white max-md:min-h-screen">
     <div className="space-y-3 p-4">
-      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back to inbox</Button>
+      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back</Button>
       <EmailActions active={active} email={email} mailbox={mailbox} />
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
       <EmailDetails email={email} />
-      <EmailHistory key={email.id} email={email} mailbox={mailbox} />
+      <EmailHistory key={email.id} email={email} mailbox={mailbox} onForward={editor.openForward} />
       <EmailReply key={`reply-${email.id}`} active={active} sender={sender} mailbox={mailbox} editor={editor} />
     </div>
   </section>;
@@ -271,7 +275,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
 
 function LinkedEmailError({ mailbox, onBack }) {
   return <div className="min-h-48 space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-6">
-    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back to inbox</Button>}
+    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back</Button>}
     <ActionFeedback error onRetry={mailbox.retrySelection}>The linked email is unavailable.</ActionFeedback>
   </div>;
 }

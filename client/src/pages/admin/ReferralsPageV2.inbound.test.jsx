@@ -132,7 +132,7 @@ describe("Referrals queue: inbound referrals", () => {
     expect(await screen.findByText("Needs confirmation (1)")).toBeInTheDocument();
   });
 
-  it("ignores an unknown ?tab= value and opens the Dashboard", async () => {
+  it("ignores an unknown ?tab= value and opens Overview", async () => {
     renderPage("/admin/referrals?tab=constructor");
     await screen.findByRole("button", { name: /Queue \(1\)/ });
     expect(screen.queryByText("Needs confirmation (1)")).not.toBeInTheDocument();

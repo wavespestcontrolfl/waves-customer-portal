@@ -94,7 +94,7 @@
    stay content-sized. ActionSlider sizes its rows from the longest label. */
 /* Quiet (ghost, border-0) exits keep their own width, as in ActionSlider. */
 .u-action-row > :is(button, a):not(.border-0) {
-  min-width: 120px;
+  min-width: 88px;
   justify-content: center;
 }
 
@@ -119,6 +119,9 @@
     padding-top: 2px;
     padding-bottom: 4px;
   }
+  /* Doubled class: outranks a flex-wrap or ui-record-actions on the same row,
+     which otherwise come later in the built CSS and stack it. */
+  .u-mobile-slider.u-mobile-slider { flex-wrap: nowrap; }
   .u-mobile-slider::-webkit-scrollbar {
     display: none;
   }
@@ -126,5 +129,31 @@
     flex: 0 0 auto;
     white-space: nowrap;
     scroll-snap-align: start;
+  }
+}
+
+/* Plain end or center alignment pushes the first button of an overflowing row
+   out of reach; safe alignment falls back to the start. */
+.u-mobile-slider.justify-end { justify-content: flex-start; justify-content: safe flex-end; }
+.u-mobile-slider.justify-center { justify-content: flex-start; justify-content: safe center; }
+
+/* Fade the side that still has buttons, so a cut-off one reads as "swipe", not
+   as a broken screen (owner 2026-12-22). A row that fits has no scroll range,
+   so its fade stays off; a browser without scroll timelines shows no fade. */
+@property --slider-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --slider-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@keyframes slider-fade {
+  0% { --slider-fade-start: 0px; --slider-fade-end: 28px; }
+  10%, 90% { --slider-fade-start: 28px; --slider-fade-end: 28px; }
+  100% { --slider-fade-start: 28px; --slider-fade-end: 0px; }
+}
+@media (max-width: 767px) {
+  @supports (animation-timeline: scroll(self inline)) {
+    .u-mobile-slider {
+      -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
+      mask-image: linear-gradient(to right, transparent, #000 var(--slider-fade-start), #000 calc(100% - var(--slider-fade-end)), transparent);
+      animation: slider-fade linear both;
+      animation-timeline: scroll(self inline);
+    }
   }
 }

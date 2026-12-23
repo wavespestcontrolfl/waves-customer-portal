@@ -6,9 +6,11 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminLayoutV2 from "./AdminLayoutV2";
 import { adminFetch } from "../utils/admin-fetch";
-import { loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
+import { clearEmailDrafts, holdEmail, loadEmailDrafts, updateEmailDrafts } from "../lib/emailDrafts";
 import { registerLeaveGuard } from "../lib/navigation-guard";
 import TechNavigationLock, { useTechNavigationLock } from "./tech/TechNavigationLock";
+import { forgetFieldView, reloadAdmin } from "../lib/fieldViewRole";
+import { readLastAdminRoute } from "../lib/lastAdminRoute";
 
 const viewport = vi.hoisted(() => ({ mobile: false }));
 vi.mock("../hooks/useIsMobile", () => ({ default: () => viewport.mobile }));
@@ -18,6 +20,7 @@ vi.mock("../hooks/useFeatureFlag", () => ({
   useFeatureFlagReady: () => ({ enabled: true, ready: true }),
 }));
 vi.mock("../utils/admin-fetch", async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn() }));
+vi.mock("../lib/fieldViewRole", async (importOriginal) => ({ ...(await importOriginal()), reloadAdmin: vi.fn() }));
 vi.mock("./NotificationBell", () => ({ default: () => null }));
 const askEnter = vi.hoisted(() => vi.fn());
 vi.mock("./admin/GlobalCommandPalette", async () => {
@@ -61,6 +64,7 @@ describe("AdminLayoutV2", () => {
   });
 
   afterEach(() => {
+    forgetFieldView();
     viewport.mobile = false;
     cleanup();
     vi.clearAllMocks();
@@ -190,7 +194,7 @@ describe("AdminLayoutV2", () => {
     expect(tabs).toEqual(["Schedule", "Messages", "Quotes", "Customers", "Menu"]);
   });
 
-  it("puts Today in Quotes' slot for an admin whose Field view is on", async () => {
+  it("gives an admin whose Field view is on a technician's tabs, and a strip back to admin", async () => {
     viewport.mobile = true;
     localStorage.setItem("waves_admin_navigation:1", JSON.stringify({ version: 2, fieldView: true }));
     render(<MemoryRouter initialEntries={["/admin/schedule"]}><Routes><Route element={<AdminLayoutV2 />}>
@@ -198,7 +202,13 @@ describe("AdminLayoutV2", () => {
     </Route></Routes></MemoryRouter>);
     await screen.findByText("Schedule content");
     const tabs = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").map((link) => link.textContent);
-    expect(tabs).toEqual(["Today", "Schedule", "Messages", "Customers", "Menu"]);
+    expect(tabs).toEqual(["Schedule", "Messages", "Customers", "Inventory", "Menu"]);
+    expect(JSON.parse(localStorage.getItem("waves_admin_user")).role).toBe("admin");
+    const strip = screen.getByRole("region", { name: "Field view" });
+    fireEvent.click(within(strip).getByRole("button", { name: "Back" }));
+    expect(reloadAdmin).toHaveBeenCalledTimes(1);
+    expect(readLastAdminRoute("1", "admin")).toBeNull();
+    expect(JSON.parse(localStorage.getItem("waves_admin_navigation:1")).fieldView).toBe(false);
   });
 
   // A top-level menu row is a link (workspace with a default page) or a
@@ -216,7 +226,7 @@ describe("AdminLayoutV2", () => {
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
     expect(within(sidebar).getByRole("button", { name: "Search pages" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field", "Team & System"]) {
+    for (const name of ["Today", "Schedule", "Messages", "Customers", "Field", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
     for (const name of ["Dashboard", "Quotes", "Money", "Growth"]) {
@@ -242,7 +252,7 @@ describe("AdminLayoutV2", () => {
     expect(screen.queryByRole("navigation", { name: "Admin sections" })).not.toBeInTheDocument();
     const sidebar = document.getElementById("admin-sidebar");
     expect(within(sidebar).getByRole("navigation", { name: "Admin workspaces" })).toBeInTheDocument();
-    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Team & System"]) {
+    for (const name of ["Today", "Schedule", "Messages", "Quotes", "Customers", "Dashboard", "Money", "Field", "Growth", "Company"]) {
       expect(hasMenuRow(sidebar, name), name).toBe(true);
     }
   });
@@ -518,6 +528,32 @@ describe("AdminLayoutV2", () => {
     fireEvent.click(within(tabBar).getByRole("link", { name: /Schedule/ }));
     expect(screen.getByTestId("where")).toHaveTextContent("/admin/today");
     expect(screen.queryByText("Schedule page")).not.toBeInTheDocument();
+  });
+
+  it("sign-out waits for a held email, and opens Email instead when it was not sent", async () => {
+    localStorage.setItem("waves_admin_token", "desktop-jwt");
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ ok: true }) }));
+    vi.stubGlobal("fetch", fetchMock);
+    let settle;
+    try {
+      render(
+        <MemoryRouter initialEntries={["/admin/dashboard"]}>
+          <Routes>
+            <Route element={<AdminLayoutV2 />}>
+              <Route path="/admin/dashboard" element={<div>Admin child</div>} />
+              <Route path="/admin/email" element={<div>Email page</div>} />
+            </Route>
+          </Routes>
+        </MemoryRouter>,
+      );
+      await screen.findByText("Admin child");
+      holdEmail(loadEmailDrafts("fixture-owner"), "reply:a", () => new Promise((resolve) => { settle = resolve; }));
+      fireEvent.click(screen.getByRole("button", { name: /Sign out/i }));
+      settle(false);
+      expect(await screen.findByText("Email page")).toBeInTheDocument();
+      expect(localStorage.getItem("waves_admin_token")).toBe("desktop-jwt");
+      expect(fetchMock.mock.calls.filter(([url]) => url.endsWith("/auth/logout"))).toEqual([]);
+    } finally { clearEmailDrafts(); vi.unstubAllGlobals(); }
   });
 
   it("sign-out notifies /admin/auth/logout and unsubscribes Web Push with the bearer token before deleting waves_admin_token", async () => {

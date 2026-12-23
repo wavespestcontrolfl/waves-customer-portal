@@ -3,12 +3,15 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { ClipboardList } from 'lucide-react';
 import { Badge, Button, SearchInput, cn, useConfirmDialog } from '../ui';
+import MobileListFilters from '../admin/MobileListFilters';
+import useIsMobile from '../../hooks/useIsMobile';
 import { addETDays, etDateString } from '../../lib/timezone';
 import { useBulkSlotConflicts } from './useSlotConflicts';
 import { fetchSeriesMovePreview, isCollectivePreview } from './seriesMove';
 import { getAdminUser } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -39,6 +42,13 @@ const STATUS_LABELS = {
   pending: 'Pending', confirmed: 'Confirmed', en_route: 'En Route',
   on_site: 'On Site', completed: 'Completed', skipped: 'Skipped', cancelled: 'Cancelled',
 };
+
+const isPrepaid = (s) => Number(s.prepaidAmount ?? s.checkoutPrepaidCredit) > 0;
+
+function StatusBadge({ status }) {
+  const closed = status === 'cancelled' || status === 'skipped';
+  return <Badge tone={status === 'completed' ? 'neutral' : closed ? 'alert' : 'strong'}>{STATUS_LABELS[status] || status}</Badge>;
+}
 
 function useBulkCancellation({ selected, selectedMetaRef, fetchSeqRef, bulkAction, bulkNotify, bulkWaiveCardHoldFee }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -102,6 +112,240 @@ function ListCustomer({ service, onViewCustomer, onEdit }) {
   );
 }
 
+function ListFilterFields({ filters, setFilter, technicians }) {
+  return (
+    <>
+      <label className="flex flex-col gap-0.5">
+        <span className="text-14 text-zinc-500 font-medium">From</span>
+        <input type="date" value={filters.from} onChange={e => setFilter('from', e.target.value)}
+          className="min-h-11 text-16 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
+      </label>
+      <label className="flex flex-col gap-0.5">
+        <span className="text-14 text-zinc-500 font-medium">To</span>
+        <input type="date" value={filters.to} onChange={e => setFilter('to', e.target.value)}
+          className="min-h-11 text-16 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
+      </label>
+      <label className="flex flex-col gap-0.5">
+        <span className="text-14 text-zinc-500 font-medium">Status</span>
+        <select value={filters.status} onChange={e => setFilter('status', e.target.value)}
+          className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+          <option value="">All</option>
+          <option value="pending">Pending</option>
+          <option value="confirmed">Confirmed</option>
+          <option value="en_route">En Route</option>
+          <option value="on_site">On Site</option>
+          <option value="completed">Completed</option>
+          <option value="skipped">Skipped</option>
+        </select>
+      </label>
+      <label className="flex flex-col gap-0.5">
+        <span className="text-14 text-zinc-500 font-medium">Tech</span>
+        <select value={filters.techId} onChange={e => setFilter('techId', e.target.value)}
+          className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+          <option value="">All</option>
+          <option value="unassigned">Unassigned</option>
+          {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      </label>
+      <label className="flex flex-col gap-0.5">
+        <span className="text-14 text-zinc-500 font-medium">Prepaid</span>
+        <select value={filters.prepaid} onChange={e => setFilter('prepaid', e.target.value)}
+          className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+          <option value="">All</option>
+          <option value="true">Prepaid</option>
+          <option value="false">Not prepaid</option>
+        </select>
+      </label>
+    </>
+  );
+}
+
+const PHONE_SORTS = [
+  ['scheduledDate:asc', 'Date, earliest first'], ['scheduledDate:desc', 'Date, latest first'],
+  ['customerName:asc', 'Customer, A to Z'], ['customerName:desc', 'Customer, Z to A'],
+  ['serviceType:asc', 'Service, A to Z'], ['serviceType:desc', 'Service, Z to A'],
+  ['technicianName:asc', 'Tech, A to Z'], ['technicianName:desc', 'Tech, Z to A'],
+  ['status:asc', 'Status, A to Z'], ['status:desc', 'Status, Z to A'],
+  ['estimatedPrice:asc', 'Price, low to high'], ['estimatedPrice:desc', 'Price, high to low'],
+];
+
+function PhoneListControls({ filters, setFilter, technicians, activeCount, onClear, sort, onSort }) {
+  return (
+    <MobileListFilters searchLabel="Search" search={filters.search} onSearchChange={(value) => setFilter('search', value)}
+      activeFilterCount={activeCount} onClearFilters={onClear}>
+      <ListFilterFields filters={filters} setFilter={setFilter} technicians={technicians} />
+      <label className="flex flex-col gap-0.5">
+        <span className="text-14 text-zinc-500 font-medium">Sort this page</span>
+        <select value={sort} onChange={(e) => onSort(...e.target.value.split(':'))}
+          className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
+          {PHONE_SORTS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+    </MobileListFilters>
+  );
+}
+
+function BulkActionFields({
+  technicians, bulkAction, bulkTechId, setBulkTechId, bulkDate, setBulkDate, bulkNotify, setBulkNotify,
+  bulkWaiveCardHoldFee, setBulkWaiveCardHoldFee, bulkPrepaidAmount, setBulkPrepaidAmount, bulkPrepaidMethod, setBulkPrepaidMethod,
+}) {
+  return (
+    <>
+      {bulkAction === 'reassign' && (
+        <select value={bulkTechId} onChange={e => setBulkTechId(e.target.value)}
+          className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+          <option value="">Unassign</option>
+          {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+        </select>
+      )}
+      {bulkAction === 'reschedule' && (
+        <input type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)}
+          className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600" />
+      )}
+      {(bulkAction === 'reschedule' || bulkAction === 'cancel') && (
+        <select value={bulkNotify} onChange={e => setBulkNotify(e.target.value)}
+          className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+          <option value="text">Text each customer</option>
+          <option value="none">Don&rsquo;t send notifications</option>
+        </select>
+      )}
+      {bulkAction === 'cancel' && (
+        <label className="flex min-h-11 items-center gap-1.5 text-14 text-zinc-300 select-none cursor-pointer">
+          <input
+            type="checkbox"
+            checked={bulkWaiveCardHoldFee}
+            onChange={e => setBulkWaiveCardHoldFee(e.target.checked)}
+            className="accent-white"
+          />
+          Waive card-hold late-cancel fees (Waves-initiated)
+        </label>
+      )}
+      {bulkAction === 'mark_prepaid' && (
+        <>
+          <input type="number" value={bulkPrepaidAmount} onChange={e => setBulkPrepaidAmount(e.target.value)}
+            placeholder="$" min="0" step="0.01"
+            className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600 w-20" />
+          <select value={bulkPrepaidMethod} onChange={e => setBulkPrepaidMethod(e.target.value)}
+            className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+            <option value="cash">Cash</option>
+            <option value="zelle">Zelle</option>
+            <option value="venmo">Venmo</option>
+            <option value="paypal">PayPal</option>
+            <option value="check">Check</option>
+            <option value="card_over_phone">Card</option>
+          </select>
+        </>
+      )}
+    </>
+  );
+}
+
+function BulkNotices({ bulkAction, bulkDate, bulkConflicts, bulkCancelPlanNotice }) {
+  return (
+    <>
+      {bulkAction === 'reschedule' && (bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
+        <span className="basis-full text-14 font-medium">
+          {bulkConflicts.conflictCount > 0
+            ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${bulkDate}.`
+            : '⚠️ Overlap check covered only the first 25 selected visits.'}
+          {bulkConflicts.conflictCount > 0 && bulkConflicts.truncated ? ' (checked first 25)' : ''}
+        </span>
+      )}
+      {bulkCancelPlanNotice && (
+        <span className="basis-full text-14 font-medium">
+          ⚠️ {bulkCancelPlanNotice}
+        </span>
+      )}
+    </>
+  );
+}
+
+// Stays in view while a phone's cards scroll under it.
+function BulkBar({ count, busy, listReady, onApply, onClear, fields, notices }) {
+  const { bulkAction, setBulkAction, setBulkWaiveCardHoldFee, setBulkNotify, bulkDate, bulkPrepaidAmount } = fields;
+  const missingValue = (bulkAction === 'reschedule' && !bulkDate) || (bulkAction === 'mark_prepaid' && !bulkPrepaidAmount);
+  return (
+    <div role="group" aria-label="Bulk actions"
+      className="sticky -top-4 z-10 flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-14 md:static">
+      <span className="u-nums font-medium">{count} selected</span>
+      <span className="text-zinc-500">·</span>
+      <select value={bulkAction}
+        onChange={e => { setBulkAction(e.target.value); setBulkWaiveCardHoldFee(false); setBulkNotify(e.target.value === 'cancel' ? 'text' : 'none'); }}
+        className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
+        <option value="">Choose action…</option>
+        <option value="reassign">Reassign tech</option>
+        <option value="reschedule">Reschedule</option>
+        <option value="cancel">Cancel</option>
+        <option value="mark_prepaid">Mark prepaid</option>
+      </select>
+      <BulkActionFields {...fields} />
+      {bulkAction && (
+        <Button density="comfortable" variant="primary" className="min-h-11" onClick={onApply} disabled={busy || !listReady || missingValue}>
+          {busy ? 'Applying…' : 'Apply'}
+        </Button>
+      )}
+      <div className="flex-1" />
+      <button type="button" onClick={onClear} className="min-h-11 px-2 text-14 text-white">Clear</button>
+      <BulkNotices {...notices} />
+    </div>
+  );
+}
+
+function PhoneVisitCard({ service: s, selected, onToggle, onEdit, onViewCustomer }) {
+  const time = [s.windowStart, s.windowEnd].filter(Boolean).map(fmtTime).join('–');
+  const when = [fmtDate(s.scheduledDate), time].filter(Boolean).join(' · ');
+  return (
+    <li className={cn('flex gap-1 rounded-md border-hairline border-solid border-zinc-200 bg-white p-2', selected && 'bg-zinc-50')}>
+      {onToggle && (
+        <label className="flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center">
+          <input type="checkbox" checked={selected} onChange={() => onToggle(s.id)}
+            aria-label={`Select ${s.customerName || 'Unassigned'}, ${when}`} className="h-5 w-5 accent-[color:var(--waves-ocean)]" />
+        </label>
+      )}
+      <div className="min-w-0 flex-1 cursor-pointer px-1 [&_button]:min-h-11 [&_button]:min-w-11" onClick={() => onEdit?.(s)}>
+        <ListCustomer service={s} onViewCustomer={onViewCustomer} onEdit={onEdit} />
+        <div className="text-14 text-zinc-900">{s.serviceType}</div>
+        <div className="text-14 u-nums text-zinc-500">{when} · {s.technicianName || 'No tech'}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-2">
+          <StatusBadge status={s.status} />
+          {isPrepaid(s) && <Badge tone="neutral">Prepaid</Badge>}
+          {s.estimatedPrice != null && <span className="ml-auto text-14 font-medium u-nums text-zinc-900">${s.estimatedPrice.toFixed(2)}</span>}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+function PhoneVisitCards({ status, onRetry, rows, selected, onToggle, all, onEdit, onViewCustomer }) {
+  if (status.loading) return <p className="py-8 text-center text-14 text-zinc-500">Loading…</p>;
+  if (status.loadError) return (
+    <div className="py-8 text-center text-14">
+      <div role="alert" className="mb-3 text-alert-fg">Failed to load appointments</div>
+      <Button density="comfortable" onClick={onRetry}>Retry</Button>
+    </div>
+  );
+  return (
+    <>
+      <div className="flex min-h-11 items-center justify-between gap-2 text-14 text-zinc-500">
+        {onToggle && rows.length > 0 && (
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 pl-5 text-zinc-900">
+            <input type="checkbox" checked={all.checked} onChange={all.onToggle} className="h-5 w-5 accent-[color:var(--waves-ocean)]"
+              ref={node => { if (node) node.indeterminate = all.some && !all.checked; }} />
+            Select all on this page
+          </label>
+        )}
+        <span className="ml-auto u-nums">{status.total} results</span>
+      </div>
+      {rows.length === 0 && <p className="py-8 text-center text-14 text-zinc-500">No appointments match your filters</p>}
+      <ul className="m-0 flex list-none flex-col gap-2 p-0" aria-label="Appointments">
+        {rows.map((s) => (
+          <PhoneVisitCard key={s.id} service={s} selected={selected.has(s.id)} onToggle={onToggle} onEdit={onEdit} onViewCustomer={onViewCustomer} />
+        ))}
+      </ul>
+    </>
+  );
+}
+
 export default function ScheduleListView({ technicians = [], onEdit, onViewCustomer, onRefresh, refreshKey = 0, lastSave = null }) {
   // The selection checkboxes and the bulk bar post /admin/schedule/bulk-action,
   // which is office-only: a technician gets the plain list.
@@ -141,20 +385,12 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
   const [sortCol, setSortCol] = useState('scheduledDate');
   const [sortDir, setSortDir] = useState('asc');
 
-  const today = useMemo(() => {
-    return etDateString();
-  }, []);
-  const thirtyDaysOut = useMemo(() => {
-    return etDateString(addETDays(new Date(), 30));
-  }, []);
-
-  const [filterFrom, setFilterFrom] = useState(today);
-  const [filterTo, setFilterTo] = useState(thirtyDaysOut);
-  const [filterStatus, setFilterStatus] = useState('');
-  const [filterTech, setFilterTech] = useState('');
-  const [filterService, setFilterService] = useState('');
-  const [filterPrepaid, setFilterPrepaid] = useState('');
-  const [filterSearch, setFilterSearch] = useState('');
+  const isMobile = useIsMobile();
+  const defaultFilters = useMemo(() => ({
+    from: etDateString(), to: etDateString(addETDays(new Date(), 30)), status: '', techId: '', prepaid: '', search: '',
+  }), []);
+  const [filters, setFilters] = useState(defaultFilters);
+  const setFilter = (key, value) => { setFilters((prev) => ({ ...prev, [key]: value })); setPage(1); };
   const [bulkAction, setBulkAction] = useState('');
   const [bulkTechId, setBulkTechId] = useState('');
   const [bulkDate, setBulkDate] = useState('');
@@ -179,13 +415,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
     setLoading(true);
     setLoadError(false);
     const params = new URLSearchParams();
-    if (filterFrom) params.set('from', filterFrom);
-    if (filterTo) params.set('to', filterTo);
-    if (filterStatus) params.set('status', filterStatus);
-    if (filterTech) params.set('techId', filterTech);
-    if (filterService) params.set('serviceType', filterService);
-    if (filterPrepaid) params.set('prepaid', filterPrepaid);
-    if (filterSearch) params.set('search', filterSearch);
+    Object.entries(filters).forEach(([key, value]) => { if (value) params.set(key, value); });
     params.set('page', page);
     params.set('limit', 50);
     // Failed rows remain unverifiable for saved-row selection cleanup,
@@ -213,7 +443,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
       }
     }
     setLoading(false);
-  }, [filterFrom, filterTo, filterStatus, filterTech, filterService, filterPrepaid, filterSearch, page, rememberSelectedMeta]);
+  }, [filters, page, rememberSelectedMeta]);
 
   // refreshKey: the host bumps it after any mutation (edit, create,
   // completion, payment…) so the list re-reads rows it did not itself
@@ -333,7 +563,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
           const collective = previews.filter((p) => isCollectivePreview(p.value)).length;
           if (collective > 0) {
             showScheduleSaveNotice(
-              `${collective} selected visit${collective === 1 ? ' is' : 's are'} part of a recurring plan — with collective moves on, each moves with its later visits, which this list can't do. Nothing was moved. Move ${collective === 1 ? 'it' : 'them'} from the Day/Week grid or the Edit appointment modal, then bulk-move the rest.`,
+              `Nothing was moved. ${collective === 1 ? '1 visit is in a recurring plan. Move that one' : `${collective} visits are in recurring plans. Move those`} from the Day/Week grid or Edit appointment, then move the rest here.`,
             );
             setBulkBusy(false);
             return;
@@ -353,27 +583,25 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
       // The batch itself committed, but some requested texts didn't go out —
       // tell the operator before the selection (and its context) is cleared.
       if (bulkNotify === 'text' && Array.isArray(res?.notificationFailures) && res.notificationFailures.length > 0) {
-        const lines = res.notificationFailures.slice(0, 8).map(f => `• ${f.reason}`);
+        const lines = res.notificationFailures.slice(0, 8).map((f) => f.reason);
         showScheduleSaveNotice(
-          `${bulkAction === 'cancel' ? 'Cancelled' : 'Rescheduled'}, but ${res.notificationFailures.length} customer(s) were not texted:\n${lines.join('\n')}`,
+          [`${bulkAction === 'cancel' ? 'Cancelled' : 'Rescheduled'}. ${plural(res.notificationFailures.length, 'customer was', 'customers were')} not texted:`, ...lines].join('\n\n'),
         );
       }
       // Rows the server refused (a recurring plan under the collective gate,
       // a terminal row, …) — say so before the selection is cleared instead
       // of reading the HTTP 200 as a full success.
       if (Array.isArray(res?.failed) && res.failed.length > 0) {
-        const lines = res.failed.slice(0, 8).map((f) => `• ${f.reason}`);
+        const lines = res.failed.slice(0, 8).map((f) => f.reason);
         showScheduleSaveNotice(
-          `${res.updatedCount ?? 0} updated, ${res.failed.length} not updated:\n${lines.join('\n')}`,
+          [`${res.updatedCount ?? 0} updated, ${res.failed.length} not updated:`, ...lines].join('\n\n'),
         );
       }
       // Advisory schedule-overlap notes — the moves committed (conflicts no
       // longer block staff saves); say which rows now stack before the
       // selection is cleared.
       if (Array.isArray(res?.overlapWarnings) && res.overlapWarnings.length > 0) {
-        showScheduleSaveNotice(
-          `Moved. ${res.overlapWarnings.length} visit(s) now overlap another appointment on the schedule — all are kept on the calendar.`,
-        );
+        showScheduleSaveNotice(`Moved. ${plural(res.overlapWarnings.length, 'visit overlaps', 'visits overlap')} another appointment.`);
       }
       // Route-check notes: the arrival-window
       // check's own text per visit, apart from the overlap count above. One
@@ -383,7 +611,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
         const visits = new Set(res.routeWarnings.map((w) => String(w?.id)));
         const texts = [...new Set(res.routeWarnings.map((w) => w?.warning).filter(Boolean))];
         showScheduleSaveNotice(
-          `Moved. The route check flagged ${visits.size} visit(s) — all are kept on the calendar:\n${texts.slice(0, 8).map((t) => `• ${t}`).join('\n')}`,
+          [`Moved. ${plural(visits.size, 'visit has', 'visits have')} route warnings:`, ...texts.slice(0, 8)].join('\n\n'),
         );
       }
       setSelected(new Set());
@@ -427,150 +655,48 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
   return (
     <div className="flex flex-col gap-3">
       {confirmDialog}
-      {/* Filter bar */}
-      <div className="flex flex-wrap items-end gap-2 px-1">
-        <label className="flex flex-col gap-0.5">
-          <span className="text-14 text-zinc-500 font-medium">From</span>
-          <input type="date" value={filterFrom} onChange={e => { setFilterFrom(e.target.value); setPage(1); }}
-            className="min-h-11 text-16 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-14 text-zinc-500 font-medium">To</span>
-          <input type="date" value={filterTo} onChange={e => { setFilterTo(e.target.value); setPage(1); }}
-            className="min-h-11 text-16 u-nums px-2 py-1.5 border-hairline border-zinc-300 rounded-sm" />
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-14 text-zinc-500 font-medium">Status</span>
-          <select value={filterStatus} onChange={e => { setFilterStatus(e.target.value); setPage(1); }}
-            className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
-            <option value="">All</option>
-            <option value="pending">Pending</option>
-            <option value="confirmed">Confirmed</option>
-            <option value="en_route">En Route</option>
-            <option value="on_site">On Site</option>
-            <option value="completed">Completed</option>
-            <option value="skipped">Skipped</option>
-          </select>
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-14 text-zinc-500 font-medium">Tech</span>
-          <select value={filterTech} onChange={e => { setFilterTech(e.target.value); setPage(1); }}
-            className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
-            <option value="">All</option>
-            <option value="unassigned">Unassigned</option>
-            {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </label>
-        <label className="flex flex-col gap-0.5">
-          <span className="text-14 text-zinc-500 font-medium">Prepaid</span>
-          <select value={filterPrepaid} onChange={e => { setFilterPrepaid(e.target.value); setPage(1); }}
-            className="min-h-11 text-16 px-2 py-1.5 border-hairline border-zinc-300 rounded-sm">
-            <option value="">All</option>
-            <option value="true">Prepaid</option>
-            <option value="false">Not prepaid</option>
-          </select>
-        </label>
-        <div className="w-full md:w-52">
-          <SearchInput aria-label="Search" value={filterSearch}
-            onChange={e => { setFilterSearch(e.target.value); setPage(1); }} />
-        </div>
-        <div className="flex-1" />
-        {!loading && !loadError && <span className="text-14 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
-      </div>
-
-      {/* Bulk actions toolbar */}
-      {canBulk && selected.size > 0 && (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-2 bg-zinc-900 text-white rounded-sm text-14">
-          <span className="u-nums font-medium">{selected.size} selected</span>
-          <span className="text-zinc-500">·</span>
-          <select value={bulkAction}
-            onChange={e => { setBulkAction(e.target.value); setBulkWaiveCardHoldFee(false); setBulkNotify(e.target.value === 'cancel' ? 'text' : 'none'); }}
-            className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
-            <option value="">Choose action…</option>
-            <option value="reassign">Reassign tech</option>
-            <option value="reschedule">Reschedule</option>
-            <option value="cancel">Cancel</option>
-            <option value="mark_prepaid">Mark prepaid</option>
-          </select>
-          {bulkAction === 'reassign' && (
-            <select value={bulkTechId} onChange={e => setBulkTechId(e.target.value)}
-              className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
-              <option value="">Unassign</option>
-              {technicians.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </select>
-          )}
-          {bulkAction === 'reschedule' && (
-            <input type="date" value={bulkDate} onChange={e => setBulkDate(e.target.value)}
-              className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600" />
-          )}
-          {(bulkAction === 'reschedule' || bulkAction === 'cancel') && (
-            <select value={bulkNotify} onChange={e => setBulkNotify(e.target.value)}
-              className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
-              <option value="text">Text each customer</option>
-              <option value="none">Don&rsquo;t send notifications</option>
-            </select>
-          )}
-          {bulkAction === 'cancel' && (
-            <label className="flex items-center gap-1.5 text-14 text-zinc-300 select-none cursor-pointer">
-              <input
-                type="checkbox"
-                checked={bulkWaiveCardHoldFee}
-                onChange={e => setBulkWaiveCardHoldFee(e.target.checked)}
-                className="accent-white"
-              />
-              Waive card-hold late-cancel fees (Waves-initiated)
-            </label>
-          )}
-          {bulkAction === 'mark_prepaid' && (
-            <>
-              <input type="number" value={bulkPrepaidAmount} onChange={e => setBulkPrepaidAmount(e.target.value)}
-                placeholder="$" min="0" step="0.01"
-                className="min-h-11 text-16 u-nums px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600 w-20" />
-              <select value={bulkPrepaidMethod} onChange={e => setBulkPrepaidMethod(e.target.value)}
-                className="min-h-11 text-16 px-2 py-1 rounded-sm bg-zinc-800 text-white border border-zinc-600">
-                <option value="cash">Cash</option>
-                <option value="zelle">Zelle</option>
-                <option value="venmo">Venmo</option>
-                <option value="paypal">PayPal</option>
-                <option value="check">Check</option>
-                <option value="card_over_phone">Card</option>
-              </select>
-            </>
-          )}
-          {bulkAction && (
-            <Button
-              density="comfortable"
-              variant="primary"
-              onClick={executeBulkAction}
-              // loading: a bulk action must not read selection meta while
-              // the save-driven refresh is still in flight (Codex #3868 r4).
-              disabled={bulkBusy || loading || loadError || (bulkAction === 'reschedule' && !bulkDate) || (bulkAction === 'mark_prepaid' && !bulkPrepaidAmount)}
-              className="min-h-11"
-            >
-              {bulkBusy ? 'Applying…' : 'Apply'}
-            </Button>
-          )}
+      {isMobile ? (
+        <PhoneListControls filters={filters} setFilter={setFilter} technicians={technicians}
+          activeCount={Object.keys(filters).filter((key) => key !== 'search' && filters[key] !== defaultFilters[key]).length}
+          onClear={() => { setFilters((prev) => ({ ...defaultFilters, search: prev.search })); setPage(1); }}
+          sort={`${sortCol}:${sortDir}`} onSort={(col, dir) => { setSortCol(col); setSortDir(dir); }} />
+      ) : (
+        <div className="flex flex-wrap items-end gap-2 px-1">
+          <ListFilterFields filters={filters} setFilter={setFilter} technicians={technicians} />
+          <div className="w-full md:w-52">
+            <SearchInput aria-label="Search" value={filters.search} onChange={e => setFilter('search', e.target.value)} />
+          </div>
           <div className="flex-1" />
-          <button type="button" onClick={() => setSelected(new Set())}
-            className="min-h-11 px-2 text-14 text-white">Clear</button>
-          {bulkAction === 'reschedule' && (bulkConflicts.conflictCount > 0 || bulkConflicts.truncated) && (
-            <span className="basis-full text-14" style={{ color: 'var(--waves-gold)' }}>
-              {bulkConflicts.conflictCount > 0
-                ? `⚠️ ${bulkConflicts.conflictCount} of the selected visits overlap existing appointments on ${bulkDate}.`
-                : '⚠️ Overlap check covered only the first 25 selected visits.'}
-              {bulkConflicts.conflictCount > 0 && bulkConflicts.truncated ? ' (checked first 25)' : ''}
-            </span>
-          )}
-          {bulkCancelPlanNotice && (
-            <span className="basis-full text-14" style={{ color: 'var(--waves-gold)' }}>
-              ⚠️ {bulkCancelPlanNotice}
-            </span>
-          )}
+          {!loading && !loadError && <span className="text-14 text-zinc-500 u-nums self-end pb-1.5">{total} results</span>}
         </div>
       )}
 
+      {/* Bulk actions toolbar */}
+      {canBulk && selected.size > 0 && (
+        <BulkBar
+          count={selected.size} busy={bulkBusy} onApply={executeBulkAction} onClear={() => setSelected(new Set())}
+          // A bulk action must not read selection meta while the save-driven
+          // refresh is still in flight (Codex #3868 r4).
+          listReady={!loading && !loadError}
+          fields={{
+            technicians, bulkAction, setBulkAction, bulkTechId, setBulkTechId, bulkDate, setBulkDate, bulkNotify, setBulkNotify,
+            bulkWaiveCardHoldFee, setBulkWaiveCardHoldFee, bulkPrepaidAmount, setBulkPrepaidAmount, bulkPrepaidMethod, setBulkPrepaidMethod,
+          }}
+          notices={{ bulkAction, bulkDate, bulkConflicts, bulkCancelPlanNotice }}
+        />
+      )}
+
+      {isMobile && (
+        <PhoneVisitCards
+          status={{ loading, loadError, total }} onRetry={() => fetchList(pendingSaveRef.current)}
+          rows={sorted} selected={selected} onToggle={canBulk ? toggleSelect : null}
+          all={{ checked: allVisibleSelected, some: someVisibleSelected, onToggle: toggleAll }}
+          onEdit={onEdit} onViewCustomer={onViewCustomer}
+        />
+      )}
+
       {/* Table */}
-      <div className="overflow-x-auto">
+      {!isMobile && <div className="overflow-x-auto">
         <table className="w-full border-collapse min-w-[700px]">
           <thead>
             <tr>
@@ -630,12 +756,10 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
                   <td className={cn(tdClass, 'u-nums')}>{fmtTime(s.windowStart)}{s.windowEnd ? `–${fmtTime(s.windowEnd)}` : ''}</td>
                   <td className={tdClass}>{s.technicianName || <span className="text-zinc-400">—</span>}</td>
                   <td className={tdClass}>
-                    <Badge tone={s.status === 'completed' ? 'neutral' : s.status === 'cancelled' || s.status === 'skipped' ? 'alert' : 'strong'}>
-                      {STATUS_LABELS[s.status] || s.status}
-                    </Badge>
+                    <StatusBadge status={s.status} />
                   </td>
                   <td className={tdClass}>
-                    {Number(s.prepaidAmount ?? s.checkoutPrepaidCredit) > 0 ? (
+                    {isPrepaid(s) ? (
                       <span
                         className="inline-flex items-center rounded-full font-medium"
                         style={{ height: 18, padding: '0 8px', background: '#DCFCE7', color: '#166534', fontSize: 10 }}
@@ -650,7 +774,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
 
       {/* Pagination */}
       {total > 50 && (

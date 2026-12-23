@@ -85,7 +85,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
     "page",
   );
 
-  fireEvent.click(screen.getByRole("button", { name: "Route Fill" }));
+  fireEvent.click(screen.getByRole("button", { name: "Routes" }));
   expect(screen.getByTestId("location")).toHaveTextContent(
     "?source=audit&tab=route-fill#evidence",
   );
@@ -93,7 +93,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
   await waitFor(() =>
     expect(screen.getByText("Bridge Queue")).toBeInTheDocument(),
   );
-  fireEvent.click(screen.getByRole("button", { name: "Back to Dashboard" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();
 });
 
@@ -129,7 +129,7 @@ it("maps legacy ?tab=capacity bookmarks to Route Fill", async () => {
     </MemoryRouter>,
   );
   expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Route Fill" })).toHaveAttribute(
+  expect(screen.getByRole("button", { name: "Routes" })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -149,11 +149,11 @@ it("renders exactly 4 top PPC tabs and loads each workflow read-only without sta
   ).toBeInTheDocument();
   const nav = screen.getByRole("navigation", { name: "PPC section" });
   const navLabels = [...nav.querySelectorAll("button")].map((b) => b.textContent.trim());
-  expect(navLabels).toEqual(["Dashboard", "Route Fill", "Advisor", "Services"]);
+  expect(navLabels).toEqual(["Dashboard", "Routes", "Advisor", "Services"]);
   expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();
 
   for (const [label, endpoint] of [
-    ["Route Fill", "/admin/ads/route-fill"],
+    ["Routes", "/admin/ads/route-fill"],
     ["Advisor", "/admin/ads/advisor"],
     ["Services", "/admin/ads/service-lines?period=30d"],
   ]) {

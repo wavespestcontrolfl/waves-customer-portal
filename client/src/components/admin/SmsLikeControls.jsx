@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { getAdminUser } from "../../lib/adminAuth";
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { ThumbsUp } from "lucide-react";
@@ -15,15 +16,11 @@ import { likeableMessageId, sendOfficeLike } from "../../lib/smsLikes";
 // shell's Outlet context, else the stored login; unknown shows the button, as
 // useCanAccessCalls does.
 function storedStaffRole() {
-  try {
-    return JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role || null;
-  } catch {
-    return null;
-  }
+  return getAdminUser()?.role || null;
 }
 
 // A click texts a thumbs-up to the customer (the server's like route), so the
-// button says so. onLiked(messageId, officeLike) runs after the send.
+// button shows a thumbs-up and its accessible name says so. onLiked(messageId, officeLike) runs after the send.
 export function OfficeLikeButton({ messageId, customerName, onLiked }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -45,8 +42,8 @@ export function OfficeLikeButton({ messageId, customerName, onLiked }) {
   const label = `Text a thumbs-up to ${customerName || "this customer"}`;
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button size="sm" variant="primary" onClick={like} disabled={sending} title={label} aria-label={label}>
-        {sending ? "Sending..." : "Like"}
+      <Button size="sm" variant="primary" className="min-w-11" onClick={like} loading={sending} title={label} aria-label={label}>
+        <ThumbsUp size={20} strokeWidth={1.75} aria-hidden />
       </Button>
       {error ? <span role="alert" className="text-ui-body text-alert-fg">{error}</span> : null}
     </div>
@@ -78,8 +75,8 @@ export function SmsThreadRowLikeButton({ thread, displayName, onDone, onLiked, o
   };
   const label = `Text a thumbs-up to ${displayName || "this customer"}`;
   return (
-    <Button size="sm" variant="primary" className="flex-shrink-0 min-h-11" disabled={sending} onClick={like} title={label} aria-label={label}>
-      {sending ? "Sending..." : "Like"}
+    <Button size="sm" variant="primary" className="flex-shrink-0 min-h-11 min-w-11" loading={sending} onClick={like} title={label} aria-label={label}>
+      <ThumbsUp size={20} strokeWidth={1.75} aria-hidden />
     </Button>
   );
 }

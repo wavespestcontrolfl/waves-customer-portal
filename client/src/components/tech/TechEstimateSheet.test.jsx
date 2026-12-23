@@ -115,9 +115,9 @@ describe('the price request and the save request', () => {
     pick('Recurring pest control');
     getPrice();
     await screen.findByText('This estimate is ready. Save it.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Server trouble');
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. Send it now, or later from My estimates.');
     const saves = calls.filter((c) => c.method === 'POST' && c.path === '/');
     expect(saves).toHaveLength(2);
@@ -139,7 +139,7 @@ describe('the price request and the save request', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update price' }));
     await screen.findByText('The office checks this one first.');
     expect(priceCalls()[1].body).toEqual({ visitId: 'visit-1', services: ['PEST'], facts: { homeSqFt: 2000 } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('Saved. The office checks it and sends it.');
     const save = calls.find((c) => c.method === 'POST' && c.path === '/');
     expect(save.body.clientDraftId).toBe('00000000-0000-4000-8000-000000000002');
@@ -158,7 +158,7 @@ describe('the price request and the save request', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Change home size' }));
       fireEvent.change(screen.getByLabelText('New home size'), { target: { value } });
     };
-    const saveButton = () => screen.getByRole('button', { name: 'Save estimate' });
+    const saveButton = () => screen.getByRole('button', { name: 'Save' });
     const saves = () => calls.filter((c) => c.method === 'POST' && c.path === '/');
 
     it('turns Save off and says what to do; a tap on Save sends nothing', async () => {
@@ -357,7 +357,7 @@ describe('refusals', () => {
     getPrice();
     expect(await screen.findByText('This visit is no longer on your route.')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Get price' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Save estimate' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Flag it for the office' })).not.toBeInTheDocument();
   });
 
@@ -398,13 +398,13 @@ describe('refusals', () => {
     pick('Recurring pest control');
     getPrice();
     await screen.findByText('This estimate is ready. Save it.');
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText('The price changed. Check it, then save.');
     expect(priceCalls()).toHaveLength(2);
     expect(priceCalls()[1].body).toEqual(priceCalls()[0].body);
     expect(screen.getByText('Monthly total').nextSibling).toHaveTextContent('$50.00');
     reply('POST /', 200, SAVED);
-    fireEvent.click(screen.getByRole('button', { name: 'Save estimate' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText(/^Saved\./);
     const saves = calls.filter((c) => c.method === 'POST' && c.path === '/');
     expect(saves[1].body.digest).toBe('b'.repeat(64));
@@ -466,7 +466,7 @@ describe('My estimates', () => {
     fireEvent.click(screen.getByRole('button', { name: 'My estimates' }));
     await screen.findByText('You have not saved an estimate yet.');
     fireEvent.click(screen.getByRole('button', { name: 'New estimate' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Save estimate' })).toBeVisible());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).toBeVisible());
   });
 });
 

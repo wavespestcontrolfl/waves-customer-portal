@@ -72,7 +72,7 @@ function renderFieldShell() {
 it('opens the Emergency SOS drawer with two-vehicle eye flush wording, 1-tap calls, and loud missing-SDS fallback', async () => {
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
-  expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Emergency' })).toBeInTheDocument();
   expect(screen.getAllByText(/fresh-water tank or nearest hose spigot/i).length).toBeGreaterThanOrEqual(2);
   expect(screen.queryByText(/eyewash|65-gal/i)).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
@@ -86,7 +86,7 @@ it('renders verified 24/7 hospitals and core emergency contacts in Today SOS whe
   vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')));
   renderFieldShell();
   fireEvent.click(screen.getByRole('button', { name: 'SOS' }));
-  expect(screen.getByRole('dialog', { name: 'Emergency SOS' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Emergency' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Call 911' })).toHaveAttribute('href', 'tel:911');
   expect(screen.getByText('Lakewood Ranch Medical Center')).toBeInTheDocument();
   expect(screen.getByText('Sarasota Memorial Hospital – Sarasota')).toBeInTheDocument();

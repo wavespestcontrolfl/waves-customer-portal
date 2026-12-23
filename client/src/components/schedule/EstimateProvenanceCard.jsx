@@ -48,6 +48,7 @@
 //                          chasing cash from an autopay customer.
 //   style        object  — optional outer wrapper style (margins, etc.)
 
+import { CardLabel } from '../admin/brandMarks';
 import { cardOnFileTitle, chargeableCardOnFile, isCardExpired } from '../../hooks/useCustomerCards';
 
 const BLUE = { bg: 'var(--waves-ice, #F0F9FF)', border: 'var(--waves-ice-border, #BAE6FD)', ink: 'var(--waves-ocean, #0369A1)' };
@@ -320,7 +321,7 @@ function cardOnFileRow(cardsOnFile, { adminActions = true } = {}) {
   if (others > 0) subParts.push(`+${others} more on file`);
   return {
     label: card.method_type === 'ach' ? 'Bank on file' : 'Card on file',
-    value: cardOnFileTitle(card),
+    value: <CardLabel brand={card.brand}>{cardOnFileTitle(card)}</CardLabel>,
     sub: subParts.join(' · ') || null,
     tone: 'muted',
   };

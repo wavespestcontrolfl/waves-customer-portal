@@ -27,21 +27,25 @@ function intakeRecordLink(intake) {
   return `/admin/customers?customerId=${encodeURIComponent(intake.customer_id)}`;
 }
 
-async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false }) {
+async function ringExistingMatchAlert({ intake, technicianName, hasExistingCustomer, hasOpenLead, hasUnknownAddressMatch = false, hasAdLead = false, textedLink = null, dedupe = {} }) {
   try {
     const who = prospectName(intake);
-    const kind = hasUnknownAddressMatch
-      ? 'unverified address match'
-      : (hasExistingCustomer ? 'existing customer' : (hasOpenLead ? 'open lead' : 'existing record'));
+    const [, match] = [
+      [textedLink?.onlyLate, ''],
+      [hasUnknownAddressMatch, ' with an unconfirmed address match'],
+      [hasExistingCustomer, ' matching an existing customer'],
+      [hasOpenLead, ' matching an open lead'],
+      [hasAdLead, ' matching an ad lead'],
+      [true, ' matching an existing record'],
+    ].find(([applies]) => applies);
+    const did = textedLink ? `texted a quote link${textedLink.late ? ' over 14 days ago' : ''}` : 'logged a walk-up';
     await raiseAdminAlert('lead', {
       area: 'Leads',
       action: fitAction('Leads', who, [
         (n) => `review walk-up credit for ${n}`,
         (n) => `check walk-up match ${n}`,
       ]),
-      why: hasUnknownAddressMatch
-        ? `${techFirst(technicianName)} logged a walk-up while address lookup was unavailable; Sold by stayed blank for office review.`
-        : `${techFirst(technicianName)} logged a walk-up matching an ${kind}; Sold by stayed blank for office review.`,
+      why: `${techFirst(technicianName)} ${did}${match}; Sold by stayed blank.`,
       severity: 'needs-you',
       link: intakeRecordLink(intake),
       subject: intake.lead_id
@@ -50,8 +54,9 @@ async function ringExistingMatchAlert({ intake, technicianName, hasExistingCusto
       doneWhen: 'walkup_credit_reviewed',
       who: 'person',
     }, {
-      bell: true,
       dedupeKey: `walkup-intake-match:${intake.id}`,
+      ...dedupe,
+      bell: true,
       metadata: {
         intakeId: intake.id,
         customerId: intake.customer_id,

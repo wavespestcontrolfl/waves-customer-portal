@@ -35,12 +35,12 @@ describe('county-roll address block',()=>{
   await screen.findByDisplayValue('QA Contact');
   expect(screen.getByRole('status',{name:'County address check'})).toHaveTextContent(/could not confirm this house number/);
   expect(screen.getByRole('status',{name:'County address check'})).toHaveTextContent('Nearest on the roll: 98, 102.');
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0]).not.toHaveProperty('confirmAddress');
   expect(screen.getByRole('status',{name:'County address check'})).toBeInTheDocument();
   fireEvent.click(screen.getByRole('checkbox',{name:/I confirmed this address/}));
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(2));
   expect(committed()[1].confirmAddress).toBe(true);
   await waitFor(()=>expect(screen.queryByRole('status',{name:'County address check'})).not.toBeInTheDocument());
@@ -49,7 +49,7 @@ describe('county-roll address block',()=>{
   renderEditor({editEstimateId:source.id});
   await screen.findByDisplayValue('QA Contact');
   expect(screen.queryByRole('status',{name:'County address check'})).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0]).not.toHaveProperty('confirmAddress');
  });
@@ -59,7 +59,7 @@ describe('draft identity and reviewed version',()=>{
   renderEditor({editEstimateId:source.id});
   const name=await screen.findByDisplayValue('QA Contact');
   fireEvent.change(name,{target:{value:'QA Updated'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0]).toMatchObject({expectedEditVersion:'first-version',customerName:'QA Updated',propertyId:'qa-property',estimateData:{engineRequest:request,inputs:{svcPest:true,homeSqFt:'2000'}}});
   expect(fetcher.mock.calls.filter(([url,o])=>String(url).endsWith('/api/admin/estimates')&&o?.method==='POST')).toHaveLength(0);
@@ -74,7 +74,7 @@ describe('draft identity and reviewed version',()=>{
   const newer=await screen.findByDisplayValue('QA Newer Editor');
   expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(3100);
   fireEvent.change(newer,{target:{value:'QA Final Contact'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save changes',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0]).toMatchObject({expectedEditVersion:'concurrent-version',estimateData:{inputs:{homeSqFt:'3100'},engineRequest:{profile:{homeSqFt:3100}}}});
  });
@@ -94,7 +94,7 @@ describe('draft identity and reviewed version',()=>{
   fireEvent.change(screen.getByLabelText('Home Sq Ft'),{target:{value:'2000'}});
   fireEvent.click(screen.getByRole('checkbox',{name:'Pest Control',exact:true}));
   fireEvent.click(screen.getByRole('button',{name:'Generate Estimate',exact:true}));
-  const save=await screen.findByRole('button',{name:'Save draft',exact:true});fireEvent.click(save);
+  const save=await screen.findByRole('button',{name:'Save',exact:true});fireEvent.click(save);
   expect(await screen.findByText('Lost response')).toBeInTheDocument();
   fireEvent.click(save);
   await waitFor(()=>expect(createBodies).toHaveLength(2));
@@ -102,7 +102,7 @@ describe('draft identity and reviewed version',()=>{
   expect(createBodies[1].clientDraftId).toBe(createBodies[0].clientDraftId);
   await screen.findByText(/Draft saved/);
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA New Updated'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(creates).toBe(2);
   expect(fetcher.mock.calls.some(([url,o])=>url==='/api/admin/estimates/persisted-qa-draft'&&o?.method==='PUT')).toBe(true);
@@ -122,7 +122,7 @@ describe('assistant estimate refresh', () => {
   fireEvent.click(screen.getByRole('button',{name:'Assistant saved estimate'}));
   await screen.findByDisplayValue('QA Assistant Saved');
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA Operator Edit'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0].expectedEditVersion).toBe('assistant-version');
  });
@@ -139,14 +139,14 @@ describe('assistant estimate refresh', () => {
   fireEvent.click(screen.getByRole('button',{name:'Assistant saved estimate'}));
   await screen.findByText('Temporary refresh failure',{exact:false});
   expect(screen.getByLabelText('Customer name')).toHaveValue('QA Contact');
-  expect(screen.getByRole('button',{name:'Save draft',exact:true})).toBeEnabled();
+  expect(screen.getByRole('button',{name:'Save',exact:true})).toBeEnabled();
   expect(refreshCalls).toBe(1);
   fireEvent.click(screen.getByRole('button',{name:'Retry',exact:true}));
   await screen.findByDisplayValue('QA Recovered');
   expect(refreshCalls).toBe(2);
   expect(screen.queryByText('Temporary refresh failure',{exact:false})).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA After Retry'}});
-  fireEvent.click(screen.getByRole('button',{name:'Save draft',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
   expect(committed()[0].expectedEditVersion).toBe('recovered-version');
  });

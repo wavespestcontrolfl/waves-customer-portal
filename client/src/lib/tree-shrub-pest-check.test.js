@@ -37,7 +37,7 @@ describe('Merit rule', () => {
     expect(evaluatePestCheck(live(['soft_scale']), [MERIT])).toMatchObject({ blockMessage: '', noteMessages: [] });
     expect(evaluatePestCheck(live(['whitefly']), [TRISTAR])).toMatchObject({ blockMessage: '', noteMessages: [] });
     expect(evaluatePestCheck(live(['armored_scale']), [row('Merit 2F', false)])).toMatchObject({ blockMessage: '' });
-    expect(evaluatePestCheck({ found: false, types: ['armored_scale'], preventiveReason: 'Label-supported systemic timing.' }, [MERIT]).blockMessage).toBe('');
+    expect(evaluatePestCheck({ found: false, types: ['armored_scale'] }, [MERIT]).blockMessage).toBe('');
   });
   test('Merit is matched by name or by imidacloprid', () => {
     expect(isMeritProduct(row('Merit 2F'))).toBe(true);
@@ -137,9 +137,9 @@ describe('payload', () => {
     const body = { visitOutcome: 'completed' };
     expect(withPestCheck(body, null)).toBe(body);
   });
-  test('Yes sends target and stage; No sends the preventive reason', () => {
+  test('Yes sends target and stage; No sends no types', () => {
     expect(pestCheckPayload({ found: true, types: ['mites', 'armored_scale', 'nope'], lifeStage: 'crawlers_nymphs' })).toEqual({ liveInsectsFound: true, insectTypes: ['armored_scale', 'mites'], lifeStage: 'crawlers_nymphs' });
-    expect(pestCheckPayload({ found: false, types: ['mites'], preventiveReason: '  Label timing and site history. ' })).toEqual({ liveInsectsFound: false, insectTypes: [], preventiveReason: 'Label timing and site history.' });
+    expect(pestCheckPayload({ found: false, types: ['mites'] })).toEqual({ liveInsectsFound: false, insectTypes: [] });
   });
   test('it joins the review beside watch items without replacing them', () => {
     const payload = { liveInsectsFound: false, insectTypes: [] };

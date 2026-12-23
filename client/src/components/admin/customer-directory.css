@@ -50,24 +50,6 @@
   .c360-directory-page section[aria-label="Customers controls"] > .ui-field .ui-control { width: 100%; }
 }
 
-.customer-list-options { min-width: 0; }
-.customer-list-options[open] { flex-basis: 100%; }
-.customer-list-options summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border: 1px solid;
-  min-height: 44px;
-  padding: 8px 14px;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  list-style: none;
-}
-.customer-list-options summary::-webkit-details-marker { display: none; }
-.customer-list-options[open] > summary > svg { transform: rotate(180deg); }
-.customer-filter-count { background-color: var(--waves-ocean); color: var(--surface-primary); }
-
 /* The office phone list shares the directory controls and table data. */
 .directory-phone-controls {
   display: flex;
@@ -79,13 +61,6 @@
 }
 .directory-phone-controls button { flex-shrink: 0; }
 .directory-phone-controls .u-nums { margin-right: auto; font-weight: 500; }
-.directory-phone-options > .ui-field { flex: 1 0 132px; min-width: 0; }
-.directory-phone-options > button { padding-inline: 10px; flex: auto; }
-.directory-phone-options { background: var(--surface-primary); border: 1px solid var(--border-default); border-radius: 14px; padding: 12px; }
-
-@media (max-width: 359px) {
-  .directory-phone-controls button[aria-label="Filter customers"] { padding-inline: 10px; }
-}
 
 @media (max-width: 767px) {
   .customer-directory-table[data-compact] .ui-records-table tbody {

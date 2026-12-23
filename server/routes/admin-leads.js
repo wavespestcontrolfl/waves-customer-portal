@@ -2,6 +2,7 @@ const express = require('express');
 const Joi = require('joi');
 const router = express.Router();
 const db = require('../models/db');
+const { officeMessagesAccess, followUpsForLogin } = require('../services/tech-messages');
 const { assertAssignableTechnician } = require('../services/technician-eligibility');
 const { FORMER_CUSTOMER_STAGES } = require('../services/customer-stages');
 const { lockCustomerComms, tryLockCustomerComms, lockSmsPhone } = require('../utils/customer-comms-lock');
@@ -241,7 +242,18 @@ function medianMinutes(values) {
     : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
 }
 
-router.use(adminAuthenticate, requireAdmin);
+router.use(adminAuthenticate);
+
+// GET /api/admin/leads/followup-queue — ranked daily follow-ups (Messages -> Queue).
+// A technician who may use office messages is let in here.
+router.get('/followup-queue', officeMessagesAccess, async (req, res, next) => {
+  try {
+    const { getFollowUpQueue } = require('../services/lead-followup-queue');
+    res.json(followUpsForLogin(req, await getFollowUpQueue({ includeWinback: false })));
+  } catch (err) { next(err); }
+});
+
+router.use(requireAdmin);
 
 const LEAD_STATUSES = [
   'new',
@@ -891,36 +903,6 @@ function withEstimatePreview(rows = []) {
     return { ...lead, estimate_preview: buildEstimatePreview(lead, estCols) };
   });
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// FOLLOW-UP QUEUE (must be before /:id)
-// ═══════════════════════════════════════════════════════════════════════════
-
-// GET /api/admin/leads/followup-queue — ranked daily Follow-Up workspace
-router.get('/followup-queue', async (req, res, next) => {
-  try {
-    const { getFollowUpQueue } = require('../services/lead-followup-queue');
-    res.json(await getFollowUpQueue({ includeWinback: false }));
-  } catch (err) { next(err); }
-});
-
-// POST /api/admin/leads/followup-queue/dismiss — dismiss/resolve one item
-router.post('/followup-queue/dismiss', async (req, res, next) => {
-  try {
-    const { dismissFollowUpItem } = require('../services/lead-followup-queue');
-    const actor = req.technician?.name || req.user?.email || 'admin';
-    const result = await dismissFollowUpItem({
-      leadId: req.body?.leadId,
-      bucket: req.body?.bucket,
-      reason: req.body?.reason,
-      actor,
-    });
-    res.json(result);
-  } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
-    next(err);
-  }
-});
 
 // ═══════════════════════════════════════════════════════════════════════════
 // LEAD MANAGEMENT (/:id routes last to avoid catching /sources, /campaigns, /analytics)

@@ -160,7 +160,7 @@ function MovementList({ movements }) {
       </ul>
       {rows.length < movements.length && (
         <Button type="button" variant="ghost" className="w-full" onClick={() => setShowAll(true)}>
-          Show all {movements.length}
+          Load
         </Button>
       )}
     </>

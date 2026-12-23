@@ -8,7 +8,7 @@ import { InlineSearchInput } from "./InlineSearchInput";
 afterEach(cleanup);
 
 describe("InlineSearchInput", () => {
-  it("renders a decorative magnifier with accessible name, no placeholder, and forwards ref/onChange", () => {
+  it("renders a decorative Waves face with accessible name, no placeholder, and forwards ref/onChange", () => {
     const ref = createRef();
     const onChange = vi.fn();
     const { container } = render(
@@ -19,20 +19,33 @@ describe("InlineSearchInput", () => {
     expect(ref.current).toBe(input);
     expect(input).not.toHaveAttribute("placeholder");
     expect(input.style.paddingLeft).toBe("40px");
-    const icon = container.querySelector("svg");
+    const icon = container.querySelector('[data-icon="waves-face"]');
     expect(icon).toBeInTheDocument();
     expect(icon).toHaveAttribute("aria-hidden", "true");
+
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute("placeholder", "Search");
+    fireEvent.blur(input);
+    expect(input).not.toHaveAttribute("placeholder");
 
     fireEvent.change(input, { target: { value: "bifen" } });
     expect(onChange).toHaveBeenCalledOnce();
   });
 
-  it("drops the magnifier and left padding when icon is false", () => {
+  it("keeps a caller's own loading words at rest and while tapped", () => {
+    render(<InlineSearchInput aria-label="Search tips" placeholder="Loading…" value="" onChange={() => {}} />);
+    const input = screen.getByRole("textbox", { name: "Search tips" });
+    expect(input).toHaveAttribute("placeholder", "Loading…");
+    fireEvent.focus(input);
+    expect(input).toHaveAttribute("placeholder", "Loading…");
+  });
+
+  it("drops the face and left padding when icon is false", () => {
     const { container } = render(
       <InlineSearchInput icon={false} aria-label="Discount code" value="" onChange={() => {}} />,
     );
     const input = screen.getByRole("textbox", { name: "Discount code" });
-    expect(container.querySelector("svg")).toBeNull();
+    expect(container.querySelector('[data-icon="waves-face"]')).toBeNull();
     expect(input.style.paddingLeft).toBe("");
   });
 });

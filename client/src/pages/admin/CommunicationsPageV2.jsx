@@ -392,7 +392,6 @@ function EmergencyTabPanel() {
   const outletContext = useOutletContext();
   return (
     <EmergencyContactsView
-      variant="communications"
       active
       reporterId={outletContext?.user?.id || null}
     />
@@ -438,7 +437,7 @@ const TABS = [
   { key: "owed", label: "Promises" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
-  { key: "email_templates", label: "Email templates", hiddenFromNav: true },
+  { key: "email_templates", label: "Emails", hiddenFromNav: true },
   { key: "events", label: "Automations", hiddenFromNav: true },
   { key: "call_routing", label: "Routing" },
   // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.
@@ -630,7 +629,7 @@ function TypeBadgeV2({ type }) {
 }
 
 // The newest inbound row of a thread, as the reply context a thread-level
-// "Text back" carries.
+// "Text" carries.
 function latestInboundContext(messages) {
   const list = Array.isArray(messages) ? messages : [];
   const unansweredReply = unansweredSmsReply(messages);
@@ -649,7 +648,7 @@ function latestInboundContext(messages) {
 }
 
 function SmsLogItemV2({ msg: m, onReply }) {
-  // "Call back" rides the owner-only call bridge: a technician gets no button.
+  // "Call" rides the owner-only call bridge: a technician gets no button.
   const canCall = useCanAccessCalls();
   const [expanded, setExpanded] = useState(false);
   const [copyLabel, setCopyLabel] = useState("Copy");
@@ -711,7 +710,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
         </div>
       </div>
       {expanded && (
-        <div className="mt-2 ml-7 flex flex-wrap gap-2">
+        <div className="u-mobile-slider mt-2 ml-7 flex flex-wrap gap-2">
           {contactPhone && canCall && (
             <Button
               size="sm"
@@ -721,7 +720,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 callViaBridge(contactPhone, contactLabel, ourNumber, m.linkedCustomerId || m.customerId);
               }}
             >
-              Call back
+              Call
             </Button>
           )}
           {contactPhone && (
@@ -733,7 +732,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType, createdAt: m.createdAt || null });
               }}
             >
-              Text back
+              Text
             </Button>
           )}
           <Button
@@ -1012,7 +1011,7 @@ function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSp
           title="Tag this number as spam: its texts stay here, marked read, with no alerts"
           onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
         >
-          Mark spam
+          Spam
         </Button>
       ) : null}
     </>
@@ -1023,7 +1022,7 @@ function ConversationViewV2({
   thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts, active,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
-  // "Call back" rides the owner-only call bridge: a technician gets no button.
+  // "Call" rides the owner-only call bridge: a technician gets no button.
   const canCall = useCanAccessCalls();
   const contactPhone = thread.contactPhone;
   const contactName = thread.customerName || contactPhone;
@@ -1068,7 +1067,7 @@ function ConversationViewV2({
               className="flex-1 md:flex-none"
               onClick={() => callViaBridge(contactPhone, contactName, thread.ourNumber, thread.linkedCustomerId || thread.customerId)}
             >
-              Call back
+              Call
             </Button>
           )}{" "}
           <Button
@@ -1079,7 +1078,7 @@ function ConversationViewV2({
               onReply(contactPhone, thread.ourNumber, thread.customerId, latestInboundContext(thread.messages))
             }
           >
-            Text back
+            Text
           </Button>{" "}
         </div>{" "}
         {shortcuts}
@@ -1633,7 +1632,7 @@ function OpeningConversation({ thread, active, route, onBack }) {
   const inbound = thread.lastDirection === "inbound";
   return (
     <div className="space-y-3">
-      <Button variant="ghost" onClick={onBack}>Back to conversations</Button>
+      <Button variant="ghost" onClick={onBack}>Back</Button>
       <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
         <div className="flex items-center gap-3">
           <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>
@@ -1712,7 +1711,7 @@ export function SmsTab({
   const [toResults, setToResults] = useState([]);
   const previousSenderRef = useRef(null);
   const automaticCustomerSenderRef = useRef(null);
-  // The inbox row a "Text back" answers — sent as replyToMessageId so the
+  // The inbox row a "Text" answers — sent as replyToMessageId so the
   // server routes a recruiting reply onto the recruiting rail (Codex r25 P1).
   // Carries the recipient (normalized phone) and customerId it was minted
   // for; a divergence between them and the live compose target invalidates
@@ -2491,7 +2490,7 @@ export function SmsTab({
     }
   }, [fromNumber, loadedMessageDraft, toNumber]);
 
-  // Invalidate a stale "Text back" context the moment the compose target no
+  // Invalidate a stale "Text" context the moment the compose target no
   // longer matches the row it was minted for — an edited recipient number,
   // a different picked customer, or opening another thread. Without this a
   // recruiting inbox row's messageId could ride onto an unrelated send and
@@ -2578,7 +2577,7 @@ export function SmsTab({
       setSendResult({ ok: false, text: preSendBlock });
       return;
     }
-    // The inbox row this send answers — only when the retained "Text back"
+    // The inbox row this send answers — only when the retained "Text"
     // context still matches the live compose target (Codex #4623 P1); a
     // diverged recipient/customer sends `undefined`, never a stale id. The
     // same value rides BOTH the immediate and the scheduled send (r30 P1):
@@ -4150,7 +4149,7 @@ export function SmsTab({
                     setSelectedAgentDraft({ translationTrialId: translationAssist.trialId, suggestedMessage: translationAssist.replyTranslated });
                     // it is sent now or not at all (the server refuses to schedule it)
                     setSendTiming("now");
-                    // and it answers the customer's text, never a retained "Text back" target (a job applicant row on a shared phone)
+                    // and it answers the customer's text, never a retained "Text" target (a job applicant row on a shared phone)
                     setReplyContext(null);
                   }}
                 >

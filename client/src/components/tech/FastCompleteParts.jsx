@@ -14,7 +14,7 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
-import { normalizeApplicationMethod } from '../../lib/product-rate-prefill';
+import { normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
@@ -24,8 +24,8 @@ import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
-import { Search } from 'lucide-react';
-import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
+import { WavesFace } from '../WavesIcons';
+import { HeaderMetaLines, VisitDetailsContext, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
@@ -144,6 +144,7 @@ export function customerNameOf(visit, service) {
 // `suspended` (owner 2026-10-09): the appointment details sheet is open over
 // this visit. The sheet stays mounted, so everything entered is kept, but it is
 // hidden and inert until Details closes.
+// `details`: { open, disabled } for the contact row's Details button.
 export function FastCompleteFrame({
   isMobile,
   dialogRef,
@@ -154,6 +155,7 @@ export function FastCompleteFrame({
   dialogClassName,
   darkSurface = false,
   suspended = false,
+  details = null,
   onInputCapture,
   onChangeCapture,
   onClickCapture,
@@ -198,7 +200,7 @@ export function FastCompleteFrame({
           </div>
         )}
         <div style={{ display: 'contents' }} {...(confirmingDiscard ? { 'aria-hidden': true, inert: '' } : {})}>
-          {children}
+          <VisitDetailsContext.Provider value={details}>{children}</VisitDetailsContext.Provider>
         </div>
       </section>
     </UiSurface>
@@ -283,17 +285,15 @@ export function useFastCompleteCloseGuard({ blocked = false, skipConfirm = false
 // unverified, and when the visit drifted (customer, date, property, service or
 // status: the sheet's blockedReason) it is stale. A cancel or move there would
 // act on the current visit by id while showing the old one, so Details is
-// withheld in all three cases.
-export function detailsHandler(ctx, onViewDetails) {
-  return ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
+// withheld in all three cases, and once the visit is saved (`done`).
+export function detailsHandler(ctx, onViewDetails, done) {
+  return done || ctx?.loading || ctx?.loadError || ctx?.blockedReason ? undefined : onViewDetails;
 }
 
 // `fullFormOffered` (the pest sheet, owner 2026-10-08): false hides the Full
 // form button until the sheet itself says the visit needs the full form.
-// `onViewDetails` (owner 2026-10-09): a Details pill, shown while the visit is
-// open, that opens the appointment details sheet (quick move, cancel,
-// reschedule, price edit) — the same one the full form's Details pill and the
-// lawn sheet open. Absent (the tech portal mounts no such sheet) = no pill.
+// The title is centred between Close and Full form; Details sits in the contact
+// row (VisitDetailsContext, owner 2026-12-22).
 // The customer's phone as (941) 555-0100; any other shape shows as stored.
 function phoneLabel(phone) {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -352,40 +352,30 @@ export function VisitBody({ service, ctx, children, contact, showFieldContact = 
   );
 }
 
-export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onViewDetails, onClose, fullFormOffered = true, bodyContact = false }) {
+export function SheetHeader({ titleId, title, service, visit, contact, done, locked, dictationPending, submitting, onFullForm, onClose, fullFormOffered = true, bodyContact = false }) {
   const compact = useAdminPortalShellClass() && bodyContact;
-  const detailsDisabled = locked || dictationPending;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
   const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
-    <header className={cn('tech-visit-header', compact && 'tech-visit-header--compact')}>
-      <div className="tech-visit-header-text">
-        <h2 id={titleId} className="tech-visit-title">{title}</h2>
-        {compact ? (
-          done && <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />
-        ) : (
-          <>
-            <HeaderMetaLines
-              service={service} visit={visit} contact={contact} customerName={customerNameOf(visit, service)}
-              address={address} contactLinks={contactLinks} done={done} onViewDetails={onViewDetails} detailsDisabled={detailsDisabled}
-            />
-            {!done && <SheetAccessCodes service={service} />}
-          </>
+    <header className={cn('tech-visit-header tech-visit-header--centered', compact && 'tech-visit-header--compact')}>
+      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
+      <h2 id={titleId} className="tech-visit-title">{title}</h2>
+      <div className="tech-visit-header-actions">
+        {!done && fullFormOffered && (
+          <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={locked || dictationPending}>Full form</Button>
         )}
       </div>
-      {/* Details and Full form share one group that wraps (stacks) on a narrow
-          phone, so neither is clipped beside the title and the close button. */}
-      {!done && (
-        <div className="tech-visit-header-actions">
-          {onViewDetails && (
-            <Button variant="ghost" className="tech-visit-action" onClick={() => onViewDetails()} disabled={detailsDisabled}>Details</Button>
-          )}
-          {fullFormOffered && (
-            <Button variant="ghost" className="tech-visit-action" onClick={onFullForm} disabled={detailsDisabled}>Full form</Button>
-          )}
+      {compact ? (
+        done && <div className="tech-visit-header-text"><CompleteServiceContactBlock service={service} visit={visit} contact={contact} /></div>
+      ) : (
+        <div className="tech-visit-header-text">
+          <HeaderMetaLines
+            service={service} visit={visit} customerName={customerNameOf(visit, service)}
+            address={address} contactLinks={contactLinks} done={done}
+          />
+          {!done && <SheetAccessCodes service={service} />}
         </div>
       )}
-      <Button variant="ghost" className="tech-visit-action tech-visit-close" onClick={onClose} disabled={submitting} aria-label="Close">×</Button>
     </header>
   );
 }
@@ -953,7 +943,7 @@ export function RecoveredCompletion({ submission }) {
       <div className="tech-visit-body">
         <ActionFeedback error className="tech-visit-feedback">{submission.error}</ActionFeedback>
         <div className="tech-visit-actions">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Try again</Button>
+          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={submission.recheck}>Retry</Button>
         </div>
       </div>
     );
@@ -1207,7 +1197,7 @@ function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, on
   );
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />

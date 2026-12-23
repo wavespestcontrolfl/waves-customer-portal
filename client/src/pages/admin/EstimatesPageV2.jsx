@@ -35,13 +35,12 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import {
   STATUS_CONFIG,
-  PIPELINE_FILTERS,
   canSendEstimate,
   classifyEstimateForPipeline,
   getUrgencyIndicator,
   detectCompetitor,
 } from "./EstimatePage";
-import { LEADS_PARTS, LeadsSection, leadsPartFromParams } from "./LeadsTabs";
+import { LeadsSection } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -117,6 +116,7 @@ import {
   DollarSign,
   Pencil,
   AlertTriangle,
+  ChevronDown,
 } from "lucide-react";
 import { GmailMark, WavesMark } from "../../components/admin/brandMarks";
 import EstimateSoldByRow from "../../components/admin/EstimateSoldByRow";
@@ -208,6 +208,18 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
+// The rows PipelineAnalytics counts, on desktop and phone: the open pipeline plus archived wins (won = won forever).
+async function fetchEstimateAnalyticsRows() {
+  const [pipeline, archivedAccepted = {}] = await Promise.all([
+    fetchEstimatePipelineRows("all"),
+    adminFetch("/admin/estimates?archived=only&status=accepted&limit=all"),
+  ]);
+  return {
+    rows: mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
+    truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
+  };
+}
+
 // Status badge. V2 collapses to neutral; alert tone only for declined/expired.
 function StatusBadgeV2({ status }) {
   const cfg = STATUS_CONFIG[status] || STATUS_CONFIG.draft;
@@ -220,12 +232,27 @@ function StatusBadgeV2({ status }) {
   );
 }
 
-// The call-list filters, added to PIPELINE_AND_RISK_FILTERS.
-const CALL_LIST_CHIPS = [
+// The lists the page is made of, one row at every width. Search and the Quote totals tiles find every narrower group.
+const ESTIMATE_LISTS = [
+  { key: "all", label: "All" },
+  { key: "drafts", label: "Drafts" },
   { key: "call_today", label: "Call today" },
-  { key: "awaiting_approval", label: "Awaiting approval" },
-  { key: "pick_reason", label: "Pick reason" },
+  { key: "awaiting_approval", label: "Awaiting" },
+  { key: "pick_reason", label: "Reason" },
+  { key: "won", label: "Won" },
+  { key: "lost", label: "Lost" },
+  { key: "archived", label: "Archived" },
 ];
+// What the list is called when a Quote totals tile opened it.
+const TILE_LIST_LABELS = {
+  sent_group: "Sent",
+  follow_up_overdue: "Follow-up overdue",
+  going_cold: "Going cold",
+  pricing_risk: "Pricing risk",
+  missing_cogs: "Missing COGS",
+  low_margin: "Low margin",
+  pricing_warning: "Pricing warnings",
+};
 const CALL_LIST_MATCHERS = {
   call_today: (e) => isCallTodayEstimate(e),
   awaiting_approval: (e) => isAwaitingApprovalEstimate(e),
@@ -236,25 +263,6 @@ function readLinkedEstimateFilter(searchParams) {
   if (searchParams.get("filter") === "awaiting_approval") return "awaiting_approval";
   if (searchParams.get("filter") === "drafts") return "drafts";
   return null;
-}
-function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage }) {
-  const count = (estimates || []).filter((e) => isAwaitingApprovalEstimate(e)).length;
-  const active = filter === "awaiting_approval";
-  return (
-    <div className="mb-3 flex items-center gap-2 flex-wrap">
-      <Button
-        type="button"
-        size="sm"
-        aria-pressed={active}
-        onClick={() => {
-          setFilter(active ? "all" : "awaiting_approval");
-          setPage?.(1);
-        }}
-      >
-        Awaiting approval ({count})
-      </Button>
-    </div>
-  );
 }
 function estimateDollarTotal(estimate) {
   const candidates = [
@@ -370,17 +378,9 @@ function useClearControlsOnCallTodayLink(linksTaken, { setSearch, setDate, setPa
   useEffect(() => {
     if (!linksTaken) return;
     setSearch("");
-    setDate("all");
+    setDate?.("all");
     setPage(1);
   }, [linksTaken, setSearch, setDate, setPage]);
-}
-function withCallListChips(chips, afterKey) {
-  const at = chips.findIndex((c) => c.key === afterKey);
-  if (at < 0) return [...chips, ...CALL_LIST_CHIPS];
-  return [...chips.slice(0, at + 1), ...CALL_LIST_CHIPS, ...chips.slice(at + 1)];
-}
-function pipelineChips() {
-  return withCallListChips(PIPELINE_AND_RISK_FILTERS, "follow_up");
 }
 // Call today list order: the offer opened longest ago comes first.
 function sortOldestEngagementFirst(rows) {
@@ -570,24 +570,6 @@ const RISK_FILTER_KEYS = new Set([
   "risk_type_review",
   "pricing_warning",
 ]);
-const PRICING_RISK_FILTERS = [
-  {
-    key: "pricing_risk",
-    label: "Pricing Risk",
-  },
-  {
-    key: "missing_cogs",
-    label: "Missing COGS",
-  },
-  {
-    key: "low_margin",
-    label: "Low Margin",
-  },
-];
-const PIPELINE_AND_RISK_FILTERS = [
-  ...PIPELINE_FILTERS,
-  ...PRICING_RISK_FILTERS,
-];
 function estimateMatchesFilter(e, filter) {
   // Archived-accepted rows ride along in the pipeline fetch for the Won
   // funnel/MRR stats; the Archived tab (its own fetch) is where archived
@@ -606,14 +588,7 @@ function estimateMatchesFilter(e, filter) {
   return e._class === filter;
 }
 function estimateFilterLabel(filter) {
-  if (filter === "drafts") return "Drafts";
-  if (filter === "sent_group") return "Sent";
-  if (filter === "follow_up_overdue") return "Follow-up overdue";
-  if (filter === "going_cold") return "Going cold";
-  const callListChip = CALL_LIST_CHIPS.find((c) => c.key === filter);
-  if (callListChip) return callListChip.label;
-  if (filter === "pricing_warning") return "Pricing warnings";
-  return PIPELINE_AND_RISK_FILTERS.find((f) => f.key === filter)?.label;
+  return ESTIMATE_LISTS.find((list) => list.key === filter)?.label || TILE_LIST_LABELS[filter];
 }
 function serviceLineFromAuditLine(line) {
   const value = String(
@@ -1089,36 +1064,32 @@ function fmtDateTime(value) {
   }
 }
 
-// The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
+// The page's one tab row. Lead sources, lost reasons and follow-up counts are on the dashboard.
 const PIPELINE_SECTIONS = [
   { key: "leads", label: "Leads" },
-  { key: "followup", label: "Follow-Up" },
   { key: "estimates", label: "Estimates" },
-  { key: "sources", label: "Sources" },
-  { key: "analytics", label: "Analytics" },
 ];
 function PipelineCommandHeader({
   activeTab,
-  leadsPart,
   onTabChange,
   onNewLead,
 }) {
   if (activeTab === "new") return null;
-  const onLeads = activeTab === "leads";
-  const actions = [
-    onLeads && { key: "new-lead", label: "New lead", icon: Plus, onClick: onNewLead },
-    { key: "create-estimate", label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
-  ].filter(Boolean);
+  // One action for each section: the thing that section makes.
+  const action = {
+    leads: { label: "New lead", icon: Plus, onClick: onNewLead },
+    estimates: { label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
+  }[activeTab];
   return (
     <AdminCommandHeader
       variant="workspace"
       title="Quotes"
       icon={Users}
       sections={PIPELINE_SECTIONS}
-      activeKey={(onLeads && leadsPart) || activeTab}
+      activeKey={activeTab}
       onSectionChange={onTabChange}
       ariaLabel="Quotes section"
-      actions={actions}
+      action={action}
     />
   );
 }
@@ -2097,7 +2068,6 @@ function EstimatePipelineViewV2({
   const [confirm, confirmDialog] = useConfirmDialog();
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter();
-  const [dateRange, setDateRange] = useState("all");
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("newest");
   const [followUpTarget, setFollowUpTarget] = useState(null);
@@ -2131,9 +2101,8 @@ function EstimatePipelineViewV2({
       setError(null);
     }
     const currentFilter = activeFilterRef.current;
-    // Always keep the active + archived-accepted dataset loaded for
-    // PipelineAnalytics so switching to Archived never zeroes out KPI tiles,
-    // funnel counts, or Needs Attention. When viewing Archived, settle archive
+    // Always keep the active + archived-accepted dataset loaded so the counts
+    // on the list row stay when switching to Archived. When viewing Archived, settle archive
     // loading independently so an analytics fetch error never hides the archive.
     const finishRefresh = () => {
       if (!silent && foregroundRequestRef.current === requestId) {
@@ -2148,23 +2117,19 @@ function EstimatePipelineViewV2({
         refreshEstimates({ silent: true });
       }
     };
-    const analyticsPromise = Promise.all([
-      fetchEstimatePipelineRows("all"),
-      adminFetch("/admin/estimates?archived=only&status=accepted&limit=all"),
-    ]);
+    const analyticsPromise = fetchEstimateAnalyticsRows();
     if (currentFilter === "archived") {
       Promise.allSettled([analyticsPromise, fetchEstimatePipelineRows("archived")])
         .then(([analyticsRes, archivedRes]) => {
           if (requestId !== estimatesRequestRef.current) return;
           if (analyticsRes.status === "fulfilled") {
-            const [pipeline, archivedAccepted = {}] = analyticsRes.value;
-            setEstimates(mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []));
+            setEstimates(analyticsRes.value.rows);
           }
           if (archivedRes.status === "fulfilled") {
             const archivedList = archivedRes.value;
             setArchivedEstimates(archivedList.rows || []);
             const analyticsTrunc = analyticsRes.status === "fulfilled"
-              && (!!analyticsRes.value[0].truncated || !!analyticsRes.value[1]?.truncated);
+              && analyticsRes.value.truncated;
             setEstimatesTruncated(analyticsTrunc || !!archivedList.truncated);
             setError(null);
           } else if (!silent) {
@@ -2176,14 +2141,10 @@ function EstimatePipelineViewV2({
       return;
     }
     analyticsPromise
-      .then(([pipeline, archivedAccepted = {}]) => {
+      .then(({ rows, truncated }) => {
         if (requestId !== estimatesRequestRef.current) return;
-        setEstimates(
-          mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
-        );
-        setEstimatesTruncated(
-          !!pipeline.truncated || !!archivedAccepted.truncated,
-        );
+        setEstimates(rows);
+        setEstimatesTruncated(truncated);
         setError(null);
         setLoading(false);
       })
@@ -2352,16 +2313,80 @@ function EstimatePipelineViewV2({
   );
   useClearControlsOnCallTodayLink(callTodayLinksTaken, {
     setSearch,
-    setDate: setDateRange,
     setPage: paging.setPage,
   });
   const highlightId = useEstimateDeepLinkHighlight({
     targetId: deepLinkEstimateId, token: deepLinkToken, rows: paging.displayedRows, allRows: estimates, loading, filter, setFilter,
   });
+  // Kept on screen while a list loads, so the row someone just tapped never disappears.
+  const controls = (
+    <>
+      <EstimateTableControls
+        enabled={tableControlsEnabled}
+        search={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          paging.setPage(1);
+        }}
+        sort={sort}
+        onSortChange={(value) => {
+          setSort(value);
+          paging.setPage(1);
+        }}
+        sortOptions={sortOptions}
+        onReset={() => {
+          setSearch("");
+          setFilter("all");
+          setSort("newest");
+          paging.setPage(1);
+        }}
+        canReset={estimateTableControlsChanged(
+          search,
+          filter,
+          "all",
+          sort,
+        )}
+      />
+      <div hidden={tableControlsEnabled} className="mb-3 relative">
+        <SearchInput
+          value={search}
+          onChange={(ev) => setSearch(ev.target.value)}
+          aria-label="Search estimates"
+        />
+        {search && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setSearch("")}
+            aria-label="Clear search"
+            className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
+          >
+            <X size={14} strokeWidth={1.75} aria-hidden />
+          </Button>
+        )}
+      </div>
+      <SectionChips
+        label="Estimate list"
+        className="mb-3"
+        value={filter}
+        options={listOptions(estimates)}
+        onChange={(next) => {
+          setFilter(next);
+          paging.setPage(1);
+        }}
+      />
+      <QuoteTotals listRows={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
+    </>
+  );
   if (loading) {
     return (
-      <div className="p-10 text-center text-ui-body text-ink-secondary">
-        Loading estimates…
+      <div>
+        <div key="list" className="min-w-0">
+          {controls}
+          <div className="p-10 text-center text-ui-body text-ink-secondary">
+            Loading estimates…
+          </div>
+        </div>
       </div>
     );
   }
@@ -2465,76 +2490,13 @@ function EstimatePipelineViewV2({
         refreshEstimates={refreshEstimates}
       />
 
-      <div className="grid gap-4 items-start grid-cols-1">
-        <div className="min-w-0">
-          <EstimateLoadedScopeNote truncated={estimatesTruncated} metrics />
-          <PipelineAnalytics
-            estimates={estimates}
-            activeFilter={filter}
-            onFilterChange={(nextFilter) => {
-              setFilter(nextFilter);
-              paging.setPage(1);
-            }}
-            dateRange={dateRange}
-            onDateRangeChange={setDateRange}
-          />
-          <WinLossSlicesCard />
-          <SourcePerformanceCard />
-          {/* Search — name / address / phone / email / reference. Sits
-              under the Needs Attention strip so the operator can drill
-              from "Going cold > 48h" into a specific customer fast. */}
-          <EstimateTableControls
-            enabled={tableControlsEnabled}
-            search={search}
-            onSearchChange={(value) => {
-              setSearch(value);
-              paging.setPage(1);
-            }}
-            sort={sort}
-            onSortChange={(value) => {
-              setSort(value);
-              paging.setPage(1);
-            }}
-            sortOptions={sortOptions}
-            onReset={() => {
-              setSearch("");
-              setFilter("all");
-              setDateRange("all");
-              setSort("newest");
-              paging.setPage(1);
-            }}
-            canReset={estimateTableControlsChanged(
-              search,
-              filter,
-              dateRange,
-              sort,
-            )}
-          />
-          <div hidden={tableControlsEnabled} className="mb-3 relative">
-            {" "}
-            <SearchInput
-              value={search}
-              onChange={(ev) => setSearch(ev.target.value)}
-              aria-label="Search estimates"
-            />{" "}
-            {search && (
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => setSearch("")}
-                aria-label="Clear search"
-                className="absolute right-2 top-1/2 h-9 w-9 -translate-y-1/2 px-0"
-              >
-                {" "}
-                <X size={14} strokeWidth={1.75} aria-hidden />{" "}
-              </Button>
-            )}{" "}
-          </div>
+      <div key="list" className="min-w-0">
+          {controls}
+          <EstimateLoadedScopeNote truncated={estimatesTruncated} />
           <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
           {confirmDialog}
           <ActionNotice notice={notice} />
           {/* Estimates list */}
-          <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
           {filtered.length === 0 ? (
             <div className="p-10 text-center text-ui-body text-ink-secondary">
@@ -2972,7 +2934,7 @@ function EstimatePipelineViewV2({
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAccepted(e)}
                           >
-                            Mark Won
+                            Won
                           </Button>
                         )}
 
@@ -3024,7 +2986,7 @@ function EstimatePipelineViewV2({
                           items={[
                             canEditEstimateInPlace(e) && {
                               key: "edit",
-                              label: "Edit estimate",
+                              label: "Edit",
                               icon: <Pencil size={16} strokeWidth={1.75} />,
                               title:
                                 "Reopen in the builder — saving updates this estimate and its existing customer link",
@@ -3086,7 +3048,7 @@ function EstimatePipelineViewV2({
                               // never offer that as a copyable fallback.
                               Boolean(e.token) && {
                                 key: "copy-link",
-                                label: "Copy estimate link",
+                                label: "Copy",
                                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                                 onClick: () => copyEstimateLink(e, setNotice),
                               },
@@ -3146,7 +3108,6 @@ function EstimatePipelineViewV2({
             itemLabel="loaded estimates"
             pageSizeOptions={ESTIMATE_TABLE_PAGE_SIZES}
           />
-        </div>{" "}
       </div>
       {customerPanelId && (
         <CustomerEstimatesPanel
@@ -3186,7 +3147,7 @@ const PREFILL_PARAM_KEYS = [
   "service_interest",
 ];
 
-// Mobile-only filter dimensions. FILTER reuses PIPELINE_FILTERS. DATE filters on
+// Mobile-only filter dimensions. DATE filters on
 // createdAt relative to now. SORT controls row order; grouping is always by day.
 const MOBILE_DATE_FILTERS = [
   {
@@ -3282,11 +3243,13 @@ function mobileSortFn(sortKey, tableControlsEnabled = false) {
 function mobileMatchesSearch(estimate, search) {
   return estimateMatchesTableSearch(estimate, search);
 }
-function mobileFilterOptions(filterCounts) {
-  return pipelineChips().map((item) => ({
-    ...item,
-    label: filterCounts[item.key] == null ? item.label : `${item.label} (${filterCounts[item.key]})`,
-  }));
+// The row's options, each with its count. The archived count needs the archived rows, which only that list loads.
+function listOptions(rows, archivedShown = false) {
+  const classed = rows.map((e) => ({ ...e, _class: classifyEstimateForPipeline(e) }));
+  return ESTIMATE_LISTS.map(({ key, label }) => {
+    if ((key === "archived") !== archivedShown) return { value: key, label };
+    return { value: key, label: `${label} (${classed.filter((e) => estimateMatchesFilter(e, key)).length})` };
+  });
 }
 
 // Short 6-char ref derived from UUID. estimates.id is a UUID (no human-readable
@@ -3789,7 +3752,7 @@ export function MobileEstimateRow({
             priorityMenuItem(estimate, toggles),
             canEditEstimateInPlace(estimate) && {
               key: "edit",
-              label: "Edit estimate",
+              label: "Edit",
               icon: <Pencil size={16} strokeWidth={1.75} />,
               title:
                 "Reopen in the builder — saving updates this estimate and its existing customer link",
@@ -3853,7 +3816,7 @@ export function MobileEstimateRow({
               // Same token gate as the desktop menu — no token, no customer link.
               Boolean(estimate.token) && {
                 key: "copy-link",
-                label: "Copy estimate link",
+                label: "Copy",
                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
                 onClick: () => onCopyLink?.(estimate),
               },
@@ -3967,6 +3930,62 @@ function EmptyQuoteList({ selectedQuote, hasRows }) {
   </>;
 }
 
+// The reports, at every width. Closed until tapped, and it loads its own rows then: on Archived the phone list
+// holds only archived quotes. A tile closes it and shows its quotes. `listRows` changes when the list reloads.
+function QuoteTotals({ listRows, filter, setFilter, setDate, setPage }) {
+  const ref = useRef(null);
+  const [open, setOpen] = useState(false);
+  const [range, setRange] = useState("all");
+  const [attempt, setAttempt] = useState(0);
+  const [totals, setTotals] = useState(null);
+  const [error, setError] = useState(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    let alive = true;
+    setError(null);
+    fetchEstimateAnalyticsRows()
+      .then((loaded) => alive && setTotals(loaded))
+      .catch((err) => alive && setError(err));
+    return () => { alive = false; };
+  }, [open, listRows, attempt]);
+  // The tiles count every date, so a date picked on the list would hide quotes the tile counted.
+  const pickFilter = (next) => {
+    setOpen(false);
+    setFilter(next);
+    setDate?.("all");
+    setPage(1);
+    ref.current?.scrollIntoView?.({ block: "start" });
+  };
+  // Some tiles are not in the row of lists, so the list names them here.
+  const tileLabel = TILE_LIST_LABELS[filter];
+  return (
+    <section ref={ref} aria-label="Quote totals" className="mb-3 scroll-mt-20 md:scroll-mt-44">
+      <Button aria-expanded={open} onClick={() => setOpen(!open)} className="w-full justify-between">
+        Quote totals
+        <ChevronDown size={16} aria-hidden className={cn(open && "rotate-180")} />
+      </Button>
+      {open && error && (
+        <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)} className="mt-3">Could not load the quote totals.</ActionFeedback>
+      )}
+      {open && !error && !totals && <div className="p-6 text-center text-ink-secondary">Loading totals…</div>}
+      {open && !error && totals && (
+        <div className="mt-3">
+          <EstimateLoadedScopeNote truncated={totals.truncated} metrics />
+          <PipelineAnalytics estimates={totals.rows} activeFilter={filter} onFilterChange={pickFilter} dateRange={range} onDateRangeChange={setRange} />
+          <WinLossSlicesCard />
+          <SourcePerformanceCard />
+        </div>
+      )}
+      {!open && tileLabel && (
+        <div className="mt-3 flex items-center justify-between gap-2">
+          <span>Showing: {tileLabel}</span>
+          <Button variant="ghost" onClick={() => pickFilter("all")}>Show all</Button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 function EstimatesMobileListView({
   selectedQuote,
   deepLinkEstimateId = null,
@@ -3999,13 +4018,14 @@ function EstimatesMobileListView({
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
   const estimatesRequestRef = useRef(0);
-  // The list holds the open rows or the archived ones, never both.
+  // The list holds the archived rows, or the open ones plus archived wins (which only Won shows, as on desktop).
   const rowsArchivedRef = useRef(false);
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
     const loadFilter = activeFilterRef.current;
     setError(null);
-    fetchEstimatePipelineRows(loadFilter, selectedQuote)
+    const ownRead = selectedQuote || loadFilter === "archived";
+    (ownRead ? fetchEstimatePipelineRows(loadFilter, selectedQuote) : fetchEstimateAnalyticsRows())
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
           rowsArchivedRef.current = loadFilter === "archived";
@@ -4152,12 +4172,8 @@ function EstimatesMobileListView({
       ...e,
       _class: classifyEstimateForPipeline(e),
     }));
-    let list = classified;
-    if (filter === "call_today") {
-      list = list.filter((e) => callOutcomes.onCallToday(e));
-    } else if (filter !== "all") {
-      list = list.filter((e) => estimateMatchesFilter(e, filter));
-    }
+    // A linked quote opens even when it is archived, which All leaves out.
+    let list = selectedQuote ? classified : classified.filter((e) => matchesListFilter(e, filter, callOutcomes));
     if (dateFilter !== "all") {
       const nowYmd = etYearMonthDay(new Date(now));
       list = list.filter((e) =>
@@ -4193,6 +4209,7 @@ function EstimatesMobileListView({
     );
     return sortedGroups;
   }, [
+    selectedQuote,
     estimates,
     search,
     filter,
@@ -4201,28 +4218,10 @@ function EstimatesMobileListView({
     tableControlsEnabled,
     callOutcomes,
   ]);
-  // Only the chips of the rows on screen get a count: Archived until its rows load, the rest while they show.
-  const filterCounts = useMemo(() => {
-    if (rowsArchivedRef.current) return { archived: estimates.length };
-    const counts = {
-      all: estimates.length,
-    };
-    for (const f of pipelineChips()) {
-      if (f.key === "all" || f.key === "archived") continue;
-      counts[f.key] = estimates
-        .map((e) => ({
-          ...e,
-          _class: classifyEstimateForPipeline(e),
-        }))
-        .filter((e) => estimateMatchesFilter(e, f.key)).length;
-    }
-    return counts;
-  }, [estimates]);
-  const filterOptions = mobileFilterOptions(filterCounts);
+  const filterOptions = useMemo(() => listOptions(estimates, rowsArchivedRef.current), [estimates]);
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
   const flat = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
-  const sortOptions = MOBILE_SORT_OPTIONS;
   const paging = useEstimateTablePaging(
     flat,
     tableControlsEnabled,
@@ -4260,7 +4259,7 @@ function EstimatesMobileListView({
           setSort(value);
           paging.setPage(1);
         }}
-        sortOptions={sortOptions}
+        sortOptions={MOBILE_SORT_OPTIONS}
         onReset={() => {
           setSearch("");
           setFilter("all");
@@ -4282,7 +4281,7 @@ function EstimatesMobileListView({
             setFilter(value);
             paging.setPage(1);
           }}
-          options={filterOptions}
+          options={filterOptions.map(({ value, label }) => ({ key: value, label }))}
           title="Filter estimates"
         />
         <MobileChipSheet
@@ -4307,7 +4306,7 @@ function EstimatesMobileListView({
           label="Estimate list"
           className="mt-3"
           value={filter}
-          options={filterOptions.map((option) => ({ value: option.key, label: option.label }))}
+          options={filterOptions}
           onChange={setFilter}
         />
         <div className="mt-3 grid grid-cols-2 gap-2">
@@ -4352,6 +4351,9 @@ function EstimatesMobileListView({
       <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
+      <QuoteTotals
+        listRows={estimates} filter={filter} setFilter={setFilter} setDate={setDateFilter} setPage={paging.setPage}
+      />
       {/* Result count — mirrors Customers */}
       <div className="u-nums text-ui-body text-ink-tertiary text-right mb-3 mt-3">
         {flat.length} result{flat.length !== 1 ? "s" : ""}
@@ -4732,17 +4734,13 @@ function EstimatesWorkspace() {
     });
   }, [activeTab, hasPrefill]);
   const selectTab = useCallback((key) => {
-    const leadsPart = LEADS_PARTS.includes(key) ? key : "";
-    const tab = leadsPart ? "leads" : key;
     setNewLeadRequest(0);
-    setActiveTab(tab);
+    setActiveTab(key);
     const next = new URLSearchParams(searchParams);
+    // leadsTab and followup named parts of Leads that are gone; old links still carry them.
     [...PREFILL_PARAM_KEYS, "leadsTab", "followup"].forEach((k) => next.delete(k));
-    // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
-    if (leadsPartFromParams(searchParams)) next.delete("lead");
     if (key === "leads") next.delete("tab");
-    else next.set("tab", tab);
-    if (leadsPart) next.set("leadsTab", leadsPart);
+    else next.set("tab", key);
     setSearchParams(next, { replace: false });
   }, [searchParams, setSearchParams]);
   return (
@@ -4752,7 +4750,7 @@ function EstimatesWorkspace() {
     >
       <MobileActionScope>
       <PipelineCommandHeader
-        activeTab={activeTab} leadsPart={leadsPartFromParams(searchParams)}
+        activeTab={activeTab}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
       />

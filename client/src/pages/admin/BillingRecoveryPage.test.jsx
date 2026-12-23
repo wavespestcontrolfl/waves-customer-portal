@@ -154,7 +154,7 @@ describe("BillingRecoveryPage tabs and search", () => {
   it("searches every list at once by name, number, date, amount and status words", async () => {
     mockReads({ review: [{ ...visit, scheduled_service_id: "visit-2", customer: "Review Customer", prepaid: 50, review_reasons: ["partial_prepay", "service_type"] }] });
     renderPage();
-    await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "At risk 1"]));
+    await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "Risk 1"]));
     expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
     const expected = {
       "queue customer": [1, 0, 0, 0],
@@ -172,7 +172,7 @@ describe("BillingRecoveryPage tabs and search", () => {
     };
     for (const [words, [visits, drafts, unpaid, atRisk]] of Object.entries(expected)) {
       search(words);
-      expect([words, ...tabNames()]).toEqual([words, `Visits ${visits}`, `Drafts ${drafts}`, `Unpaid ${unpaid}`, `At risk ${atRisk}`]);
+      expect([words, ...tabNames()]).toEqual([words, `Visits ${visits}`, `Drafts ${drafts}`, `Unpaid ${unpaid}`, `Risk ${atRisk}`]);
     }
     expect(screen.getByText("No match in the last 90 days.")).toBeInTheDocument();
     search("");
@@ -463,7 +463,7 @@ describe("BillingRecoveryPage unsent drafts section", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     openTab("Drafts");
     expect(await screen.findByRole("alert")).toHaveTextContent("Unsent drafts couldn't be loaded.");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/unsent-drafts?")).length).toBe(2));
     expect(fetchMock.mock.calls.filter(([url]) => String(url).includes("/leaks?"))).toHaveLength(1);
   });
@@ -475,13 +475,13 @@ describe("BillingRecoveryPage section reads", () => {
     renderPage();
     expect(await screen.findByRole("alert")).toHaveTextContent("Visits couldn't be loaded.");
     expect(screen.queryByText(/No uninvoiced visits/)).not.toBeInTheDocument();
-    await waitFor(() => expect(tabNames()).toEqual(["Visits", "Drafts 2", "Unpaid 1", "At risk 1"]));
+    await waitFor(() => expect(tabNames()).toEqual(["Visits", "Drafts 2", "Unpaid 1", "Risk 1"]));
     openTab("Unpaid");
     expect(screen.getByText("AR Customer")).toBeInTheDocument();
-    openTab("At risk");
+    openTab("Risk");
     expect(screen.getByText("Risk Account")).toBeInTheDocument();
     openTab("Visits");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Queue Customer")).toBeInTheDocument();
     expect(tabNames()[0]).toBe("Visits 2");
     const reads = (path) => fetchMock.mock.calls.filter(([url]) => String(url).includes(path));
@@ -557,7 +557,7 @@ describe("BillingRecoveryPage section reads", () => {
     // The total still counts the visit just billed, so it is not stated as fact.
     expect(screen.queryByText("1 visit · 1 customer · $129.00")).not.toBeInTheDocument();
     expect(tabNames()[0]).toBe("Visits");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(leakCalls).toBe(3));
     rowActions().forEach((button) => expect(button).toBeDisabled());
     await act(async () => { retry.resolve(response(payloads.leaks)); await retry.promise; });
@@ -601,11 +601,11 @@ describe("BillingRecoveryPage section reads", () => {
       ["Visits", ["Queue Customer", "Review Customer"], "1 visit · 1 customer · $129.00"],
       ["Drafts", ["Draft Customer", "Second Draft"], "2 drafts · $184.30"],
       ["Unpaid", ["AR Customer"], "1 invoice · $80.00"],
-      ["At risk", ["Risk Account"], "1 account · $95.00/mo"],
+      ["Risk", ["Risk Account"], "1 account · $95.00/mo"],
     ];
     const bucket = () => within(screen.getByText("1–30 days").parentElement);
     await screen.findByText("Queue Customer");
-    await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "At risk 1"]));
+    await waitFor(() => expect(tabNames()).toEqual(["Visits 2", "Drafts 2", "Unpaid 1", "Risk 1"]));
     for (const [name, , total] of views) {
       openTab(name);
       expect(screen.getAllByText(total).length).toBeGreaterThan(0);
@@ -614,7 +614,7 @@ describe("BillingRecoveryPage section reads", () => {
     openTab("Visits");
     fireEvent.click(screen.getAllByRole("button", { name: "Create draft" })[0]);
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    await waitFor(() => expect(tabNames()).toEqual(["Visits", "Drafts", "Unpaid", "At risk"]));
+    await waitFor(() => expect(tabNames()).toEqual(["Visits", "Drafts", "Unpaid", "Risk"]));
     for (const [name, rows, total] of views) {
       openTab(name);
       expect(screen.getByRole("alert")).toHaveTextContent("This list may be out of date.");

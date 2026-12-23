@@ -192,7 +192,7 @@ function restockOrderView(row, showSpend, officeDetail = true) {
 function orderProducts(isAdmin) {
   const query = db('products_catalog as pc')
     .where(function activeProducts() { this.where('pc.active', true).orWhereNull('pc.active'); })
-    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size');
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.inventory_on_hand', 'pc.low_stock_threshold', 'pc.inventory_unit', 'pc.container_size', 'pc.photo_s3_key');
   return isAdmin ? query : query.where('pc.tech_selectable', true);
 }
 
@@ -206,15 +206,45 @@ function onListLabel(requests, { isAdmin, actorId }) {
   return `Asked by ${String(request.created_by_name || '').trim().split(/\s+/)[0] || 'a tech'}`;
 }
 
-async function decorateOrderProducts(products, viewer) {
+// The request the office can change from the schedule: open, the product's only one, in whole containers of today's size,
+// and not automatic ordering's. The change itself is judged again by changeRestockCount.
+function changeableRequest(requests, orderSize, { isAdmin }) {
+  const [request] = requests;
+  const { DISPATCHABLE_SOURCES } = require('./procurement/order-dispatch');
+  if (!isAdmin || requests.length !== 1 || request.status !== 'open' || DISPATCHABLE_SOURCES.includes(request.source) || request.unit !== orderSize?.unit) return null;
+  const quantity = Number(request.requested_quantity);
+  const count = quantity / orderSize.amountPerUnit;
+  return count >= 1 && Math.abs(count - Math.round(count)) < 0.001 ? { id: request.id, quantity, count: Math.round(count) } : null;
+}
+
+// Ordering state for the schedule's low-stock tiles, by product id. A product this viewer may not order is left out.
+async function orderStateFor(productIds, viewer) {
+  if (!productIds.length) return new Map();
+  const products = await withRequests(await orderProducts(viewer.isAdmin).whereIn('pc.id', productIds));
+  return new Map(await Promise.all(products.map(async ({ product, orderSize, requests }) => [String(product.id), {
+    orderSize, onList: onListLabel(requests, viewer), request: changeableRequest(requests, orderSize, viewer),
+    photoUrl: await require('./product-photos').photoFor(product),
+  }])));
+}
+
+// Each product with its size and its live requests.
+async function withRequests(products) {
   if (!products.length) return [];
   const ids = products.map((product) => product.id);
   const [packSizes, live] = await Promise.all([
     loadVerifiedPackSizes(db, ids),
     db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).orderBy('created_at', 'asc')
-      .select('product_id', 'status', 'source', 'created_by', 'created_by_name'),
+      .select('product_id', 'status', 'source', 'created_by', 'created_by_name', 'id', 'requested_quantity', 'unit'),
   ]);
-  return products.map((product) => {
+  return products.map((product) => ({
+    product,
+    orderSize: buildOrderSize(product, packSizes[product.id] || null),
+    requests: live.filter((row) => row.product_id === product.id),
+  }));
+}
+
+async function decorateOrderProducts(products, viewer) {
+  return (await withRequests(products)).map(({ product, orderSize, requests }) => {
     const onHand = product.inventory_on_hand != null ? Number(product.inventory_on_hand) : null;
     return {
       id: product.id,
@@ -222,8 +252,8 @@ async function decorateOrderProducts(products, viewer) {
       inventoryOnHand: onHand,
       inventoryUnit: product.inventory_unit || null,
       low: onHand != null && product.low_stock_threshold != null && onHand <= Number(product.low_stock_threshold),
-      orderSize: buildOrderSize(product, packSizes[product.id] || null),
-      onList: onListLabel(live.filter((row) => row.product_id === product.id), viewer),
+      orderSize,
+      onList: onListLabel(requests, viewer),
     };
   });
 }
@@ -262,5 +292,6 @@ module.exports = {
   listRestockRequests,
   listUsualForOrder,
   searchProductsForOrder,
+  orderStateFor,
   restockMeta,
 };

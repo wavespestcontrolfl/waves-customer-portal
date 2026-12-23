@@ -331,7 +331,7 @@ describe('while the review send time is being re-checked', () => {
     const onClose = vi.fn();
     const request = await startHeldComplete({ onClose });
     expect(screen.getByRole('checkbox', { name: 'Send completion text' }).matches(':disabled')).toBe(true);
-    expect(screen.getByRole('button', { name: 'Back to the visit' }).disabled).toBe(true);
+    expect(screen.getByRole('button', { name: 'Back' }).disabled).toBe(true);
     const complete = document.querySelector('.tech-visit-footer .tech-visit-complete');
     expect(complete.disabled).toBe(true);
     const before = request.reads(/send-time-preview/).length;

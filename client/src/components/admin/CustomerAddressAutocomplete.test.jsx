@@ -58,7 +58,7 @@ it('fills and explicitly saves a property, preserving a manually entered unit', 
   expect(screen.getByLabelText('ZIP')).toHaveValue('34236');
   expect(screen.getByLabelText('Unit / line 2')).toHaveFocus();
   expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(false);
-  fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'POST')).toBe(true));
   const body = JSON.parse(fetchMock.mock.calls.find(([, o]) => o?.method === 'POST')[1].body);
   expect(body).toMatchObject({ address_line1: '100 Example Street', address_line2: 'Suite 2', city: 'Sarasota', state: 'FL', zip: '34236' });
@@ -67,7 +67,7 @@ it('fills and explicitly saves a property, preserving a manually entered unit', 
 it('replaces the primary address without carrying the old unit to another property', async () => {
   const onCustomerMutation = vi.fn();
   render(<Customer360ProfileV2 customerId="fixture" onClose={() => {}} onCustomerMutation={onCustomerMutation} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit customer' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
   selectPlace(place());
   expect(screen.getByLabelText('Address')).toHaveValue('100 Example Street');
   expect(screen.getByLabelText('Address line 2')).toHaveValue('');
@@ -100,7 +100,7 @@ it('notifies the overlay parent when the first service address becomes primary',
   expect(onCustomerMutation).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: 'Add service address' }));
   selectPlace(place());
-  fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
   await waitFor(() => expect(onCustomerMutation).toHaveBeenCalledWith({ customerId: 'fixture', action: 'update' }));
   expect(onCustomerMutation).toHaveBeenCalledTimes(1);
@@ -179,7 +179,7 @@ it('clears a unit when a later property selection changes the street', async () 
 
 it('preserves an existing unit across Google street spelling changes and omitted address components', async () => {
   render(<Customer360ProfileV2 customerId="fixture" onClose={() => {}} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Edit customer' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
   const normalized = {
     address_components: [
       component('street_number', '200'),

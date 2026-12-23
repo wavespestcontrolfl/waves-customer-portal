@@ -1058,7 +1058,7 @@ export default function ReviewVelocityEngine() {
       {/* Nav tabs */}
       <div className="flex justify-center mb-[20px]">
         {" "}
-        <Card className="inline-flex flex-wrap items-center gap-[4px] p-[4px]">
+        <Card className="u-mobile-slider inline-flex flex-wrap items-center gap-[4px] p-[4px]">
           {tabs.map((t) => (
             <Button
               key={t.key}
@@ -1744,7 +1744,7 @@ function Pipeline({
             </option>
           ))}
         </Select>
-        <div className="flex gap-[4px] flex-wrap">
+        <div className="u-mobile-slider flex gap-[4px] flex-wrap">
           {filters.map((f) => (
             <Button
               key={f.key}

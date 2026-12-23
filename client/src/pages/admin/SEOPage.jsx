@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -181,20 +182,12 @@ const WORKSPACES = [
     label: "Rankings",
     sections: [
       {
-        key: "rankings",
-        label: "Rankings",
-      },
-      {
         key: "rankings-monitor",
         label: "Monitor",
       },
       {
-        key: "funnel",
-        label: "Funnel",
-      },
-      {
         key: "geo-grid",
-        label: "Geo-Grid",
+        label: "Grid",
       },
     ],
   },
@@ -205,10 +198,6 @@ const WORKSPACES = [
       {
         key: "backlinks",
         label: "Links",
-      },
-      {
-        key: "ai-overview",
-        label: "AI",
       },
     ],
   },
@@ -259,6 +248,8 @@ const WORKSPACE_BY_KEY = Object.fromEntries(
 function defaultViewForWorkspace(key) {
   return WORKSPACE_BY_KEY[key]?.sections?.[0]?.key || "dashboard";
 }
+// Retired views the SEO dashboard replaced: an old link opens the dashboard.
+const DASHBOARD_VIEWS = new Set(["rankings", "ai-overview"]);
 const PRIMARY_DOMAIN = "wavespestcontrol.com";
 
 // ── GSC Dashboard ──
@@ -428,12 +419,12 @@ function SyncHealthCard() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
       <span>Search Console and Google Business Profile connections live in Settings &gt; Integrations.</span>
-      <a
+      <AdminLink
         href="/admin/settings?tab=integrations&category=data"
         className="font-medium text-[var(--waves-ocean)] underline"
       >
         Open Integrations
-      </a>
+      </AdminLink>
     </div>
   );
 }
@@ -935,7 +926,7 @@ function GeoGridTab() {
           disabled={!heat?.pins?.length}
           title="Export this heat map to CSV"
         >
-          Export CSV
+          Export
         </Button>
         {cfg.gated && (
           <span className="text-zinc-700 text-ui-body">
@@ -1068,126 +1059,6 @@ function GeoGridTab() {
     </div>
   );
 }
-function RankingsTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/rankings?days=7")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "Rankings failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading rankings...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Rankings unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data?.rankings?.length)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">
-          No ranking data yet. Configure DataForSEO and enable
-          GATE_SEO_INTELLIGENCE.
-        </div>
-      </UiCard>
-    );
-  const s = data.summary || {};
-  const posColor = (p) =>
-    !p
-      ? "var(--text-secondary)"
-      : p <= 3
-        ? "var(--waves-ring-quality)"
-        : p <= 10
-          ? "var(--text-primary)"
-          : p <= 20
-            ? "var(--waves-ring-gold)"
-            : "var(--waves-ring-alert)";
-  return (
-    <div className="flex flex-col [gap:16px]">
-      {" "}
-      <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-        {" "}
-        <KpiCard
-          label="Improving"
-          value={s.improving || 0}
-          color={"var(--waves-ring-quality)"}
-        />{" "}
-        <KpiCard label="Declining" value={s.declining || 0} color={"var(--waves-ring-alert)"} />{" "}
-        <KpiCard label="Stable" value={s.stable || 0} />{" "}
-        <KpiCard
-          label="Map Pack"
-          value={s.inMapPack || 0}
-          color={"var(--text-primary)"}
-        />{" "}
-      </div>{" "}
-      <UiCard className="p-6">
-        <div className="overflow-x-auto">
-          <Table layout="records" className="[width:100%] [border-collapse:collapse]">
-            <THead>
-              <TR>
-                <TH>Keyword</TH>
-                <TH>City</TH>
-                <TH className="text-right u-nums">Position</TH>
-                <TH className="text-right u-nums">Change</TH>
-                <TH>AIO</TH>
-              </TR>
-            </THead>
-            <TBody>
-              {data.rankings.map((r, i) => (
-                <TR key={i}>
-                  <TD className="font-medium">{r.keyword}</TD>
-                  <TD data-label="City" className="text-ink-secondary">
-                    {r.primary_city || "—"}
-                  </TD>
-                  <TD data-label="Position"
-                    style={{
-                      color: posColor(r.currentPosition),
-                    }}
-                    className="text-right u-nums"
-                  >
-                    {r.currentPosition || "—"}
-                  </TD>
-                  <TD data-label="Change"
-                    style={{
-                      color:
-                        r.delta > 0
-                          ? "var(--waves-ring-quality)"
-                          : r.delta < 0
-                            ? "var(--waves-ring-alert)"
-                            : "var(--text-secondary)",
-                    }}
-                    className="text-right u-nums"
-                  >
-                    {r.delta > 0 ? `+${r.delta}` : r.delta || "—"}
-                  </TD>
-                  <TD data-label="AIO" className="text-center">
-                    {r.aiOverviewCited ? "Yes" : "—"}
-                  </TD>
-                </TR>
-              ))}
-            </TBody>
-          </Table>
-        </div>
-      </UiCard>{" "}
-    </div>
-  );
-}
-
 // ── Rankings Monitor — per-page position before/now + change chips ──
 
 const CHIP_COLORS = {
@@ -1858,7 +1729,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
           onClick={onRetry}
           className="[margin-top:12px]"
         >
-          Retry loading observations
+          Retry
         </Button>
       )}
     </UiCard>
@@ -2954,7 +2825,7 @@ function LinkBuildingBoard({ canRun }) {
 
       {/* View filters + actions */}
       <div className="flex justify-between items-center flex-wrap [gap:8px]">
-        <div className="flex [gap:4px] flex-wrap">
+        <div className="u-mobile-slider flex [gap:4px] flex-wrap">
           {PROSPECT_VIEWS.map((v) => (
             <Button
               key={v.key}
@@ -3183,7 +3054,7 @@ function LinkBuildingBoard({ canRun }) {
                             className="[margin-right:6px]"
                           >
                             {p.outreach_status === "drafted"
-                              ? "Edit draft"
+                              ? "Edit"
                               : "Draft"}
                           </Button>
                         )}
@@ -3700,7 +3571,7 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
           loading={busy}
           disabled={!to || !subject || !body}
         >
-          {busy ? "Saving…" : "Save draft"}
+          {busy ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
     </Dialog>
@@ -6252,126 +6123,6 @@ function RefreshAuditTab() {
     </div>
   );
 }
-function AIOverviewTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/ai-overview")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "AI Overview data failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`AI Overview unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">No AI Overview data yet.</div>
-      </UiCard>
-    );
-  return (
-    <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-      {" "}
-      <KpiCard label="Tracked" value={data.total || 0} />{" "}
-      <KpiCard label="With AIO" value={data.withAIO || 0} color={"var(--text-primary)"} />{" "}
-      <KpiCard
-        label="Waves Cited"
-        value={data.wavesCited || 0}
-        color={"var(--waves-ring-quality)"}
-      />{" "}
-      <KpiCard
-        label="GEO Score"
-        value={`${data.geoScore || 0}%`}
-        color={data.geoScore >= 30 ? "var(--waves-ring-quality)" : "var(--waves-ring-gold)"}
-      />{" "}
-    </div>
-  );
-}
-function FunnelTab() {
-  const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [reloadKey, setReloadKey] = useState(0);
-  useEffect(() => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/seo/funnel?days=30")
-      .then(setData)
-      .catch((e) => setLoadError(e.message || "Funnel data failed to load."))
-      .finally(() => setLoading(false));
-  }, [reloadKey]);
-  if (loading)
-    return (
-      <div className="text-ink-secondary [padding:40px] text-center">
-        Loading...
-      </div>
-    );
-  if (loadError)
-    return (
-      <ActionFeedback
-        error
-        onRetry={() => setReloadKey((n) => n + 1)}
-        className="justify-center [padding:40px] text-center"
-      >
-        {`Funnel unavailable: ${loadError}`}
-      </ActionFeedback>
-    );
-  if (!data)
-    return (
-      <UiCard className="[padding:40px] text-center">
-        <div className="text-ink-secondary">No funnel data yet.</div>
-      </UiCard>
-    );
-  const o = data.organic || {};
-  return (
-    <div className="seo-kpi-grid-4 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(4,_1fr)] [gap:12px]">
-      {" "}
-      <KpiCard
-        label="Impressions"
-        value={(o.impressions || 0).toLocaleString()}
-      />{" "}
-      <KpiCard
-        label="Clicks"
-        value={(o.clicks || 0).toLocaleString()}
-        sub={{
-          text: `${o.ctr || 0}% CTR`,
-        }}
-      />{" "}
-      <KpiCard
-        label="Sitewide Booked"
-        value={data.estimates?.booked || 0}
-        color={"var(--waves-ring-quality)"}
-      />{" "}
-      <KpiCard
-        label="Sitewide Revenue"
-        value={fmtMoney(data.revenue || 0)}
-        color={"var(--waves-ring-quality)"}
-        sub={{
-          text: "correlated, not attributed",
-        }}
-      />{" "}
-    </div>
-  );
-}
-
 // ── By Site — inbound calls + leads per fleet domain ──
 function BySiteTab() {
   const [data, setData] = useState(null);
@@ -6428,7 +6179,7 @@ function BySiteTab() {
   );
   return (
     <div className="flex flex-col [gap:16px]">
-      <div className="seo-analytics-period flex max-sm:flex-wrap [gap:8px]">
+      <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
         {[7, 30, 90].map((d) => (
           <Button
             key={d}
@@ -6774,7 +6525,7 @@ function AnalyticsTab() {
   return (
     <div className="flex flex-col [gap:16px]">
       {/* Period selector */}
-      <div className="seo-analytics-period flex max-sm:flex-wrap [gap:8px]">
+      <div className="seo-analytics-period u-mobile-slider flex [gap:8px]">
         {[7, 14, 28, 30, 90].map((d) => (
           <Button
             key={d}
@@ -8653,7 +8404,7 @@ function ActionsTab({ domain }) {
                                     })
                                   }
                                 >
-                                  Mark done
+                                  Done
                                 </Button>
                               )}
                             </TD>
@@ -9377,7 +9128,8 @@ export default function SEOPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const requestedWorkspace = searchParams.get("workspace");
-  const workspace = Object.hasOwn(WORKSPACE_BY_KEY, requestedWorkspace)
+  const requestedView = searchParams.get("view");
+  const workspace = Object.hasOwn(WORKSPACE_BY_KEY, requestedWorkspace) && !DASHBOARD_VIEWS.has(requestedView)
     ? requestedWorkspace
     : "command";
   const [activeViews, setActiveViews] = useState(() =>
@@ -9389,7 +9141,6 @@ export default function SEOPage() {
     ),
   );
   const activeWorkspace = WORKSPACE_BY_KEY[workspace] || SEO_WORKSPACES[0];
-  const requestedView = searchParams.get("view");
   const activeView = activeWorkspace.sections.some(
     (section) => section.key === requestedView,
   )
@@ -9449,7 +9200,7 @@ export default function SEOPage() {
         onSectionChange={handleWorkspaceChange}
         ariaLabel="SEO section"
         navGridClassName="grid-cols-2 md:grid-cols-3 xl:grid-cols-6"
-        secondarySections={activeWorkspace.sections}
+        secondarySections={activeWorkspace.sections.length > 1 ? activeWorkspace.sections : []}
         secondaryActiveKey={activeView}
         onSecondaryChange={handleViewChange}
         secondaryAriaLabel={`${activeWorkspace.label} SEO view`}
@@ -9467,13 +9218,10 @@ export default function SEOPage() {
         </Suspense>
       )}
       {activeView === "advisor" && <AdvisorTab />}
-      {activeView === "rankings" && <RankingsTab />}
       {activeView === "rankings-monitor" && <RankingsMonitorTab />}
       {activeView === "backlinks" && <BacklinksTab />}
       {activeView === "content-qa" && <ContentQATab />}
       {activeView === "refresh-audit" && <RefreshAuditTab />}
-      {activeView === "ai-overview" && <AIOverviewTab />}
-      {activeView === "funnel" && <FunnelTab />}
       {activeView === "geo-grid" && <GeoGridTab />}
       {activeView === "analytics" && <AnalyticsTab />}
       {activeView === "by-site" && <BySiteTab />}

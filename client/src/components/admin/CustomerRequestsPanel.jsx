@@ -30,7 +30,7 @@ function RequestPhotos({ request, detail, onLoad }) {
     return (
       <div className="mt-2">
         <div className="text-14 text-alert-fg">{detail.error}</div>
-        <Button className="mt-2 w-full sm:w-auto" variant="primary" onClick={() => onLoad(request.id)}>Retry photos</Button>
+        <Button className="mt-2 w-full sm:w-auto" variant="primary" onClick={() => onLoad(request.id)}>Retry</Button>
       </div>
     );
   }
@@ -40,7 +40,7 @@ function RequestPhotos({ request, detail, onLoad }) {
       {unavailableCount > 0 && (
         <div className="mt-2">
           <div className="text-14 text-ink-secondary">Some attached photos are unavailable.</div>
-          <Button className="mt-2 w-full sm:w-auto" variant="primary" onClick={() => onLoad(request.id)}>Retry unavailable photos</Button>
+          <Button className="mt-2 w-full sm:w-auto" variant="primary" onClick={() => onLoad(request.id)}>Retry</Button>
         </div>
       )}
       {!detail.photos?.length && <div className="text-14 text-ink-secondary mt-2">No request photos are available.</div>}
@@ -203,7 +203,7 @@ export default function CustomerRequestsPanel({ customerId }) {
             <div className="mt-3 grid grid-flow-col auto-cols-fr gap-2 sm:flex">
               {!photoDetails[r.id] && <Button variant="primary" onClick={() => loadPhotos(r.id)}>Check photos</Button>}
               <Button onClick={() => markHandled(r.id)} disabled={!!busyId}>
-                {busyId === r.id ? "Saving" : "Mark handled"}
+                {busyId === r.id ? "Saving" : "Done"}
               </Button>
             </div>
           </div>

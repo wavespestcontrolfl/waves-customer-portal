@@ -57,7 +57,7 @@ const mount = async (data) => {
 const openTerms = () => fireEvent.click(screen.getByRole('button', { name: /^Commercial terms/ }));
 const UNSAVED = 'Unsaved changes';
 const savedTerms = async () => {
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   return puts[0].proposal.commercialTerms;
 };

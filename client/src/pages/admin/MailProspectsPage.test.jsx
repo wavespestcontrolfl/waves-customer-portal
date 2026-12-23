@@ -71,8 +71,8 @@ it("opens on Homes with the intro, the four counts, the run line and one row per
   expect(screen.getByText("Get a card").nextSibling).toHaveTextContent("2");
   expect(screen.getByText("Held back", { selector: "div" }).nextSibling).toHaveTextContent("1");
   expect(screen.getByText("No card: the comparison group")).toBeInTheDocument();
-  expect(screen.getByText("Not eligible", { selector: "div" }).nextSibling).toHaveTextContent("3");
-  expect(screen.getByText("No match yet", { selector: "div" }).nextSibling).toHaveTextContent("1");
+  expect(screen.getByText("Ineligible", { selector: "div" }).nextSibling).toHaveTextContent("3");
+  expect(screen.getByText("Unmatched", { selector: "div" }).nextSibling).toHaveTextContent("1");
   expect(screen.getByText("Newest deed: Nov 20, 2026 · Last checked: Nov 21, 2026, 4:30 PM")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Homes" })).toHaveAttribute("aria-pressed", "true");
 
@@ -94,7 +94,7 @@ it("opens on Homes with the intro, the four counts, the run line and one row per
   expect(within(held).queryByText(/gowavesfl\.com/)).toBeNull(); // no slug yet: no line
   // Nothing on the screen changes data, and the live view has no reasons list.
   expect(screen.queryByRole("list", { name: "Reasons" })).toBeNull();
-  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Homes", "Not eligible", "No match yet"]);
+  expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["Homes", "Ineligible", "Unmatched"]);
 });
 
 it("the Not eligible view refetches with ?view= and shows the lot, a plain reason and the grouped reasons", async () => {
@@ -104,10 +104,10 @@ it("the Not eligible view refetches with ?view= and shows the lot, a plain reaso
   });
   renderPage();
   await screen.findByText("TESTER CAL D");
-  fireEvent.click(screen.getByRole("button", { name: "Not eligible" }));
-  const table = await screen.findByRole("table", { name: "Not eligible" });
+  fireEvent.click(screen.getByRole("button", { name: "Ineligible" }));
+  const table = await screen.findByRole("table", { name: "Ineligible" });
   expect(adminFetch).toHaveBeenLastCalledWith("/admin/prospects/mail?view=not_eligible");
-  expect(screen.getByRole("button", { name: "Not eligible" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "Ineligible" })).toHaveAttribute("aria-pressed", "true");
   expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Recorded", "Buyer", "Lot", "Reason"]);
   const company = rowOf(table, "SAMPLE HOLDINGS LLC");
   expect(within(company).getByText("LOT 3 SAMPLETON PH 1")).toBeInTheDocument();
@@ -127,8 +127,8 @@ it("the No match yet view shows its own reasons and the plain label for each cod
   });
   renderPage();
   await screen.findByText("TESTER CAL D");
-  fireEvent.click(screen.getByRole("button", { name: "No match yet" }));
-  const table = await screen.findByRole("table", { name: "No match yet" });
+  fireEvent.click(screen.getByRole("button", { name: "Unmatched" }));
+  const table = await screen.findByRole("table", { name: "Unmatched" });
   expect(within(rowOf(table, "TESTER EVE F")).getByText("No new-home permit")).toBeInTheDocument();
   expect(within(screen.getByRole("list", { name: "Reasons" })).getByText("No new-home permit: 1")).toBeInTheDocument();
 });
@@ -159,7 +159,7 @@ it("shows a plain error with Try again when the list fails, and recovers", async
   route({ "/admin/prospects/mail?view=live": () => (++calls === 1 ? reply({ error: "Could not load the mail list." }, { ok: false, status: 500 }) : reply(LIVE)) });
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the mail list.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("TESTER CAL D")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).toBeNull();
 });
@@ -170,7 +170,7 @@ it("a success answer whose body cannot be read shows Try again, and recovers", a
   route({ "/admin/prospects/mail?view=live": () => (++calls === 1 ? cutOff() : reply(LIVE)) });
   renderPage();
   expect(await screen.findByRole("alert")).toHaveTextContent("The answer could not be read.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("TESTER CAL D")).toBeInTheDocument();
 });
 
@@ -181,7 +181,7 @@ it("a late answer for the view the owner left never replaces the list shown now"
     "/admin/prospects/mail?view=unmatched": () => reply(UNMATCHED),
   });
   renderPage();
-  fireEvent.click(screen.getByRole("button", { name: "No match yet" })); // the first read stays in flight
+  fireEvent.click(screen.getByRole("button", { name: "Unmatched" })); // the first read stays in flight
   expect(await screen.findByText("TESTER EVE F")).toBeInTheDocument();
   await act(async () => {
     answerLive({ ok: true, status: 200, json: async () => LIVE }); // the first answer arrives last
@@ -205,7 +205,7 @@ it("a mailed home that is no longer eligible still shows its mailing record in t
   route({ "/admin/prospects/mail?view=not_eligible": () => reply({ ...NOT_ELIGIBLE, rows: [mailed] }), "/admin/prospects/mail?view=live": () => reply(LIVE) });
   renderPage();
   await screen.findByText("TESTER ALEX J, TESTER BEA K");
-  fireEvent.click(screen.getByRole("button", { name: "Not eligible" }));
+  fireEvent.click(screen.getByRole("button", { name: "Ineligible" }));
   expect(await screen.findByText("Mailed Nov 24, 2026 · batch b-1 · 2 typed visits")).toBeInTheDocument();
 });
 

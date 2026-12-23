@@ -21,7 +21,7 @@ const event = (id, title) => ({
   sourceName: 'Fixture feed',
 });
 
-it('clears summary loading when a queued poll supersedes dashboard re-entry', async () => {
+it('clears summary loading when a queued poll supersedes History re-entry', async () => {
   localStorage.setItem('waves_admin_token', 'fixture');
   let reads = 0;
   let finishForeground;
@@ -43,7 +43,7 @@ it('clears summary loading when a queued poll supersedes dashboard re-entry', as
   render(<MemoryRouter><NewsletterPage /></MemoryRouter>);
   await screen.findByRole('button', { name: 'History (1)' });
   fireEvent.click(screen.getByRole('button', { name: 'Automation', exact: true }));
-  fireEvent.click(screen.getByRole('button', { name: 'Dashboard', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'History (1)', exact: true }));
   await waitFor(() => expect(finishForeground).toBeTypeOf('function'));
   await screen.findByRole('button', { name: 'History (3)' });
   await act(async () => { finishForeground({ ok: true, json: async () => ({ sends: [], counts: { sent: 2 } }) }); });
@@ -63,6 +63,9 @@ it('shows a retryable upcoming-events error without a false empty state, then cl
       }
       return response({ events: [event('recovered', 'Recovered fall festival')] });
     }
+    if (requestUrl.includes('/admin/newsletter/events/')) {
+      return response({ events: [], counts: {}, sources: [] });
+    }
     if (requestUrl.includes('/admin/newsletter/sends')) {
       return response({ sends: [], counts: {} });
     }
@@ -72,11 +75,11 @@ it('shows a retryable upcoming-events error without a false empty state, then cl
     throw new Error(`Unexpected request: ${requestUrl}`);
   }));
 
-  render(<MemoryRouter><NewsletterPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage /></MemoryRouter>);
 
   expect(await screen.findByRole('alert')).toHaveTextContent('Event feed unavailable');
   expect(screen.queryByText('No upcoming events')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
   await screen.findByText('Recovered fall festival');
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -99,6 +102,9 @@ it('keeps upcoming-event cards through a failed poll and clears the error after 
       }
       return response({ events: [event('fresh', 'Fresh seafood festival')] });
     }
+    if (requestUrl.includes('/admin/newsletter/events/')) {
+      return response({ events: [], counts: {}, sources: [] });
+    }
     if (requestUrl.includes('/admin/newsletter/sends')) {
       return response({ sends: [], counts: {} });
     }
@@ -108,7 +114,7 @@ it('keeps upcoming-event cards through a failed poll and clears the error after 
     throw new Error(`Unexpected request: ${requestUrl}`);
   }));
 
-  render(<MemoryRouter><NewsletterPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage /></MemoryRouter>);
   await screen.findByText('Existing art walk');
 
   fireEvent(window, new Event('focus'));
@@ -147,6 +153,9 @@ it('ignores an older retry failure after a newer events refresh succeeds', async
       }
       return response({ events: [event('newest', 'Newest community market')] });
     }
+    if (requestUrl.includes('/admin/newsletter/events/')) {
+      return response({ events: [], counts: {}, sources: [] });
+    }
     if (requestUrl.includes('/admin/newsletter/sends')) {
       return response({ sends: [], counts: {} });
     }
@@ -156,9 +165,9 @@ it('ignores an older retry failure after a newer events refresh succeeds', async
     throw new Error(`Unexpected request: ${requestUrl}`);
   }));
 
-  render(<MemoryRouter><NewsletterPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage /></MemoryRouter>);
   expect(await screen.findByRole('alert')).toHaveTextContent('Initial event outage');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 
   await screen.findByText('Newest community market');
   await waitFor(() => expect(finishRetry).toBeTypeOf('function'));
@@ -222,7 +231,7 @@ it('History shows a failed read with retry instead of an empty list', async () =
   render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage /></MemoryRouter>);
   expect(await screen.findByText('Campaigns could not be loaded.')).toBeInTheDocument();
   expect(screen.queryByText(/No campaigns yet/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Synthetic weekly issue')).toBeInTheDocument();
   expect(screen.queryByText('Campaigns could not be loaded.')).not.toBeInTheDocument();
 });
@@ -266,7 +275,7 @@ it('a failed A/B breakdown read shows an error with retry instead of loading for
   fireEvent.click(await screen.findByRole('button', { name: 'Show A/B breakdown' }));
   expect(await screen.findByText("Couldn't load the A/B breakdown.")).toBeInTheDocument();
   expect(screen.queryByText('Loading variant breakdown…')).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(detailReads).toBe(2));
   expect(await screen.findByText('Synthetic subject B')).toBeInTheDocument();
   expect(screen.queryByText("Couldn't load the A/B breakdown.")).not.toBeInTheDocument();
@@ -285,10 +294,31 @@ it('History re-reads campaigns when it opens, so a draft saved since the last re
     if (path.endsWith('/subscribers')) return response({ subscribers: [], counts: { active: 10 } });
     return response({});
   }));
-  render(<MemoryRouter><NewsletterPage /></MemoryRouter>);
+  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=subscribers']}><NewsletterPage /></MemoryRouter>);
   await screen.findByRole('button', { name: 'History (0)' });
   saved = true; // e.g. a draft the autopilot saved after the page's last read
   fireEvent.click(screen.getByRole('button', { name: 'History (0)' }));
   expect(await screen.findByText('Synthetic saved draft')).toBeInTheDocument();
   expect(screen.queryByText(/No campaigns yet/)).not.toBeInTheDocument();
+});
+
+it.each(['/admin/newsletter', '/admin/newsletter?tab=dashboard'])('%s opens History with the figures the Dashboard had', async (link) => {
+  localStorage.setItem('waves_admin_token', 'fixture');
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    const path = String(url).split('?')[0];
+    if (path.endsWith('/sends')) {
+      return response({
+        sends: [historySend({ status: 'scheduled' }), historySend({ id: 'send-2', status: 'sent', delivered_count: 10, opened_count: 4 })],
+        counts: { sent: 1, scheduled: 2 },
+      });
+    }
+    if (path.endsWith('/subscribers')) return response({ subscribers: [], counts: { active: 1234 } });
+    return response({});
+  }));
+  render(<MemoryRouter initialEntries={[link]}><NewsletterPage /></MemoryRouter>);
+  expect(await screen.findByText('Past sends')).toBeInTheDocument();
+  expect(await screen.findByText('1,234')).toBeInTheDocument();
+  const figure = (label) => screen.getByText(label, { selector: ':not(button)' }).parentElement;
+  expect(figure('Last open rate')).toHaveTextContent('40%');
+  expect(screen.getByText('queued sends').parentElement).toHaveTextContent('2');
 });

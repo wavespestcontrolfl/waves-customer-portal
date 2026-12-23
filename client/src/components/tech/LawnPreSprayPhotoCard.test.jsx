@@ -159,7 +159,7 @@ describe('LawnPreSprayPhotoCard', () => {
     expect(unavail.textContent).toContain('Photo AI unavailable');
     expect(unavail.textContent).toContain('Photos saved for closeout');
     expect(screen.queryByTestId('lawn-prespray-photo-brief')).toBeNull();
-    expect(screen.getByRole('button', { name: 'Retry photo check' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 
     const body = JSON.parse(request.mock.calls[0][1].body);
     expect(body.photos[0].zone).toBe('close_up');

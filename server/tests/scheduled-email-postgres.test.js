@@ -27,6 +27,22 @@ jest.mock('../services/email/email-classifier', () => ({ classifyEmail: jest.fn(
 jest.mock('../services/email/email-actions', () => ({ executeAutoAction: jest.fn() }));
 jest.mock('../services/email/spam-blocker', () => ({ unblockSender: jest.fn(), manualBlockSender: jest.fn() }));
 jest.mock('../services/staff-oauth-state', () => ({}));
+// S3, reduced to a map of what was stored.
+const mockStored = new Map();
+let mockOnDelete = null;
+jest.mock('@aws-sdk/client-s3', () => ({
+  DeleteObjectCommand: class { constructor(input) { this.gone = input; } },
+  PutObjectCommand: class { constructor(input) { this.put = input; } },
+  GetObjectCommand: class { constructor(input) { this.get = input; } },
+  S3Client: class {
+    async send({ put, get, gone }) {
+      if (gone) { await mockOnDelete?.(gone.Key); if (mockStored.get(gone.Key) === 'stuck') throw new Error('S3 is down'); return mockStored.delete(gone.Key); }
+      if (put) return mockStored.set(put.Key, put.Body);
+      if (!mockStored.has(get.Key)) throw new Error('NoSuchKey');
+      return { Body: { transformToByteArray: async () => mockStored.get(get.Key) } };
+    }
+  },
+}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 // The alert lands as a notifications row carrying its dedupeKey, which is what
 // raiseMissedAlerts looks for.
@@ -44,12 +60,16 @@ const express = require('express');
 const gmail = require('../services/email/gmail-client');
 const { notifyAdmin } = require('../services/notification-service');
 const { sendDueScheduledEmails } = require('../services/email/scheduled-email-sender');
+const { deleteOldFiles } = require('../services/email/email-files');
 const { recordLeaseFreeJobEnd } = require('../utils/cron-lock');
 const migration = require('../models/migrations/20261022130000_scheduled_emails');
 const restoredMigration = require('../models/migrations/20261022150000_scheduled_emails_restored_at');
 const restoreKeyMigration = require('../models/migrations/20261022160000_scheduled_emails_restore_key');
 const sweepIndexMigration = require('../models/migrations/20261022170000_scheduled_emails_sweep_indexes');
 const cancelledIndexMigration = require('../models/migrations/20261022180000_scheduled_emails_cancelled_index_drop_restore_key');
+const copiesMigration = require('../models/migrations/20261222180000_scheduled_emails_cc_bcc');
+const forwardMigration = require('../models/migrations/20261222181000_scheduled_emails_forward');
+const filesMigration = require('../models/migrations/20261222182000_email_files');
 
 jest.setTimeout(30000);
 (SKIP ? describe.skip : describe)('scheduled emails on PostgreSQL', () => {
@@ -80,12 +100,15 @@ jest.setTimeout(30000);
     await restoreKeyMigration.up(database);
     await sweepIndexMigration.up(database);
     await cancelledIndexMigration.up(database);
+    await copiesMigration.up(database);
+    await forwardMigration.up(database);
+    await filesMigration.up(database);
     // Minimal stand-ins for the tables the sender reads beside its own.
     await database.schema.createTable('notifications', (t) => {
       t.increments('id'); t.string('recipient_type'); t.jsonb('metadata');
       t.timestamp('done_at', { useTz: true }); t.string('done_by', 64); t.text('resolution'); t.timestamp('read_at', { useTz: true });
     });
-    await database.schema.createTable('emails', (t) => { t.uuid('id').primary(); t.string('message_id'); });
+    await database.schema.createTable('emails', (t) => { t.uuid('id').primary(); t.string('message_id'); t.string('gmail_id'); t.string('subject'); t.string('from_address'); t.text('body_html'); t.timestamp('received_at'); });
     await database.schema.createTable('job_health', (t) => {
       t.string('job_name').primary(); t.timestamp('last_started_at', { useTz: true }); t.timestamp('last_finished_at', { useTz: true });
       t.integer('last_duration_ms'); t.string('last_status'); t.text('last_error'); t.timestamp('last_success_at', { useTz: true });
@@ -131,6 +154,205 @@ jest.setTimeout(30000);
     expect(await row(first.body.scheduled.id)).toMatchObject({ status: 'sent', gmail_message_id: 'gmail-fixture-1', attempts: 1 });
     expect((await sendDueScheduledEmails()).results).toEqual([]);
     expect(gmail.sendMessage).toHaveBeenCalledTimes(1);
+    expect((await call('GET', '/scheduled')).body.emails).toEqual([]);
+  });
+
+  test('Cc and Bcc are listed, and go out with the email', async () => {
+    const { body } = await queue({ cc: 'Pat Fixture <pat@example.invalid>, sam@example.invalid', bcc: 'office@example.invalid' });
+    const copies = { cc: 'pat@example.invalid, sam@example.invalid', bcc: 'office@example.invalid' };
+    expect((await call('GET', '/scheduled')).body.emails[0]).toMatchObject(copies);
+    await makeDue(body.scheduled.id);
+    gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-copies' });
+    await sendDueScheduledEmails();
+    expect(gmail.sendMessage.mock.calls[0][5]).toMatchObject(copies);
+  });
+
+  test('a scheduled forward reads the original when it goes out', async () => {
+    const forwardEmailId = randomUUID();
+    const { body } = await queue({ forwardEmailId, body: null, draftText: undefined });
+    expect((await call('GET', '/scheduled')).body.emails[0]).toMatchObject({ forwardEmailId });
+    await makeDue(body.scheduled.id);
+    await sendDueScheduledEmails();
+    expect(gmail.sendMessage).not.toHaveBeenCalled();
+    expect(await row(body.scheduled.id)).toMatchObject({ status: 'scheduled', last_error: expect.stringContaining('no longer here') });
+
+    await database('emails').insert({ id: forwardEmailId, gmail_id: 'g-original', subject: 'Original', from_address: 'pat@example.invalid', body_html: '<p>Original text</p>', received_at: new Date() });
+    await makeDue(body.scheduled.id);
+    gmail.listMessageFiles = jest.fn(async () => [{ filename: 'plan.pdf', contentType: 'application/pdf', size: 3, load: async () => Buffer.from('pdf') }]);
+    gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-forward' });
+    await sendDueScheduledEmails();
+    expect(gmail.listMessageFiles).toHaveBeenCalledWith('g-original');
+    const { forward } = gmail.sendMessage.mock.calls[0][5];
+    expect(forward.html).toContain('<p>Original text</p>');
+    expect(forward.attachments).toEqual([{ filename: 'plan.pdf', contentType: 'application/pdf', content: Buffer.from('pdf') }]);
+  });
+
+  describe('attached files', () => {
+    const attach = async (name, content = 'pdf bytes', type = 'application/pdf') => {
+      const form = new FormData();
+      form.append('file', new Blob([content], { type }), name);
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/api/admin/email/files`, { method: 'POST', body: form });
+      return { status: res.status, body: await res.json() };
+    };
+    const send = (fileIds) => call('POST', '/send', { to: 'fixture@example.invalid', subject: 'Fixture', body: 'Hi', fileIds });
+    const sentFiles = () => gmail.sendMessage.mock.calls[0][5].attachments;
+    beforeEach(() => { mockStored.clear(); gmail.sendMessage.mockResolvedValue({ id: 'gmail-fixture-files' }); });
+    afterEach(() => database('email_files').del());
+
+    test('go out with the email, in the order picked', async () => {
+      const photo = (await attach('Pl\u00e1n \u{1F98E}.jpg', 'jpg bytes', 'image/jpeg')).body.file;
+      const plan = (await attach('plan.pdf')).body.file;
+      expect(photo).toEqual({ id: expect.any(String), name: 'Pl\u00e1n \u{1F98E}.jpg', size: 9 });
+      expect((await send([plan.id, photo.id])).status).toBe(200);
+      expect(sentFiles()).toEqual([{ filename: 'plan.pdf', contentType: 'application/pdf', content: Buffer.from('pdf bytes') },
+        { filename: 'Pl\u00e1n \u{1F98E}.jpg', contentType: 'image/jpeg', content: Buffer.from('jpg bytes') }]);
+    });
+
+    test('wait with a scheduled email, and come back when it is cancelled', async () => {
+      const { file } = (await attach('plan.pdf')).body;
+      const { body } = await queue({ fileIds: [file.id] });
+      expect(body.scheduled.files).toEqual([file]);
+      expect((await cancel(body.scheduled.id)).body.draft.files).toEqual([file]);
+      const again = (await queue({ fileIds: [file.id] })).body.scheduled.id;
+      await makeDue(again);
+      await sendDueScheduledEmails();
+      expect(sentFiles()).toEqual([{ filename: 'plan.pdf', contentType: 'application/pdf', content: Buffer.from('pdf bytes') }]);
+    });
+
+    test('one that cannot be read back stops the send, now or later', async () => {
+      const { file } = (await attach('plan.pdf')).body;
+      const { id } = (await queue({ fileIds: [file.id] })).body.scheduled;
+      mockStored.clear();
+      expect(await send([file.id])).toEqual({ status: 502, body: { status: 'failed', error: 'An attached file could not be opened. Nothing was sent. Try again.' } });
+      await makeDue(id);
+      await sendDueScheduledEmails();
+      expect(gmail.sendMessage).not.toHaveBeenCalled();
+      expect((await row(id)).last_error).toContain('could not be opened');
+    });
+
+    test.each([
+      ['a file that is gone', async () => [randomUUID()], 'no longer here'],
+      ['something that is not a file', async () => ['../secrets'], 'up to 20 files'],
+      ['text in place of a list', async () => 'plan', 'up to 20 files'],
+      ['more than Gmail takes', async () => {
+        const ids = [(await attach('a.pdf')).body.file.id, (await attach('b.pdf')).body.file.id];
+        await database('email_files').update({ size: 10e6 });
+        return ids;
+      }, 'up to 18 MB'],
+    ])('%s is refused before anything is sent or queued', async (_, make, reason) => {
+      const fileIds = await make();
+      expect(await send(fileIds)).toMatchObject({ status: 400, body: { status: 'failed', error: expect.stringContaining(reason) } });
+      expect(await queue({ fileIds })).toMatchObject({ status: 400, body: { keyChecked: true, error: expect.stringContaining(reason) } });
+      expect(gmail.sendMessage).not.toHaveBeenCalled();
+    });
+
+    test('stored copies go after 30 days, unless a scheduled email still needs them', async () => {
+      const kept = {}, ids = {};
+      for (const name of ['new', 'unused', 'stuck', 'waiting', 'failed', 'takenBack', 'sent']) ids[name] = (await attach(`${name}.pdf`)).body.file.id;
+      const schedule = async (name, change) => {
+        const { scheduled } = (await queue({ fileIds: [ids[name]] })).body;
+        await database('scheduled_emails').where({ id: scheduled.id }).update(change);
+      };
+      const old = database.raw("now() - interval '31 days'");
+      await schedule('waiting', { updated_at: old });
+      await schedule('failed', { status: 'failed', updated_at: old });
+      await schedule('takenBack', { status: 'cancelled' });
+      await schedule('sent', { status: 'sent', updated_at: old });
+      await database('email_files').whereNot({ id: ids.new }).update({ created_at: old });
+      mockStored.set(`email-files/${ids.stuck}`, 'stuck');
+
+      await expect(deleteOldFiles()).rejects.toThrow('1 of 3');
+      for (const { name } of await database('email_files').select('name')) kept[name] = true;
+      // A copy that could not be deleted keeps its row, so the next night tries again.
+      expect(Object.keys(kept).sort()).toEqual(['failed.pdf', 'new.pdf', 'stuck.pdf', 'takenBack.pdf', 'waiting.pdf']);
+      expect(mockStored.size).toBe(5);
+
+      mockStored.set(`email-files/${ids.stuck}`, 'ok');
+      expect(await deleteOldFiles()).toBe(1);
+      expect(await send([ids.stuck])).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+    });
+
+    // The portal's image installs ffmpeg; a machine without it skips this one.
+    const { spawnSync } = require('child_process');
+    const ffmpeg = (...args) => spawnSync('ffmpeg', ['-v', 'error', ...args], { maxBuffer: 64e6 });
+    (ffmpeg('-version').error ? test.skip : test)('a video uploaded in parts comes back as one smaller MP4', async () => {
+      const clip = `${require('os').tmpdir()}/${randomUUID()}.mov`;
+      ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=4', '-f', 'lavfi', '-i', 'sine=d=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '10', '-metadata', 'location=+27.3-082.5/', clip);
+      const video = require('fs').readFileSync(clip);
+      require('fs').unlinkSync(clip);
+      const upload = async (bytes) => {
+        const half = Math.ceil(bytes.length / 2);
+        return [(await attach('clip.mov', bytes.subarray(0, half), 'video/quicktime')).body.file.id, (await attach('clip.mov', bytes.subarray(half), 'video/quicktime')).body.file.id];
+      };
+      const { body: { file } } = await call('POST', '/files/video', { parts: await upload(video), name: 'clip.mov', room: 1e6 });
+      expect(file.name).toBe('clip.mp4');
+      expect(file.size).toBeLessThan(1e6);
+      const made = mockStored.get(`email-files/${file.id}`);
+      expect(made.length).toBe(file.size);
+      expect(made.subarray(4, 8).toString()).toBe('ftyp');
+      expect(made.includes('+27.3')).toBe(false);
+      // The parts are gone.
+      expect(await database('email_files').select('id')).toEqual([{ id: file.id }]);
+
+      // Not a video after all: it goes as it is if it fits, and is refused if it does not.
+      const text = Buffer.from('#EXTM3U\nfile:///etc/passwd');
+      expect((await call('POST', '/files/video', { parts: await upload(text), name: 'list.mov', room: 1e6 })).body.file).toMatchObject({ name: 'list.mov', size: text.length });
+      expect((await call('POST', '/files/video', { parts: await upload(text), name: 'list.mov', room: 5 })).body).toEqual({ error: 'This video could not be made small enough. Trim it and attach it again.' });
+      expect((await call('POST', '/files/video', { parts: ['../x'], name: 'a.mov', room: 5 })).status).toBe(400);
+    });
+
+    test('a video too long to stay clear is refused with a length that fits', () => {
+      const { planVideo } = require('../services/email/email-video');
+      expect(planVideo(30, 18e6)).toEqual({ kbps: 2500, edge: 1280 });
+      expect(planVideo(240, 18e6)).toEqual({ kbps: 476, edge: 854 });
+      expect(() => planVideo(900, 18e6)).toThrow('Trim it to 5 minutes');
+      expect(() => planVideo(900, 3e6)).toThrow('Trim it to 50 seconds');
+      expect(() => planVideo(30, 1e5)).toThrow('no room left');
+    });
+
+    test('a file chosen for an email while the cleanup runs is kept, or refused if it has just gone', async () => {
+      const first = (await attach('first.pdf')).body.file.id, second = (await attach('second.pdf')).body.file.id;
+      await database('email_files').update({ created_at: database.raw("now() - interval '31 days'") });
+      await database('email_files').where({ id: first }).update({ created_at: database.raw("now() - interval '32 days'") });
+      let late;
+      mockOnDelete = async () => {
+        late = queue({ fileIds: [first] });
+        expect((await queue({ fileIds: [second] })).status).toBe(200);
+      };
+      expect(await deleteOldFiles().finally(() => { mockOnDelete = null; })).toBe(1);
+      expect(await late).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+      expect([...mockStored.keys()]).toEqual([`email-files/${second}`]);
+      expect(await database('email_files').pluck('id')).toEqual([second]);
+    });
+
+    test('a forward and the files beside it share one size limit', async () => {
+      const { file } = (await attach('plan.pdf')).body;
+      await database('email_files').update({ size: 10e6 });
+      const forwardEmailId = randomUUID();
+      await database('emails').insert({ id: forwardEmailId, gmail_id: 'g-original', received_at: new Date() });
+      gmail.listMessageFiles = jest.fn(async () => [{ filename: 'big.pdf', size: 10e6, load: async () => Buffer.from('x') }]);
+      const res = await call('POST', '/send', { to: 'fixture@example.invalid', body: 'Hi', forwardEmailId, fileIds: [file.id] });
+      expect(res.body.error).toContain('too large');
+      expect(gmail.sendMessage).not.toHaveBeenCalled();
+    });
+
+    test('a type Gmail blocks, an empty file and one over the limit are refused when picked', async () => {
+      expect(await attach('setup.EXE')).toEqual({ status: 415, body: { error: 'Gmail does not send this type of file.' } });
+      expect((await attach('empty.pdf', '')).status).toBe(400);
+      expect(await attach('huge.mov', Buffer.alloc(18 * 1024 * 1024 + 1))).toEqual({ status: 413, body: { error: 'Attachments can add up to 18 MB at most.' } });
+      expect(mockStored.size).toBe(0);
+    });
+
+    test('a name keeps its ending and loses folders', async () => {
+      expect((await attach(`C:\\papers\\${'a'.repeat(300)}.pdf`)).body.file.name).toBe(`${'a'.repeat(180)}.pdf`);
+    });
+  });
+
+  test('a bad Cc address queues nothing, and voids the key so a late copy cannot queue', async () => {
+    const clientKey = randomUUID();
+    const refused = await queue({ clientKey, cc: 'pat@example.invalid, sam' });
+    expect(refused).toEqual({ status: 400, body: { error: 'Check the Cc address "sam".', keyChecked: true } });
+    expect((await queue({ clientKey })).body.scheduled.status).toBe('cancelled');
     expect((await call('GET', '/scheduled')).body.emails).toEqual([]);
   });
 

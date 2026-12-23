@@ -28,9 +28,9 @@ postgres('never asked for a review', () => {
     ids.push(id);
     return id;
   };
-  const notDone = async (customerId, visitOutcome) => {
+  const notDone = async (customerId, visitOutcome, notes = {}) => {
     const visit = await trx('scheduled_services').where({ customer_id: customerId }).orderBy('scheduled_date', 'desc').first('id');
-    return trx('service_records').insert({ customer_id: customerId, scheduled_service_id: visit.id, service_date: day(-3), service_type: 'Pest Control', structured_notes: JSON.stringify({ visitOutcome }) });
+    return trx('service_records').insert({ customer_id: customerId, scheduled_service_id: visit.id, service_date: day(-3), service_type: 'Pest Control', structured_notes: JSON.stringify({ visitOutcome, ...notes }) });
   };
   const listed = async () => (await reviewCatchUpList()).customers.filter((row) => ids.includes(row.customerId));
 
@@ -97,6 +97,7 @@ postgres('never asked for a review', () => {
     ['an ask going out now', async () => trx('review_requests').insert({ customer_id: await customer(), token: randomUUID().replace(/-/g, ''), status: 'sending' })],
     ['scanned a review code', async () => trx('review_requests').insert({ customer_id: await customer(), token: randomUUID().replace(/-/g, ''), status: 'pending', redirected_at: new Date() })],
     ['only a visit the customer declined', async () => notDone(await customer(), 'customer_declined')],
+    ['only a visit for the office', async () => notDone(await customer(), 'completed', { internalOnlyCompletion: true })],
     ['only a visit left unfinished', async () => notDone(await customer(), 'incomplete')],
     ['asked in a text typed by hand', async () => trx('sms_log').insert({ customer_id: await customer(), direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550201', status: 'delivered', twilio_sid: `SM${randomUUID().replace(/-/g, '')}`, message_type: 'manual', message_body: 'Could you leave us a Google review? https://g.page/r/sample/review' })],
     ['a review plan running', async () => trx('review_sequences').insert({ customer_id: await customer(), status: 'active', current_step: 0, touches_sent: 0, plan: '[]', started_by: 'post_service', started_at: new Date(), next_run_at: new Date() })],

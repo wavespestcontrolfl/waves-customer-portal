@@ -67,7 +67,7 @@ describe("Unified Knowledge interactions", () => {
       .toBeInTheDocument();
 
     adminFetch.mockResolvedValueOnce({ entries: [ENTRY], total: 1 });
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }))
       .toBeInTheDocument();
@@ -129,7 +129,7 @@ describe("Unified Knowledge interactions", () => {
     surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
 
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     fireEvent.click(await screen.findByRole("button", { name: /Routing Rules/ }));
 
     expect(screen.getByText(/Tested in code/i)).toBeInTheDocument();
@@ -328,8 +328,8 @@ describe("Unified Knowledge interactions", () => {
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
 
     // Another collection before the answer: the late article does not open under it.
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Ops rules" })).toHaveAttribute("aria-current", "page"));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Rules" })).toHaveAttribute("aria-current", "page"));
     await act(async () => { answer(); });
     expect(screen.queryByText("Article from a health issue")).toBeNull();
     expect(screen.queryByRole("button", { name: "Close entry details" })).toBeNull();
@@ -396,7 +396,7 @@ describe("Unified Knowledge interactions", () => {
       expect(last).toContain("status=flagged");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(search).toHaveValue("rodent");
     expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
     await waitFor(() => {
@@ -406,7 +406,7 @@ describe("Unified Knowledge interactions", () => {
     });
 
     // Ops rules have no status: nothing is left to filter, so the Filters button goes too.
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
     expect(screen.queryByRole("button", { name: /^Filters/ })).toBeNull();
     expect(screen.getByRole("searchbox", { name: "Search knowledge base" })).toHaveValue("rodent");
@@ -468,7 +468,7 @@ describe("Unified Knowledge interactions", () => {
       : { entries: [ENTRY], total: 1 }));
     surface(<Articles showFeedback={vi.fn()} isMobile={false} canEdit />);
     await screen.findByRole("button", { name: /Rodent exclusion protocol/ });
-    fireEvent.click(screen.getByRole("button", { name: "Ops rules" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rules" }));
     await screen.findByRole("button", { name: /Mixing Rules/ });
 
     fireEvent.change(screen.getByRole("searchbox", { name: "Search knowledge base" }), { target: { value: "rules protocols" } });
@@ -535,7 +535,7 @@ describe("Unified Knowledge interactions", () => {
     for (const leave of [
       () => fireEvent.click(screen.getByRole("button", { name: /Second article/ })),
       () => fireEvent.click(screen.getByRole("button", { name: "Close entry details" })),
-      () => fireEvent.click(screen.getByRole("button", { name: "Lawn notes" })),
+      () => fireEvent.click(screen.getByRole("button", { name: "Lawn" })),
     ]) {
       leave();
       expect(await screen.findByText("Leave without saving your changes?")).toBeInTheDocument();

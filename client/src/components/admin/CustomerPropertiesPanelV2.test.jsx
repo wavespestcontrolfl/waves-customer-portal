@@ -219,7 +219,7 @@ describe('CustomerPropertiesPanelV2', () => {
     fireEvent.change(form.getByLabelText('Relationship'), { target: { value: 'family_home' } });
     fireEvent.change(form.getByLabelText('Occupancy'), { target: { value: 'rental_investment' } });
     fireEvent.change(screen.getByLabelText('Label (optional)'), { target: { value: 'Vacation rental' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(screen.getByText(/20 Oak St/)).toBeInTheDocument());
     const post = fetchMock.mock.calls.find(([, o]) => o && o.method === 'POST');
@@ -259,13 +259,13 @@ describe('CustomerPropertiesPanelV2', () => {
     await screen.findByText(/10 Palm Ave/);
     fireEvent.click(screen.getByRole('button', { name: 'Add service address' }));
     fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '10 Palm Ave' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Street, city and ZIP are required.')).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([, o]) => o && o.method === 'POST')).toBe(false);
 
     fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Naples' } });
     fireEvent.change(screen.getByLabelText('ZIP'), { target: { value: '34102' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('A property with that street already exists for this customer')).toBeInTheDocument();
   });
 
@@ -407,16 +407,16 @@ describe('CustomerPropertiesPanelV2 — review-round behaviours', () => {
     fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '20 Oak St' } });
     fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Naples' } });
     fireEvent.change(screen.getByLabelText('ZIP'), { target: { value: '34103' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('State is required as a two-letter code (e.g. FL).')).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([, o]) => o && o.method === 'POST')).toBe(false);
     // Cleared state is a visible error too — never a silent FL default.
     fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('State is required as a two-letter code (e.g. FL).')).toBeInTheDocument();
     expect(fetchMock.mock.calls.some(([, o]) => o && o.method === 'POST')).toBe(false);
     fireEvent.change(screen.getByLabelText('State'), { target: { value: 'fl' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o && o.method === 'POST')).toBe(true));
     const post = fetchMock.mock.calls.find(([, o]) => o && o.method === 'POST');
     expect(JSON.parse(post[1].body).state).toBe('FL');
@@ -445,7 +445,7 @@ describe('CustomerPropertiesPanelV2 — review-round behaviours', () => {
       fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '20 Oak St' } });
       fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Naples' } });
       fireEvent.change(screen.getByLabelText('ZIP'), { target: { value: '34103' } });
-      fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       const occ = screen.getByLabelText('Occupancy for 10 Palm Ave');
       await waitFor(() => expect(occ).toBeDisabled());
       expect(screen.getByRole('button', { name: 'Edit label for 10 Palm Ave' })).toBeDisabled();
@@ -477,7 +477,7 @@ describe('CustomerPropertiesPanelV2 — review-round behaviours', () => {
     fireEvent.change(screen.getByLabelText('Street address'), { target: { value: '10 Palm Ave' } });
     fireEvent.change(screen.getByLabelText('City'), { target: { value: 'Naples' } });
     fireEvent.change(screen.getByLabelText('ZIP'), { target: { value: '34102' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save address' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await screen.findByText(/10 Palm Ave/);
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });

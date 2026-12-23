@@ -112,6 +112,12 @@ function OpenTimesPreview() {
       { ...base, start: '11:00', end: '12:00', detourMinutes: detourMinutes + 5, technicianId: 't2', technicianName: 'Alex Tech' },
     ] });
   }
+  // A long day of equal drive times whose first hour is reached late.
+  const longDate = etDateString(addETDays(now, 1));
+  sampleDays.push({ date: longDate, status: 'open', hours: [15, 16, 17, 18, 19].map((h) => ({
+    date: longDate, start: `${h}:00`, end: `${h + 1}:00`, detourMinutes: 34, driveSource: 'google', rainTier: 0,
+    estimatedArrival: h === 15 ? '16:33' : null, technicianId: 't1', technicianName: 'Sam Tech',
+  })) });
   const [picked, setPicked] = React.useState({ date: sampleDays[0].date, start: '09:00', technicianId: 't1' });
   const openTimesAvailability = {
     openTimes: { from: etDateString(now), to: etDateString(addETDays(now, 27)) },

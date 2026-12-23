@@ -8,6 +8,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
 
 vi.mock('../../lib/completion-photo', () => ({
   prepareCompletionPhoto: vi.fn(async (file) => ({
@@ -20,15 +21,17 @@ vi.mock('../../lib/completion-photo', () => ({
 vi.setConfig({ testTimeout: 30000 });
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Photos left on the phone by an unfinished visit come back; not between tests.
+  await clearGuidedPhotoQueue('svc-ts');
   vi.restoreAllMocks();
 });
 
 const CATALOG = [
-  { id: 'merit', name: 'Merit 2F', category: 'insecticide', active_ingredient: 'Imidacloprid', tsFlags: {} },
-  { id: 'tristar', name: 'TriStar 8.5 SL', category: 'insecticide', active_ingredient: 'Acetamiprid', tsFlags: {} },
-  { id: 'distance', name: 'Distance IGR', category: 'insecticide', active_ingredient: 'Pyriproxyfen', tsFlags: {} },
+  { id: 'merit', name: 'Merit 2F', category: 'insecticide', active_ingredient: 'Imidacloprid', tsFlags: { insectFamily: true } },
+  { id: 'tristar', name: 'TriStar 8.5 SL', category: 'insecticide', active_ingredient: 'Acetamiprid', tsFlags: { insectFamily: true } },
+  { id: 'distance', name: 'Distance IGR', category: 'insecticide', active_ingredient: 'Pyriproxyfen', tsFlags: { insectFamily: true } },
   { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', tsFlags: {} },
 ];
 const VISIT = {
@@ -97,8 +100,7 @@ const completeBody = async (request) => {
 async function readyVisit(request) {
   await openSheet(request);
   await addPhoto('Front beds', 'front.jpg');
-  await addPhoto('Back or side landscape', 'back.jpg');
-  tick('Good');
+  await addPhoto('Palm or feature plant', 'palm.jpg');
 }
 // A product on the visit: tap its tile, then fill its amount.
 async function useProduct(name, amount = '2') {
@@ -127,25 +129,39 @@ describe('gate off', () => {
 });
 
 describe('the block', () => {
-  test('unanswered by default, never required: no types, nothing sent', async () => {
+  test('shown only with an insecticide on the visit; unanswered is never required and sends nothing', async () => {
     const request = makeRequest();
     await readyVisit(request);
+    await useProduct('Chelated Iron Plus');
+    expect(screen.queryByText('Live insects found?')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
+    await useProduct('Merit 2F');
     expect(screen.getByRole('heading', { name: 'Live insects found?' })).toBeTruthy();
     expect(pressed('Yes')).toBe('false');
     expect(pressed('No')).toBe('false');
     expect(screen.queryByRole('button', { name: 'Armored scale' })).toBeNull();
-    await useProduct('Chelated Iron Plus');
+    const body = await completeBody(request);
+    expect(JSON.stringify(body)).not.toContain('pestCheck');
+  });
+
+  test('an answer goes with its insecticide: take the product off and nothing is sent', async () => {
+    const request = makeRequest();
+    await readyVisit(request);
+    await useProduct('Merit 2F');
+    tick('No');
+    fireEvent.click(screen.getByRole('button', { name: /^Merit 2F/ }));
+    expect(screen.queryByText('Live insects found?')).toBeNull();
     const body = await completeBody(request);
     expect(JSON.stringify(body)).not.toContain('pestCheck');
   });
 
   test('Yes shows the six chips; tapping Yes again goes back to unanswered', async () => {
     await openSheet();
+    await useProduct('Merit 2F');
     tick('Yes');
     for (const label of ['Armored scale', 'Soft scale', 'Whitefly', 'Caterpillars', 'Mites']) {
       expect(screen.getByRole('button', { name: label })).toBeTruthy();
     }
-    // "Other" is also a plant group and an area: this one sits under its own heading.
     const group = screen.getByRole('heading', { name: 'Target found' }).closest('section');
     expect(within(group).getAllByRole('button').map((b) => b.textContent)).toEqual([
       'Armored scale', 'Soft scale', 'Whitefly', 'Caterpillars', 'Mites', 'Other',
@@ -157,7 +173,7 @@ describe('the block', () => {
   test('Yes with picks rides the body as treeShrubReview.pestCheck', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    await useProduct('Chelated Iron Plus');
+    await useProduct('Merit 2F');
     tick('Yes');
     tick('Mites');
     tick('Whitefly');
@@ -169,7 +185,7 @@ describe('the block', () => {
   test('No rides the body with no types', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    await useProduct('Chelated Iron Plus');
+    await useProduct('Merit 2F');
     tick('No');
     const body = await completeBody(request);
     expect(body.treeShrubReview.pestCheck).toEqual({ liveInsectsFound: false, insectTypes: [] });
@@ -216,12 +232,6 @@ describe('the Merit rule', () => {
     expect(completeButton().disabled).toBe(false);
   });
 
-  test('Merit left off the visit never triggers it', async () => {
-    await readyVisit();
-    tick('Yes');
-    tick('Armored scale');
-    expect(screen.queryByText(MERIT_LINE)).toBeNull();
-  });
 });
 
 describe('the Distance scale hold', () => {
@@ -249,34 +259,19 @@ describe('treatment evidence', () => {
     await readyVisit();
     await useProduct('TriStar 8.5 SL');
     tick('No');
-    fireEvent.change(screen.getByLabelText('Label-supported preventive reason'), { target: { value: 'Routine calendar treatment.' } });
     expect(screen.getByText('TriStar requires a live target and stage. Remove the treatment or record what was found.', { selector: '[role="alert"]' })).toBeTruthy();
     expect(completeButton().disabled).toBe(false);
   });
 
-  test('No with a systemic treatment warns when preventive reason is missing and records it when entered', async () => {
+  test('No with a systemic treatment asks for no reason', async () => {
     const request = makeRequest();
     await readyVisit(request);
     await useProduct('Merit 2F');
     tick('No');
-    expect(screen.getByText('Enter the label-supported preventive reason before recording an insect treatment.', { selector: '[role="alert"]' })).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    fireEvent.change(screen.getByLabelText('Label-supported preventive reason'), { target: { value: 'Spring systemic timing supported by the label and property history.' } });
-    expect(screen.queryByText(/Enter the label-supported preventive reason/)).toBeNull();
-    expect(completeButton().disabled).toBe(false);
+    expect(screen.queryByLabelText(/preventive reason/i)).toBeNull();
+    expect(screen.queryByText(/preventive reason/i)).toBeNull();
     const body = await completeBody(request);
-    expect(body.treeShrubReview.pestCheck).toEqual({
-      liveInsectsFound: false,
-      insectTypes: [],
-      preventiveReason: 'Spring systemic timing supported by the label and property history.',
-    });
+    expect(body.treeShrubReview.pestCheck).toEqual({ liveInsectsFound: false, insectTypes: [] });
   });
 
-  test('No with an ordinary product remains scout-only evidence and does not hold', async () => {
-    await readyVisit();
-    await useProduct('Chelated Iron Plus');
-    tick('No');
-    expect(screen.getByText('Leave products off for a scout-only visit.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-  });
 });

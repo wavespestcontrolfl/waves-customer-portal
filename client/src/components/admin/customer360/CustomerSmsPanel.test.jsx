@@ -5,7 +5,6 @@ import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from "@
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CustomerSmsPanel, { CustomerSmsProvider, useCustomerSms } from "./CustomerSmsPanel";
-import { buildScheduleQuickReplies } from "../../../lib/scheduleQuickReplies";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { UNREAD_CHANGED_EVENT } from "../../../hooks/useUnreadConversations";
 
@@ -300,7 +299,7 @@ describe("CustomerSmsPanel", () => {
     render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} onSent={onSent} />);
     const box = await screen.findByLabelText(/Message to Avery Sample/);
     fireEvent.change(box, { target: { value: "Hello there" } });
-    const button = screen.getByRole("button", { name: "Send text" });
+    const button = screen.getByRole("button", { name: "Send" });
     fireEvent.click(button);
     fireEvent.click(button);
     const sends = () => adminFetch.mock.calls.filter(([p]) => p === "/admin/communications/sms");
@@ -340,7 +339,7 @@ describe("CustomerSmsPanel", () => {
     // fireEvent answers true when nothing stopped the key: the box adds its own line.
     expect(fireEvent.keyDown(box, { key: "Enter" })).toBe(true);
     expect(sends()).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(sends()).toHaveLength(1));
   });
 
@@ -373,7 +372,7 @@ describe("CustomerSmsPanel", () => {
     const onSent = vi.fn();
     render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} onSent={onSent} />);
     fireEvent.change(await screen.findByLabelText(/Message to Avery/), { target: { value: "Retain this" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText("Messaging disabled")).toBeInTheDocument();
     expect(screen.getByLabelText(/Message to Avery/)).toHaveValue("Retain this");
     expect(onSent).not.toHaveBeenCalled();
@@ -397,7 +396,7 @@ describe("CustomerSmsPanel", () => {
     const onSent = vi.fn();
     render(<CustomerSmsPanel customer={{ firstName: "QA lead", phone: "+19415550103" }} leadId="lead-qa" open onClose={vi.fn()} onSent={onSent} />);
     fireEvent.change(await screen.findByLabelText("Message to QA lead"), { target: { value: "Hello lead" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(onSent).toHaveBeenCalledTimes(1));
     const sent = adminFetch.mock.calls.find(([path]) => path.endsWith("/send-sms"));
     expect(sent[0]).toBe("/admin/leads/lead-qa/send-sms");
@@ -412,7 +411,7 @@ describe("CustomerSmsPanel", () => {
     const onSent = vi.fn();
     render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={onClose} onSent={onSent} />);
     fireEvent.change(await screen.findByLabelText(/Message to Avery/), { target: { value: "One request only" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     const close = screen.getByRole("button", { name: "Close messages" });
     expect(close).toBeDisabled();
     fireEvent.click(close);
@@ -444,7 +443,7 @@ describe("CustomerSmsPanel", () => {
     fireEvent.change(box, { target: { value: "Hi Avry, see you Friday." } });
     expect(await screen.findByText("Record says Avery")).toBeInTheDocument();
     expect(nameChecks).toEqual([{ id: "cust-a", text: "Hi Avry, see you Friday." }]);
-    expect(screen.getByRole("button", { name: "Send text" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
     expect(box).toHaveValue("Hi Avry, see you Friday.");
     fireEvent.click(screen.getByRole("button", { name: "Change to Avery" }));
     expect(box).toHaveValue("Hi Avery, see you Friday.");
@@ -575,7 +574,7 @@ describe("CustomerSmsPanel", () => {
       expect(backdrop).toBeInTheDocument();
 
       fireEvent.change(screen.getByLabelText(/Message to Avery/), { target: { value: "Heading over" } });
-      fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+      fireEvent.click(screen.getByRole("button", { name: "Send" }));
       fireEvent.click(backdrop);
       expect(onClose).not.toHaveBeenCalled();
 
@@ -612,80 +611,14 @@ describe("CustomerSmsPanel", () => {
     expect(document.querySelector('div[aria-hidden="true"]')).toBeInTheDocument();
   });
 
-  it("renders no quick-reply chips by default (Leads, Estimates, Customer 360 stay unchanged)", async () => {
+  it("shows no quick-reply chips and gives a long or multi-line draft a taller box", async () => {
     adminFetch.mockResolvedValue({ comms: [] });
-    render(<CustomerSmsPanel customer={CUSTOMER_A} open onClose={vi.fn()} />);
-    await screen.findByLabelText(/Message to Avery Sample/);
+    render(<CustomerSmsPanel customer={CUSTOMER_A} layout="sheet" open onClose={vi.fn()} />);
+    const box = await screen.findByLabelText(/Message to Avery Sample/);
     expect(screen.queryByRole("group", { name: "Quick replies" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Running behind" })).not.toBeInTheDocument();
-  });
-
-  it("fills, swaps, appends, persists draft, keeps focus off the textarea, and never sends on quick-reply tap", async () => {
-    adminFetch.mockResolvedValue({ comms: [] });
-    const chips = buildScheduleQuickReplies("Avery");
-    render(
-      <CustomerSmsPanel
-        customer={CUSTOMER_A}
-        quickReplies={chips}
-        layout="sheet"
-        open
-        onClose={vi.fn()}
-      />,
-    );
-    const box = await screen.findByLabelText(/Message to Avery Sample/);
-    expect(screen.getByRole("group", { name: "Quick replies" })).toBeInTheDocument();
-
-    const behindBtn = screen.getByRole("button", { name: "Running behind" });
-    const gateBtn = screen.getByRole("button", { name: "Gate locked" });
-    const dogBtn = screen.getByRole("button", { name: "Dog outside" });
-
-    // Empty box -> full text; textarea does not steal focus (mobile keyboard stays down).
-    fireEvent.click(behindBtn);
-    expect(box).toHaveValue(chips[0].fullText);
-    expect(document.activeElement).not.toBe(box);
-    expect(behindBtn).toHaveAttribute("aria-pressed", "true");
-    expect(sessionStorage.getItem("c360:sms-draft:staff-a:cust-a")).toBe(chips[0].fullText);
-
-    // Untouched chip -> swap cleanly to new chip.
-    fireEvent.click(gateBtn);
-    expect(box).toHaveValue(chips[1].fullText);
-    expect(gateBtn).toHaveAttribute("aria-pressed", "true");
-    expect(behindBtn).toHaveAttribute("aria-pressed", "false");
+    expect(box).toHaveAttribute("rows", "2");
+    fireEvent.change(box, { target: { value: "Line 1\nLine 2" } });
     expect(box).toHaveAttribute("rows", "4");
-
-    // Edited / typed text -> append body without greeting on a new line, without wiping edits.
-    const edited = `${chips[1].fullText} Thanks!`;
-    fireEvent.change(box, { target: { value: edited } });
-    fireEvent.click(dogBtn);
-    expect(box).toHaveValue(`${edited}\n${chips[2].body}`);
-    expect(sessionStorage.getItem("c360:sms-draft:staff-a:cust-a")).toBe(`${edited}\n${chips[2].body}`);
-
-    // Re-tapping an already-appended chip does not duplicate it.
-    fireEvent.click(dogBtn);
-    expect(box).toHaveValue(`${edited}\n${chips[2].body}`);
-
-    // Guard assertion: tapping chips never triggers a send request.
-    expect(adminFetch.mock.calls.some(([p]) => p === "/admin/communications/sms")).toBe(false);
-    expect(adminFetch.mock.calls.some(([p]) => p.endsWith("/send-sms"))).toBe(false);
-  });
-
-  it("disables quick-reply chips while a send is in flight", async () => {
-    const pending = deferred();
-    adminFetch.mockImplementation((path) => (path.endsWith("/sms") ? pending.promise : Promise.resolve({ comms: [] })));
-    const chips = buildScheduleQuickReplies("Avery");
-    render(<CustomerSmsPanel customer={CUSTOMER_A} quickReplies={chips} layout="sheet" open onClose={vi.fn()} />);
-    const box = await screen.findByLabelText(/Message to Avery Sample/);
-    fireEvent.click(screen.getByRole("button", { name: "Running behind" }));
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
-
-    const gateBtn = screen.getByRole("button", { name: "Gate locked" });
-    expect(gateBtn).toBeDisabled();
-    fireEvent.click(gateBtn);
-    expect(box).toHaveValue(chips[0].fullText);
-
-    await act(async () => pending.resolve({ sent: true, providerMessageId: "SMcccccccccccccccccccccccccccccccc" }));
-    await waitFor(() => expect(box).toHaveValue(""));
-    expect(gateBtn).not.toBeDisabled();
   });
 
   it("pins mobile sheet to visual viewport on composer focus, delays blur collapse, blurs on close, and keeps Send tap from blurring", async () => {
@@ -694,7 +627,7 @@ describe("CustomerSmsPanel", () => {
     adminFetch.mockResolvedValue({ comms: [] });
     const onClose = vi.fn();
     try {
-      render(<CustomerSmsPanel customer={CUSTOMER_A} quickReplies={buildScheduleQuickReplies("Avery")} layout="sheet" open onClose={onClose} />);
+      render(<CustomerSmsPanel customer={CUSTOMER_A} layout="sheet" open onClose={onClose} />);
       const dialog = await screen.findByRole("dialog", { name: "Messages with Avery Sample" });
       const box = screen.getByLabelText(/Message to Avery Sample/);
       const composer = dialog.querySelector(".customer-sms-composer");
@@ -713,7 +646,7 @@ describe("CustomerSmsPanel", () => {
 
       // Mousedown on Send prevents blur so a tap never drops mid-re-layout.
       fireEvent.change(box, { target: { value: "Heading over" } });
-      const sendBtn = screen.getByRole("button", { name: "Send text" });
+      const sendBtn = screen.getByRole("button", { name: "Send" });
       const downEvt = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
       sendBtn.dispatchEvent(downEvt);
       expect(downEvt.defaultPrevented).toBe(true);
@@ -735,48 +668,6 @@ describe("CustomerSmsPanel", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("shows scroll affordances when quick replies overflow, scrolls on arrow click/wheel, resets on customer switch, and uses two rows above 6 chips", async () => {
-    adminFetch.mockResolvedValue({ comms: [] });
-    const manyChips = Array.from({ length: 8 }, (_, idx) => ({
-      id: `chip_${idx}`,
-      label: `Option ${idx + 1}`,
-      body: `Body ${idx + 1}.`,
-      fullText: `Hi Avery, it's Waves. Body ${idx + 1}.`,
-    }));
-    const { rerender } = render(
-      <CustomerSmsPanel customer={CUSTOMER_A} quickReplies={manyChips} layout="sheet" open onClose={vi.fn()} />,
-    );
-    const strip = await screen.findByRole("group", { name: "Quick replies" });
-    expect(strip).toHaveClass("quick-reply-strip--two-row");
-
-    Object.defineProperty(strip, "clientWidth", { configurable: true, value: 300 });
-    Object.defineProperty(strip, "scrollWidth", { configurable: true, value: 900 });
-    strip.scrollLeft = 0;
-    fireEvent.scroll(strip);
-
-    const rightArrow = screen.getByRole("button", { name: "Scroll quick replies right" });
-    expect(screen.queryByRole("button", { name: "Scroll quick replies left" })).not.toBeInTheDocument();
-
-    // Vertical wheel translates to horizontal scroll without blurring or sending.
-    const wheelEvt = new WheelEvent("wheel", { deltaY: 120, deltaX: 0, bubbles: true, cancelable: true });
-    strip.dispatchEvent(wheelEvt);
-    expect(strip.scrollLeft).toBe(120);
-    expect(wheelEvt.defaultPrevented).toBe(true);
-    fireEvent.scroll(strip);
-    expect(screen.getByRole("button", { name: "Scroll quick replies left" })).toBeInTheDocument();
-
-    // Right arrow advances scrollLeft; mousedown prevents focus loss.
-    const arrowDown = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
-    rightArrow.dispatchEvent(arrowDown);
-    expect(arrowDown.defaultPrevented).toBe(true);
-    fireEvent.click(rightArrow);
-    expect(strip.scrollLeft).toBeGreaterThan(120);
-
-    // Switching customer resets scrollLeft back to 0.
-    rerender(<CustomerSmsPanel customer={CUSTOMER_B} quickReplies={manyChips} layout="sheet" open onClose={vi.fn()} />);
-    await waitFor(() => expect(strip.scrollLeft).toBe(0));
   });
 
   it("refuses to render or fetch for a technician without a customerId (never queries log?phone=)", async () => {
@@ -826,7 +717,7 @@ describe("CustomerSmsPanel", () => {
       "/admin/communications?thread=cust-a&fromNumber=%2B19412975749#tab=sms",
     );
     fireEvent.change(screen.getByLabelText(/Message to Avery Sample/), { target: { value: "Calling you back shortly" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     await waitFor(() => {
       const sendCall = adminFetch.mock.calls.find(([p]) => p === "/admin/communications/sms");
       expect(sendCall).toBeTruthy();
@@ -864,7 +755,7 @@ describe("CustomerSmsPanel", () => {
     );
     const box = screen.getByLabelText("Message to Customer");
     fireEvent.change(box, { target: { value: "Missed your call" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     expect(await screen.findByText(/shown only on a Waves website/)).toBeInTheDocument();
     expect(box).toHaveValue("Missed your call");
   });
@@ -983,7 +874,7 @@ describe("CustomerSmsProvider (Phase 3 shell host)", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Launch SMS" }));
     fireEvent.change(await screen.findByLabelText(/Message to Avery/), { target: { value: "Do not double send" } });
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
 
     // Route changes mid-send -> panel stays mounted.
     rerender(
@@ -1001,7 +892,7 @@ describe("CustomerSmsProvider (Phase 3 shell host)", () => {
     // Retry succeeds after another route change -> closes once settled.
     const secondSend = deferred();
     adminFetch.mockImplementation((path) => (path === "/admin/communications/sms" ? secondSend.promise : Promise.resolve({ comms: [] })));
-    fireEvent.click(screen.getByRole("button", { name: "Send text" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
     rerender(
       <CustomerSmsProvider isAdmin userId="staff-a" routePathname="/admin/reviews" routeKey="/admin/reviews" navigationType="PUSH">
         <Harness />

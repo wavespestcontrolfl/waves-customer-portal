@@ -16,7 +16,6 @@ import TimeTrackingPage from "./TimeTrackingPage";
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/useTechPayStubs", () => ({ default: () => ({ status: "off" }) }));
-vi.mock("../../hooks/useTechScoreboardAvailability", () => ({ default: () => ({ status: "off" }) }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -85,7 +84,7 @@ describe("archived staff documents", () => {
     expect(screen.queryByText("Vehicle policy")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Archive / })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Upload document" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Restore Old uniform policy" }));
     expect(await screen.findByText("No archived documents")).toBeInTheDocument();

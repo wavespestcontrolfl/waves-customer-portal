@@ -23,6 +23,7 @@ vi.mock("../../lib/fieldView", async (importOriginal) => ({
     return () => { readinessStore.listeners.delete(listener); };
   },
 }));
+vi.mock("../../lib/fieldViewRole", async (importOriginal) => ({ ...(await importOriginal()), reloadAdmin: vi.fn() }));
 vi.mock("../../hooks/useFeatureFlag", () => ({
   useFeatureFlag: () => false,
   refetchFlags: vi.fn(),
@@ -30,24 +31,26 @@ vi.mock("../../hooks/useFeatureFlag", () => ({
 
 import MorePage from "./MorePage";
 import { warmFieldViewLanding } from "../../lib/fieldView";
+import { reloadAdmin } from "../../lib/fieldViewRole";
 import { AdminNavigationProvider } from '../../hooks/useAdminNavigation';
-import { clearEmailDrafts, loadEmailDrafts, setEmailSending, updateEmailDrafts } from "../../lib/emailDrafts";
+import { clearEmailDrafts, holdEmail, loadEmailDrafts, setEmailSending, updateEmailDrafts } from "../../lib/emailDrafts";
 import { readLastAdminRoute, saveLastAdminRoute } from "../../lib/lastAdminRoute";
 
-function renderMore(role = "admin", navigation = true, name) {
+function renderMore(role = "admin", navigation = true, name, extra = {}) {
   return render(
     <MemoryRouter initialEntries={["/admin/more"]}>
       <Routes>
-        <Route element={<AdminNavigationProvider user={{ id: 'fixture', role }} enabled={navigation}><Outlet context={{ user: { role, name } }} /></AdminNavigationProvider>}>
+        <Route element={<AdminNavigationProvider user={{ id: 'fixture', role, ...extra }} enabled={navigation}><Outlet context={{ user: { role, name, ...extra } }} /></AdminNavigationProvider>}>
           <Route path="/admin/more" element={<MorePage />} />
         </Route>
         <Route path="/admin/login" element={<div>Signed out</div>} />
+        <Route path="/admin/email" element={<div>Email page</div>} />
       </Routes>
     </MemoryRouter>,
   );
 }
 
-afterEach(() => { cleanup(); clearEmailDrafts(); localStorage.clear(); warmFieldViewLanding.mockClear(); readinessStore.value = null; });
+afterEach(() => { cleanup(); clearEmailDrafts(); localStorage.clear(); warmFieldViewLanding.mockClear(); reloadAdmin.mockClear(); readinessStore.value = null; });
 
 describe("MorePage — the compact phone Menu", () => {
   it('shows 5 business groups, Agents, and Settings with no Quick access section, raw settings leaves, or UI flags', () => {
@@ -72,7 +75,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.getAllByRole('link').filter((link) => link.getAttribute('href') === '/admin/invoices')).toHaveLength(1);
 
     fireEvent.click(screen.getByRole('button', { name: 'Field', exact: true }));
-    expect(screen.getByRole('link', { name: 'Today', exact: true })).toHaveAttribute('href', '/admin/today');
+    expect(screen.getByRole('link', { name: 'Time clock and truck check', exact: true })).toHaveAttribute('href', '/admin/today');
     expect(screen.getByRole('link', { name: 'Assessments', exact: true })).toHaveAttribute('href', '/admin/lawn-assessments?tab=field');
 
     fireEvent.click(screen.getByRole('button', { name: 'Sales', exact: true }));
@@ -80,7 +83,7 @@ describe("MorePage — the compact phone Menu", () => {
     expect(screen.queryByRole('link', { name: 'Gate codes', exact: true })).not.toBeInTheDocument();
   });
 
-  it("shows plain group headings with no descriptions, keeps Recruiting in Team with tree connectors, and leaves Settings unselected on Menu", () => {
+  it("shows plain group headings with no descriptions, keeps Staff in Team with tree connectors, and leaves Settings unselected on Menu", () => {
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     expect(screen.getByRole("link", { name: "Settings" })).not.toHaveAttribute("aria-current");
@@ -98,12 +101,12 @@ describe("MorePage — the compact phone Menu", () => {
     fireEvent.click(team);
     expect(team).toHaveAttribute("aria-expanded", "true");
     expect(team.closest(".admin-nav-group-header")).toHaveClass("admin-nav-group-open");
-    const teamRecruiting = groups.getByRole("link", { name: "Recruiting" });
-    expect(teamRecruiting).toHaveAttribute("href", "/admin/recruiting");
-    expect(teamRecruiting.closest("li")).toHaveClass("admin-nav-child-item");
-    expect(teamRecruiting.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
+    const teamStaff = groups.getByRole("link", { name: "Staff" });
+    expect(teamStaff).toHaveAttribute("href", "/admin/timetracking");
+    expect(teamStaff.closest("li")).toHaveClass("admin-nav-child-item");
+    expect(teamStaff.querySelector("svg.admin-nav-child-icon")).toHaveAttribute("aria-hidden", "true");
     fireEvent.click(team);
-    expect(groups.queryByRole("link", { name: "Recruiting" })).toBeNull();
+    expect(groups.queryByRole("link", { name: "Staff" })).toBeNull();
   });
 
   it("does not highlight pinned Settings while Menu is current", () => {
@@ -114,14 +117,14 @@ describe("MorePage — the compact phone Menu", () => {
   });
 
   it("renders saved pins in order inside Pinned pages without a Quick access section or changing stored pins", () => {
-    const pins = ["assessments", "invoices", "recruiting"];
+    const pins = ["assessments", "invoices", "referrals"];
     localStorage.setItem("waves_admin_navigation:fixture", JSON.stringify({ version: 2, pins }));
     renderMore();
     expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
     const pinned = within(screen.getByRole("group", { name: "Pinned pages" }));
     const links = pinned.getAllByRole("link");
     expect(links.map((link) => link.getAttribute("href"))).toEqual([
-      "/admin/lawn-assessments?tab=field", "/admin/invoices", "/admin/recruiting",
+      "/admin/lawn-assessments?tab=field", "/admin/invoices", "/admin/referrals",
     ]);
     expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).pins).toEqual(pins);
   });
@@ -222,99 +225,67 @@ describe("MorePage — the compact phone Menu", () => {
     expect(leaving.defaultPrevented).toBe(false);
   });
 
+  it.each([[true, "Signed out"], [false, "Email page"]])("signs out only after a held email is settled (sent: %s)", async (sent, page) => {
+    localStorage.setItem("waves_admin_token", "fixture-token");
+    let settle;
+    holdEmail(loadEmailDrafts("fixture-owner"), "reply:a", () => new Promise((resolve) => { settle = resolve; }));
+    renderMore();
+    fireEvent.click(screen.getByRole("button", { name: "Sign Out" }));
+    expect(localStorage.getItem("waves_admin_token")).toBe("fixture-token");
+    settle(sent);
+    expect(await screen.findByText(page)).toBeInTheDocument();
+    expect(localStorage.getItem("waves_admin_token")).toBe(sent ? null : "fixture-token");
+  });
+
   describe("Field view switch", () => {
-    it("shows for an admin, off by default, and swaps Today and Quotes between groups when toggled", () => {
+    const fieldSwitch = () => screen.getByRole("switch", { name: "Field view" });
+    const savedSwitch = () => JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).fieldView;
+    const notReady = () => screen.queryByText(/Not saved on this phone for no signal yet/);
+    const answer = (value) => act(() => { readinessStore.set(value); });
+
+    it("is off by default for an admin; turning it on saves it and loads the app again", () => {
       renderMore("admin");
-      const toggle = screen.getByRole("switch", { name: "Field view" });
-      expect(toggle).toHaveAttribute("aria-checked", "false");
-      expect(screen.getByText("Opens on Today. Today replaces Quotes on the bottom bar.")).toBeInTheDocument();
+      expect(fieldSwitch()).toHaveAttribute("aria-checked", "false");
+      expect(screen.getByText(/See Waves as a technician does/)).toBeInTheDocument();
+      answer(false);
+      expect(notReady()).toBeNull();
+      fireEvent.click(fieldSwitch());
+      expect(savedSwitch()).toBe(true);
+      expect(reloadAdmin).toHaveBeenCalledTimes(1);
+    });
 
-      fireEvent.click(screen.getByRole("button", { name: "Field", exact: true }));
-      fireEvent.click(screen.getByRole("button", { name: "Sales", exact: true }));
-      expect(screen.getByRole("link", { name: "Today", exact: true })).toHaveAttribute("href", "/admin/today");
-      expect(screen.queryByRole("link", { name: "Quotes", exact: true })).not.toBeInTheDocument();
+    it("in Field view shows a technician's menu, says so, and turns off again", () => {
+      renderMore("technician", true, "Fixture Admin", { fieldView: true });
+      expect(fieldSwitch()).toHaveAttribute("aria-checked", "true");
+      expect(screen.getByText("Admin, in Field view")).toBeInTheDocument();
+      expect(screen.queryByRole("link", { name: "Agents" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Money" })).toBeNull();
+      fireEvent.click(fieldSwitch());
+      expect(savedSwitch()).toBe(false);
+      expect(reloadAdmin).toHaveBeenCalledTimes(1);
+    });
 
-      fireEvent.click(toggle);
-      expect(screen.getByRole("switch", { name: "Field view" })).toHaveAttribute("aria-checked", "true");
-      expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).fieldView).toBe(true);
-      expect(screen.queryByRole("region", { name: "Quick access" })).toBeNull();
-      expect(screen.queryByRole("link", { name: "Recruiting" })).toBeNull();
-      expect(screen.getByRole("link", { name: "Quotes", exact: true })).toHaveAttribute("href", "/admin/pipeline");
-      expect(screen.queryByRole("link", { name: "Today", exact: true })).not.toBeInTheDocument();
-      for (const link of within(screen.getByRole("region", { name: "System" })).getAllByRole("link")) {
-        expect(link).not.toHaveAttribute("aria-current");
-      }
-      fireEvent.click(screen.getByRole("switch", { name: "Field view" }));
-      expect(JSON.parse(localStorage.getItem("waves_admin_navigation:fixture")).fieldView).toBe(false);
+    it("a technician login has no switch", () => {
+      renderMore("technician");
+      expect(screen.queryByRole("switch", { name: "Field view" })).toBeNull();
     });
 
     it("says why the switch did not move when this phone cannot save it", () => {
       renderMore("admin");
       const spy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("QuotaExceededError"); });
-      try {
-        fireEvent.click(screen.getByRole("switch", { name: "Field view" }));
-      } finally { spy.mockRestore(); }
-      expect(screen.getByRole("switch", { name: "Field view" })).toHaveAttribute("aria-checked", "false");
+      try { fireEvent.click(fieldSwitch()); } finally { spy.mockRestore(); }
+      expect(fieldSwitch()).toHaveAttribute("aria-checked", "false");
       expect(screen.getByText("Not saved on this phone: its storage is full or blocked. Field view stays off.")).toHaveAttribute("role", "alert");
-      expect(warmFieldViewLanding).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByRole("switch", { name: "Field view" }));
-      expect(screen.getByRole("switch", { name: "Field view" })).toHaveAttribute("aria-checked", "true");
-      expect(screen.queryByText(/Not saved on this phone/)).not.toBeInTheDocument();
+      expect(reloadAdmin).not.toHaveBeenCalled();
     });
 
-    const rowTries = () => warmFieldViewLanding.mock.calls.filter(([options]) => options?.again === true).length;
-    const answer = (value) => act(() => { readinessStore.set(value); });
-    const notReady = () => screen.queryByText("Today is not ready for no signal yet. Open Today once with signal.");
-
-    it("turning it on readies Today's code, and says nothing when that worked", async () => {
-      renderMore("admin");
-      await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Field view" })); });
-      expect(rowTries()).toBe(1);
-      answer(true);
-      expect(notReady()).not.toBeInTheDocument();
-      await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Field view" })); });
-      expect(rowTries()).toBe(1);
-    });
-
-    it("says when Today's code is not on the phone, until the switch turns off", async () => {
-      renderMore("admin");
-      await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Field view" })); });
+    it("says when the phone does not hold Today for no signal, and clears the line once it does", () => {
+      renderMore("technician", true, "Fixture Admin", { fieldView: true });
+      expect(notReady()).toBeNull();
       answer(false);
       expect(notReady()).toHaveAttribute("role", "status");
-      fireEvent.click(screen.getByRole("switch", { name: "Field view" }));
-      expect(notReady()).not.toBeInTheDocument();
-    });
-
-    it("shows the newest try's answer: a try that runs, or one that worked, clears the line", async () => {
-      renderMore("admin");
-      await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Field view" })); });
-      answer(false);
-      expect(notReady()).toBeInTheDocument();
-      answer(null);
-      expect(notReady()).not.toBeInTheDocument();
-      answer(false);
       answer(true);
-      expect(notReady()).not.toBeInTheDocument();
-    });
-
-    it("says nothing while the switch is off, also when another tab turned it off", async () => {
-      renderMore("admin");
-      answer(false);
-      expect(notReady()).not.toBeInTheDocument();
-      await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Field view" })); });
-      expect(notReady()).toBeInTheDocument();
-      const key = "waves_admin_navigation:fixture";
-      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), fieldView: false }));
-      act(() => { window.dispatchEvent(new StorageEvent("storage", { key })); });
-      expect(screen.getByRole("switch", { name: "Field view" })).toHaveAttribute("aria-checked", "false");
-      expect(notReady()).not.toBeInTheDocument();
-    });
-
-    it("says nothing when this page cannot tell (the dev server has no file list)", async () => {
-      renderMore("admin");
-      await act(async () => { fireEvent.click(screen.getByRole("switch", { name: "Field view" })); });
-      expect(rowTries()).toBe(1);
-      expect(notReady()).not.toBeInTheDocument();
+      expect(notReady()).toBeNull();
     });
   });
 });

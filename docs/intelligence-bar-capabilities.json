@@ -6365,7 +6365,7 @@
       "module": "EstimatesPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 1777,
+        "line": 2775,
         "handler": "EstimatePipelineViewV2"
       },
       "operation": {
@@ -6373,8 +6373,12 @@
         "endpoint": "/admin/estimates",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "eh9SAbroEZXWFeL9jffcPEh61HC3d1oN38tLwrSyDlM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "-4RMYsB7UWOmHWzuPwPYSipZvWjV5UVFO8clWrWMd8k",
+      "exception": {
+        "review": "New estimate for this customer: opens the estimate builder.",
+        "reason": "Renumbered when the totals read moved to its own function; the action did not change. It only opens a screen and sends no request."
+      }
     },
     {"id":"e9ad8e6616deddbd5d793a6b","module":"EstimatesPageV2.jsx","ui":{"file":"client/src/pages/admin/EstimatesPageV2.jsx","line":4539,"handler":"useDeleteDraftEstimate"},"operation":{"method":"DELETE","endpoint":"/admin/estimates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qOaxA9ZaOqK2TOzzr5FPUqcOb_-MbFw8pf7qrgT028g","exception":{"review":"PR #10397 phone quote switches. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff Delete draft action (DELETE /admin/estimates/:id), moved unchanged out of the desktop and phone quote lists into one shared handler. It still asks for confirmation first; no Intelligence Bar support is claimed."}},
     {"id":"6cb14fa52b83ff643892dea1","module":"estimateRowActions.jsx","ui":{"file":"client/src/pages/admin/estimateRowActions.jsx","line":79,"handler":"useEstimateToggles"},"operation":{"method":"PATCH","endpoint":"/admin/estimates/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"4ExUyMlErb56yF8SD6Pllz2gxPt6lGGPmDhK3gdPKlU","exception":{"review":"PR #10397 phone quote switches. Request sites traced in-session; client tests EstimatesPageV2.row-fixes.test.jsx.","reason":"Existing staff switches (PATCH /admin/estimates/:id with isPriority, showOneTimeOption or billByInvoice), moved from the desktop quote table into one handler the phone list also uses. Turning invoice mode on still asks for confirmation first; no Intelligence Bar support is claimed."}},
@@ -9412,7 +9416,15 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "9cP6w2x0SjAKYdB5w6pY9sEvtSn7mmSdyE5EmhhZtNQ",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "SMvaqLNoVnsTAkRvR4ecGf7I0kad5A31mqrjPMBEdwY",
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.route-focus.test.jsx"
+      ],
+      "exception": {
+        "review": "One-button stop card (owner 2026-12-22): the same En route PUT /admin/schedule/:id/status, now sent with keepalive so it finishes when Go leaves for Maps. Its open-stop and offline checks still run first.",
+        "reason": "A person's own tap marks the visit En route. Intelligence Bar parity remains unsupported and unverified."
+      }
     },
     {
       "id": "365706fe9c566e524dc13b81",
@@ -16906,7 +16918,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2438,
+        "line": 1937,
         "handler": "ProductsTab"
       },
       "operation": {
@@ -16915,7 +16927,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "MJO9e5G1_bWS4RSHHg2Zg-z2E7NWpe3-CbSum7McEkQ",
+      "reviewedFingerprint": "0Q3TybUFaiv5lApBkr_d1mGj9qw9TiljQv5qDpF7HL0",
       "tools": [],
       "evidence": [
         "server/tests/admin-inventory-list-search.test.js",
@@ -16923,7 +16935,7 @@
         "client/src/pages/admin/InventoryPage.product-search.test.jsx"
       ],
       "exception": {
-        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js GET / (requireTechOrAdmin; a technician gets tech_selectable products with prices, SKU and vendor removed, and the search reads neither SKU nor vendor for them). The request dropped the category parameter and may name a linked product.",
+        "review": "Admin audit 2026-12-19 (Inventory lane): request and route traced in-session against server/routes/admin-inventory.js GET / (requireTechOrAdmin; a technician gets tech_selectable products with prices, SKU and vendor removed, and the search reads neither SKU nor vendor for them). The request dropped the category parameter and may name a linked product. 2026-12-23: it also asks for product pictures (photos=1), which adds photoUrl to each row and changes nothing else.",
         "reason": "Read-only product list behind the page's own search and tabs. No Intelligence Bar capability is claimed for it."
       }
     },
@@ -19923,7 +19935,7 @@
       "module": "EstimatesPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 2414,
+        "line": 3037,
         "handler": "EstimatePipelineViewV2"
       },
       "operation": {
@@ -19931,8 +19943,12 @@
         "endpoint": "/admin/estimates",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "-4RMYsB7UWOmHWzuPwPYSipZvWjV5UVFO8clWrWMd8k",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "DAj5bxppzMjZP25zE0hnAd1hEW8rZ63jDSftR7IZxIY",
+      "exception": {
+        "review": "Edit estimate: opens the estimate builder.",
+        "reason": "Renumbered when the totals read moved to its own function; the action did not change. It only opens a screen and sends no request."
+      }
     },
     {
       "id": "76fe64fd49c371c314ed0f4a",
@@ -21999,9 +22015,9 @@
       "baselineFingerprint": "-wLg1vnWe55tOkBzs28xIASE2XhnJuq-KIaXbyntOj0",
       "status": "reviewed_unmapped",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "reviewedFingerprint": "2bEbQ6u3yWnAtMCldluGXvkEl7CgHuL6WfZM9WomWhY",
+      "reviewedFingerprint": "TbQLHx1kPvlLM1LhnQQd6KVcqpFxJAl8EB3MoqNepUc",
       "exception": {
-        "review": "2026-11-27 Communications audit (H01, PR #8801); useEmailEditor.reply-to.test.jsx and comms-audit-email-workspace-fixes.test.js",
+        "review": "2026-11-27 Communications audit (H01, PR #8801); useEmailEditor.reply-to.test.jsx and comms-audit-email-workspace-fixes.test.js; 2026-12-23 undo send (ten-second wait in the browser): undoSend.test.jsx",
         "reason": "Adds attempt.id as X-Idempotency-Key and idempotencyKey payload on POST /admin/email/send for server-side duplicate-send protection. Customer email send remains an operator action; no Intelligence Bar parity claimed."
       }
     },
@@ -30538,30 +30554,6 @@
       },
       "baselineFingerprint": "FLV_5j4AFAHcshAVKRpWQzNYKA-HTcT1dypOzhzd5OI",
       "status": "unmapped"
-    },
-    {
-      "id": "9b609a08f6a2e2dfd7dfac91",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 118,
-        "handler": "draftAction"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/pipeline",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "NXymTKJmMceE8ITzu-4QF8yH_50h-NehQ7rCKRnQ7KI",
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...). 2026-12-20, Quotes lane: the same link, now the \"Open draft\" button of the row.",
-        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
-      },
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ]
     },
     {
       "id": "b67afd2c25d38b118c25c630",
@@ -39363,7 +39355,7 @@
       "module": "staff",
       "ui": {
         "file": "client/src/pages/admin/staff/ApprovalsTab.jsx",
-        "line": 266,
+        "line": 276,
         "handler": "exportCsv"
       },
       "operation": {
@@ -39372,10 +39364,10 @@
         "resolution": "local_export"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "SBMez_bNgaPgcTlUQWo4ounE4KQHdOHvoPee8nefTL4",
+      "reviewedFingerprint": "jtkOJY0xbeMYtuZDdEWQCH2ffyZWOAglrBZL3egLcCk",
       "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (17339d7eb6a96ab23c1d9c38) to client/src/pages/admin/staff/ApprovalsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
+        "review": "client/src/pages/admin/TimeTrackingPage.auto-close.test.jsx; docs/design/decisions/2026-12-22-staff-inventory-combined.md",
+        "reason": "The same payroll-week CSV download the Approvals tab made, from the same read-only GET. Changes nothing."
       }
     },
     {
@@ -39536,30 +39528,6 @@
       },
       "baselineFingerprint": "DaBMId_mtvmiaQ2lCpDpw-Zf-xSb1kiGb-W_CRfKX2Q",
       "status": "unmapped"
-    },
-    {
-      "id": "5dd894be5ff7c930bf887065",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 104,
-        "handler": "dismiss"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/leads/followup-queue/dismiss",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iAPMyfOUqalnHBV3sETq-2VeQ16r9ZplDRNzpyCWfbo",
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the request moved into the panel; path, method and body are unchanged.",
-        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
-      },
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ]
     },
     {
       "id": "eaa69b8c9f22c34dbf7fd18c",
@@ -41800,22 +41768,6 @@
       }
     },
     {
-      "id": "f642153ad50aac5d3412abb8",
-      "module": "EstimatesPageV2.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/EstimatesPageV2.jsx",
-        "line": 2655,
-        "handler": "EstimatePipelineViewV2"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/estimates",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "DAj5bxppzMjZP25zE0hnAd1hEW8rZ63jDSftR7IZxIY",
-      "status": "unmapped"
-    },
-    {
       "id": "f64b85e7d571f86159a2306d",
       "module": "ReferralsPageV2.jsx",
       "ui": {
@@ -43286,30 +43238,6 @@
       "status": "unmapped"
     },
     {
-      "id": "fbe4e24170cf30c26d6ee70a",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 81,
-        "handler": "LeadFollowUpPanel"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/leads/followup-queue",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "DnrBV4wy4qKsb9Mig_IIdm0qgXDE93heWhFHDxwj9eE",
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the panel loads the list itself; path and method are unchanged.",
-        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers); introduces no Intelligence Bar tool."
-      },
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ]
-    },
-    {
       "id": "ff5b945194c6ca9d184601fc",
       "module": "BankingPage.jsx",
       "ui": {
@@ -43616,23 +43544,123 @@
       }
     },
     {
-      "id": "895fc4dfef59aa5e5afddd77",
+      "id": "019d69beefc4aac9c3291435",
       "module": "shared admin",
       "ui": {
-        "file": "client/src/components/tech/TechIrrigationCaptureCard.jsx",
-        "line": 66,
-        "handler": "handleSave"
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 71,
+        "handler": "decide"
       },
       "operation": {
         "method": "POST",
-        "endpoint": "/admin/lawn-assessment/irrigation-capture",
+        "endpoint": "/admin/contact-requests/:param/:param",
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "O_AVmh3CEVZS_ISUaZ9TvBHFCC2p_ah760bt40uk8bA",
+      "reviewedFingerprint": "4ivZVXbDgsxo2h28VlxGCUwlcKrwIqCld4k-V-TVHnE",
       "exception": {
-        "review": "PR #9786 (2026-12-19) updates the visit form from #9350. TechIrrigationCaptureCard.test.jsx and tech-irrigation-capture.test.js cover the inputs and save.",
-        "reason": "Technicians record weekly inches and minutes per zone during a verified primary-home visit. This form makes no claim of Intelligence Bar support."
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "02f56c7b44e0f97211bff954",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 67,
+        "handler": "check"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests/:param/preview:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3THTORWwxRwVvF_mHFZOup6oRlH35JmeQduuSNBfDDw",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "c0800fb7d197308b888f9a25",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 40,
+        "handler": "ContactRequestReview"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RoUmnHHUo4hjQ8WYmFLRLYCnj78O1fP1LskQCrGPtwc",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "255a35cb91010c25341c19b9",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/ContactRequestReview.jsx",
+        "line": 53,
+        "handler": "handledElsewhere"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/contact-requests",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "RoUmnHHUo4hjQ8WYmFLRLYCnj78O1fP1LskQCrGPtwc",
+      "exception": {
+        "review": "Second-contact requests (owner 2026-12-21). customer-contact-requests.db.test.js and admin-contact-requests-access.test.js cover the ask, the refusals and the decision.",
+        "reason": "An admin previews, approves or rejects a second contact a technician asked for, through the same save as set_customer_service_contact. This panel makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "3b37a4412fbd1ff3c86605af",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/CustomerInfoCard.jsx",
+        "line": 305,
+        "handler": "CustomerInfoCard"
+      },
+      "operation": {
+        "method": "PUT",
+        "endpoint": "/admin/visit-customer-info/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "85Z5y9VUXsS1M4NadgoMnH2xitrtsorLNN6tctEd_-E",
+      "exception": {
+        "review": "Customer info card (owner 2026-12-21). CustomerInfoCard.test.jsx and visit-customer-info.db.test.js cover the inputs, the refusals and the save.",
+        "reason": "Saves sprinkler settings or pets from a visit, pinned to the technician's own live visit and to that visit's home, with a stale-save check. This card makes no claim of Intelligence Bar support."
+      }
+    },
+    {
+      "id": "8553631af87adebffe4da269",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/visit/CustomerInfoCard.jsx",
+        "line": 293,
+        "handler": "CustomerInfoCard"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/visit-customer-info/:param",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "9RD3TQWJNxbbIgkVwQp_YJ1hIhZscUsVN8tium2K0EM",
+      "exception": {
+        "review": "Customer info card (owner 2026-12-21). CustomerInfoCard.test.jsx and visit-customer-info.db.test.js cover the inputs, the refusals and the save.",
+        "reason": "Reads the sprinkler and pet facts for the home one visit is at. This card makes no claim of Intelligence Bar support."
       }
     },
     {

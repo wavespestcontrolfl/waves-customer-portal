@@ -70,15 +70,15 @@ export const ADMIN_NAV_ITEMS = {
     adminOnly: true,
   },
   // The technician field workspace (route, visits, tools) inside Waves Admin.
-  // Not adminOnly. `fieldViewTab` puts it in the mobile tab bar for admins
-  // with Field view on. Technicians open on Schedule (owner 2026-12-21).
+  // Not adminOnly. It is in the Menu, not the tab bar: technicians open on Schedule (owner 2026-12-21).
   today: {
     id: "today",
     path: "/admin/today",
     label: "Today",
+    // The phone Menu names what is still only there.
+    moreLabel: "Time clock and truck check",
     icon: CalendarCheck,
     keywords: ["route", "field", "visits", "my day"],
-    fieldViewTab: true,
   },
   customers: {
     id: "customers",
@@ -107,7 +107,7 @@ export const ADMIN_NAV_ITEMS = {
     id: "staff",
     path: "/admin/timetracking",
     label: "Staff",
-    keywords: ["time tracking", "timesheets", "team"],
+    keywords: ["time tracking", "timesheets", "team", "recruiting", "hiring", "careers"],
     icon: Clock,
   },
   services: {
@@ -206,6 +206,7 @@ export const ADMIN_NAV_ITEMS = {
     morePath: "/admin/lawn-assessments?tab=field",
     workspacePath: "/admin/lawn-assessments?tab=field",
   },
+  // A Staff section since 2026-12-22; metadata stays for usage history.
   recruiting: {
     id: "recruiting",
     path: "/admin/recruiting",
@@ -213,6 +214,7 @@ export const ADMIN_NAV_ITEMS = {
     keywords: ["team", "hiring", "careers"],
     icon: UserPlus,
     adminOnly: true,
+    hiddenFromMenu: true,
   },
   agents: {
     id: "agents",
@@ -259,11 +261,12 @@ export const ADMIN_NAV_ITEMS = {
     id: "inventory",
     path: "/admin/inventory",
     label: "Inventory",
-    keywords: ["operations", "products", "stock"],
+    keywords: ["operations", "products", "stock", "matching", "price match"],
     icon: Package,
     // Technicians get stock and the Order list one tap away, where the office has Quotes.
     technicianTab: true,
   },
+  // An Inventory section since 2026-12-22; metadata stays for usage history.
   priceMatch: {
     id: "priceMatch",
     keywords: ["price match", "sales"],
@@ -271,6 +274,7 @@ export const ADMIN_NAV_ITEMS = {
     label: "Matching",
     icon: Tags,
     adminOnly: true,
+    hiddenFromMenu: true,
   },
   compliance: {
     id: "compliance",
@@ -317,14 +321,6 @@ export const ADMIN_NAV_ITEMS = {
     label: "Banking",
     keywords: ["accounting", "payouts", "payments"],
     icon: Landmark,
-    adminOnly: true,
-  },
-  books: {
-    id: "books",
-    path: "/admin/accounting",
-    label: "Ledger",
-    keywords: ["accounting", "general ledger", "books", "chart of accounts", "balance sheet", "reconcile", "quickbooks"],
-    icon: BookOpen,
     adminOnly: true,
   },
   taxes: {
@@ -383,17 +379,16 @@ const FIELD_OPS_ITEM_IDS = [
 
 const NAV_SECTION_DEFINITIONS = [
   { section: "Daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
-  { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
+  { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
-  { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
-  { section: "Team & System", itemIds: ["staff", "recruiting", "contracts", "agents", "settings"] },
+  { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
+  { section: "Company", itemIds: ["staff", "contracts", "agents", "settings"] },
 ];
 
 // Order on the mobile bottom bar:
-// - Admin (default): Schedule, Messages, Quotes, Customers, Menu
-// - Admin (Field view ON) & Technician: Today, Schedule, Messages, Customers, Menu
+// - Admin: Schedule, Messages, Quotes, Customers, Menu
+// - Technician, and an admin in Field view: Schedule, Messages, Customers, Inventory, Menu
 const MOBILE_TAB_IDS = [
-  "today",
   "schedule",
   "communications",
   "pipeline",
@@ -416,14 +411,13 @@ function materializeItem(itemId, surface) {
     label:
       surface === "mobileTab" && item.mobileTabLabel
         ? item.mobileTabLabel
-        : item.label,
+        : (surface === "more" && item.moreLabel) || item.label,
     icon:
       surface === "mobileTab" && item.mobileTabIcon
         ? item.mobileTabIcon
         : item.icon,
     adminOnly: Boolean(item.adminOnly),
     technicianTab: Boolean(item.technicianTab),
-    fieldViewTab: Boolean(item.fieldViewTab),
     flag: item.flag || null,
     anyFlag: item.anyFlag || null,
     keywords: item.keywords || [],
@@ -449,15 +443,11 @@ export const ADMIN_MOBILE_TABS = MOBILE_TAB_IDS.map((itemId) =>
 );
 
 // The 5 bottom tabs one login sees:
-// - Admin (default): Schedule, Messages, Quotes, Customers, Menu
-// - Admin (Field view on): Today replaces Quotes -> Today, Schedule, Messages, Customers, Menu
-// - Technician: Schedule, Messages, Customers, Inventory, Menu (Quotes is adminOnly)
-export function getAdminMobileTabs(role, { fieldView = false } = {}) {
-  const fieldAdmin = fieldView === true && role === "admin";
+// - Admin: Schedule, Messages, Quotes, Customers, Menu
+// - Technician, and an admin in Field view: Schedule, Messages, Customers, Inventory, Menu (Quotes is adminOnly)
+export function getAdminMobileTabs(role) {
   return ADMIN_MOBILE_TABS.filter((item) => (!item.adminOnly || role === "admin")
-    && (!item.technicianTab || role === "technician")
-    && (!item.fieldViewTab || fieldAdmin)
-    && !(fieldAdmin && item.id === "pipeline"));
+    && (!item.technicianTab || role === "technician"));
 }
 
 // Canonical destinations shown in navigation menus (excludes mobile `more` tab
@@ -471,7 +461,7 @@ export const ADMIN_WORKSPACE_DESTINATIONS = Object.values(ADMIN_NAV_ITEMS)
   }));
 
 // 5 flat desktop sidebar groups (owner 2026-12-01): Daily stays expanded as
-// one-click rows at top; Money, Field, Growth, and Team & System collapse.
+// one-click rows at top; Money, Field, Growth, and Company collapse.
 const WORKSPACE_GROUPS = [
   {
     id: "daily",
@@ -485,7 +475,7 @@ const WORKSPACE_GROUPS = [
     id: "money",
     label: "Money",
     icon: Landmark,
-    itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"],
+    itemIds: ["invoices", "recovery", "payers", "banking", "taxes"],
     section: "Manage",
   },
   {
@@ -499,14 +489,14 @@ const WORKSPACE_GROUPS = [
     id: "growth",
     label: "Growth",
     icon: Megaphone,
-    itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"],
+    itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"],
     section: "Manage",
   },
   {
     id: "teamSystem",
-    label: "Team & System",
+    label: "Company",
     icon: Users,
-    itemIds: ["staff", "recruiting", "contracts", "agents", "settings"],
+    itemIds: ["staff", "contracts", "agents", "settings"],
     section: "Manage",
   },
 ];
@@ -514,11 +504,18 @@ const WORKSPACE_GROUPS = [
 // Phone Menu (/admin/more) keeps every non-tab destination inside 5
 // collapsible business groups (no Quick access block).
 const MOBILE_BUSINESS_GROUPS = [
-  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
+  { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes"] },
   { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
-  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts"] },
+  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "contracts"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
-  { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },
+  { id: "team", label: "Team", icon: Users, itemIds: ["staff"] },
+];
+// Sections of Schedule a technician's phone Menu also lists, so they are findable there.
+const TECH_SCHEDULE_LINKS = [
+  { id: "scheduleScoreboard", path: "/admin/dispatch?tab=scoreboard", label: "Scoreboard", icon: Star },
+  { id: "scheduleProtocols", path: "/admin/dispatch?tab=protocols", label: "Protocols", icon: ClipboardList },
+  { id: "scheduleReports", path: "/admin/dispatch?tab=reports", label: "Reports", icon: FileText },
+  { id: "scheduleResources", path: "/admin/dispatch?tab=resources", label: "Resources", icon: BookOpen },
 ];
 const MOBILE_SYSTEM_IDS = ["agents", "settings"];
 
@@ -551,18 +548,22 @@ export function getAdminWorkspaceGroups(role, flags = {}) {
   }).filter(({ items }) => items.length);
 }
 
-export function getAdminMobileMenu(role, { fieldView = false, flags = {} } = {}) {
+export function getAdminMobileMenu(role, { flags = {}, scoreboard = false } = {}) {
   if (!role) return { businessGroups: [], systemLinks: [] };
-  const tabIds = new Set(getAdminMobileTabs(role, { fieldView }).map(({ id }) => id));
+  const tabIds = new Set(getAdminMobileTabs(role).map(({ id }) => id));
   const pick = (ids) => ids
     .filter((id) => !tabIds.has(id))
     .map((id) => materializeItem(id, "more"))
     .filter((item) => isItemVisibleForRole(item, role, flags));
 
+  const scheduleLinks = role === "technician"
+    ? TECH_SCHEDULE_LINKS.filter(({ id }) => scoreboard || id !== "scheduleScoreboard")
+    : [];
+
   return {
     businessGroups: MOBILE_BUSINESS_GROUPS.map((group) => ({
       ...group,
-      items: pick(group.itemIds),
+      items: [...(group.id === "fieldOps" ? scheduleLinks : []), ...pick(group.itemIds)],
     })).filter(({ items }) => items.length > 0),
     systemLinks: pick(MOBILE_SYSTEM_IDS),
   };
@@ -657,7 +658,7 @@ export function isPathAdminOnly(pathname) {
   return !allowed;
 }
 
-export function isAdminNavItemActive(item, pathname, search = "", { fieldView = false, role = "admin" } = {}) {
+export function isAdminNavItemActive(item, pathname, search = "", { role = "admin" } = {}) {
   const itemPathname = pathnameFor(item?.path);
   if (!itemPathname) return false;
   if (pathname === itemPathname) return true;
@@ -669,8 +670,8 @@ export function isAdminNavItemActive(item, pathname, search = "", { fieldView = 
   if (item.id === "more") {
     // Menu owns every /admin/* destination that is NOT one of the other active
     // primary bottom tabs for this login and mode.
-    const primaryTabs = getAdminMobileTabs(role, { fieldView }).filter(({ id }) => id !== "more");
-    if (primaryTabs.some((tab) => isAdminNavItemActive(tab, pathname, search, { fieldView, role }))) {
+    const primaryTabs = getAdminMobileTabs(role).filter(({ id }) => id !== "more");
+    if (primaryTabs.some((tab) => isAdminNavItemActive(tab, pathname, search, { role }))) {
       return false;
     }
     return pathname === "/admin/more" || ADMIN_ROOT_PREFIX_RE.test(pathname);

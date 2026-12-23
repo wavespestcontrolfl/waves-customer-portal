@@ -71,7 +71,8 @@ describe('receipt link on the Assets tab', () => {
     expect(writes[0]).toMatchObject({ method: 'PUT', body: { receipt_line_id: LINE } });
     await waitFor(() => expect(lastSearch).not.toContain('edit='));
     // The ordinary edit path (no link) never sends the field.
-    fireEvent.click(screen.getByRole('button', { name: /edit/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Synthetic moisture meter/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await screen.findByRole('dialog');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(2));

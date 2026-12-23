@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { MakerName } from "../../components/admin/BrandLogo";
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -79,7 +80,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       </div>
       <div className="mt-3 grid grid-cols-2 gap-2">
         <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-        <Button variant="primary" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save product"}</Button>
+        <Button variant="primary" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
       </div>
     </div>
   );
@@ -105,7 +106,7 @@ export function ProductNameButton({ product, expanded, canAuthor }) {
   return (
     <button type="button" aria-label={product.name} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
       <span className="inv-row-name">
-        {product.name}
+        <MakerName of={product.manufacturer} product={product.name}>{product.name}</MakerName>
         {product.active === false && <span className="inv-row-inactive"> · Inactive</span>}
       </span>
       <span className="inv-row-meta">

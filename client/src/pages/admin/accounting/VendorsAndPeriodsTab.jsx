@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   ActionFeedback,
@@ -236,7 +237,7 @@ function VendorDialog({ vendor, onClose, onSaved }) {
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" disabled={saving} onClick={onClose}>Cancel</Button>
-          <Button variant="primary" type="submit" loading={saving}>Save vendor</Button>
+          <Button variant="primary" type="submit" loading={saving}>Save</Button>
         </DialogFooter>
       </form>
     </Dialog>
@@ -370,7 +371,7 @@ function VendorList({ vendors, reportable, taxYear, onOpen }) {
       <h3 className={HEADING}>{heading}</h3>
       <Card className="overflow-hidden">
         {list.map((v) => (
-          <RecordRow key={v.id} popup title={v.display_name} meta={vendorMeta(v, due(v))} amount={formatCents(reportable.get(v.id)?.total_paid_cents || 0)} onOpen={() => onOpen(v)} />
+          <RecordRow key={v.id} popup title={<PayeeName of={v.display_name} />} meta={vendorMeta(v, due(v))} amount={formatCents(reportable.get(v.id)?.total_paid_cents || 0)} onOpen={() => onOpen(v)} />
         ))}
       </Card>
     </div>
@@ -533,7 +534,7 @@ export default function VendorsAndPeriodsTab({ onChanged, linkedMonth = null }) 
             <Select aria-label="Tax year" value={taxYear} onChange={(e) => setTaxYear(e.target.value)} className="!w-auto">
               {[0, 1, 2].map((back) => <option key={back}>{Number(currentYear) - back}</option>)}
             </Select>
-            <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export CSV</Button>
+            <Button className="shrink-0 whitespace-nowrap" loading={exporting} onClick={handleExport1099}>Export</Button>
             <MobileCreateAction onClick={() => setVendorOpen({})}>Add vendor</MobileCreateAction>
           </div>
         </div>

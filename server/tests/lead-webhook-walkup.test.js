@@ -18,6 +18,7 @@ const mockDbState = {
   technician: null,
   fieldLeadSource: { id: 'ls-field-obs' },
   existingCustomer: null,
+  linkText: null,
   inserts: {},
 };
 
@@ -40,6 +41,7 @@ function mockMakeChain(table) {
       if (table === 'technicians') return mockDbState.technician;
       if (table === 'lead_sources' && chain._where.channel === 'field_observation') return mockDbState.fieldLeadSource;
       if (table === 'customers') return mockDbState.existingCustomer;
+      if (table === 'walkup_link_texts') return mockDbState.linkText;
       return null;
     }),
     insert: jest.fn((payload) => {
@@ -59,6 +61,7 @@ function mockMakeChain(table) {
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => mockMakeChain(table));
   db.raw = jest.fn((sql, bindings) => ({ sql, bindings }));
+  db.fn = { now: () => 'now()' };
   return db;
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
@@ -83,6 +86,10 @@ jest.mock('../services/lead-response-agent', () => ({
 jest.mock('../services/notification-triggers', () => ({
   triggerNotification: jest.fn(async () => ({ bellWritten: true, push: { sent: 0 } })),
 }));
+jest.mock('../services/estimate-automation-duplicates', () => {
+  const actual = jest.requireActual('../services/estimate-automation-duplicates');
+  return { ...actual, writeFormDraft: jest.fn(actual.writeFormDraft) };
+});
 jest.mock('../services/estimate-sold-by', () => ({ autoFillSoldByBestEffort: jest.fn(async () => {}) }));
 jest.mock('../services/lead-estimate-automation', () => ({
   automationNote: jest.fn(() => ''),
@@ -95,14 +102,14 @@ jest.mock('../services/lead-draft-measurements', () => ({
   scheduleLeadDraftPropertyLookup: jest.fn(),
 }));
 jest.mock('../routes/admin-customers', () => ({
-  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-1', existingCustomer: false })),
+  ensureCustomerAccount: jest.fn(async () => ({ accountId: 'acct-1', existingCustomer: null, created: true })),
 }));
 
 const router = require('../routes/lead-webhook');
 const { triggerNotification } = require('../services/notification-triggers');
 
 const {
-  buildLeadWebhookIntake,
+  buildLeadWebhookIntake, resolveUnverifiedHoldAttribution,
   normalizeWalkupTechId,
   resolveWalkupTech,
   resolveWalkupLeadSourceId,
@@ -149,11 +156,17 @@ const walkupBody = (extra = {}) => ({
   ...extra,
 });
 
+// The page opened from the texted link instead of a scan.
+const textedBody = (extra = {}) => walkupBody({
+  attribution: { ...walkupBody().attribution, utm: { source: 'tech_walkup', medium: 'sms', campaign: null, term: null, content: null } }, ...extra,
+});
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockDbState.technician = null;
   mockDbState.fieldLeadSource = { id: 'ls-field-obs' };
   mockDbState.existingCustomer = null;
+  mockDbState.linkText = null;
   mockDbState.inserts = {};
 });
 
@@ -232,6 +245,38 @@ describe('resolveWalkupTech, resolveWalkupLeadSourceId & walkupBellSource', () =
 });
 
 describe('POST /api/leads walkup attribution', () => {
+  test('a form with no code finds the technician whose phone texted this number the link', async () => {
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText');
+    expect((await post(textedBody())).statusCode).toBe(200);
+    const [lead] = mockDbState.inserts.leads;
+    expect(lead.assigned_to).toBe(TECH_UUID);
+    expect(JSON.parse(lead.extracted_data).walkup_tech).toMatchObject({ id: TECH_UUID, via: 'text' });
+    expect(lookup.mock.calls[0][1].receivedAt).toBeInstanceOf(Date); // the 14 days count from the form's arrival
+    lookup.mockRestore();
+    expect(triggerNotification).toHaveBeenCalledWith('new_lead', expect.objectContaining({ source: 'Texted quote link (Jordan)' }));
+  });
+
+  test('a form held for a missing bot check keeps its arrival time too', async () => {
+    const lookup = jest.spyOn(require('../services/walkup-link-text'), 'technicianOfLinkText').mockResolvedValue(null);
+    await resolveUnverifiedHoldAttribution(buildLeadWebhookIntake(textedBody()), new Date(0));
+    expect(lookup.mock.calls[0][1].receivedAt).toEqual(new Date(0));
+    lookup.mockRestore();
+  });
+
+  test.each([
+    ['the walk-up page under another form name', { form_name: 'Neighbor quote' }, true],
+    ['the code of an office login, which names nobody', { attribution: walkupBody().attribution }, false],
+    ['a code that cannot be read still wins', { walkup_tech_id: 'not-a-code' }, false],
+    ['another form that borrows the name', { source: 'astro-contact', form_name: 'astro-walkup' }, false],
+  ])('a texted link counts by where the form came from: %s', async (_label, extra, counts) => {
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    mockDbState.linkText = { technician_id: TECH_UUID, outcome: 'sent', sent_at: new Date() };
+    expect((await post(textedBody(extra))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech?.id).toBe(counts ? TECH_UUID : undefined);
+  });
+
   test('active walkup_tech_id sets assigned_to, extracted_data.walkup_tech, note, and bell source', async () => {
     mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee' };
     const res = await post(walkupBody({ walkup_tech_id: TECH_UUID }));
@@ -254,6 +299,45 @@ describe('POST /api/leads walkup attribution', () => {
       'new_lead',
       expect.objectContaining({ source: 'Walk-up QR (Jordan)' }),
     );
+  });
+
+  test("a technician's code stamps the verdict and the new customer on the inserted lead; an admin's code does not", async () => {
+    // This suite's db mock cannot answer the customer check, so the verdict is 'unknown': the form still succeeds.
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'technician' };
+    expect((await post(walkupBody({ walkup_tech_id: TECH_UUID }))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech).toMatchObject({
+      id: TECH_UUID, name: 'Jordan Lee', credit: 'unknown', customer_id: 'customers-1',
+    });
+
+    mockDbState.inserts = {};
+    mockDbState.technician = { id: TECH_UUID, name: 'Jordan Lee', role: 'admin' };
+    expect((await post(walkupBody({ walkup_tech_id: TECH_UUID }))).statusCode).toBe(200);
+    expect(JSON.parse(mockDbState.inserts.leads[0].extracted_data).walkup_tech).toEqual({ id: TECH_UUID, name: 'Jordan Lee' });
+  });
+
+  test.each([
+    ['is credited when the triage prices it', 45, ['estimates-1']],
+    ['stays open to the website price page while it has no price', 0, []],
+  ])('an empty scanned draft %s', async (_what, monthly, credited) => {
+    const { autoFillSoldByBestEffort } = require('../services/estimate-sold-by');
+    const scan = { walkupTech: { id: TECH_UUID, name: 'Jordan Lee' }, verdict: 'new' };
+    const reprice = (patch) => {
+      require('../services/lead-estimate-automation').buildAutomatedLeadDraftEstimate
+        .mockResolvedValueOnce({ monthly, automation: { status: 'generated' } });
+      return router._test.refreshLeadTriageDraftEstimate({
+        createdEstimateId: 'estimates-1', createdEstimateServiceInterest: 'Pest Control', triageServiceInterestUpdate: 'Mosquito Control',
+        intake: {}, customer: {}, body: {}, phone: '+19415550188', isNewCustomer: true, ...patch,
+      });
+    };
+    await reprice({ scan });
+    expect(autoFillSoldByBestEffort.mock.calls.map(([id]) => id)).toEqual(credited);
+    if (credited.length) expect(autoFillSoldByBestEffort).toHaveBeenCalledWith('estimates-1', 'lead-triage', { walkupScan: scan });
+    await reprice({ scan: null });
+    require('../models/db').mockImplementationOnce((table) => Object.assign(mockMakeChain(table), { update: jest.fn(async () => 0) }));
+    await reprice({ scan }); // the draft moved on: its price was not saved
+    require('../services/estimate-automation-duplicates').writeFormDraft.mockResolvedValueOnce({ outcome: 'wizard_quoted' });
+    await reprice({ scan }); // a newer website quote kept it from being written
+    expect(autoFillSoldByBestEffort).toHaveBeenCalledTimes(credited.length);
   });
 
   test('unknown or inactive walkup_tech_id still succeeds 200 without failing lead intake', async () => {

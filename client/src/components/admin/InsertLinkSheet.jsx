@@ -179,7 +179,7 @@ function PickRow({ link, busyKey, onText }) {
 function SheetScreen({ onBack, disabled = false, children }) {
   return (
     <SheetBody>
-      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back to Quick Links</Button>
+      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back</Button>
       {children}
     </SheetBody>
   );
@@ -243,7 +243,7 @@ export default function InsertLinkSheet({
   });
   const showEmergency = () => setScreen({
     className: "!max-w-3xl",
-    content: <EmergencyContactsView variant="communications" active reporterId={emergency.reporterId} />,
+    content: <EmergencyContactsView active reporterId={emergency.reporterId} />,
   });
   const close = () => {
     if (prepSending) return;

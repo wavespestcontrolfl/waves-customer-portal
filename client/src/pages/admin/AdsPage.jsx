@@ -63,7 +63,7 @@ function secondsLabel(value) {
 
 const TABS = [
   { key: "ppc-dashboard", label: "Dashboard" },
-  { key: "route-fill", label: "Route Fill" },
+  { key: "route-fill", label: "Routes" },
   { key: "advisor", label: "Advisor" },
   { key: "service-lines", label: "Services" },
 ];
@@ -162,7 +162,7 @@ function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, 
           <div className="text-ui-body font-medium text-ink-primary">Call matching (Bridge)</div>
           <div className="text-ui-body text-ink-secondary">Main call asset: {targetNumber}</div>
         </div>
-        {onBack && <Button variant="ghost" onClick={onBack}>Back to Dashboard</Button>}
+        {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <PeriodToggle value={period} onChange={setPeriod} options={BRIDGE_PERIODS} />
@@ -679,7 +679,7 @@ function AdvisorGradeCard({ data }) {
           <div className="text-ui-body text-ink-primary">{data.overall_assessment}</div>
           {data.model && (
             <div data-qa="advisor-model" className="text-ui-body text-ink-secondary">
-              Written by {data.model}{data.provider ? ` (${data.provider})` : ""}
+              <SourceLabel kind={data.provider}>Written by {data.model}{data.provider ? ` (${data.provider})` : ""}</SourceLabel>
             </div>
           )}
         </div>

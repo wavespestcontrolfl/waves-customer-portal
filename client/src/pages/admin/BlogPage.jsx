@@ -1,12 +1,12 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
-  Search,
   Newspaper,
 } from "lucide-react";
+import { WavesFace } from "../../components/WavesIcons";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -299,7 +299,7 @@ function PostListFilters({
   return (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
       <span className="relative block min-w-0 w-full sm:w-64">
-        <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+        <WavesFace className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-tertiary" />
         <input
           value={search}
           onChange={(e) => onSearchChange(e.target.value)}
@@ -412,7 +412,7 @@ function PostList({ status, onSelectPost }) {
             onClick={() => setRetry((value) => value + 1)}
             style={btnAction}
           >
-            Try again
+            Retry
           </button>
         </div>
       ) : posts.length === 0 ? (
@@ -779,7 +779,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         onClick={onBack}
         style={{ ...btnQuiet, alignSelf: "flex-start" }}
       >
-        {"←"} Back to list
+        {"←"} Back
       </button>
       {/* Header */}
       <Card>
@@ -1641,7 +1641,7 @@ function PostEditor({ post, onBack, onUpdate }) {
       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
         {" "}
         <button onClick={handleSave} style={btnAction}>
-          Save Draft
+          Save
         </button>
         {/* Share only for LIVE posts — the server enforces the same gate
             (409 otherwise): sharing a draft/pending post publishes a dead
@@ -1778,7 +1778,7 @@ function AstroPublishPanel({
                 disabled={publishing}
                 style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
               >
-                {publishing ? "Retrying…" : "Retry publish"}
+                {publishing ? "Retrying…" : "Retry"}
               </button>
             )}
           </>
@@ -1891,7 +1891,7 @@ function AstroPublishPanel({
             disabled={publishing}
             style={{ ...btnAction, opacity: publishing ? 0.5 : 1 }}
           >
-            {publishing ? "Retrying…" : "Retry publish"}
+            {publishing ? "Retrying…" : "Retry"}
           </button>
         )}
       </div>
@@ -2334,10 +2334,8 @@ function AuditTab() {
 // =========================================================================
 // MAIN PAGE
 // =========================================================================
-const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
   { key: "posts", label: "Posts" },
-  { key: "calendar", label: "Calendar", hiddenFromNav: true },
   { key: "audit", label: "Audit", hiddenFromNav: true },
   { key: "autopilot", label: "Autopilot" },
 ];
@@ -2365,7 +2363,16 @@ const LEGACY_POST_TAB = {
   ideas: "draft",
 };
 
-export default function BlogPage() {
+// The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
+export default function BlogRoute() {
+  const [searchParams] = useSearchParams();
+  if (searchParams.get("tab") === "calendar" && !searchParams.get("post")) {
+    return <Navigate to="/admin/social-media?tab=calendar" replace />;
+  }
+  return <BlogPage />;
+}
+
+function BlogPage() {
   // Tab lives in the URL (?tab=) so the retired /admin/content-engine and
   // /admin/content-registry routes can redirect straight to the right tab
   // and individual surfaces stay deep-linkable.
@@ -2503,14 +2510,14 @@ export default function BlogPage() {
                 onClick={() => setPostRetry((value) => value + 1)}
                 style={btnAction}
               >
-                Try again
+                Retry
               </button>
               <button
                 type="button"
                 onClick={() => openPost(null)}
                 style={btnQuiet}
               >
-                Back to list
+                Back
               </button>
             </div>
           </div>
@@ -2548,16 +2555,6 @@ export default function BlogPage() {
       />
       {tab === "audit" ? (
         <AuditTab />
-      ) : tab === "calendar" ? (
-        <Suspense
-          fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading calendar...
-            </div>
-          }
-        >
-          <ContentCalendar />
-        </Suspense>
       ) : tab === "autopilot" ? (
         <Suspense
           fallback={
@@ -2571,9 +2568,8 @@ export default function BlogPage() {
       ) : (
         <>
           <div
+            className="u-mobile-slider flex flex-wrap"
             style={{
-              display: "flex",
-              flexWrap: "wrap",
               gap: 8,
               marginBottom: 16,
             }}

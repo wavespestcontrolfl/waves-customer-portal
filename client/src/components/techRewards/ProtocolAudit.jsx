@@ -12,7 +12,7 @@ import { adminFetch } from '../../lib/adminFetch';
 import { etDateString } from '../../lib/timezone';
 import { dayLabel } from '../payroll/payrollFormat';
 
-// Staff page, Team section, Protocol audit tab (Tech Rewards Plan D5-3, owner 2026-11-20). Each month the
+// Staff page, Pay section, Audit tab (Tech Rewards Plan D5-3, owner 2026-11-20). Each month the
 // owner sees five completed lawn / tree & shrub visits per technician, compares the record with the protocol
 // and marks each one match or mismatch with a note. The mark feeds the protocol-audit part of the season
 // score. Nothing here changes a visit or sends a message.
@@ -20,7 +20,7 @@ import { dayLabel } from '../payroll/payrollFormat';
 async function call(path, options = {}) {
   const response = await adminFetch(`/admin/tech-protocol-audits${path}`, options);
   const data = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(data.error || `Protocol audit request failed (${response.status}).`);
+  if (!response.ok) throw new Error(data.error || `Audit request failed (${response.status}).`);
   return data;
 }
 
@@ -154,7 +154,7 @@ export default function ProtocolAudit() {
     }),
   }));
 
-  return <Card className="grid gap-4 p-4" aria-label="Protocol audit">
+  return <Card className="grid gap-4 p-4" aria-label="Audit">
     <div className="flex flex-wrap items-end gap-2">
       <Field label="Month"><Input type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
       <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>

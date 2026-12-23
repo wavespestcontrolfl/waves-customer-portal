@@ -5,6 +5,7 @@
 // Release hold, and Reschedule (which releases the hold in the move itself; the way out when Release is refused because the
 // original time was booked). It texts nobody. The list endpoint returns enabled: false and 404 while holds are off.
 import React, { useCallback, useEffect, useState } from 'react';
+import AdminLink from '../../components/admin/AdminLink';
 import { Button } from '../../components/ui';
 import { adminFetch } from '../../utils/admin-fetch';
 import { formatETDateOnly } from '../../lib/timezone';
@@ -60,9 +61,9 @@ export default function OnHoldStrip({ enabled = false, refreshKey = 0, onChanged
             <div className="text-zinc-900 font-medium flex flex-wrap items-center gap-2" style={{ fontSize: 16 }}>
               <span className="[overflow-wrap:anywhere]">
                 {row.customerId ? (
-                  <a className="text-zinc-900 underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customerId)}`}>
+                  <AdminLink className="text-zinc-900 underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customerId)}`}>
                     {row.customerName || 'Customer'}
-                  </a>
+                  </AdminLink>
                 ) : row.customerName || 'Customer'} · {row.serviceType || 'Visit'}
               </span>
               {row.cancelRisk && (

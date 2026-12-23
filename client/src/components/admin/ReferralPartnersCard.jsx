@@ -45,7 +45,7 @@ function PartnerRow({ row, busyId, onToggleActive, onToggleNotify, onRemove }) {
           <div className="text-ui-caption text-ink-secondary truncate">{links.join(" · ")}</div>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+      <div className="u-mobile-slider flex flex-wrap items-center gap-1.5 shrink-0">
         <Button aria-pressed={row.notifySmsEnabled} disabled={busy} onClick={() => onToggleNotify(row)}>
           {row.notifySmsEnabled ? "Heads-up: On" : "Heads-up: Off"}
         </Button>

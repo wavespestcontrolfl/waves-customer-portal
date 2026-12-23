@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useState, useEffect, useCallback, useRef } from "react";
+import { Suspense, useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
   useNavigate,
@@ -22,12 +22,13 @@ import {
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
-import { BrandLogo, BrandName } from "../../components/admin/BrandLogo";
+import { BrandLogo, BrandName, MakerName } from "../../components/admin/BrandLogo";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { OrderAddCard } from "./InventoryOrderSection";
 import { editAmount, UsageForm, UsageLines, UsageServiceCard } from "./InventoryUsageSection";
 import "./inventoryCompact.css";
+import { lazyPanel } from "../../components/LazyPanel";
 import {
   ConfirmDeleteDialog,
   CountTab,
@@ -42,6 +43,8 @@ import {
   adminFetch,
   unitText,
 } from "./inventoryCompactHelpers";
+import ProductPhoto from "../../components/ProductPhoto";
+import { adminFetch as adminFetchFile } from "../../utils/admin-fetch";
 import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
@@ -128,7 +131,7 @@ const TAB_GROUPS = [
     key: "vendors",
     label: "Sourcing",
     Icon: Store,
-    tabs: ["price-sync", "approvals", "vendors"],
+    tabs: ["price-sync", "approvals", "vendors", "price-match"],
   },
   {
     key: "planning",
@@ -144,7 +147,7 @@ const TAB_GROUPS = [
   },
   {
     key: "protocols",
-    label: "Product usage",
+    label: "Usage",
     Icon: FileText,
     tabs: ["protocols"],
   },
@@ -164,6 +167,10 @@ const LEAF_META = {
   },
   vendors: {
     label: "Vendors",
+    Icon: Store,
+  },
+  "price-match": {
+    label: "Matching",
     Icon: Store,
   },
   forecast: {
@@ -200,7 +207,7 @@ const LEAF_META = {
     Icon: FileText,
   },
   protocols: {
-    label: "Product usage",
+    label: "Usage",
     Icon: FileText,
   },
 };
@@ -215,6 +222,8 @@ const OWNER_ONLY_INVENTORY_TABS = new Set([
   "price-sync",
   "approvals",
   "vendors",
+  // Emails to the SiteOne rep (admin-price-match.js is requireAdmin).
+  "price-match",
   // Content authoring (product registry copy, lawn facts/content modules)
   // is owner-only too — its PATCH/PUT surface 403s the technician role.
   "registry",
@@ -252,6 +261,8 @@ function inventoryBookmarkGroup(tab) {
   };
 }
 
+const PriceMatchPage = lazyPanel(() => import("./PriceMatchPage"));
+
 // Sections that take only the toast and the header-count refresh.
 const PLAIN_TABS = {
   lawnFacts: LawnFactsTab,
@@ -259,6 +270,7 @@ const PLAIN_TABS = {
   "price-sync": PriceSyncTab,
   registry: RegistryTab,
   vendors: VendorsTab,
+  "price-match": PriceMatchPage,
   approvals: ApprovalsTab,
   limits: ReorderLimitsTab,
   "unit-review": UnitReviewTab,
@@ -384,7 +396,7 @@ export default function InventoryPage() {
           canAuthor={isAdminRole}
         />
       )}
-      {PlainTab && <PlainTab showToast={showToast} onUpdate={loadStats} />}
+      {PlainTab && <Suspense fallback={<p role="status" className="m-0">Loading…</p>}><PlainTab showToast={showToast} onUpdate={loadStats} /></Suspense>}
       {tab === "protocols" && (
         <ProtocolsTab
           showToast={showToast}
@@ -1124,7 +1136,7 @@ function PriceSyncTab({ showToast }) {
           {csvPreview && (
             <>
               <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
-              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy CSV</Button>
+              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy</Button>
             </>
           )}
           <div>
@@ -1515,7 +1527,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
       <TD>
         <strong>{row.name}</strong>
         <div className="text-ink-secondary text-ui-body">
-          {row.vendor || "No vendor"}
+          {row.vendor ? <BrandName name={row.vendor} /> : "No vendor"}
           {row.autoReorder ? " · reorder when low on" : ""}
         </div>
       </TD>
@@ -1923,7 +1935,7 @@ export function ProductsTab({
     try {
       const linked = initialProductId && !query ? `&productId=${encodeURIComponent(initialProductId)}` : "";
       const pData = await adminFetch(
-        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}${LIST_FILTERS[filter] || ""}${linked}`,
+        `/admin/inventory?search=${encodeURIComponent(query)}&limit=${PER_PAGE}&page=${page}&photos=1${LIST_FILTERS[filter] || ""}${linked}`,
       );
       if (sequence !== loadSequence.current) return;
       const rows = pData.products || [];
@@ -2995,6 +3007,39 @@ function ProductFacts({ product }) {
   );
 }
 
+// The office's photo of the product: the schedule's low-stock tiles show it. Staff only.
+function PhotoEditor({ product, showToast, onInventoryChanged }) {
+  const input = useRef(null);
+  const [saving, setSaving] = useState(false);
+  const savePhoto = async (event) => {
+    const [file] = event.target.files;
+    event.target.value = "";
+    if (!file) return;
+    const form = new FormData();
+    form.append("photo", file);
+    setSaving(true);
+    try {
+      // Inventory's own helper always says JSON; a file needs its own content type.
+      await adminFetchFile(`/admin/inventory/${product.id}/photo`, { method: "POST", body: form });
+      showToast?.("Photo saved");
+      onInventoryChanged?.();
+    } catch (e) {
+      showToast?.(`Failed: ${e.message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="flex items-center gap-3 pb-3">
+      <ProductPhoto url={product.photoUrl} size={72} />
+      <input ref={input} type="file" accept="image/jpeg,image/png,image/webp" onChange={savePhoto} aria-label={`Photo of ${product.name}`} className="hidden" />
+      <Button onClick={() => input.current?.click()} disabled={saving}>
+        {saving ? "Saving…" : product.photoUrl ? "Replace photo" : "Add photo"}
+      </Button>
+    </div>
+  );
+}
+
 // Everything below the facts is authored by the owner only: the server refuses a
 // technician's write and sends them no prices (owner 2026-10-03, "narrow").
 function ExpandedProduct({
@@ -3019,6 +3064,7 @@ function ExpandedProduct({
   return (
     <div className="p-3">
       <ProductFacts product={product} />
+      {canAuthor ? <PhotoEditor {...shared} /> : <ProductPhoto url={product.photoUrl} size={72} />}
       {canAuthor && (
         <div className="xl:columns-2 xl:gap-8 [&>*]:break-inside-avoid">
           <ProductStockPanel {...shared} />
@@ -3082,7 +3128,7 @@ const REGISTRY_VIEWS = [
   ["public", "Public", (p) => p.customerVisibility === "public"],
   ["portal", "Portal", (p) => p.customerVisibility === "portal_only"],
   ["draft", "Drafts", (p) => p.contentStatus === "draft"],
-  ["needs_content", "Needs content", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
+  ["needs_content", "Incomplete", (p) => p.customerVisibility !== "internal_only" && !p.publicSummary],
 ];
 
 function RegistryTab({ showToast }) {
@@ -3175,7 +3221,7 @@ function RegistryTab({ showToast }) {
             <Card key={p.id} className="p-4">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-ui-body text-zinc-900 font-medium basis-full md:basis-0 md:flex-1">
-                  {p.name}
+                  <MakerName of={p.manufacturer} product={p.name}>{p.name}</MakerName>
                 </span>
                 <span className="text-ui-body text-ink-secondary">
                   {p.category}
@@ -3682,7 +3728,7 @@ function protocolLineForService(serviceType) {
   if (value.includes("mosquito")) return "mosquito";
   if (value.includes("rodent")) return "rodent";
   if (value.includes("lawn")) return "lawn";
-  if (value.includes("tree") || value.includes("shrub")) return "tree_shrub";
+  if (/tree|shrub|palm/.test(value)) return "tree_shrub";
   return "pest";
 }
 const DEFAULT_PROTOCOL_SERVICE = {

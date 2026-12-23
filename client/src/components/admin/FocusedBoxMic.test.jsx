@@ -180,10 +180,29 @@ describe("FocusedBoxMic", () => {
       const mic = await screen.findByRole("button", { name: MIC });
       return parseFloat(mic.style.left) + 28;
     };
-    // The faked input spans 40 to 300.
-    expect(await right("shared search")).toBeLessThan(300);
-    expect(await right("legacy search")).toBeLessThan(300);
-    expect(await right("subject")).toBeGreaterThan(300);
+    // The mic is placed inside the box's own area, where the faked input spans 0 to 260.
+    expect(await right("shared search")).toBeLessThan(260);
+    expect(await right("legacy search")).toBeLessThan(260);
+    expect(await right("subject")).toBeGreaterThan(260);
+  });
+
+  // Owner 2026-12-22: "I see the microphone, it kind of jumps." A mic pinned to the window hops while a phone scrolls.
+  it("scrolls with its box: placed in the box's own area, not pinned to the window", async () => {
+    stubServer({ available: true });
+    await mount(<div data-testid="area"><textarea aria-label="notes" /><button type="button">Other</button></div>);
+    await focusBox();
+    const mic = await screen.findByRole("button", { name: MIC });
+    expect(mic).toHaveClass("absolute");
+    expect(mic).not.toHaveClass("fixed");
+    const area = screen.getByTestId("area");
+    expect(area).toHaveAttribute("data-box-area", "true");
+    expect(area).toContainElement(mic);
+    await act(async () => { fireEvent.click(mic); });
+    const bar = (await screen.findByRole("button", { name: "Finish dictation" })).closest(".absolute, .fixed");
+    expect(bar).toHaveClass("absolute");
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
+    await act(async () => { screen.getByLabelText("notes").blur(); });
+    expect(area).not.toHaveAttribute("data-box-area");
   });
 
   it("sits inside a search bar even with free space beside it, unlike a plain input", async () => {
@@ -270,7 +289,7 @@ describe("FocusedBoxMic", () => {
     expect(retryBar).toHaveTextContent(/Not transcribed/);
     expect(confirm).not.toHaveBeenCalled();
     expect(alertSpy).not.toHaveBeenCalled();
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Try again" })); });
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Retry" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(2));
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "Resent note" }) }); });
     await waitFor(() => expect(screen.getByLabelText("notes")).toHaveValue("Resent note"));
@@ -636,6 +655,44 @@ describe("FocusedBoxMic", () => {
     });
     await waitFor(() => expect(screen.queryByTestId("focused-mic-undo")).toBeNull());
     expect(box).toHaveValue("Hello world — manually edited");
+  });
+
+  it("sits the Undo card just above the box, clear of the dictated words, when there is room", async () => {
+    stubServer({ available: true });
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      return this.tagName === "TEXTAREA"
+        ? { top: 400, left: 12, right: 378, bottom: 500, width: 366, height: 100, x: 12, y: 400, toJSON() {} }
+        : { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+    });
+    await mount(<textarea aria-label="notes" defaultValue="" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "running late" }) }); });
+    const card = await screen.findByTestId("focused-mic-undo");
+    expect(card.style.top).toBe("394px");
+    expect(card.style.left).toBe("12px");
+    expect(card.style.width).toBe("366px");
+    expect(card.style.transform).toBe("translateY(-100%)");
+    expect(card.style.bottom).toBe("");
+  });
+
+  it("floats the Undo card at the bottom when the iOS keyboard panned the page and left no visible room above the box", async () => {
+    stubServer({ available: true });
+    vi.stubGlobal("visualViewport", Object.assign(new EventTarget(), { offsetTop: 340, height: 400 }));
+    Element.prototype.getBoundingClientRect.mockImplementation(function rect() {
+      return this.tagName === "TEXTAREA"
+        ? { top: 400, left: 12, right: 378, bottom: 500, width: 366, height: 100, x: 12, y: 400, toJSON() {} }
+        : { top: 0, left: 0, right: 0, bottom: 0, width: 0, height: 0, x: 0, y: 0, toJSON() {} };
+    });
+    await mount(<textarea aria-label="notes" defaultValue="" />);
+    await focusBox();
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "running late" }) }); });
+    const card = await screen.findByTestId("focused-mic-undo");
+    expect(card.style.top).toBe("");
+    expect(card.style.bottom).toBe("var(--admin-float-bottom, 16px)");
   });
 
   it("restores pre-dictation text when Undo is tapped before any manual edit", async () => {

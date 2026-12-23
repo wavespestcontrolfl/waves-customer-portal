@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { cn } from '../ui';
-import { workLabel } from './scheduleTotals';
+import { workLabel } from './rangeTotals';
 
 function Total({ value, children, className }) {
   return <span className={className}><span className="u-nums font-medium text-zinc-900">{value}</span> {children}</span>;

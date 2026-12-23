@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "../../../components/ui";
 import PickModelDialog from "./PickModelDialog";
+import { SourceLabel } from "../../../components/admin/brandMarks";
 import { buildMigrationSet, discoveredEntry, modelLabel, modelsInUse } from "./modelDraft";
 
 // Whole-model move, as a migration set rather than a mutation: pick the model
@@ -94,7 +95,7 @@ export default function MigrationSetDialog({ data, catalog, onClose, onDraft }) 
             {inUse.map(([id, n]) => (
               <li key={id} className="flex items-center justify-between gap-2 px-3 py-2">
                 <span className="text-14 text-zinc-900">
-                  {modelLabel(catalog, id)} <span className="text-14 text-ink-tertiary u-nums">{n} lane{n === 1 ? "" : "s"}</span>
+                  <SourceLabel kind={catalog[id]?.provider}>{modelLabel(catalog, id)}</SourceLabel> <span className="text-14 text-ink-tertiary u-nums">{n} lane{n === 1 ? "" : "s"}</span>
                 </span>
                 <Button size="sm" onClick={() => setFromId(id)}>
                   Move

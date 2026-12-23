@@ -113,18 +113,16 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("(mobile) Follow up shows on waiting quotes under Awaiting Response and Follow Up Now, not only under All", async () => {
+it("(mobile) Follow up shows on waiting quotes under Awaiting, opened or not, not only under All", async () => {
   listRows = [
     quote("aw-1", "Waiting Customer"),
     quote("fu-1", "Opened Customer", { status: "viewed", viewedAt: ago(DAY) }),
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  fireEvent.click(screen.getByText("Awaiting Response (1)"));
-  await waitFor(() => expect(rowOf(container, "fu-1")).toBeNull());
+  fireEvent.click(screen.getByText("Awaiting (2)"));
+  await rowShown(container, "aw-1");
   expect(within(rowOf(container, "aw-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Follow Up Now (1)"));
-  await rowShown(container, "fu-1");
   expect(within(rowOf(container, "fu-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
 });
 
@@ -137,7 +135,7 @@ it.each([
   listRows = [quote("live-1", "Live Customer")];
   const { container } = renderPage(width);
   await rowShown(container, "live-1");
-  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy estimate link" }));
+  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy" }));
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/estimate/token-live-1`));
   expect(await screen.findByText("Estimate link copied.")).toBeInTheDocument();
 });
@@ -161,7 +159,7 @@ it.each([
     expect(row.queryByRole("button", { name: / estimate to / })).not.toBeInTheDocument();
     expect(row.queryByRole("button", { name: /^(Send|Resend|Retry sending)$/ })).not.toBeInTheDocument();
     const menu = await openMenu(container, id);
-    expect(within(menu).queryByRole("button", { name: "Copy estimate link" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
     expect(within(menu).queryByRole("button", { name: /^(Send|Resend|Retry sending) estimate$/ })).not.toBeInTheDocument();
     expect(Boolean(within(menu).queryByRole("button", { name: "Delete draft" }))).toBe(deletable);
     fireEvent.click(within(menu).getByRole("button", { name: "Close actions menu" }));
@@ -177,13 +175,13 @@ it("(mobile) the chips count only the rows on screen: Archived until its rows lo
   ];
   const { container } = renderPage(390);
   await rowShown(container, "aw-1");
-  expect(screen.getByText("Awaiting Response (1)")).toBeInTheDocument();
+  expect(screen.getByText("Awaiting (1)")).toBeInTheDocument();
   expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Archived", { exact: true }));
   await rowShown(container, "arch-1");
   expect(screen.getByText("Archived (2)")).toBeInTheDocument();
-  expect(screen.getByText("Awaiting Response", { exact: true })).toBeInTheDocument();
-  expect(screen.queryByText(/^Awaiting Response \(/)).not.toBeInTheDocument();
+  expect(screen.getByText("Awaiting", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/^Awaiting \(/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "All" }));
   await rowShown(container, "aw-1");
   expect(screen.getByText("All (1)")).toBeInTheDocument();
@@ -316,7 +314,7 @@ it("(mobile) Mark lost opens the lost-reason dialog and changes nothing by itsel
   listRows = [quote("lost-1", "Lost Customer")];
   const { container } = renderPage(390);
   await rowShown(container, "lost-1");
-  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Mark lost" }));
+  fireEvent.click(within(await openMenu(container, "lost-1")).getByRole("button", { name: "Lost" }));
   expect(await screen.findByRole("dialog", { name: /lost/i })).toHaveTextContent("Lost Customer");
   expect(requests).toEqual([]);
 });

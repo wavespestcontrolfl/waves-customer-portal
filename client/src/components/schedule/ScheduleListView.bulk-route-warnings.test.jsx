@@ -17,7 +17,8 @@ let bulkResponse;
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './ScheduleSaveNotice';
 
 function warnings() {
-  return within(screen.getByLabelText('Schedule save notices')).getAllByRole('paragraph').map((line) => line.textContent);
+  const notices = within(screen.getByLabelText('Schedule save notices')).getByRole('status').querySelectorAll('[data-schedule-notice]');
+  return [...notices].map((notice) => [...notice.querySelectorAll('p, li')].map((line) => line.textContent).join('\n'));
 }
 
 beforeEach(() => {
@@ -32,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); clearScheduleSaveNotices(); vi.restoreAllMocks(); });
 
-async function reschedule() {
+async function reschedule(notify = 'none') {
   render(<ScheduleSaveNotice />);
   const { container } = render(<ScheduleListView technicians={[]} />);
   await screen.findByText('Pat Plan');
@@ -43,7 +44,7 @@ async function reschedule() {
   // The bulk bar's date box is the last date input (the filters' From/To come first).
   const dates = container.querySelectorAll('input[type="date"]');
   fireEvent.change(dates[dates.length - 1], { target: { value: '2099-01-15' } });
-  fireEvent.change(screen.getByDisplayValue('Don’t send notifications'), { target: { value: 'none' } });
+  fireEvent.change(screen.getByDisplayValue('Don’t send notifications'), { target: { value: notify } });
   fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
   await screen.findByLabelText('Schedule save notices');
 }
@@ -57,7 +58,7 @@ describe('ScheduleListView bulk reschedule — route warnings', () => {
     await reschedule();
     expect(warnings()).toHaveLength(1);
     const message = warnings()[0];
-    expect(message).toContain('The route check flagged 2 visit(s)');
+    expect(message).toContain('Moved. 2 visits have route warnings:');
     expect(message).toContain(ROUTE_TEXT);
     expect(message.split(ROUTE_TEXT)).toHaveLength(2); // one line for a shared text
     expect(message).not.toMatch(/overlap/);
@@ -70,12 +71,12 @@ describe('ScheduleListView bulk reschedule — route warnings', () => {
     };
     await reschedule();
     const message = warnings()[0];
-    expect(message).toContain('flagged 1 visit(s)');
-    expect(message).toContain('• First route note.');
-    expect(message).toContain('• Second route note.');
+    expect(message).toContain('Moved. 1 visit has route warnings:');
+    expect(message).toContain('\nFirst route note.');
+    expect(message).toContain('\nSecond route note.');
   });
 
-  it('keeps the overlap line as it was, with its own count, beside the route line', async () => {
+  it('keeps the overlap line with its own count, beside the route line', async () => {
     bulkResponse = {
       updatedCount: 2, failed: [],
       overlapWarnings: [{ id: 'svc-a', warning: 'Heads up: overlap' }],
@@ -83,14 +84,26 @@ describe('ScheduleListView bulk reschedule — route warnings', () => {
     };
     await reschedule();
     expect(warnings()).toHaveLength(2);
-    expect(warnings()[0]).toBe('Moved. 1 visit(s) now overlap another appointment on the schedule — all are kept on the calendar.');
-    expect(warnings()[1]).toContain('flagged 2 visit(s)');
+    expect(warnings()[0]).toBe('Moved. 1 visit overlaps another appointment.');
+    expect(warnings()[1]).toContain('2 visits have route warnings:');
+  });
+
+  it('lists refused rows and customers who were not texted as separate lines', async () => {
+    bulkResponse = {
+      updatedCount: 1, failed: [{ id: 'svc-b', reason: 'Visit is already completed.' }],
+      notificationFailures: [{ id: 'svc-a', reason: 'No mobile number on file.' }],
+    };
+    await reschedule('text');
+    expect(warnings()).toEqual([
+      'Rescheduled. 1 customer was not texted:\nNo mobile number on file.',
+      '1 updated, 1 not updated:\nVisit is already completed.',
+    ]);
   });
 
   it('gate off (no routeWarnings key): only the overlap line, exactly as before', async () => {
     bulkResponse = { updatedCount: 1, failed: [], overlapWarnings: [{ id: 'svc-a', warning: 'Heads up: overlap' }] };
     await reschedule();
     expect(warnings()).toHaveLength(1);
-    expect(warnings()[0]).toMatch(/^Moved\. 1 visit\(s\) now overlap/);
+    expect(warnings()[0]).toBe('Moved. 1 visit overlaps another appointment.');
   });
 });

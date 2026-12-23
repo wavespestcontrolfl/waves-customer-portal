@@ -1517,7 +1517,7 @@ const TRIGGER_REGISTRY = {
       // p.report is the actionable preflight breakdown (counts + next
       // actions); fall back to the terse reason for legacy callers.
       body: p.report || `${p.reason || 'Not enough approved events'}. Approve more events in the Event Inbox to enable next week's auto-draft.`,
-      link: '/admin/newsletter?tab=dashboard',
+      link: '/admin/newsletter?tab=events',
     }),
   },
   newsletter_proof_sent: {

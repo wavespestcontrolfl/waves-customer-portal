@@ -2,6 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, SearchInput } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { SourceLabel } from "../../../components/admin/brandMarks";
 import { UNPIN, modelLabel } from "./modelDraft";
 
 export const PROVIDER_LABEL = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Gemini", perplexity: "Perplexity", unknown: "—" };
@@ -246,7 +247,7 @@ function LiveSearchPanel({ q, target, typed, searching, results, newest, suggest
               if (!items.length) return null;
               return (
                 <div key={group.provider} className="flex flex-col gap-1">
-                  <span className="text-14 text-ink-secondary">Newest from {PROVIDER_LABEL[group.provider] || group.provider}</span>
+                  <SourceLabel kind={group.provider} className="text-14 text-ink-secondary">Newest from {PROVIDER_LABEL[group.provider] || group.provider}</SourceLabel>
                   <ResultList items={items} probing={probing} onChoose={choose} deepBlocked={deepBlocked} />
                 </div>
               );
@@ -270,7 +271,7 @@ function ResultList({ items, probing, onChoose, deepBlocked }) {
         return (
           <li key={`${m.provider}:${m.id}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
             <span className="flex flex-col">
-              <span className="text-14 text-zinc-900">{m.label || m.id}</span>
+              <SourceLabel kind={m.provider} className="text-14 text-zinc-900">{m.label || m.id}</SourceLabel>
               <span className="text-14 text-ink-tertiary u-nums">
                 {PROVIDER_LABEL[m.provider] || m.provider}
                 {m.createdAt ? ` · ${m.createdAt.slice(0, 10)}` : ""}

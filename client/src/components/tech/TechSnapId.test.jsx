@@ -225,6 +225,6 @@ describe('TechSnapId', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ subjects: [{ value: 'ghost-ant', label: 'Ghost Ant', group: 'Ants' }], suggested: 'ghost-ant' }) })));
     fireEvent.click(screen.getByRole('button', { name: 'Save as example' }));
     expect(await screen.findByLabelText(/What the photo shows/)).toHaveValue('ghost-ant');
-    expect(screen.getByRole('button', { name: 'Save photo' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 });

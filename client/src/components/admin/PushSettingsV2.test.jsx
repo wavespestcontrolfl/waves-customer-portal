@@ -31,7 +31,7 @@ it('blocks saving after a failed preference read, then preserves saved opt-outs 
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(global.fetch).toHaveBeenCalledTimes(1);
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await screen.findByText('Customer email');
   expect(screen.queryByRole('alert')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -134,7 +134,7 @@ it('renders server-filtered triggers, labels all categories, locks switches duri
       expect(sw).toBeDisabled();
     }
     expect(global.fetch).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Save' })).not.toBeDisabled());
     expect(screen.queryByText(/Couldn't confirm saving notification preferences/)).toBeNull();
   }

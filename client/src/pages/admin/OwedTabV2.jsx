@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 // client/src/pages/admin/OwedTabV2.jsx
 // Communications → Owed: every open promise across calls, overdue first.
@@ -60,7 +61,7 @@ function fmtWhen(value, withTime = true) {
 
 // Card summary when the cards are not on screen.
 const NO_CARDS = { open: 0, overdue: 0, hasMore: false };
-const PARTIES = [{ key: "waves", label: "Waves promised" }, { key: "customer", label: "Customer agreed" }, { key: "all", label: "All" }];
+const PARTIES = [{ key: "waves", label: "Waves" }, { key: "customer", label: "Customer" }, { key: "all", label: "All" }];
 const SOURCE_LABEL = (row) => (row.source === "human" ? "office" : row.extractor_version === "relay-v1" ? "AI assistant" : "AI");
 const MORE_MARK = { true: "+", false: "" };
 const PAGE_SIZE = 200;
@@ -209,7 +210,7 @@ function AutoClosedList({ hidden, rows, canReopen, busyId, onReopen, hasMore, lo
           </li>
         ))}
       </ul>
-      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>}
+      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>}
     </section>
   );
 }
@@ -275,7 +276,7 @@ function NothingOwed({ ready, count, query, onClear }) {
   return (
     <div className="flex flex-col items-start gap-2 text-ink-secondary">
       No open promise matches this search.
-      <Button variant="ghost" size="sm" onClick={onClear}>Clear search</Button>
+      <Button variant="ghost" size="sm" onClick={onClear}>Clear</Button>
     </div>
   );
 }
@@ -464,7 +465,7 @@ export default function OwedTabV2({ navigation }) {
               <div className="text-ink-primary">{row.description}</div>
               <div className="text-ink-secondary flex flex-wrap items-center gap-x-2">
                 {row.customer_id ? (
-                  <a className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>{whoLabel(row)}</a>
+                  <AdminLink className="inline-flex min-h-11 items-center font-medium text-[var(--waves-ocean)] no-underline u-focus-ring" href={`/admin/customers?customerId=${encodeURIComponent(row.customer_id)}`}>{whoLabel(row)}</AdminLink>
                 ) : (
                   <span className="font-mono u-nums">{whoLabel(row)}</span>
                 )}
@@ -474,11 +475,11 @@ export default function OwedTabV2({ navigation }) {
               {hint && (
                 <div className="text-ink-secondary">
                   Possibly kept: {humanize(hint.kind)}{hint.matched_at ? ` on ${fmtWhen(hint.matched_at)}` : ""}
-                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Mark done</span>
+                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
               <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
-                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>}
+                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
                 {canOpenCall && <Button onClick={() => openCall(row)}>Open call</Button>}
                 {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
               </div>
@@ -487,7 +488,7 @@ export default function OwedTabV2({ navigation }) {
         })}
       </ul>
       {state.status === "ready" && state.hasMore && (
-        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>
+        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>
       )}
       <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />

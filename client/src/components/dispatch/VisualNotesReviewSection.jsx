@@ -187,7 +187,7 @@ export default function VisualNotesReviewSection({ jobId }) {
                 onClick={() => saveCaption(moment.id)}
                 disabled={busyId === moment.id}
               >
-                Save caption
+                Save
               </Button>
             </div>
           </div>

@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from '../admin/AdminLink';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -18,6 +19,8 @@ import { siblingCoverageCopy } from '../../lib/siblingInvoiceCoverage';
 import { ScheduleAccessSection } from './ScheduleAccess';
 import { OnSiteContactSection } from './OnSiteContactRow';
 import { ScheduleAppointmentNoteField, useSyncedAppointmentNote } from './ScheduleAppointmentNoteField';
+import { CardLabel } from '../admin/brandMarks';
+import { cardBrandLabel } from '../../lib/cardBrand';
 import EmailBouncedNote from './EmailBouncedNote';
 
 function SidebarContactActions({ phone, customerId, officeActions, onOpenCustomer360 }) {
@@ -153,7 +156,7 @@ function SidebarPaymentOnFileSection({ show, cards }) {
         <div className="text-14 text-ink-secondary">None saved</div>
       ) : cards.map((card) => (
         <div key={card.id} className="flex items-center justify-between py-2 border-b border-hairline border-zinc-100 last:border-b-0">
-          <span className="text-14 text-zinc-900">{card.card_brand || 'Card'} ending {card.last_four}</span>
+          <span className="text-14 text-zinc-900"><CardLabel brand={card.card_brand}>{cardBrandLabel(card.card_brand)} ending {card.last_four}</CardLabel></span>
           {card.is_default && <span className="text-14 text-ink-tertiary">Default</span>}
         </div>
       ))}
@@ -495,12 +498,12 @@ export default function ScheduleCustomerSidebar({
               <div className="text-14 text-ink-secondary mt-1">{siblingCoverage.detail}</div>
             )}
             {officeActions && (
-              <a
+              <AdminLink
                 href={`/admin/invoices?customer=${encodeURIComponent(service.customerId)}`}
                 className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'mt-4 w-full min-h-11 no-underline' })}
               >
                 Take payment
-              </a>
+              </AdminLink>
             )}
           </Section>
 
@@ -524,7 +527,7 @@ export default function ScheduleCustomerSidebar({
                 disabled={!noteDirty || savingNote}
                 variant="primary" density="comfortable" className="min-h-11"
               >
-                {savingNote ? 'Saving...' : 'Save note'}
+                {savingNote ? 'Saving...' : 'Save'}
               </Button>
             </div>
           </Section>

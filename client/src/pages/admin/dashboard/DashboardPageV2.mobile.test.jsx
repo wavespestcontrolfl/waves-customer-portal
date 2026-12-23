@@ -150,8 +150,8 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     adminFetch.mockImplementation((url) => String(url).split("?")[0] === path
       ? Promise.resolve(value) : fetchFixture(url));
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Try again" })[0]).toBeEnabled());
-    fireEvent.click(screen.getAllByRole("button", { name: "Try again" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Retry" })[0]).toBeEnabled());
+    fireEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]);
     await screen.findByText(loadedText);
     expect(screen.queryByText(`Could not load ${label}.`)).not.toBeInTheDocument();
   });
@@ -234,9 +234,9 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     cleanup();
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
     expect(await screen.findByRole("list", { name: "Key numbers" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "All reports" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Key numbers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(document.getElementById("today")).not.toBeInTheDocument();
   });
 

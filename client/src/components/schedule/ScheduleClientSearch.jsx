@@ -16,7 +16,10 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { X } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { etDateString, TIMEZONE } from '../../lib/timezone';
+import { useIntelligenceBarActions } from '../../hooks/useIntelligenceBarPageData';
 import { Button, cn, SearchInput } from '../ui';
+import AskBarTools from '../admin/AskBarTools';
+import DictationButton from '../tech/DictationButton';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
 import { formatTimeWindow } from './timeWindow';
 
@@ -124,9 +127,57 @@ function MoreVisits({ page, total, more, onMore }) {
         {more === 'failed' ? 'Could not load more. Try again.' : `Showing ${page * PAGE_SIZE} of ${total}`}
       </span>
       <Button type="button" density="comfortable" disabled={more === 'loading'} onClick={onMore}>
-        {more === 'loading' ? 'Loading…' : 'Show more'}
+        {more === 'loading' ? 'Loading…' : 'Load'}
       </Button>
     </div>
+  );
+}
+
+// The same box as Waves AI above the page: the face alone at rest; "Search", the
+// plus and the mic once it is tapped.
+const SEARCH_WORDS = { channel: 'search' };
+
+function VisitSearchBox({ inputRef, autoFocus, query, setQuery, onType, inUse, onClear }) {
+  const { askPhotoRef } = useIntelligenceBarActions();
+  const [note, setNote] = useState(null);
+  useEffect(() => { if (!inUse) setNote(null); }, [inUse]);
+  // This search reads names, not pictures: Waves AI takes the photo and the words.
+  const sendPhoto = (files) => {
+    if (!askPhotoRef?.current?.(files, query.trim())) {
+      setNote('Waves AI is busy. Add the photo again when it finishes.');
+      return;
+    }
+    setNote(null);
+    setQuery('');
+  };
+  return (
+    <section aria-label="Appointment search" className={cn('ask-bar !mb-0', inUse && 'ask-bar--active')}>
+      <div className="ask-bar__line">
+        <SearchInput
+          className="ask-bar__search"
+          data-own-mic="true"
+          ref={inputRef}
+          autoFocus={autoFocus}
+          value={query}
+          onChange={(e) => onType(e.target.value)}
+          aria-label="Search"
+        />
+        {query && (
+          <button type="button" onClick={onClear} aria-label="Clear search" className="ask-bar__quiet ask-bar__clear u-focus-ring">
+            <X size={18} aria-hidden />
+          </button>
+        )}
+        <AskBarTools shown={inUse} addAttachments={sendPhoto}>
+          <DictationButton
+            title="Tap to talk"
+            size={38}
+            dictationContext={SEARCH_WORDS}
+            onAppend={(words) => setQuery((prev) => (prev ? `${prev.trimEnd()} ${words}` : words))}
+          />
+        </AskBarTools>
+      </div>
+      {note && <div role="status" className="ask-bar__note">{note}</div>}
+    </section>
   );
 }
 
@@ -140,7 +191,8 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
   // Dismiss the results panel on an outside click/tap.
   useEffect(() => {
     const handle = (e) => {
-      if (containerRef.current && !containerRef.current.contains(e.target)) {
+      // The recording strip is drawn outside this box and still belongs to it.
+      if (!containerRef.current?.contains(e.target) && !e.target.closest?.('[data-focused-box-mic="true"]')) {
         setOpen(false);
       }
     };
@@ -153,6 +205,9 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
     inputRef.current?.focus();
   }, []);
 
+  // Typing brings the results back after a press outside put them away.
+  const type = (text) => { setQuery(text); setOpen(true); };
+
   function handleSelect(svc) {
     setQuery('');
     setOpen(false);
@@ -164,37 +219,20 @@ export default function ScheduleClientSearch({ onSelect, className, autoFocus = 
   const showPanel = open && trimmed.length >= 2;
   const groups = groupByCustomer(results);
 
+  // Keyboard users leave with Tab.
+  const onBlur = (e) => {
+    if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false);
+  };
+
   // Leave space below the keyboard for the date, address and first result.
   useEffect(() => {
     if (showPanel && window.innerWidth < 768) containerRef.current?.scrollIntoView?.({ block: 'start' });
   }, [showPanel]);
 
   return (
-    <div ref={containerRef} className={cn('relative scroll-mt-4', className)}>
-      <div className="relative">
-        <SearchInput
-          className="[&_input]:!pr-11 [&_input::-webkit-search-cancel-button]:hidden"
-          ref={inputRef}
-          autoFocus={autoFocus}
-          value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            setOpen(true);
-          }}
-          onFocus={() => setOpen(true)}
-          aria-label="Search"
-        />
-        {query && (
-          <button
-            type="button"
-            onClick={clear}
-            aria-label="Clear search"
-            className="absolute right-0 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-11 w-11 bg-transparent border-0 text-ink-secondary hover:text-zinc-900 u-focus-ring rounded-xs"
-          >
-            <X size={16} strokeWidth={1.75} />
-          </button>
-        )}
-      </div>
+    <div ref={containerRef} className={cn('relative scroll-mt-4', className)} onFocus={() => setOpen(true)} onBlur={onBlur}>
+      <VisitSearchBox inputRef={inputRef} autoFocus={autoFocus} query={query} setQuery={setQuery} onType={type}
+        inUse={open || Boolean(query)} onClear={clear} />
 
       {showPanel && (
         <div className="relative mt-1 z-40 max-h-[50dvh] overflow-y-auto rounded-[12px] border border-solid border-[var(--waves-ice-border)] bg-white shadow-sm md:absolute md:left-0 md:right-0 md:top-full md:max-h-[60vh]">

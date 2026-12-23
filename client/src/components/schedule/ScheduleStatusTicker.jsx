@@ -15,7 +15,7 @@ import {
   Wind,
 } from 'lucide-react';
 import { cn } from '../ui';
-import { workLabel } from './scheduleTotals';
+import { workLabel } from './rangeTotals';
 import './phoneSchedule.css';
 
 export const SPRAY_STATUS_LABEL = {
@@ -75,7 +75,7 @@ function routeStatusItems(totals) {
     {
       id: 'done',
       Icon: CheckCircle2,
-      label: totals.inlineVisit ? `${doneCount} of ${doneCount + leftCount} done` : `${doneCount} done`,
+      label: `${doneCount} done`,
       tone: 'default',
     },
     { id: 'left', Icon: MapPin, label: `${leftCount} left`, tone: 'default' },

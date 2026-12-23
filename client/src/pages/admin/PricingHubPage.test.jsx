@@ -56,7 +56,7 @@ function renderHub(entry = "/admin/pricing-logic") {
   );
 }
 
-const WORKSPACES = { Prices: "Prices workspace", Margins: "Margins workspace", "Rate review": "Rate review workspace", Notices: "Price notices workspace" };
+const WORKSPACES = { Prices: "Prices workspace", Margins: "Margins workspace", Review: "Rate review workspace", Notices: "Price notices workspace" };
 
 // The tab is selected AND its content is the only content to see.
 function expectOnly(tab) {
@@ -75,7 +75,7 @@ describe("PricingHubPage tabs", () => {
 
     expect(screen.getAllByRole("navigation")).toHaveLength(1);
     const tabs = within(screen.getByRole("navigation", { name: "Pricing areas" })).getAllByRole("button");
-    expect(tabs.map((tab) => tab.textContent)).toEqual(["Prices", "Margins", "Rate review", "Notices"]);
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Prices", "Margins", "Review", "Notices"]);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expectOnly("Prices");
   });
@@ -136,7 +136,7 @@ describe("PricingHubPage — Rate review area (GATE_RATE_REVIEW)", () => {
     renderHub("/admin/pricing-logic?area=rate-review&batch=2027-01");
 
     expect(mockRateReviewGate).toHaveBeenCalledWith(true);
-    expect(screen.queryByRole("button", { name: "Rate review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
     expect(screen.getByText("Prices workspace")).toBeInTheDocument();
   });
 
@@ -144,7 +144,7 @@ describe("PricingHubPage — Rate review area (GATE_RATE_REVIEW)", () => {
     mockRateReviewGate.mockReturnValue("on");
     renderHub("/admin/pricing-logic?area=rate-review&batch=2027-01");
 
-    expectOnly("Rate review");
+    expectOnly("Review");
     expect(screen.getByTestId("location-search")).toHaveTextContent("?area=rate-review&batch=2027-01");
   });
 
@@ -154,7 +154,7 @@ describe("PricingHubPage — Rate review area (GATE_RATE_REVIEW)", () => {
 
     expect(screen.getByText("Loading pricing…").closest('[role="status"]')).toBeInTheDocument();
     expect(screen.queryByText("Prices workspace")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Rate review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
   });
 
   it("never probes for a technician and never shows the area to one", () => {
@@ -163,7 +163,7 @@ describe("PricingHubPage — Rate review area (GATE_RATE_REVIEW)", () => {
     renderHub("/admin/pricing-logic?area=rate-review");
 
     expect(mockRateReviewGate).toHaveBeenCalledWith(false);
-    expect(screen.queryByRole("button", { name: "Rate review" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Review" })).not.toBeInTheDocument();
     expect(screen.getByText("Prices workspace")).toBeInTheDocument();
   });
 });

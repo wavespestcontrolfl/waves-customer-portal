@@ -231,7 +231,7 @@ function DraftBlock({ draft, busy, canAct, onOpen, onDiscard }) {
         label="Updated draft actions"
         actions={[
           { key: "open", label: "Open draft", onClick: onOpen, disabled: busy },
-          canAct && { key: "discard", label: "Discard draft", quiet: true, onClick: onDiscard, disabled: busy },
+          canAct && { key: "discard", label: "Discard", quiet: true, onClick: onDiscard, disabled: busy },
         ]}
       />
     </div>

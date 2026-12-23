@@ -807,7 +807,7 @@ export default function TechTreatmentZoneModal({
               {points.length > 1 ? ` · ~${Math.round(totalFeet)} linear ft` : ''}
               {closed ? ' · loop closed' : ''}
             </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="u-mobile-slider flex flex-wrap" style={{ gap: 8 }}>
               <button
                 style={btnStyle('ghost', suggesting || zoomBusy || points.length > 0)}
                 disabled={suggesting || zoomBusy || points.length > 0}
@@ -905,13 +905,13 @@ export default function TechTreatmentZoneModal({
             {/* Back/Replay lock while the upload is in flight: re-tracing or
                 replaying mid-save could let the OLDER request land last and
                 overwrite the newer perimeter on the report. */}
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <div className="u-mobile-slider flex flex-wrap" style={{ gap: 8 }}>
               <button
                 style={btnStyle('ghost', saveState === 'saving')}
                 disabled={saveState === 'saving'}
                 onClick={() => setStep('trace')}
               >
-                Back to trace
+                Back
               </button>
               {/* Lawn replays too now that the outline animates (2026-07-30). */}
               <button

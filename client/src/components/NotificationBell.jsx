@@ -3,6 +3,7 @@ import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { confirmLeaveIfGuarded } from '../lib/navigation-guard.js';
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
+import usePageState from '../hooks/usePageState';
 import useModalFocus from '../hooks/useModalFocus';
 import useOptionalNavigate, { navigateSpaOrFallback } from '../hooks/useOptionalNavigate';
 import { useBiometricLock } from './BiometricGate';
@@ -14,6 +15,7 @@ import api, { sameRequestSession, tokenSessionIdentity } from '../utils/api';
 import { captureNativeBadgeUpdate } from '../native/nativeBadge';
 import { UNREAD_CHANGED_EVENT } from '../hooks/useUnreadConversations';
 import { CUSTOMER_SURFACE } from '../theme-customer';
+import { SolidBell } from './WavesIcons';
 import AdminBellPanel from './admin/AdminBellPanel';
 import useRecentlyDone from '../hooks/useRecentlyDone';
 import {
@@ -161,15 +163,26 @@ function linkOpensBell(url) {
 const SENT_NOTE = 'Sent to Claude.';
 const COPY_SENT_NOTE = 'Copy sent to Claude.';
 
+// Staff get the solid bell of the Waves icon set, colored by admin-bell.css. The customer portal keeps its outline.
+const STAFF_TRIGGER = { className: 'admin-bell-trigger waves-focus-ring', icon: <SolidBell /> };
+const CUSTOMER_TRIGGER = {
+  color: CUSTOMER_SURFACE.text,
+  icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+    <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+  </svg>,
+};
+
 // sessionReady (admin layout): false while the staff session is still being verified.
-export default function NotificationBell({ type = 'admin', customerId, sessionReady = true }) {
+// pathname (admin layout): the page on screen. The bell outlives a page move; its open panel does not.
+export default function NotificationBell({ type = 'admin', customerId, sessionReady = true, pathname }) {
   // type: 'admin' or 'customer'
   // For admin: polls /api/admin/notifications/unread-count
   // For customer: polls /api/notifications/unread-count
 
   const [unreadCount, setUnreadCount] = useState(0);
   const [notifications, setNotifications] = useState([]);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = usePageState(false, pathname);
   const [loading, setLoading] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const [page, setPage] = useState(1);
@@ -809,6 +822,7 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
     badge: isAdmin ? '#C0392B' : '#C8102E',
   };
 
+  const trigger = isAdmin ? STAFF_TRIGGER : CUSTOMER_TRIGGER;
   const settingsHref = notificationSettingsHref(type);
   const adminHelpers = isAdmin ? {
     linkFor, digestKindChip, areaChipLabel, displayTitle, reportLinkFor,
@@ -830,20 +844,17 @@ export default function NotificationBell({ type = 'admin', customerId, sessionRe
       <button
         type="button"
         onClick={handleOpen}
-        className={isAdmin ? 'admin-bell-trigger waves-focus-ring' : undefined}
+        className={trigger.className}
         aria-label={unreadCount > 0 ? `Notifications (${unreadCount} unread)` : 'Notifications'}
         aria-haspopup="dialog"
         aria-expanded={open}
         style={{
           background: 'none', border: 'none', cursor: 'pointer', position: 'relative',
-          padding: 8, fontSize: 20, ...(isAdmin ? {} : { color: colors.text }), minWidth: 44, minHeight: 44,
+          padding: 8, fontSize: 20, color: trigger.color, minWidth: 44, minHeight: 44,
           display: 'flex', alignItems: 'center', justifyContent: 'center',
         }}
       >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
-          <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
-        </svg>
+        {trigger.icon}
         {unreadCount > 0 && (
           <span style={{
             position: 'absolute', top: 4, right: 2,

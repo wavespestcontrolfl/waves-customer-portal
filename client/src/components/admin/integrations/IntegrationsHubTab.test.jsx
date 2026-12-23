@@ -187,7 +187,7 @@ describe("IntegrationsHubTab", () => {
     // Empty search state offers Clear search.
     fireEvent.change(search, { target: { value: "does-not-exist" } });
     expect(screen.getByText("No integrations match your search.")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(screen.getByText("Meta Ads")).toBeInTheDocument();
   });
 
@@ -256,7 +256,7 @@ describe("IntegrationsHubTab", () => {
     expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
 
     fail = false;
-    screen.getAllByRole("button", { name: "Try again" }).forEach((btn) => fireEvent.click(btn));
+    screen.getAllByRole("button", { name: "Retry" }).forEach((btn) => fireEvent.click(btn));
     await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
     expect(screen.queryByText(/LinkedIn read failed/)).not.toBeInTheDocument();
   });

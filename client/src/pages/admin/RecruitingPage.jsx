@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 /**
- * <RecruitingPage> — /admin/recruiting. The applicant queue for the public
+ * <RecruitingPage> — Staff > Recruiting (/admin/timetracking?tab=recruiting; the
+ * old /admin/recruiting redirects here). ?stage= is the open stage. The applicant queue for the public
  * careers funnel (GATE_JOB_APPLICATIONS).
  *
  * Read → decide → contact, all owner-driven: the AI screen only ranks and
@@ -13,9 +14,9 @@
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { UserPlus, Phone, MessageSquare, Mail } from "lucide-react";
+import { Phone, MessageSquare, Mail } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import AdminSectionNav from "../../components/admin/AdminSectionNav";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
 import { formatPhone } from "../../lib/formatPhone";
@@ -1039,7 +1040,7 @@ function ContactEditor({ contact, onSave, onCancel }) {
           Cancel
         </Button>
         <Button type="submit" size="sm" disabled={saving}>
-          {saving ? "Saving…" : "Save contact"}
+          {saving ? "Saving…" : "Save"}
         </Button>
       </div>
     </form>
@@ -1101,7 +1102,7 @@ function StageActionFooter({ status, refreshError, offerPending, onStageButton, 
     <DialogFooter className="items-center">
       <ActionSlider
         label="Move to stage"
-        className="flex-1"
+        className="flex-1 max-md:-ml-5 max-md:pl-5 max-md:scroll-px-5"
         actions={moves.map(({ key, label }) => ({
           key,
           label,
@@ -1189,7 +1190,7 @@ function ApplicationDetailContent({
             onCancel={() => setEditingContact(false)}
           />
         ) : (
-          <div role="group" aria-label="Contact" className="u-mobile-slider u-action-row flex items-center gap-2 mb-4">
+          <div role="group" aria-label="Contact" className="u-mobile-slider u-action-row flex items-center gap-2 mb-4 max-md:-mx-5 max-md:px-5 max-md:scroll-px-5 max-md:!max-w-none">
             {CONTACT_LINKS.filter(({ key }) => contact[key]).map(
               ({ key, scheme, Icon, label, format }) => (
                 <a key={scheme} className={contactLinkClass} href={`${scheme}:${contact[key]}`}>
@@ -1199,7 +1200,7 @@ function ApplicationDetailContent({
               ),
             )}
             <Button size="sm" className="shrink-0" onClick={() => setEditingContact(true)}>
-              Edit contact
+              Edit
             </Button>
           </div>
         )}
@@ -1405,9 +1406,30 @@ function buildCareersListParams(status, { offset = 0, role, q }) {
   return params;
 }
 
+// The stages, as the second row of words under the Staff sections.
+function StageNav({ counts, tab, onChange }) {
+  return (
+    <div className="ui-workspace-command mb-4">
+      <AdminSectionNav workspace active={tab} items={STATUS_TABS} label="Application status" className="ui-workspace-nav ui-workspace-subnav">
+        {STATUS_TABS.map(({ key, label }) => (
+          <button
+            key={key}
+            type="button"
+            className="ui-workspace-nav-action u-focus-ring"
+            aria-current={tab === key ? "page" : undefined}
+            onClick={() => onChange(key)}
+          >
+            {label}{counts[key] ? <> <span className="u-nums">{counts[key]}</span></> : null}
+          </button>
+        ))}
+      </AdminSectionNav>
+    </div>
+  );
+}
+
 export default function RecruitingPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = VALID_TAB_KEYS.has(searchParams.get("tab")) ? searchParams.get("tab") : "new";
+  const initialTab = VALID_TAB_KEYS.has(searchParams.get("stage")) ? searchParams.get("stage") : "new";
   const [tab, setTab] = useState(initialTab);
   const tabRef = useRef(tab);
   tabRef.current = tab;
@@ -1470,8 +1492,8 @@ export default function RecruitingPage() {
       setTab(nextTab);
       setSearchParams((prev) => {
         const next = new URLSearchParams(prev);
-        if (nextTab === "new") next.delete("tab");
-        else next.set("tab", nextTab);
+        if (nextTab === "new") next.delete("stage");
+        else next.set("stage", nextTab);
         return next;
       }, { replace: true });
     },
@@ -1627,16 +1649,7 @@ export default function RecruitingPage() {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
-      <AdminCommandHeader
-        variant="workspace" title="Recruiting" icon={UserPlus}
-        ariaLabel="Application status"
-        sections={STATUS_TABS.map(({ key, label }) => ({
-          key,
-          label: counts[key] ? <>{label} <span className="u-nums">{counts[key]}</span></> : label,
-        }))}
-        activeKey={tab}
-        onSectionChange={handleTabChange}
-      />
+      <StageNav counts={counts} tab={tab} onChange={handleTabChange} />
 
       <RecruitingFilterBar
         searchInput={searchInput} searchQuery={searchQuery}

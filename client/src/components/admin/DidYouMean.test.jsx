@@ -69,6 +69,21 @@ describe('CustomerDirectoryTable (Customers page)', () => {
 });
 
 describe('ScheduleClientSearch', () => {
+  it('at rest shows only the Waves face; a tap shows "Search" and the plus; a press outside puts them away', () => {
+    render(<ScheduleClientSearch onSelect={() => {}} />);
+    const box = screen.getByRole('searchbox', { name: 'Search' });
+    const plus = () => screen.queryByRole('button', { name: 'Add a photo' });
+    expect(box).not.toHaveAttribute('placeholder');
+    expect(plus()).not.toBeInTheDocument();
+    fireEvent.focus(box);
+    expect(box).toHaveAttribute('placeholder', 'Search');
+    expect(plus()).toBeInTheDocument();
+    fireEvent.blur(box);
+    fireEvent.pointerDown(document.body);
+    expect(plus()).not.toBeInTheDocument();
+    expect(box).not.toHaveAttribute('placeholder');
+  });
+
   const svc = (id, customerId, customerName, extra = {}) => ({
     id, customerId, customerName, serviceType: 'Pest Control', scheduledDate: '2099-01-05', windowStart: '08:00', windowEnd: '10:00', ...extra,
   });
@@ -110,13 +125,13 @@ describe('ScheduleClientSearch', () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'Orlan' } });
     await screen.findByText('Showing 50 of 60', {}, { timeout: 2000 });
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load more. Try again.');
     expect(screen.getByText('Orlan Page1')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Show more' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Load' }));
     await screen.findByText('Orlan Page2');
     expect(screen.getAllByRole('button', { name: /Pest Control/ })).toHaveLength(60);
-    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Load' })).toBeNull();
     expect(vi.mocked(adminFetch).mock.calls.map(([url]) => new URL(url, 'http://x').searchParams.get('page'))).toEqual(['1', '2', '2']);
   });
 });

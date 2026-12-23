@@ -1,13 +1,14 @@
 import React, { useRef, useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
-import { Mail, MessageSquare, Phone } from 'lucide-react';
+import { CalendarClock, Mail, MessageSquare, Phone } from 'lucide-react';
 import { directionsHref } from '../../lib/directionsHref';
 import { formatPhone } from '../../lib/formatPhone';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
-import { resolveHeaderContact } from './FastCompleteHeaderParts';
+import { VisitDetailsAction, resolveHeaderContact } from './FastCompleteHeaderParts';
 import { buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import EmailComposer from '../../pages/admin/email/EmailComposer';
+import UndoSend from '../../pages/admin/email/UndoSend';
 import useEmailEditor from '../../pages/admin/email/useEmailEditor';
 
 const newTab = { target: '_blank', rel: 'noopener noreferrer' };
@@ -36,7 +37,9 @@ function EmailAction({ email, userId, setNotice }) {
   function setShowCompose(visible) {
     if (!visible && prefilled.current && !pending) {
       // Closing an untouched prefill must not leave a recipient in the next email.
-      editor.setComposeForm(form => form.to === email && !form.subject && !form.body ? { ...form, to: '' } : form);
+      const { to, ...rest } = editor.composeForm;
+      const untouched = to === email && !Object.values(rest).some(Boolean) && !editor.uploadsOf().length;
+      if (untouched) editor.setComposeForm(form => ({ ...form, to: '' }));
     }
     editor.setShowCompose(visible);
   }
@@ -47,6 +50,7 @@ function EmailAction({ email, userId, setNotice }) {
       </button>
       {editor.showCompose && <EmailComposer active editor={{ ...editor, setShowCompose }}
         onSent={() => setNotice('Email sent.')} />}
+      <UndoSend editor={editor} />
     </>
   );
 }
@@ -73,7 +77,6 @@ function ContactActions({ customerId, name, phone, email, showNumber }) {
   const role = user?.role || techRole;
   const admin = role === 'admin';
   const href = textLink(role, phone, customerId);
-  if (!phone && !email) return null;
   return (
     <>
       <div role="group" aria-label="Contact customer" className="waves-cs-contact-actions u-mobile-slider">
@@ -91,6 +94,7 @@ function ContactActions({ customerId, name, phone, email, showNumber }) {
         {email && (admin && user?.id
           ? <EmailAction key={user.id} userId={user.id} email={email} setNotice={setNotice} />
           : <span>{email}</span>)}
+        <VisitDetailsAction className={action}><CalendarClock size={16} aria-hidden />Details</VisitDetailsAction>
       </div>
       {notice && <span role="status">{notice}</span>}
     </>

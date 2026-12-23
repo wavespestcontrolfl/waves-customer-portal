@@ -15,18 +15,18 @@ describe('ScheduleSaveNotice', () => {
       showScheduleSaveNotice('Moved.\n\nOverlaps another visit at 9:00.');
       showScheduleSaveNotice('Saved.');
     });
-    const notices = screen.getByRole('status').querySelectorAll('p');
+    const notices = screen.getByRole('status').querySelectorAll('[data-schedule-notice]');
     expect(notices).toHaveLength(3);
-    expect([...notices].map((p) => p.textContent)).toEqual([
-      'Moved.\n\nOverlaps another visit at 9:00.', 'Moved.\n\nOverlaps another visit at 9:00.', 'Saved.',
+    expect([...notices].map((notice) => [...notice.querySelectorAll('p, li')].map((line) => line.textContent))).toEqual([
+      ['Moved.', 'Overlaps another visit at 9:00.'], ['Moved.', 'Overlaps another visit at 9:00.'], ['Saved.'],
     ]);
     // An open notice holds the automatic reload of an out-of-date tab.
     expect(reloadHoldName()).toBe('schedule-notice');
-    fireEvent.click(screen.getByRole('button', { name: 'Dismiss notices' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect(screen.queryByRole('status')).toBeNull();
     expect(reloadHoldName()).toBeNull();
     act(() => showScheduleSaveNotice('Saved.'));
-    expect(screen.getByRole('status').querySelectorAll('p')).toHaveLength(1);
+    expect(screen.getByRole('status').querySelectorAll('[data-schedule-notice]')).toHaveLength(1);
   });
 
   it('clears undismissed notices at the session boundary so the next account does not inherit them (Codex #4091 P2)', () => {
@@ -36,6 +36,6 @@ describe('ScheduleSaveNotice', () => {
     act(() => clearScheduleSaveNotices());
     expect(screen.queryByRole('status')).toBeNull();
     act(() => showScheduleSaveNotice('Saved.'));
-    expect(screen.getByRole('status').querySelectorAll('p')).toHaveLength(1);
+    expect(screen.getByRole('status').querySelectorAll('[data-schedule-notice]')).toHaveLength(1);
   });
 });

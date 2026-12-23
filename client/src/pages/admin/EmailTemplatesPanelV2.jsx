@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -459,12 +460,12 @@ function SuppressionsPanel({
                       <td className="py-3 pr-4 whitespace-nowrap">
                         {s.customer ? (
                           <div>
-                            <a
+                            <AdminLink
                               href={`/admin/customers?customerId=${encodeURIComponent(s.customer.id)}`}
                               className="inline-flex min-h-11 min-w-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500"
                             >
                               {[s.customer.first_name, s.customer.last_name].filter(Boolean).join(" ") || "Unnamed customer"}
-                            </a>
+                            </AdminLink>
                             {s.customer.phone ? (
                               <div className="text-ui-caption text-ink-tertiary">
                                 <a className="inline-flex min-h-11 min-w-11 items-center" href={`tel:${s.customer.phone}`}>{s.customer.phone}</a>
@@ -560,7 +561,7 @@ function DeliverabilityPanel({ data, loading }) {
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
                     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-14 text-ink-secondary">
                       <span>SendGrid status lives in Settings &gt; Integrations.</span>
-                      <a href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</a>
+                      <AdminLink href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</AdminLink>
                     </div>
                     {configItems.map(([label, value, ok]) => (
                       <div key={label} className="flex items-center justify-between gap-3 px-3 py-2">

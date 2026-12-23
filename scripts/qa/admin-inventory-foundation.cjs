@@ -21,7 +21,7 @@ const sections = [
   ["Approvals", "approvals"],
   ["Vendors", "vendors"],
   ["Forecast", "forecast"],
-  ["Product usage", "protocols"],
+  ["Usage", "protocols"],
 ];
 const bookmarks = [
   ["Limits", "limits"],
@@ -476,7 +476,7 @@ async function main() {
           .getByLabel("Category", { exact: true })
           .fill("Fixture category");
         await page
-          .getByRole("button", { name: "Save product", exact: true })
+          .getByRole("button", { name: "Save", exact: true })
           .click();
         await page.getByText("Product added", { exact: true }).waitFor();
       }
@@ -487,7 +487,7 @@ async function main() {
         Vendors: vendor.name,
         Forecast: "No forecasted WaveGuard product demand in this window.",
         Order: "Nothing to buy.",
-        "Product usage": "New service type",
+        "Usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
         Lawn: "No lawn content yet.",

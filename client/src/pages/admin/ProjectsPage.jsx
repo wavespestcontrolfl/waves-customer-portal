@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { getAdminUser } from "../../lib/adminAuth";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Calendar, ClipboardList, Pencil, Trash2 } from "lucide-react";
@@ -148,13 +149,7 @@ const TECHNICAL_SNIPPETS = [
 ];
 
 function getAdminRole() {
-  try {
-    return (
-      JSON.parse(localStorage.getItem("waves_admin_user") || "{}")?.role || null
-    );
-  } catch {
-    return null;
-  }
+  return getAdminUser()?.role || null;
 }
 
 function fmtDate(d) {

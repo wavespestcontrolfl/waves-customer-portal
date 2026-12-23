@@ -33,7 +33,7 @@ export function EditEntryDialog({ entry, onClose, onSave, onOpenApprovals }) {
   // The payroll week the server checks (staffWeekStartForWorkDate): the clock-in's Eastern Monday.
   const weekStart = entry.clock_in ? getMonday(new Date(entry.clock_in)) : null;
   const weekLink = onOpenApprovals && weekStart && (
-    <Button type="button" variant="ghost" onClick={() => onOpenApprovals(weekStart)}>Open in Approvals</Button>
+    <Button type="button" variant="ghost" onClick={() => onOpenApprovals(weekStart)}>Open in Timesheets</Button>
   );
 
   const save = async (event) => {
@@ -61,7 +61,7 @@ export function EditEntryDialog({ entry, onClose, onSave, onOpenApprovals }) {
           <DialogBody className="grid gap-4">
             {approved && (
               <div className="grid justify-items-start gap-2 text-ui-caption text-warn-fg">
-                <p>This entry&apos;s week is approved. Unlock the week in Approvals before you change it.</p>
+                <p>This entry&apos;s week is approved. Unlock the week in Timesheets before you change it.</p>
                 {weekLink}
               </div>
             )}
@@ -97,7 +97,7 @@ export function EditEntryDialog({ entry, onClose, onSave, onOpenApprovals }) {
           </DialogBody>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
-            <Button type="submit" disabled={!form.edit_reason || saving}>{saving ? "Saving…" : "Save changes"}</Button>
+            <Button type="submit" disabled={!form.edit_reason || saving}>{saving ? "Saving…" : "Save"}</Button>
           </DialogFooter>
         </form>
       </Dialog>

@@ -11,6 +11,8 @@ const STATUS_TEXT = {
   outcome_unknown: "May have gone out: check the Gmail Sent folder first",
 };
 
+const fileNames = ({ files = [] }) => files.map((file) => file.name).join(", ");
+
 function statusText(row) {
   if (row.status === "scheduled") return `Sends ${formatSendAt(row.sendAt)}`;
   if (row.status === "cancelled" && row.mayHaveSent) return "Cancelled, but it may have gone out: check the Gmail Sent folder first";
@@ -60,7 +62,9 @@ export default function ScheduledEmails({ scheduled, editor, mailbox }) {
         : <ul className="m-0 list-none p-0">{scheduled.emails.map((row) => <li key={row.id} className="flex flex-wrap items-start justify-between gap-3 border-b-hairline border-zinc-200 p-4 last:border-b-0">
           <div className="min-w-0 flex-1 break-words">
             <p className="m-0 font-medium">To: {row.to}</p>
+            {[["Cc", row.cc], ["Bcc", row.bcc], ["Attached", fileNames(row)]].map(([label, line]) => line && <p key={label} className="m-0 mt-1 text-ink-secondary">{label}: {line}</p>)}
             <p className="m-0 mt-1">{row.subject || "(no subject)"}</p>
+            {row.forwardEmailId && <p className="m-0 mt-1 text-ink-secondary">Forwards an email with its attachments</p>}
             <p className="m-0 mt-1 truncate text-ink-secondary">{String(row.draftText || "").split("\n")[0]}</p>
             <p className={["failed", "outcome_unknown"].includes(row.status) || row.mayHaveSent ? "m-0 mt-1 text-alert-fg" : "u-nums m-0 mt-1 text-ink-secondary"}>
               {statusText(row)}
