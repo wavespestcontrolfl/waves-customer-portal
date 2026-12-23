@@ -4,6 +4,7 @@
 
 - The visit adds its own work: lawn insecticides broadcast, tree and shrub foliar and drench, mosquito fog and foliar, termite and other specialty visits drench and broadcast.
 - Granular baits keep both bait placement and granular.
+- A fertilizer the catalog calls neither granular nor liquid keeps both, Granular first.
 - A method set on the product in the catalog, and the one already on the row, always show.
 - Dusts, foams, injections, wood treatments and anything the catalog does not describe keep the full list.
 - Voice fill does not fill a way that does not fit; it adds a "check this".

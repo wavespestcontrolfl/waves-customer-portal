@@ -45,7 +45,7 @@ describe('startMethodFor', () => {
 
   test('with no method, only a product with one way to go down starts on it', () => {
     expect(startMethodFor(granular, undefined)).toBe('granular_broadcast');
-    expect(startMethodFor({ name: 'Test Liquid Feed', category: 'fertilizer' }, '')).toBe('broadcast_spray');
+    expect(startMethodFor({ name: 'Test Liquid Feed', category: 'fertilizer', formulation: 'liquid' }, '')).toBe('broadcast_spray');
     expect(startMethodFor(liquid, undefined)).toBeUndefined();
   });
 });

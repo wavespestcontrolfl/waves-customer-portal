@@ -68,11 +68,13 @@ function productForm(product) {
   const text = formText(product);
   const units = `${product?.default_unit || product?.defaultUnit || ''} ${product?.rate_unit || product?.rateUnit || ''}`.replace(/_/g, ' ');
   if (OWN_WAY.test(`${text} ${units}`)) return null;
-  if (!MIXED_IN_WATER.test(text) && (GRANULE.test(text) || GRANULE_MARK.test(`${product?.name || ''} ${product?.formulation || ''}`))) {
+  // The catalog's own "granular bait" outranks letters in the name ("Advion WDG Granular" goes down dry).
+  const mixedText = GRANULE.test(product?.formulation) ? product.formulation : text;
+  if (!MIXED_IN_WATER.test(mixedText) && (GRANULE.test(text) || GRANULE_MARK.test(`${product?.name || ''} ${product?.formulation || ''}`))) {
     return PLACED.test(text) ? 'granular_bait' : 'granular';
   }
   if (PLACED.test(text)) return 'placed';
-  if (FERTILIZER.test(text)) return [LIQUID, SPRAYED_FORM, MIXED_IN_WATER].some((words) => words.test(`${text} ${units}`)) ? 'liquid_feed' : 'granular';
+  if (FERTILIZER.test(text)) return [LIQUID, SPRAYED_FORM, MIXED_IN_WATER].some((words) => words.test(`${text} ${units}`)) ? 'liquid_feed' : 'feed';
   if (MIXED_IN_WATER.test(text) || SPRAYED_KIND.test(text) || SPRAYED_FORM.test(text)) return 'spray';
   return null;
 }
@@ -81,6 +83,9 @@ const FORM_METHODS = {
   granular: ['granular_broadcast'],
   granular_bait: ['bait_placement', 'granular_broadcast'],
   placed: ['bait_placement', 'station_check'],
+  // A fertilizer the catalog does not call granular or liquid: usually a granule, so that comes first.
+  feed: ['granular_broadcast', 'broadcast_spray'],
+  liquid_feed: ['broadcast_spray'],
 };
 
 /**
@@ -93,8 +98,9 @@ function methodsForProduct(product, line = 'pest') {
   if (!form) return null;
   const own = normalizeApplicationMethod(product?.application_method || product?.method);
   const yard = YARD_LINES.has(line) || WEED_OR_DISEASE.test(formText(product));
-  const sprays = form === 'liquid_feed' ? ['broadcast_spray'] : ['spot_treatment', yard ? 'broadcast_spray' : 'perimeter_spray'];
-  return [...new Set([...(FORM_METHODS[form] || [...sprays, ...(LINE_SPRAYS[line] || [])]), own].filter(Boolean))];
+  const ways = FORM_METHODS[form] || ['spot_treatment', yard ? 'broadcast_spray' : 'perimeter_spray'];
+  const lineWays = ways.includes('broadcast_spray') || form === 'spray' ? LINE_SPRAYS[line] || [] : [];
+  return [...new Set([...ways, ...lineWays, own].filter(Boolean))];
 }
 
 module.exports = { APPLICATION_METHODS, normalizeApplicationMethod, methodsForProduct };
