@@ -61,7 +61,7 @@ function AttentionSummary({ isAdmin, customer, balance, unread, alerts, onTab })
   if (unread > 0) attention.push(`${unread} conversation${unread === 1 ? "" : "s"} needing a reply`);
   const overdue = isAdmin && balance?.complete && balance.overdueCount > 0;
   return <section className="c360-attention-summary"><h2><AlertCircle size={16} aria-hidden="true" />{attention.length || overdue ? "Needs attention" : "Attention"}</h2>
-    {isAdmin && <div><Button variant="secondary" className="w-full sm:w-auto" onClick={() => onTab("billing")}>{balanceLabel(balance)}</Button></div>}
+    {isAdmin && <div><Button className="w-full sm:w-auto" onClick={() => onTab("billing")}>{balanceLabel(balance)}</Button></div>}
     {attention.length ? <ul className="mt-2">{attention.map((text) => <li key={text}>{text}</li>)}</ul> : !overdue && <p>No alerts in the loaded records.</p>}
   </section>;
 }
