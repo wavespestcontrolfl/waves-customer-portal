@@ -17,7 +17,8 @@ const { dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 // 13-0-13 Waves rate, which is the county nitrogen limit.
 const BED_LB_PER_1000 = { snapshot: 3.45, f13013: 7.5 };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;
-const amountOf = (lb) => ({ lb: Number(floorTo(lb, 0.1).toFixed(1)), scoops: floorTo(lb, 0.5) });
+// A tiny bed keeps its hundredths: a tenth of a pound would round it to nothing.
+const amountOf = (lb) => ({ lb: Number(floorTo(lb, lb < 0.1 ? 0.01 : 0.1).toFixed(2)), scoops: floorTo(lb, 0.5) });
 
 function doseFor(key, bedSqft, palms) {
   const rate = BED_LB_PER_1000[key];
@@ -34,19 +35,23 @@ async function dosePlan(facts, cards, dbh) {
   const property = propertyId && await dbh('customer_properties').where({ id: propertyId, customer_id: visit.customer_id, active: true }).first();
   if (!property) return null;
   const sizing = sizingFromPropertyRow(property) || {};
-  const bedSqft = sizing.bedSqFt || null;
+  // The size staff measured stands as saved, even one too small (or 0) for the estimate's own limits, never an older estimate.
+  const measuredBeds = reviewedAreas(property).beds;
+  const bedSqft = measuredBeds ? measuredBeds.sqft : sizing.bedSqFt || null;
   const palms = savedPalmSizes(property);
   const scheduled = { ...visit, property_id: propertyId };
   const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, zone: inferTreeShrubOrdinanceZone(property) })
     .catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }));
   return {
-    beds: { sqft: bedSqft, confirmed: Boolean(reviewedAreas(property).beds) },
+    beds: { sqft: bedSqft, confirmed: Boolean(measuredBeds) },
     palms,
     palmsOnFile: palms ? null : (await lastPalmCount(scheduled, dbh).catch(() => null)) ?? sizing.palmCount ?? null,
     palmSizes,
-    doses: keyed.map(({ productId, name, treeShrubKey }) => ({
-      productId, ifNeeded: treeShrubKey === 'f13013', ...doseFor(treeShrubKey, bedSqft, palms), skip: holds.find((hold) => hold.name === name)?.reason || null,
-    })),
+    doses: keyed.map(({ productId, name, treeShrubKey }) => {
+      const dose = doseFor(treeShrubKey, bedSqft, palms);
+      const noBeds = dose.basis === 'beds' && bedSqft === 0 ? 'This property has no beds.' : null;
+      return { productId, ifNeeded: treeShrubKey === 'f13013', ...dose, skip: holds.find((hold) => hold.name === name)?.reason || noBeds };
+    }),
   };
 }
 

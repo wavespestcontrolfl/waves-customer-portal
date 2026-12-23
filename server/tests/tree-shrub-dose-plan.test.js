@@ -45,6 +45,17 @@ test('a reviewed bed size is confirmed', async () => {
   expect((await planFor(measured(home({ bed_sqft: 800 }), saved))).beds).toEqual({ sqft: 800, confirmed: true });
 });
 
+test('a small or zero bed staff measured stands over an older, larger estimate', async () => {
+  const saved = (sqft) => measured(home({ bed_sqft: sqft }), { estimateSizing: { bedSqFt: 1000 }, areas: { beds: { sqft, source: 'field', reviewedAt: '2026-12-01', reviewedBy: 't1' } } });
+  const small = await planFor(saved(20));
+  expect(small.beds).toEqual({ sqft: 20, confirmed: true });
+  expect(dose(small, 'snap')).toMatchObject({ lb: 0.06, scoops: 0, skip: null });
+  const none = await planFor(saved(0));
+  expect(none.beds).toEqual({ sqft: 0, confirmed: true });
+  expect(dose(none, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', skip: 'This property has no beds.' });
+  expect(dose(none, 'palm').skip).toBeNull();
+});
+
 test('gives no amount without a bed size or palm sizes, and passes the count on file', async () => {
   const plan = await planFor(measured(home(), { estimateSizing: { palmCount: 6 } }));
   expect(dose(plan, 'snap')).toEqual({ productId: 'snap', ifNeeded: false, basis: 'beds', skip: null });
