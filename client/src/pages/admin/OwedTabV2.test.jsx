@@ -174,7 +174,7 @@ describe("OwedTabV2", () => {
     fireEvent.change(screen.getByRole("searchbox", { name: "Search promises" }), { target: { value: "caller" } });
     const row = (await screen.findByText(/Call the caller back/)).closest("li");
     const before = cards.refreshKey;
-    fireEvent.click(within(row).getByRole("button", { name: "Mark done" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(cards.refreshKey).not.toBe(before));
     expect(calls.filter((c) => c.method === "PATCH").map((c) => c.body.action)).toEqual(["fulfill"]);
   });
@@ -198,8 +198,8 @@ describe("OwedTabV2", () => {
 
   it("marks a promise done through the PATCH endpoint and reloads", async () => {
     render(<OwedTabV2 />);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Mark done" })[0]).toBeInTheDocument());
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Done" })[0]).toBeInTheDocument());
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
     const patch = calls.find((c) => c.method === "PATCH");
     expect(patch.url).toContain("/admin/call-recordings/commitments/c1");
@@ -237,7 +237,7 @@ describe("OwedTabV2", () => {
     fireEvent.click(screen.getByRole("button", { name: "Customer" }));
     await waitFor(() => expect(resolvePendingRead).toBeTypeOf("function"));
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic action failure");
 
     await act(async () => {
@@ -279,7 +279,7 @@ describe("OwedTabV2", () => {
 
     render(<OwedTabV2 />);
     await screen.findByText("Send the caller an estimate");
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     expect(await screen.findByText("Synthetic action failure")).toBeInTheDocument();
 
     failRead = true;
@@ -295,7 +295,7 @@ describe("OwedTabV2", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
 
     failPatch = false;
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     await waitFor(() => expect(screen.queryByText("Synthetic action failure")).toBeNull());
   });
 
@@ -317,11 +317,11 @@ describe("OwedTabV2", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
-  it("hides Mark done / Dismiss when the gate is off, keeps Open call", async () => {
+  it("hides Done / Dismiss when the gate is off, keeps Open call", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ commitments: rows(), overdue_implicit_days: 3, enabled: false }) })));
     render(<OwedTabV2 />);
     await waitFor(() => expect(screen.getByText("Send the caller an estimate")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Mark done" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Done" })).not.toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Open call" })).toHaveLength(2);
     expect(screen.getByText("Promise tracking is off. Rows already on record stay here.")).toBeInTheDocument();
   });

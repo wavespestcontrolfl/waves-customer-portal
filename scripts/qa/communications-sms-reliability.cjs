@@ -60,7 +60,7 @@ async function main() {
       await waitForFonts(page);
       const open = async (body) => {
         await page.getByText(body, { exact: true }).click();
-        await page.getByRole('button', { name: 'Text back', exact: true }).click();
+        await page.getByRole('button', { name: 'Text', exact: true }).click();
       };
       await open('Please check the gate.');
       await field.fill('Draft for the gate conversation');

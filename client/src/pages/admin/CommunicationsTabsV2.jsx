@@ -838,7 +838,7 @@ export function CSRCoachTabV2() {
                       disabled={busyTasks[t.id]}
                       onClick={() => handleTaskUpdate(t.id, "completed")}
                     >
-                      Mark Done
+                      Done
                     </Button>{" "}
                   </div>{" "}
                 </div>

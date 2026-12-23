@@ -76,7 +76,7 @@ describe("SMS follow-up controls", () => {
   beforeEach(() => localStorage.setItem("waves_admin_token", "t"));
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it.each([["Mark done", "fulfill"], ["Dismiss", "dismiss"]])("%s persists the selected action and reloads the profile", async (label, action) => {
+  it.each([["Done", "fulfill"], ["Dismiss", "dismiss"]])("%s persists the selected action and reloads the profile", async (label, action) => {
     let rows = [report];
     const fetcher = vi.fn(async (url, options) => {
       if (options?.method === "PATCH") {
@@ -113,7 +113,7 @@ describe("SMS follow-up controls", () => {
       ? response({ error: "SMS follow-up moved; reload this profile" }, 409)
       : response({ commitments: [report], enabled: true })));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
-    fireEvent.click(await screen.findByRole("button", { name: "Mark done" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Done" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("SMS follow-up moved");
     expect(screen.getByText("Send the inspection report")).toBeInTheDocument();
   });
@@ -122,7 +122,7 @@ describe("SMS follow-up controls", () => {
     vi.stubGlobal("fetch", vi.fn(async () => response({ commitments: [report], enabled: false })));
     render(<OwedCommitmentsSummary customerId="customer-1" source="sms" />);
     await screen.findByText("Send the inspection report");
-    expect(screen.queryByRole("button", { name: "Mark done" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Done" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
   });
 });

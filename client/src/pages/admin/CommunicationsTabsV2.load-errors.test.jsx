@@ -279,7 +279,7 @@ describe("CSR Coach task list", () => {
 
     render(<CSRCoachTabV2 />);
     await screen.findByText(/Action 1\b/);
-    expect(screen.getAllByRole("button", { name: "Mark Done" })).toHaveLength(Math.min(count, 10));
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(Math.min(count, 10));
     if (!hasMore) {
       expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
       expect(screen.queryByText(/Showing 10 of/)).not.toBeInTheDocument();
@@ -288,7 +288,7 @@ describe("CSR Coach task list", () => {
     expect(screen.getByText("Showing 10 of 12")).toBeInTheDocument();
     expect(screen.getByText(/Pending:/)).toHaveTextContent("Pending: 12");
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(screen.getAllByRole("button", { name: "Mark Done" })).toHaveLength(12);
+    expect(screen.getAllByRole("button", { name: "Done" })).toHaveLength(12);
     expect(screen.queryByRole("button", { name: "Show all" })).not.toBeInTheDocument();
   });
 });
@@ -304,8 +304,8 @@ describe("CSR Coach task actions", () => {
 
     render(<CSRCoachTabV2 />);
     await screen.findByText(/Action 1/);
-    const [done1, done2] = screen.getAllByRole("button", { name: "Mark Done" });
-    // Mark Done is the only task action: the old Reassign button only set
+    const [done1, done2] = screen.getAllByRole("button", { name: "Done" });
+    // Done is the only task action: the old Reassign button only set
     // in_progress and never changed who the task belongs to.
     expect(screen.queryByRole("button", { name: "Reassign" })).toBeNull();
 
@@ -342,7 +342,7 @@ describe("CSR Coach task actions", () => {
     await screen.findByText(/Action 1/);
     expect(screen.getByText(/Pending:/)).toHaveTextContent("Pending: 1");
 
-    fireEvent.click(screen.getAllByRole("button", { name: "Mark Done" })[0]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Done" })[0]);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("The task list could not refresh");
     expect(calls.filter((c) => c.method === "PUT")).toEqual([

@@ -8404,7 +8404,7 @@ function ActionsTab({ domain }) {
                                     })
                                   }
                                 >
-                                  Mark done
+                                  Done
                                 </Button>
                               )}
                             </TD>

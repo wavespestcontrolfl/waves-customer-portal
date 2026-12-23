@@ -69,7 +69,7 @@ describe("Calls reloads keep what the screen shows", () => {
     fireEvent.change(screen.getByLabelText("Search calls by name or phone"), { target: { value: "Example" } });
     await act(() => vi.advanceTimersByTimeAsync(400));
     fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "9415550188" } });
-    fireEvent.click(screen.getByRole("button", { name: "Call" }));
+    fireEvent.click(screen.getByRole("button", { name: "Call", description: "" }));
     await screen.findByText("Call initiated. Your phone will ring shortly.");
     const before = listUrls().length;
     await act(() => vi.advanceTimersByTimeAsync(3100));
@@ -82,7 +82,7 @@ describe("Calls reloads keep what the screen shows", () => {
     await screen.findByRole("button", { name: "Create Lead" });
     expect(screen.queryByText("From")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "9415550188" } });
-    fireEvent.click(screen.getByRole("button", { name: "Call" }));
+    fireEvent.click(screen.getByRole("button", { name: "Call", description: "" }));
     await waitFor(() => expect(posts("/admin/communications/call")).toHaveLength(1));
     expect(posts("/admin/communications/call")[0].body).not.toHaveProperty("fromNumber");
   });

@@ -664,7 +664,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="comms" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(await screen.findByTestId('sms-followup-summary')).toHaveTextContent('Send the estimate');
-    expect(screen.getByRole('button', { name: 'Mark done' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
   });

@@ -277,7 +277,7 @@ describe("CallIntelligencePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
     await waitFor(() => expect(screen.getByText(/Possibly kept: sms sent/)).toBeInTheDocument());
     expect(screen.queryByText(/^Kept:/)).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Mark done" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Done" })).toBeInTheDocument();
   });
 
   it("shows the customer relink and recording adoption only to admins", async () => {

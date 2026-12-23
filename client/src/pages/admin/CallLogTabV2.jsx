@@ -656,7 +656,7 @@ export function SandyTransferCard({ handoff }) {
 
 // The Voicemail tab's own list (/ai/admin/calls?voicemail=1): every voicemail in the tab count's 30-day window
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
-// minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
+// minute while shown, so a return made anywhere (a text delivered after Text) moves its voicemail to Done.
 // Each load also re-reads the tab count (onLoaded: the page's /admin/voicemail/summary).
 function useVoicemailList(view, active, refreshKey, onLoaded) {
   const [list, setList] = useState({ rows: null, error: false, version: 0 });
@@ -1236,9 +1236,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                     <div className="text-14 text-ink-tertiary">{getCallPartyLine(c)} · {timeAgo(c.created_at)}</div>
                   </div>
                   <ActionSlider label="Voicemail actions" actions={[...(target ? [
-                    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call back", onClick: () => handleCallBack(c, true),
+                    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, true),
                       disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
-                    { key: "text", label: "Text back", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
+                    { key: "text", label: "Text", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
                   ] : []), doneAction]} />
                 </div>
                 {c.recording_available && (
@@ -1667,7 +1667,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             >
                               {callbackCallingId === c.id
                                 ? "Calling…"
-                                : "Call back"}
+                                : "Call"}
                             </Button>
                             <Button
                               variant="primary"
@@ -1675,7 +1675,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                               onClick={() => handleTextBack(c)}
                               title="Open SMS composer for this caller"
                             >
-                              Text back
+                              Text
                             </Button>
                           </>
                         )}

@@ -475,11 +475,11 @@ export default function OwedTabV2({ navigation }) {
               {hint && (
                 <div className="text-ink-secondary">
                   Possibly kept: {humanize(hint.kind)}{hint.matched_at ? ` on ${fmtWhen(hint.matched_at)}` : ""}
-                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Mark done</span>
+                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
               <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
-                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>}
+                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
                 {canOpenCall && <Button onClick={() => openCall(row)}>Open call</Button>}
                 {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
               </div>

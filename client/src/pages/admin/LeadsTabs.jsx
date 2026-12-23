@@ -351,7 +351,7 @@ function LeadOwedPromises({ leadId }) {
           </div>
           {enabled && (
             <div className="grid grid-cols-2 gap-2 md:flex">
-              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>
+              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>
               <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
             </div>
           )}

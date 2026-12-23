@@ -102,7 +102,7 @@ it("keeps writing to the chat on screen after a send, and starts over when no ch
   type("Second"); await send();
   expect(bodies("/communications/sms").map((b) => [b.to, b.body])).toEqual([[alice, "First"], [alice, "Second"]]);
 
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   type("Third"); await send();
   expect(recipientBox()).toHaveValue("");
@@ -114,7 +114,7 @@ it("a second text to an applicant in the open chat still names the applicant tex
   sendAnswer = { success: true, recruiting: true, outcome: "sent" };
   await setup();
   fireEvent.click(screen.getByText("I can start Monday"));
-  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Text" }));
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByText("I can start Monday"));
   type("Great"); await send();
