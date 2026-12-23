@@ -1020,6 +1020,11 @@ async function runNightlyRetentionSweeps() {
   } catch (err) {
     logger.error(`[email-files-purge] ${err.message}`);
   }
+  try {
+    await require('./email/agent-drafts').sweepAgentDrafts();
+  } catch (err) {
+    logger.error(`[agent-drafts] ${err.message}`);
+  }
 }
 
 // The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
@@ -8149,9 +8154,9 @@ function initScheduledJobs() {
         catch (e) { failures.push(`rescue: ${e.message}`); logger.error(`[inbox-hygiene] spam rescue failed: ${e.message}`); }
         try { drafts = await hygiene.reconcilePendingDrafts(); }
         catch (e) { failures.push(`reconcile: ${e.message}`); logger.error(`[inbox-hygiene] draft reconcile failed: ${e.message}`); }
-        try { await require('./email/agent-drafts').sweepAgentDrafts(); }
-        catch (e) { failures.push(`agent-drafts: ${e.message}`); logger.error(`[inbox-hygiene] agent draft sweep failed: ${e.message}`); }
-        // Auto-blocked senders who became customers/open leads: unwind the block and recover buried mail now, not at their next message.
+        // Auto-blocked senders who have since become customers/open leads:
+        // unwind the block (and recover buried mail) without waiting for
+        // their next inbound message to trip the isBlocked retry path.
         try { staleBlocks = await require('./email/spam-blocker').reconcileStaleAutoBlocks(); }
         catch (e) { failures.push(`stale-blocks: ${e.message}`); logger.error(`[inbox-hygiene] stale-block reconcile failed: ${e.message}`); }
         if (staleBlocks.failed) failures.push(`stale-blocks: ${staleBlocks.failed} row(s) still pending recovery`);
