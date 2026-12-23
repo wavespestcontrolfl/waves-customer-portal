@@ -201,14 +201,15 @@ async function readTechCart({ techId, now = new Date() }) {
   };
 }
 
-/** What waits for the office, and what each technician spent this week. */
+/** What waits for the office, and what each technician spent this week. `coming`: the product is already being bought for someone. */
 async function readOfficeApprovals({ now = new Date() } = {}) {
   const waiting = () => asked(inCart(requests(db)));
   const [lines, rows, spent] = await Promise.all([readCartLines(waiting(), { now }), waiting().select('prr.*'), spentThisWeek(db, { now })]);
+  const coming = await comingFrom(db, lines, { decidedOnly: true });
   const names = spent.size ? await db('technicians').whereIn('id', [...spent.keys()]).select('id', 'name') : [];
   const known = new Set(rows.map((row) => row.id));
   return {
-    limitCents: WEEK_LIMIT_CENTS, asked: withState(lines.filter((line) => known.has(line.requestId)), rows),
+    limitCents: WEEK_LIMIT_CENTS, asked: withState(lines.filter((line) => known.has(line.requestId)), rows).map((line) => ({ ...line, coming: coming.has(line.productId) })),
     spent: names.map((tech) => ({ techId: String(tech.id), name: tech.name, cents: spent.get(String(tech.id)).cents })).sort((a, b) => b.cents - a.cents),
   };
 }
