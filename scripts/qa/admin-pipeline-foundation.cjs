@@ -476,8 +476,7 @@ async function main() {
         /opacity-50/,
         `active source row rendered opacity-50 at ${width}`,
       );
-      const analytics = tabs.getByRole("button", { name: "Analytics", exact: true });
-      await analytics.click();
+      const sources = tabs.getByRole("button", { name: "Sources", exact: true });
       await page.getByText("Channel comparison").waitFor();
       await page.getByText("Organic", { exact: true }).waitFor();
       // A long wait reads as days, and a lost reason in words, never as a stored code.
@@ -500,7 +499,7 @@ async function main() {
           `Selected ${label} tab at ${width}`,
         );
       }
-      await assertCurrentTab(analytics, "Analytics");
+      await assertCurrentTab(sources, "Sources");
       const analyticsShot = path.join(output, `leads-analytics-${width}.png`);
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);

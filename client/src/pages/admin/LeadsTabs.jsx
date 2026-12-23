@@ -1296,8 +1296,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     loading: false,
     error: null,
   });
-  // Any failed ROI read, whether or not the feedback flag is on, so the ROI matrix never reads as empty.
-  const [sourceRoiFailed, setSourceRoiFailed] = useState(false);
   const sourceRoiRequestRef = useRef(0);
   const [byChannel, setByChannel] = useState([]);
   const [responseBuckets, setResponseBuckets] = useState([]);
@@ -1563,16 +1561,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       );
       if (requestId !== sourceRoiRequestRef.current) return;
       setSourcesRoi(bs.sources || []);
-      setSourceRoiFailed(false);
     } catch (e) {
       if (requestId !== sourceRoiRequestRef.current) return;
       console.error("loadSourceROI", e);
-      setSourceRoiFailed(true);
-      if (feedbackEnabledRef.current) {
-        setSourceRoiRead({ loading: false, error: e });
-      } else {
-        setSourceRoiRead({ loading: false, error: null });
-      }
+      // Shown whether or not the feedback flag is on, so the ROI matrix never reads as empty.
+      setSourceRoiRead({ loading: false, error: e });
       return;
     }
     if (requestId === sourceRoiRequestRef.current) {
@@ -2871,7 +2864,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     setExpandedSource(source.id);
     await loadSourceDetail(source.id);
   };
-  const renderSourceTable = () => {
+  const renderSources = () => {
     // Real revenue-based ROI per source from /analytics/by-source (same backend
     // as Channel comparison), keyed by id.
     const roiBySourceId = new Map(sourcesRoi.map((b) => [b.source?.id, b]));
@@ -2890,7 +2883,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           </MobileCreateAction>
         </div>
         <SourceReadFeedback
-          enabled={feedbackEnabled}
+          enabled={feedbackEnabled || sourceRoiRead.error}
           read={sourceRoiRead}
           hasData={sourcesRoi.length > 0}
           kind="roi"
@@ -2982,18 +2975,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       <TD data-label="Monthly cost" className="text-zinc-900">{fmtMoney(mc)}</TD>
                       <TD data-label="Leads this month" className="text-zinc-900">{monthLeads}</TD>
                       <TD data-label="Conversions" className="text-zinc-700">{monthConv}</TD>
-                      <TD
-                        data-label="Conversion rate"
-                        className={
-                          convRate > 20
-                            ? "text-zinc-700"
-                            : convRate > 10
-                              ? "text-zinc-600"
-                              : "text-ink-secondary"
-                        }
-                      >
-                        {fmtPct(convRate)}
-                      </TD>
+                      <TD data-label="Conversion rate" className="text-zinc-700">{fmtPct(convRate)}</TD>
                       <TD data-label="Cost per lead" className="text-zinc-900">
                         {cpl > 0 ? fmtMoney(cpl) : "--"}
                       </TD>
@@ -3093,7 +3075,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   // SOURCES TAB: the month's results, the source table, then the comparisons
   // ═════════════════════════════════════════════════════════════════════════
-  const renderSources = () => {
+  const renderAnalytics = () => {
     const ov = overview || {};
     const funnelByStage = new Map(funnel.map((f) => [f.stage, f]));
     const countStages = (stages) =>
@@ -3243,7 +3225,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             />
           ))}
         </div>
-        {renderSourceTable()}
+        {renderSources()}
         {/* Channel Comparison */}
         <Card className="my-[24px] p-5">
           {" "}
@@ -3311,12 +3293,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <h2 className="m-0 mb-[16px] text-zinc-900 text-ui-body font-medium">
             Source ROI matrix
           </h2>
-          {sourceRoiFailed && !sourceRoiRead.error && (
-            <ActionFeedback error onRetry={loadSourceROI} className="mb-4">
-              Revenue and ROI by source failed to load.
-            </ActionFeedback>
-          )}
-          {scatterSources.length === 0 ? !sourceRoiFailed && (
+          {scatterSources.length === 0 ? !sourceRoiRead.error && (
             <div className="text-ink-secondary text-ui-body">
               No source data with leads yet
             </div>
@@ -4152,7 +4129,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           }}
         />
       )}
-      {tab === "sources" && renderSources()}
+      {tab === "sources" && renderAnalytics()}
       {renderModal()}
       {confirmDialog}
     </UiSurface>

@@ -167,7 +167,7 @@ describe("lead source read feedback", () => {
     expect(roiAttempt).toBe(2);
   });
 
-  it("says the ROI matrix failed to load, not that there is no data, without the feedback flag", async () => {
+  it("says source ROI failed to load, not that there is no data, without the feedback flag", async () => {
     let fail = true;
     route = async (path) => {
       if (path.includes("/analytics/by-source") && fail) throw new Error("synthetic ROI failure");
@@ -176,7 +176,7 @@ describe("lead source read feedback", () => {
         : response({ leads: [], total: 0, sources: [] });
     };
     mount("?leadsTab=sources");
-    expect(await screen.findByText("Revenue and ROI by source failed to load.")).toBeInTheDocument();
+    expect(await screen.findByText(/Source ROI is unavailable/)).toBeInTheDocument();
     expect(screen.queryByText("No source data with leads yet")).not.toBeInTheDocument();
     expect(screen.getByText("Synthetic Search")).toBeInTheDocument();
     fail = false;
@@ -375,7 +375,7 @@ describe("lead source read feedback", () => {
   });
 
   it.each(["", "?feedback=0", "?feedback=true", "?feedback=01"])(
-    "keeps the legacy silent failure behavior for %s",
+    "shows a failed ROI read but keeps loading and detail reads silent for %s",
     async (query) => {
       route = async (path) => {
         if (path.includes("/analytics/by-source?include_inactive=1")) {
@@ -407,9 +407,7 @@ describe("lead source read feedback", () => {
         ).toBe(true);
       });
 
-      expect(
-        screen.queryByText(/Source ROI is unavailable/),
-      ).not.toBeInTheDocument();
+      expect(await screen.findByText(/Source ROI is unavailable/)).toBeInTheDocument();
       expect(
         screen.queryByText(/Source funnel and ROI details are unavailable/),
       ).not.toBeInTheDocument();
