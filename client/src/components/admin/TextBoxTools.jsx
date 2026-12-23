@@ -18,10 +18,13 @@ const NOT_FOR_LEADS = new Set(["review_request", "contract", "reschedule", "appo
 const PORTAL_URL = /(^|\/\/)portal\.wavespestcontrol\.com/i;
 // The server refuses every portal link and review ask in a text to a visit's on-site contact.
 const fitsOnSite = (link) => !link.dynamic && !link.steps && link.category !== "reviews" && !PORTAL_URL.test(link.url || "");
+// A technician's own line checks no customer link as it sends, so it gets only the two that settle nothing.
+const LINE_LINKS = new Set(["reservice", "referral"]);
 const ROWS_FOR = {
   customer: () => true,
   lead: (link) => !NOT_FOR_LEADS.has(link.key),
   onsite: fitsOnSite,
+  line: (link) => !link.dynamic || LINE_LINKS.has(link.key),
 };
 
 function makeCustomerLink({ kind, channel, phone, customerId, leadId }) {
@@ -142,7 +145,7 @@ function useRewrite({ audience, phone, customerId, onSiteVisitId, messages = [],
 }
 
 /**
- * audience: "customer", "lead" or "onsite". getBody / setBody: the draft now, and
+ * audience: "customer", "lead", "onsite" or "line" (a customer, from the technician's own line). getBody / setBody: the draft now, and
  * replacing it. links / setLinks: the made links of the draft by kind, kept by the
  * box. report(null | { ok, text }): the box's result line. messages: oldest first.
  * Returns `buttons` for SmsTalkComposer's `extra`, and `below` to draw under the box.

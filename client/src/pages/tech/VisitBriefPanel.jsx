@@ -37,6 +37,7 @@ import { DEAD_ASSIGNMENT_STATUSES, stopPropertyAlerts, TERMINAL_STATUSES } from 
 import { withPassLinks } from './passLinks';
 import CustomerAskedSection from './CustomerAskedSection';
 import VisitBriefOnSiteSection from './VisitBriefOnSiteSection';
+import LineTextBox from '../../components/tech/LineTextBox';
 import { canRecordConsultationOutcome } from '../../lib/consultationVisit';
 import { isProjectBackedCompletion, projectReportClosed } from '../../lib/dispatchCompletionRouting';
 import { isMlUnit, mlToFlOz } from '../../lib/measure-units';
@@ -1291,57 +1292,6 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   );
 }
 
-// "Text from my line": a compose box under the action row (and under Reply on
-// Today's text card, TechNoticeFeed). The server texts the VISIT's customer
-// (never a number the client picks) from the tech's line; the office sees the
-// thread in /admin/communications.
-const LINE_TEXT_MAX = 600;
-// While a send is in flight the compose cannot be closed (nor collapsed
-// from the Text toggle — onBusyChange tells the panel): unmounting it
-// would drop the pending state and invite a second POST on a slow
-// connection, and the server has no idempotency key (codex #4072 r5 P2).
-export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }) {
-  const [body, setBody] = useState('');
-  const [state, setState] = useState({ busy: false, error: '', sent: false });
-  async function send() {
-    const text = body.trim();
-    if (!text || state.busy) return;
-    setState({ busy: true, error: '', sent: false });
-    onBusyChange?.(true);
-    try {
-      await onSend(text);
-      setState({ busy: false, error: '', sent: true });
-      setBody('');
-    } catch (err) {
-      setState({ busy: false, error: String(err?.message || err).slice(0, 160), sent: false });
-    } finally {
-      onBusyChange?.(false);
-    }
-  }
-  return (
-    <div data-testid="line-text-compose" style={{ marginTop: 8, padding: 10, borderRadius: 4, border: `1px solid ${DARK.border}`, background: DARK.bg }}>
-      <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>{heading || `Text from your line ${line.formatted}`}</div>
-      <textarea
-        value={body}
-        onChange={(e) => setBody(e.target.value.slice(0, LINE_TEXT_MAX))}
-        placeholder="Type your message"
-        rows={3}
-        aria-label="Message"
-        style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${DARK.border}`, background: DARK.card, color: DARK.text, fontSize: 16, resize: 'vertical' }}
-      />
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} className="tf-button tf-primary" style={{ width: 'auto', minWidth: 88 }}>
-          {state.busy ? 'Sending…' : 'Send'}
-        </button>
-        <button type="button" onClick={onClose} disabled={state.busy} className="tf-button tf-ghost" style={{ width: 'auto' }}>Close</button>
-        <span style={{ ...factMutedStyle, margin: 0, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
-      </div>
-      {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent.</p>}
-      {state.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{state.error}</p>}
-    </div>
-  );
-}
-
 const setTextBtnStyle = {
   minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`,
   background: 'transparent', color: DARK.text, fontSize: 14,
@@ -1621,9 +1571,10 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
       {line && callState.note && <p role="status" style={{ ...factMutedStyle, marginTop: 6 }}>{callState.note}</p>}
       {line && callState.error && <p role="alert" style={{ ...factMutedStyle, color: DARK.red, marginTop: 6 }}>{callState.error}</p>}
       {line && composeOpen && (
-        <LineTextCompose
-          line={line.line}
-          onSend={(body) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, body }) })}
+        <LineTextBox
+          heading={`Text from your line ${line.line.formatted}`}
+          to={{ customerId: service.customerId || service.customer_id, phone }}
+          onSend={(text) => request('/tech/line/sms', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, ...text }) })}
           onClose={() => setComposeOpen(false)}
           onBusyChange={setTextBusy}
         />
