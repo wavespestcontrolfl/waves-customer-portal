@@ -13,7 +13,7 @@ import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/Schedul
  * clinical zinc). The `admin-shell-v2` className below is kept as a
  * stable selector for the shared admin theme and layout rules.
  */
-import { Fragment, Suspense, lazy, useEffect, useMemo, useRef, useState, useCallback } from "react";
+import { Fragment, Suspense, useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
@@ -210,7 +210,7 @@ function MobilePageTitle({ title }) {
 }
 
 // A technician's Office button. Extra to the page, so a part that cannot load leaves the page as it is.
-const MessageOffice = lazy(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
+const MessageOffice = lazyPanel(() => import("./tech/MessageOffice").catch(() => ({ default: () => null })));
 const TechWalkupQrDrawer = lazyPanel(() => import("./tech/TechWalkupQrDrawer"));
 
 // The top bar's Quote and Review codes. The bar is its own layer under the bottom tabs, so the drawer is
