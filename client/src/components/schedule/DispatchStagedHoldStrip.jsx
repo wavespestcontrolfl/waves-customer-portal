@@ -133,19 +133,24 @@ function finishedName(row) {
   return `${first}${last}`;
 }
 
+// The day as its held closeouts stand now, which the last read of the day may not know yet: a finished stop is done, and
+// one whose send failed or was taken back, here or on another phone, is open again.
+function settledRow(row, hold, sent) {
+  if (sent || isActiveBackgroundHold(hold)) return { ...row, status: "completed" };
+  if (!row.activeStagedHold) return row;
+  return { ...row, activeStagedHold: hold ? { ...row.activeStagedHold, status: hold.status } : null };
+}
+
 // The Schedule's closeouts in their 60 seconds: the green strip, what a complete sheet needs to hand its closeout over
-// and close, and the stops with a held closeout counted as done.
+// and close, and the day with them settled.
 export function useScheduleHolds({ services, operatorId, request, onOpenService, closeSheets, onRefresh }) {
   const stops = useMemo(() => asStops(services), [services]);
   const bridge = useDrivewaySheetBridge({
     stops, operatorId, request, openServiceReport: onOpenService, clearActiveSheets: closeSheets, fetchSchedule: onRefresh,
   });
-  const { holdsById } = bridge;
-  // A hold that went out leaves the list before the day is read again: until then its stop stays done.
-  const done = useRef({ services: null, ids: new Set() });
-  if (done.current.services !== services) done.current = { services, ids: new Set() };
-  Object.values(holdsById).filter(isActiveBackgroundHold).forEach((hold) => done.current.ids.add(hold.serviceId));
-  const isDone = (row) => done.current.ids.has(String(row.id)) && holdsById[String(row.id)]?.status !== "failed";
+  const { holdsById, sentVisit } = bridge;
+  // `sentVisit` is a row of the day it went out from, so it counts only until the day is read again.
+  const day = useMemo(() => (services || []).map((row) => settledRow(row, holdsById[String(row.id)], row === sentVisit)), [services, holdsById, sentVisit]);
 
   const sheetFields = (row) => {
     const fields = bridge.fieldsFor(row);
@@ -156,7 +161,7 @@ export function useScheduleHolds({ services, operatorId, request, onOpenService,
   };
   return {
     sheetFields,
-    settle: (list) => list.map((row) => (isDone(row) ? { ...row, status: "completed" } : row)),
+    day,
     strip: {
       holds: bridge.holds,
       onOpenService: bridge.reopenHeldService,

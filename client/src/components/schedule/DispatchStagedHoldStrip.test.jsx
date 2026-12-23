@@ -239,7 +239,7 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       const strip = await screen.findByRole("region", { name: "Held closeouts" });
       expect(strip).toHaveTextContent(/^Dana P\. finished\. Sending in \d+sUndo$/);
       expect(screen.getByRole("button", { name: "Undo Dana P." })).toBeInTheDocument();
-      expect(api.holds.settle(services).map((row) => row.status)).toEqual(["completed", "confirmed"]);
+      expect(api.holds.day.map((row) => row.status)).toEqual(["completed", "confirmed"]);
     });
 
     it("leaves Undo to the technician whose closeout it is", async () => {
@@ -252,7 +252,7 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       const services = [visit("v1", { activeStagedHold: stage({ status: "failed", lastError: "No product amount" }) })];
       render(<Harness services={services} />);
       expect(await screen.findByRole("button", { name: /Dana P\. not sent/ })).toBeInTheDocument();
-      expect(api.holds.settle(services)[0].status).toBe("on_site");
+      expect(api.holds.day[0].status).toBe("on_site");
     });
 
     it("closes the sheet as soon as the send is held, except on a visit collected at the door", async () => {
@@ -267,8 +267,36 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
       expect(closeSheets).toHaveBeenCalledTimes(1);
       expect(onRefresh).toHaveBeenCalledTimes(1);
       expect(await screen.findByText(/Dana P\. finished\. Sending in/)).toBeInTheDocument();
-      expect(api.holds.settle(services)[0].status).toBe("completed");
+      expect(api.holds.day[0].status).toBe("completed");
     });
+
+    it("a send taken back on another phone opens the stop again, though the day still lists the hold", async () => {
+      api.request = vi.fn(async () => ({ staged: { id: "stage-9", status: "cancelled" } }));
+      const services = [visit("v1", { address: "1 Elm St", activeStagedHold: stage({ sendAfter: new Date(Date.now() - 1000).toISOString() }) })];
+      render(<Harness services={services} />);
+      await waitFor(() => expect(api.request).toHaveBeenCalled(), { timeout: 6000 });
+      await waitFor(() => expect(api.holds.day[0].status).toBe("on_site"));
+      expect(findOtherOpenOnSiteStop(api.holds.day, visit("v2", { address: "2 Oak St" }))?.id).toBe("v1");
+    }, 10_000);
+
+    it("a send that went out stays done until the day is read again", async () => {
+      api.request = vi.fn(async () => ({ staged: { id: "stage-9", status: "committed" } }));
+      const onRefresh = vi.fn();
+      const services = [visit("v1", { activeStagedHold: stage({ sendAfter: new Date(Date.now() - 1000).toISOString() }) })];
+      const { rerender } = render(<Harness services={services} onRefresh={onRefresh} />);
+      await waitFor(() => expect(onRefresh).toHaveBeenCalled(), { timeout: 6000 });
+      expect(api.holds.day[0].status).toBe("completed");
+      rerender(<Harness services={[visit("v1")]} onRefresh={onRefresh} />);
+      expect(api.holds.day[0].status).toBe("on_site");
+    }, 10_000);
+
+    it("asks about a stop whose send failed after the day was read", async () => {
+      api.request = vi.fn(async () => ({ staged: { id: "stage-9", status: "failed", lastError: "No product amount" } }));
+      const services = [visit("v1", { address: "1 Elm St", activeStagedHold: stage({ sendAfter: new Date(Date.now() - 1000).toISOString() }) })];
+      render(<Harness services={services} />);
+      await screen.findByRole("button", { name: /Dana P\. not sent/ }, { timeout: 6000 });
+      expect(findOtherOpenOnSiteStop(api.holds.day, visit("v2", { address: "2 Oak St" }))?.id).toBe("v1");
+    }, 10_000);
 
     it("does not ask about a finished stop when heading to the next one", () => {
       const next = visit("v2", { status: "confirmed", address: "2 Oak St" });

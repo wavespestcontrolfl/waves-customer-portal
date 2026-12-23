@@ -1499,10 +1499,11 @@ export default function DispatchPageV2({
     fetchSchedule(date);
   };
 
+  const holds = useScheduleHolds({ services: data?.services, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
   const handleEnRoute = useCallback(
     async (service) => {
       if (blockOfflineEnRoute(confirm)) return false;
-      if (!(await confirmEnRouteWithOpenOnSiteStop(data, service, confirm))) return false;
+      if (!(await confirmEnRouteWithOpenOnSiteStop(holds.day, service, confirm))) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
           method: "PUT",
@@ -1515,7 +1516,7 @@ export default function DispatchPageV2({
         return false;
       }
     },
-    [data, handleStatusChange, confirm],
+    [holds.day, handleStatusChange, confirm],
   );
 
   // Post-response completion bookkeeping across POST and staged/fast sheets.
@@ -1628,10 +1629,9 @@ export default function DispatchPageV2({
   const [lawnSaves, rereadChecks] = useReducer((n) => n + 1, 0);
   const [stopScope, setStopScope] = useState("mine");
   const readiness = useDispatchReadiness({ services: data?.services, date, active: dayReady, refreshKey: lawnSaves });
-  const dayServices = useMemo(() => (data?.services || []).map(service => ({
+  const dayServices = useMemo(() => holds.day.map(service => ({
     ...service, readiness: readiness?.[service.id],
-  })), [data?.services, readiness]);
-  const holds = useScheduleHolds({ services: dayServices, operatorId: fastCompleteOperatorId, request: adminFetch, onOpenService: handleComplete, closeSheets: closeFastSheetsBehindDetails, onRefresh: refreshScheduleSilently });
+  })), [holds.day, readiness]);
   const recentDay = useRecentDays({ outlet, date, ready: dayReady, getRows: dayLabels, offlineSnapshotAt, services: dayServices });
   if (loading && !isReferencePanel)
     return (
@@ -1672,7 +1672,7 @@ export default function DispatchPageV2({
   const safeData = data || {};
   const services = dayServices;
   const compactDay = phoneDay && dayReady && !offlineSnapshotAt;
-  const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services: holds.settle(services), staffId: fastCompleteOperatorId });
+  const scoped = stopScopeOf({ scope: stopScope, compactDay, isAdminRole, services, staffId: fastCompleteOperatorId });
   const messageLate = (svc, line) => openLateMessage(svc, line, () => fetchSchedule(displayedDateRef.current, { silent: true }));
   const routeFocus = selectRouteFocus({ viewMode, activeTab, date, dataDate: safeData.date, loading, error,
     offlineSnapshotAt, verifiedRole, isMobile, services: scoped.services });
@@ -1806,7 +1806,7 @@ export default function DispatchPageV2({
       <StopScope offered={scoped.offered} scope={stopScope} onChange={setStopScope} />
       <RouteFocus focus={routeFocus} verifiedRole={verifiedRole} staffId={fastCompleteOperatorId}
         isMobile={isMobile} services={scoped.services} onReviewVisit={reviewMobileStop}
-        {...stopStepsOf({ data, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}
+        {...stopStepsOf({ data: holds.day, staffId: fastCompleteOperatorId, markEnRoute: handleEnRoute, onStatus: handleStatusChange, onRefresh: refreshScheduleSilently })}
         onProtocol={setProtocolService} onOpenDetails={setDetailService} owesCompletion={completionResumeMarked}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onMessageLate={messageLate} onOpenStopMenu={setStopMenuService}>
       {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
