@@ -56,6 +56,13 @@ describe('draft_email_reply (email-tools.js)', () => {
     };
   }
 
+  test('a draft already written is checked and handed over without asking the AI', async () => {
+    wire();
+    const result = await draftEmailReply('email-1', null, null, undefined, [], 'It is $39 a month.');
+    expect(result).toMatchObject({ reply_draft: 'It is $39 a month.', check: ['$39'] });
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
   test('an empty vision/text answer flags the ledger row and still returns a blank draft (never crashes)', async () => {
     wire();
     mockCreate.mockResolvedValue({ content: [] }); // no text block — e.g. a refusal

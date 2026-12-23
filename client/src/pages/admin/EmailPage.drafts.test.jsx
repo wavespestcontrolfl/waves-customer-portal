@@ -615,6 +615,23 @@ describe("Email draft and navigation preservation", () => {
     expect(screen.queryByRole("button", { name: "Undo AI draft" })).toBeNull();
   });
 
+  it("an email with a waiting draft says so, and AI draft brings that one until there are words in the box", async () => {
+    const asked = () => JSON.parse(fetch.mock.calls.filter(([url]) => String(url).endsWith("/ai-draft")).at(-1)[1].body);
+    a.draft_ready = true;
+    try {
+      mount(); expect(await screen.findByText("Draft ready")).toBeInTheDocument();
+      const reply = await open(a);
+      expect(screen.getByText(/^Draft ready\. Tap AI draft/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+      await waitFor(() => expect(reply).toHaveValue("Synthetic AI suggestion"));
+      expect(asked()).toEqual({ useReady: true });
+      expect(screen.queryByText(/^Draft ready/)).toBeNull();
+      await waitFor(() => expect(screen.getByRole("button", { name: "AI draft" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+      await waitFor(() => expect(asked()).toEqual({ useReady: false }));
+    } finally { delete a.draft_ready; }
+  });
+
   it("does not restore a discarded reply when an AI draft returns late", async () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });

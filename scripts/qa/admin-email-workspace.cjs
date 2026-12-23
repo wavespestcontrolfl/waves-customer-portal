@@ -737,9 +737,12 @@ async function main() {
           await scenario(`Email screens at ${width} in ${theme}`, async () => {
             const { page, state } = await openPage(width, { theme });
             state.history = [{ ...a, id: 'earlier-1', body_text: 'An earlier note.' }, a];
+            state.emails.find((mail) => mail.id === a.id).draft_ready = true;
             await inbox(page);
+            await page.getByText('Draft ready', { exact: true }).waitFor();
             await shot(page, `theme-inbox-${width}-${theme}`);
             await openMail(page);
+            await page.getByText(/^Draft ready\. Tap AI draft/).waitFor();
             await shot(page, `theme-email-${width}-${theme}`);
             await (await openReply(page)).fill('Hi Avery, no need to move the furniture.');
             await page.getByTitle('Signature preview').first().waitFor();

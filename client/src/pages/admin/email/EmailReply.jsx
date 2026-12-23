@@ -31,11 +31,13 @@ function DraftLoaded({ draft: { check, replyId, typed }, editor, disabled }) {
 
 function ReplyStatus({ email, editor, busy, wordsPending }) {
   const attemptKey = `reply:${email.id}`, feedback = editor.sendFeedback.reply;
+  const draftWaits = email.draft_ready && !feedback && !busy && !editor.drafts.replies[email.id]?.trim();
   return <>
     {!editor.replySending(email.id) && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
+    {draftWaits && <ActionFeedback className="mt-2">Draft ready. Tap AI draft to put it in your reply.</ActionFeedback>}
     {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} disabled={busy || wordsPending} />}
   </>;
 }

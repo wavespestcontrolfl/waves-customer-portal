@@ -259,7 +259,7 @@ export default function useEmailInbox(active, clearDraftResult) {
   }, [active, status?.connected, searchParams, selectionRetry]);
 
   const loadThread = async (email, sentReply = null) => {
-    if (sentReply) setSentReplies((sent) => [...sent, sentReply]);
+    if (sentReply) { setSentReplies((sent) => [...sent, sentReply]); patchEmail(email.id, { draft_ready: false }); }
     // A completed send/read for an earlier email must not supersede the
     // current conversation's request or leave its loading state unresolved.
     if (!isSelected(email.id)) return;

@@ -14,6 +14,7 @@ const { receiveFile, storeFile, chosenFiles } = require('../services/email/email
 const { applyListSearch } = require('../services/list-search-sql');
 const { cleanSearchInput } = require('../../shared/search-query.cjs');
 const { hasLabelSql, NOT_A_DRAFT_SQL } = require('../services/email/label-sql');
+const { DRAFT_READY_SQL, readyDraftText } = require('../services/email/agent-drafts');
 const logger = require('../services/logger');
 const { publicPortalUrl } = require('../utils/portal-url');
 const { parseETDateTime, etParts, etDateString, etWallClockOccurrences } = require('../utils/datetime-et');
@@ -68,7 +69,7 @@ async function readListPage(query, { offset, limit }) {
     .orderBy('received_at', 'desc')
     .offset(offset)
     .limit(limit)
-    .select([...LIST_COLUMNS, db.raw('count(*) OVER ()::int AS total')]);
+    .select([...LIST_COLUMNS, db.raw(`${DRAFT_READY_SQL} AS draft_ready`), db.raw('count(*) OVER ()::int AS total')]);
   if (!rows.length && offset) {
     // Past the last page no row carries the count, and the pager needs it to lead back.
     const [{ count }] = await query.count('* as count');
@@ -286,7 +287,7 @@ async function applyInGmail(change) {
 // GET /message/:id — full email with body
 router.get('/message/:id', async (req, res) => {
   try {
-    const email = await db('emails').where('id', req.params.id).whereRaw(NOT_A_DRAFT_SQL).first();
+    const email = await db('emails').where('id', req.params.id).whereRaw(NOT_A_DRAFT_SQL).first('emails.*', db.raw(`${DRAFT_READY_SQL} AS draft_ready`));
     if (!email) return res.status(404).json({ error: 'Email not found' });
 
     const attachments = await db('email_attachments').where('email_id', email.id);
@@ -711,10 +712,11 @@ router.get('/stats', async (req, res) => {
 // AI Draft Reply (Session 3)
 // ============================================
 
+// `useReady`: the draft the email agent already saved for this email, if one waits, instead of a new one.
 router.post('/message/:id/ai-draft', async (req, res) => {
   try {
     const { draftEmailReply } = require('../services/intelligence-bar/email-tools');
-    const result = await draftEmailReply(req.params.id, null, null, req.body.instructions);
+    const result = await draftEmailReply(req.params.id, null, null, req.body.instructions, [], req.body.useReady === true ? await readyDraftText(req.params.id) : '');
     res.json(result);
   } catch (err) {
     logger.error(`[email] AI draft error: ${err.message}`);

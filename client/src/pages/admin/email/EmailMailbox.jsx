@@ -128,7 +128,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="flex items-baseline gap-2">
             <span className={cn("min-w-0 flex-1 truncate", !email.is_read && "font-bold")}>
               {!email.is_read && <span className="mr-2 inline-block h-2 w-2 rounded-full bg-zinc-900" aria-label="Unread" />}{sender}
-              {editor.drafts.replies[email.id] && <span className="ml-2 font-normal text-ink-secondary">Draft</span>}
+              {(editor.drafts.replies[email.id] || email.draft_ready) && <span className="ml-2 font-normal text-ink-secondary">{editor.drafts.replies[email.id] ? "Draft" : "Draft ready"}</span>}
             </span>
             <span className="u-nums shrink-0 text-ui-caption text-ink-secondary">{timeAgo(email.received_at)}</span>
           </span>
