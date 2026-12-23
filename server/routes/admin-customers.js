@@ -1141,6 +1141,15 @@ function bookingLinesFromEstimate(estimate, serviceIndex, options = {}) {
   });
 }
 
+// The booking window's prices for an office 4x quote are the ones an online accept bills.
+async function priceLikeOnlineAccept(estimate, lines) {
+  if (!lines.some((line) => line.officeFourVisit)) return lines;
+  const { acceptedVisitPrices, recurringServiceKey } = require('./estimate-public');
+  const prices = await acceptedVisitPrices(estimate).catch(() => new Map());
+  const keyOf = (line) => recurringServiceKey({ service: line.serviceKey, name: line.estimateLabel });
+  return lines.map((line) => (line.source === 'recurring' ? { ...line, price: prices.get(keyOf(line)) ?? line.price } : line));
+}
+
 function scheduleLinesFromEstimate(estimate, serviceIndex, { includeSourceLines = false } = {}) {
   const authoredLines = authoredProposalScheduleLines(estimate);
   if (authoredLines) return authoredLines;
@@ -3678,7 +3687,7 @@ router.get('/:id/schedule-estimates', requireAdmin, async (req, res, next) => {
     const serviceIndex = indexServicesForSchedule(serviceRows);
     const { summarizeEstimateDeposit } = require('../services/estimate-deposits');
     const out = await Promise.all(estimates.map(async (estimate) => {
-      const lines = bookingLinesFromEstimate(estimate, serviceIndex);
+      const lines = await priceLikeOnlineAccept(estimate, bookingLinesFromEstimate(estimate, serviceIndex));
       const linked = linkedByEstimate.get(estimate.id) || null;
       const monthlyTotal = estimate.monthly_total != null ? Number(estimate.monthly_total) : null;
       const annualTotal = estimate.annual_total != null ? Number(estimate.annual_total) : null;
@@ -7493,6 +7502,7 @@ router._private = {
   annualPrepayRetiredPlanLabels,
   deliverySettledLiveCredit,
   scheduleLinesFromEstimate: bookingLinesFromEstimate,
+  priceLikeOnlineAccept,
   serviceCatalogMatch,
   // Namespace constant for the per-customer annual-prepay term-creation
   // advisory lock (Codex GitHub r4 P1) — exported so a consumer needing to

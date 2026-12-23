@@ -22352,6 +22352,8 @@ function retiredTreeShrubRequoteNeeded(estData = null) {
   const tierKeys = rows
     .map((row) => treeShrubTierKey(row))
     .filter((key) => ['light', 'standard', 'enhanced', 'premium', 'four_x'].includes(key));
+  // An office 4x quote is current only while its saved shrub row says so on every key.
+  if (tierKeys.includes('four_x')) return recurringTreeShrubRowAtRetiredCadence(estData);
   if (tierKeys.length) {
     // enhanced (9x) is a live tier again as of 2026-07-23 (owner upsell
     // directive); a ladder with a current standard/enhanced tier keeps
@@ -25711,6 +25713,14 @@ function officeFourVisitDiscountedRow(row) {
   return { ...row, ann: annual, mo: roundMonthly(annual / 12), pa: roundMonthly(annual / row.v) };
 }
 
+// One visit after the staff discount. An office 4x visit is its share of the final
+// year, rounded once, which is how it is billed.
+function treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount }) {
+  if (perTreatmentBase == null) return null;
+  if (isOfficeOnlyTreeShrubTier(tierKey) && annual > 0) return roundMonthly(annual / visits);
+  return Math.max(0, roundMonthly(perTreatmentBase - (visits ? manualDiscountAmount / visits : 0)));
+}
+
 function treeShrubFrequenciesFromResultStats(estData = {}) {
   const resultStats = recurringResultStats(estData);
   const rows = (Array.isArray(resultStats.ts) ? resultStats.ts : []).map(officeFourVisitDiscountedRow);
@@ -25745,9 +25755,7 @@ function treeShrubFrequenciesFromResultStats(estData = {}) {
       const annual = annualBase != null
         ? Math.max(0, roundMonthly(annualBase - manualDiscountAmount))
         : (monthly != null ? roundMonthly(monthly * 12) : null);
-      const perTreatment = perTreatmentBase != null
-        ? Math.max(0, roundMonthly(perTreatmentBase - (visits ? manualDiscountAmount / visits : 0)))
-        : null;
+      const perTreatment = treeShrubVisitPrice({ tierKey, visits, annual, perTreatmentBase, manualDiscountAmount });
       // House convention: T&S tiers display as cadences (4=Quarterly,
       // 6=Bi-monthly, 9=Every 6 weeks), with the visit count in parens on
       // the pill (owner 2026-07-23). labelBase stays clean for the
@@ -31192,6 +31200,22 @@ function publicInitialServiceModeField(estimate, defaultServiceMode, estData, pr
   return Number(pricingBundle?.anchorOneTimePrice || 0) > 0 ? { initialServiceMode: 'one_time' } : {};
 }
 
+// One visit of each recurring service as an online accept of this quote bills it, for the
+// cadences the quote was saved with. The accept's own row amounts and discount slices, so
+// staff booking an office 4x quote (admin-customers.js) cannot land on another price.
+async function acceptedVisitPrices(estimate) {
+  const { frequencies } = await buildPricingBundle(estimate);
+  const services = acceptanceServiceLists(parseEstimateDataSafe(estimate)).recurringSvcList || [];
+  const soldVisits = new Map(services.map((svc) => [recurringServiceKey(svc), Number(svc.visitsPerYear)]));
+  for (const frequency of frequencies || []) {
+    const rows = sameDayVisitRowAmounts(frequency, { services }) || [];
+    if (!rows.length || !rows.every(({ row }) => treatmentVisitsForPricingRow(row) === soldVisits.get(recurringServiceKey(row)))) continue;
+    const slices = (services.length > 1 && planCreditFirstVisitSlice(frequency, { services })?.rowSlices) || [];
+    return new Map(rows.map(({ row, amount }, index) => [recurringServiceKey(row), roundMonthly(amount - (slices[index] || 0))]));
+  }
+  return new Map();
+}
+
 async function buildPricingBundle(estimate, { monthlyBilled = null, now } = {}) {
   let bundle = await buildPricingBundleInner(estimate, now);
   if (!bundle || typeof bundle !== 'object') return bundle;
@@ -35115,6 +35139,7 @@ module.exports.whatYouPayPendingDeposit = whatYouPayPendingDeposit;
 module.exports.whatYouPayFirstBillIsPlain = whatYouPayFirstBillIsPlain;
 module.exports.whatYouPayServices = whatYouPayServices;
 module.exports.whatYouPayTierBillsPerApplication = whatYouPayTierBillsPerApplication;
+module.exports.acceptedVisitPrices = acceptedVisitPrices;
 module.exports.sameDayVisitRowAmounts = sameDayVisitRowAmounts;
 module.exports.normalizePrefs = normalizePrefs;
 module.exports.estimateAcceptanceHolds = estimateAcceptanceHolds;

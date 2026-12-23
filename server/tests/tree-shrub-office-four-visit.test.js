@@ -72,6 +72,8 @@ describe('a staff 4x quote', () => {
     const discounted = alone({ manualDiscount: { type: 'FIXED', value: 50 } });
     expect(treeShrubFrequenciesFromResultStats(discounted)[0]).toMatchObject({ annual: 315.4, perTreatment: 78.85 });
     expect(discounted.result.recurring.annualAfterDiscount).toBe(315.4);
+    // $328.86 over 4 visits is $82.215: shown and billed as $82.22.
+    expect(treeShrubFrequenciesFromResultStats(alone({ manualDiscount: { type: 'PERCENT', value: 10 } }))[0]).toMatchObject({ annual: 328.86, perTreatment: 82.22 });
   });
 
   test('saves through the raw staff input shape too', async () => {
@@ -103,6 +105,10 @@ describe('everything else is unchanged', () => {
     expect(gate({ tier: 'four_x', name: 'Quarterly Tree & Shrub Care Service' })).toBe(true);
     expect(gate({ tier: 'four_x', visitsPerYear: 4, frequency: 5 })).toBe(true);
     expect(gate({ tier: 'four_x', visitsPerYear: 4, serviceKey: 'tree_shrub_program' })).toBe(true);
+    // The page asks for a new quote too when the saved row disagrees with its 4x program.
+    const mixed = staffQuote('four_x');
+    shrubRow(mixed).selectedTier = 'light';
+    expect(retiredTreeShrubRequoteNeeded(mixed)).toBe(true);
     const { isOfficeFourVisitTreeShrubRow } = require('../routes/estimate-public');
     expect(isOfficeFourVisitTreeShrubRow({ name: 'Lawn Care', service: 'lawn_care', tier: 'four_x', visitsPerYear: 4, frequency: 'quarterly' })).toBe(false);
     expect(() => staffQuote('light')).toThrow('Tree & Shrub program must be 6x, 9x or 4x.');
