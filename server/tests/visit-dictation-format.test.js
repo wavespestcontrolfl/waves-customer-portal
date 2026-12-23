@@ -17,6 +17,25 @@ describe('visit-dictation-format', () => {
     expect(out.payload.rawText).toBe(raw);
   });
 
+  test.each([
+    ['Apply now Repellent or repellent solutions outside.', 'Apply non-repellent or repellent solutions outside.'],
+    ['Now repellent solutions close to the foundation.', 'Non-repellent solutions close to the foundation.'],
+    ['Used navi repellent inside and now repellents outside.', 'Used non-repellent inside and non-repellents outside.'],
+    ['Applied now repellant indoors.', 'Applied non-repellent indoors.'],
+  ])('writes the misheard "non-repellent" back, with Undo: %s', (heard, text) => {
+    expect(formatVisitNoteTranscript(heard)).toMatchObject({ cleaned: true, nameFixes: 0, payload: { text, cleaned: true, rawText: heard } });
+  });
+
+  test.each([
+    'Applied non-repellent and repellent solutions outside.',
+    'Treated the lanai now, repellent on the exterior only.',
+    'Treated the lanai now. Repellent on the exterior only.',
+    'Did not use repellent today; the yard is now treated.',
+    'The snow repellent coating is peeling.',
+  ])('leaves other repellent wording alone: %s', (heard) => {
+    expect(formatVisitNoteTranscript(heard)).toEqual({ payload: { text: heard }, cleaned: false, nameFixes: 0 });
+  });
+
   test('never emits SMS money or word-replacement suggestions that could alter pesticide doses or mixing rates', () => {
     const hallDose = formatVisitNoteTranscript('Half an ounce of Taurus SC around the entry.', {
       recordName: { firstName: 'Sam', lastName: 'Hall' },
