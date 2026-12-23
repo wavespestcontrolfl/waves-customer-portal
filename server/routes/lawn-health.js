@@ -14,7 +14,8 @@ const { getLatestTurfHeight, getTurfHeightTrend } = require('../services/turf-he
 const { buildMowingHeightContext } = require('../services/service-report/turf-height');
 const logger = require('../services/logger');
 const { pairBeforeAfterPhotos } = require('../services/lawn-visit-input');
-const { preferredPhotoS3Key, buildProgressionFrames } = require('../services/lawn-photo-progression');
+const { preferredPhotoS3Key } = require('../services/lawn-photo-progression');
+const { loadLawnSlider, photoVisits } = require('../services/progress-slider');
 const { labelPicksFromStored, pickedReportLabel } = require('../services/lawn-photo-shots');
 const { resolvePropertyCoordinates } = require('../services/property-coordinates');
 
@@ -39,42 +40,21 @@ function pickedLabelReader(assessment) {
 }
 
 // =========================================================================
-// Helper: generate signed URL for a photo record
+// Helpers: the photo slider (same photos as the report's), and a signed URL for a photo record
 // =========================================================================
-async function attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall }) {
+async function loadPortalSlider(latest, { customerId, propertyHistoryEnabled }) {
   try {
-    const gatesMod = require('../config/feature-gates');
-    const lightMatchLive = Boolean(gatesMod.lawnPhotoLightMatchLive());
-    const ids = assessments.map((a) => a.id);
-    const allVis = await db('lawn_assessment_photos')
-      .whereIn('assessment_id', ids)
-      .where({ customer_visible: true })
-      .orderByRaw('is_best_photo DESC, quality_score DESC, photo_order ASC');
-    const byAssess = new Map();
-    for (const p of allVis) {
-      const k = String(p.assessment_id);
-      if (!byAssess.has(k)) byAssess.set(k, []);
-      byAssess.get(k).push(p);
-    }
-    const visitAssessOn = Boolean(gatesMod.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT'));
-    const lights = visitAssessOn
-      ? await require('../services/lawn-lighting').loadVisitLights(db, ids, { customerId }).catch(() => new Map())
-      : new Map();
-    const prog = await buildProgressionFrames({
-      historyRows: assessments,
-      photosByAssessment: byAssess,
-      lightsByAssessment: lights,
-      currentAssessment: latest,
-      scoreOf: calcOverall,
-      dateOf: (a) => a.service_date,
+    const gates = require('../config/feature-gates');
+    return await loadLawnSlider({
+      visits: await photoVisits(latest, { propertyHistoryEnabled, knex: db }),
+      knex: db,
       signUrl: signedUrl,
-      lightMatchLive,
+      endAtNewestPhoto: true,
+      lightMatchLive: gates.lawnPhotoLightMatchLive(),
+      readVisitLights: async (ids) => (gates.gateEnvValue('GATE_LAWN_VISIT_ASSESSMENT')
+        ? require('../services/lawn-lighting').loadVisitLights(db, ids, { customerId }) : new Map()),
     });
-    if (prog?.frames?.length >= 2) {
-      beforeAfter.progression = prog.frames;
-      beforeAfter.defaultBeforeIndex = prog.defaultBeforeIndex;
-    }
-  } catch { /* fail-soft: keep basic beforeAfter */ }
+  } catch { return null; /* the card renders without the slider */ }
 }
 
 async function signedUrl(s3Key) {
@@ -316,7 +296,6 @@ router.get('/:customerId', async (req, res, next) => {
           ),
         },
       };
-      await attachPortalProgression(beforeAfter, { assessments, latest, customerId, calcOverall });
     }
 
     // Build trend data for chart
@@ -393,6 +372,7 @@ router.get('/:customerId', async (req, res, next) => {
       initialScores,
       photos: photosWithUrls,
       beforeAfter,
+      progressSlider: await loadPortalSlider(latest, { customerId, propertyHistoryEnabled: usePropertyHistory }),
       trend,
       recommendations,
       seasonalContext,

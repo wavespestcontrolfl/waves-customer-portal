@@ -17,7 +17,7 @@ const { buildLawnInsightCards, issueRestatesAftercare } =require('./lawn-report-
 const { buildTreatmentSummary } = require('./treatment-summary');
 const featureGates = require('../../config/feature-gates');
 const { buildProgramLine, buildProgramDetail } = require('./lawn-program-line');
-const { crossSeasonNote, crossSeasonNoteFromSeasons, dormancyLikely, approvedSeasonalDipRow } = require('./lawn-seasonality');
+const { crossSeasonNoteFromSeasons, dormancyLikely, approvedSeasonalDipRow } = require('./lawn-seasonality');
 const { copyFixesLive, applyLawnCopyFixes } = require('./lawn-report-copy-fixes');
 const { applyStage1Fixes } = require('./lawn-report-stage1');
 const { photoZoneLabel } = require('../lawn-visit-input');
@@ -862,20 +862,11 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
 
   const smsSummary = buildSmsSummary(snapshot, grassLabel);
   const beforeAfter = buildBeforeAfter(lawnAssessment);
-  // Cross-season comparison note: a winter-vs-summer wipe/trend shouldn't read as decline.
-  const progressionNote = (lawnAssessment.beforeAfter && lawnAssessment.beforeAfter.before && lawnAssessment.beforeAfter.after)
-    ? crossSeasonNote(lawnAssessment.beforeAfter.before.date, lawnAssessment.beforeAfter.after.date)
-    : null;
+  // Cross-season comparison note: a winter-vs-summer trend shouldn't read as decline.
   const trendRows = Array.isArray(lawnAssessment.trend) ? lawnAssessment.trend : [];
   const trendSeasonNote = trendRows.length >= 2
     ? crossSeasonNoteFromSeasons(trendRows[0].season, trendRows[trendRows.length - 1].season)
     : null;
-  // Chronological progression frames for the swipeable slider. Uses the multi-visit
-  // smart same-light frames from report-data when available, else falls back to the
-  // two-frame before/after pair. Oldest → newest.
-  const progression = require('../lawn-photo-progression').formatReportV2Progression(
-    lawnAssessment, beforeAfter, { monthLabel, num },
-  );
   // Reconcile watering-in with the water story: when the weekly total is already
   // above target the report tells the customer to EASE BACK on irrigation, and a
   // bare "give the lawn a normal watering" instruction two cards later reads like a
@@ -933,7 +924,7 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
     // photoFindings (an array, empty when every finding is hidden by its category card).
     ...(Array.isArray(lawnAssessment.photoSet) && lawnAssessment.photoSet.length && Array.isArray(lawnAssessment.photoFindings) && lawnAssessment.photoFindings.length
       ? { photoFindings: filterByCardStatus(lawnAssessment.photoFindings, displayDiagnosis) } : {}),
-    beforeAfter, progression, progressionNote, aftercare, smsSummary, trends,
+    beforeAfter, aftercare, smsSummary, trends,
   };
 }
 

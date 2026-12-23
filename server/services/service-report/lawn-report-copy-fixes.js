@@ -94,8 +94,6 @@ function fixSeasonalLines(v2, lawnAssessment) {
   const season = (lawnAssessment.scores && lawnAssessment.scores.season) || (trend[0] && trend[0].season) || null;
   const { snapshot } = v2;
   if (snapshot && snapshot.seasonalNoteSource !== 'program' && COOL_SEASON_NOTE_SEASONS.has(season) && !rule.currentOnly) snapshot.seasonalNote = null;
-  const before = lawnAssessment.beforeAfter && lawnAssessment.beforeAfter.before;
-  if (v2.progressionNote && !rule.allowed(before && before.overallScore)) v2.progressionNote = null;
   if (v2.trends && v2.trends.seasonalNote && !rule.allowed(trend[0] && trend[0].overallScore)) delete v2.trends.seasonalNote;
 }
 

@@ -4381,7 +4381,7 @@ the seasonal lookup; none for an area-snapshot target). Changed values while the
 gate is live: the `weed_pressure` card's `label` reads "Weed Cleanliness";
 `reportV2.snapshot.treatmentSummary` names product categories, never an active
 ingredient or a product name (the AI treatment narrative is not called for a lawn
-report); `reportV2.progressionNote`, `reportV2.trends.seasonalNote` and the
+report); `reportV2.trends.seasonalNote` and the
 shoulder/dormant `snapshot.seasonalNote` are null/absent unless the visit month is in
 the cool season and the overall score did not rise; `reportV2.trends.waterGap` and
 `.mowing` (with `.mowingBand`) are absent when the newest point is more than 45 days
@@ -4908,7 +4908,7 @@ What the rule does NOT cover (raw readings, unchanged; each is a score the visit
 earned, shown with its own date, not a sentence about color changing). Color is part
 of these overall numbers, so they can still move when only the light did:
 - the overall trend `reportV2.trends.overall` and the overall points on the
-  before/after slider (`reportV2.progression`, `reportV2.beforeAfter`);
+  before/after pair (`reportV2.beforeAfter`; the slider itself is `progressSlider`);
 - the weed, coverage and stress trends;
 - `lawnAssessment.trend[]`, `lawnAssessment.beforeAfter.improvement.*` (including
   `colorHealth` and `overall`) and the legacy lawn card's "Since first assessment:
@@ -11571,8 +11571,15 @@ Palm Injections public assessment & `GATE_PALM_PRICING_V2` (2026-12-02 owner "al
 
 
 Lawn photo Method A same-light display & smart pairing (`GATE_LAWN_PHOTO_LIGHT_MATCH`, owner 2026-12-03, `server/config/feature-gates.js`, `server/services/lawn-photo-light-match.js`, `server/services/lawn-photo-progression.js`, `server/services/service-report/report-data.js`, `server/services/service-report/lawn-report-v2.js`, `server/routes/lawn-health.js`):
-- `GET /api/reports/:token/data` and `GET /api/lawn-health/:customerId`: sign `display_s3_key || s3_key` (preferring crisp 2400px displays when archived originals exist, falling back to existing 1600px `s3_key`). Emit chronological multi-visit `progression` frames (`url`, `originalUrl`, `date`, `timeEt`, `lightLabel`, `score`, `isDefaultBaseline`) choosing the earliest compatible-light prior visit (`lightsCompatible`) as default baseline when 3+ confirmed visits exist.
-- `GATE_LAWN_PHOTO_LIGHT_MATCH` (`lawnPhotoLightMatchLive()`, strict `'true'`, ships DARK by default): ONLY when `'true'` and a frame's `light_matched_s3_key` exists, each `progression` frame also includes `lightMatchedUrl`, enabling the slider's 1-tap `Light-matched` / `View original` toggle. Print/PDF (`ServiceReportDocument` and `usePrint()`) always render untouched originals (`originalUrl || url`). Off = zero `lightMatchedUrl` keys and untouched photos only.
+- `GET /api/reports/:token/data` and `GET /api/lawn-health/:customerId`: sign `display_s3_key || s3_key` (preferring crisp 2400px displays when archived originals exist, falling back to existing 1600px `s3_key`).
+- `GATE_LAWN_PHOTO_LIGHT_MATCH` (`lawnPhotoLightMatchLive()`, strict `'true'`, ships DARK by default): ONLY when `'true'` and a photo's `light_matched_s3_key` exists, its `progressSlider` frame also includes `lightMatchedUrl`. The page shows the light-matched picture on both photos or on neither. Print and PDF render untouched originals. Off = zero `lightMatchedUrl` keys.
+
+Photo slider at the top of the lawn and tree & shrub reports (owner 2026-12-22, "reports without scores", part 2; `server/services/progress-slider.js`, `server/services/lawn-photo-progression.js`, `server/services/lawn-assessment-history.js` `photoVisitsForAssessment`, `server/services/service-report/report-data.js`, `server/routes/lawn-health.js`, `client/src/components/lawn/ProgressSliderCard.jsx`); no gate, undo = revert:
+- `GET /api/reports/:token/data` in `live` mode only (never PDF, static or `/ask`) and `GET /api/lawn-health/:customerId`: new top-level `progressSlider` = `{ subject: 'lawn' | 'plants', note, frames: [{ label, date, timeEt, light, lightLabel, url, originalUrl, lightMatchedUrl?, isDefaultBaseline }] }`, oldest first. No score, assessment id or photo id is in it. One frame = the starting point. On the report the key is absent (portal: null) when the visit has no such photo; the portal ends at the newest visit that has one.
+- Lawn frames are customer-visible photos labelled `front` on visits from 2026-10-09 (earlier rows have no real spot label). Tree & shrub frames are the `front_beds` service photo of completed visits. Both stay inside the visit's own home; a home that cannot be proven shows this visit's photo alone. Which visits count never depends on a score, a score scale or the automatic score reset; an office baseline reset still starts over.
+- `note` is the owner's exact cool-month sentence on lawn visits dated December, January or February, else null.
+- `inSlider: true` on this visit's slider photo in `photos[]`, `lawnAssessment.photos[]`, `reportV2.photos[]` and `reportV2.photoSet[]`: the page does not repeat it and still counts it.
+- Removed: `reportV2.progression`, `reportV2.progressionNote`, `lawnAssessment.progression`, and the portal's `beforeAfter.progression` / `beforeAfter.defaultBeforeIndex`.
 
 Estimate email pricing removal, Scope row, Pre-Slab naming & opt-in PDF (`2026-12-03` owner `"no remove price from all"` + `"ok do all"`, `server/routes/admin-estimates.js`, `server/services/estimate-email-pdf.js`, `server/services/estimate-email-scope.js`, `server/services/estimate-follow-up.js`, `server/services/estimate-service-lines.js`, migration `20261204033000`):
 - Open-estimate delivery/follow-up/notice emails omit `price_summary`, `estimate_average_note`, and `$` amounts so customers click through to the public estimate page (which retains the full pricing breakdown and monthly average alongside the PDF); `estimate.deposit_abandoned` is untouched.
