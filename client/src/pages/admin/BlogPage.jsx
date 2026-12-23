@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PostList from "./blog/PostList";
+import PostByline from "./blog/PostByline";
 import { PostBasics, PostContent } from "./blog/PostDetails";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
@@ -116,27 +117,6 @@ function adminPut(path, body) {
   }).then(parseAdminResponse);
 }
 
-const BLOG_CATEGORIES = [
-  { value: "pest-control", label: "Pest Control" },
-  { value: "lawn-care", label: "Lawn Care" },
-  { value: "termite", label: "Termite" },
-  { value: "mosquito", label: "Mosquito" },
-  { value: "tree-shrub", label: "Tree & Shrub" },
-  { value: "seasonal", label: "Seasonal" },
-];
-
-const BLOG_POST_TYPES = [
-  { value: "location", label: "Location" },
-  { value: "diagnostic", label: "Diagnostic" },
-  { value: "seasonal", label: "Seasonal" },
-  { value: "by-grass-type", label: "By Grass Type" },
-  { value: "protocol", label: "Protocol" },
-  { value: "cost", label: "Cost" },
-  { value: "comparison", label: "Comparison" },
-  { value: "case-study", label: "Case Study" },
-  { value: "decision", label: "Decision" },
-];
-
 const isMobile = typeof window !== "undefined" && window.innerWidth < 640;
 
 // Fields only the server changes: lifecycle status, Astro state and the hero
@@ -188,6 +168,20 @@ function Card({ children, style }) {
 // =========================================================================
 // POST EDITOR / DETAIL VIEW
 // =========================================================================
+const toArray = (v) => {
+  if (Array.isArray(v)) return v;
+  if (!v) return [];
+  if (typeof v === "string") {
+    try {
+      const p = JSON.parse(v);
+      return Array.isArray(p) ? p : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+};
+
 function PostEditor({ post, onBack, onUpdate }) {
   const { ask, dialog, inform } = useAdminDialogs();
   const [editing, setEditing] = useState(post);
@@ -216,34 +210,9 @@ function PostEditor({ post, onBack, onUpdate }) {
       .catch(() => setServiceAreas([]));
   }, []);
 
-  const toArray = (v) => {
-    if (Array.isArray(v)) return v;
-    if (!v) return [];
-    if (typeof v === "string") {
-      try {
-        const p = JSON.parse(v);
-        return Array.isArray(p) ? p : [];
-      } catch {
-        return [];
-      }
-    }
-    return [];
-  };
   const serviceAreaTags = toArray(editing.service_areas_tag);
   const relatedServices = toArray(editing.related_services);
-  const dateInputValue = (v) => {
-    if (!v) return "";
-    const d = new Date(v);
-    return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
-  };
-
   const patch = (fields) => setEditing((prev) => ({ ...prev, ...fields }));
-  const toggleServiceArea = (city) => {
-    const next = serviceAreaTags.includes(city)
-      ? serviceAreaTags.filter((c) => c !== city)
-      : [...serviceAreaTags, city];
-    setEditing((prev) => ({ ...prev, service_areas_tag: next }));
-  };
 
   const handleSave = async ({ notify = true } = {}) => {
     try {
@@ -457,345 +426,13 @@ function PostEditor({ post, onBack, onUpdate }) {
         {"←"} Back
       </button>
       <PostBasics post={editing} onChange={patch} />
-      {/* v2 Byline + Taxonomy — drives the Astro frontmatter */}
-      <Card>
-        {" "}
-        <div
-          style={{
-            fontSize: 14,
-            fontWeight: 500,
-            color: D.heading,
-            marginBottom: 10,
-          }}
-        >
-          Byline & Taxonomy
-        </div>{" "}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: isMobile ? "1fr 1fr" : "repeat(3, 1fr)",
-            gap: 10,
-          }}
-        >
-          {" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Author
-            </label>{" "}
-            <select
-              value={editing.author_slug || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({ ...prev, author_slug: e.target.value }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-                cursor: "pointer",
-              }}
-            >
-              {" "}
-              <option value="">Select author...</option>
-              {authors.map((a) => (
-                <option key={a.slug} value={a.slug}>
-                  {a.name}
-                  {a.fdacs_license ? ` (${a.fdacs_license})` : ""}
-                </option>
-              ))}
-            </select>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Technical Reviewer
-            </label>{" "}
-            <select
-              value={editing.reviewer_slug || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({
-                  ...prev,
-                  reviewer_slug: e.target.value,
-                }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-                cursor: "pointer",
-              }}
-            >
-              {" "}
-              <option value="">None</option>
-              {authors
-                .filter((a) => a.fdacs_license)
-                .map((a) => (
-                  <option key={a.slug} value={a.slug}>
-                    {a.name}
-                  </option>
-                ))}
-            </select>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Technical Review Date
-            </label>{" "}
-            <input
-              type="date"
-              value={dateInputValue(editing.technically_reviewed_at)}
-              onChange={(e) =>
-                setEditing((prev) => ({
-                  ...prev,
-                  technically_reviewed_at: e.target.value || null,
-                }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-              }}
-            />{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Fact-Check Date
-            </label>{" "}
-            <input
-              type="date"
-              value={dateInputValue(editing.fact_checked_at)}
-              onChange={(e) =>
-                setEditing((prev) => ({
-                  ...prev,
-                  fact_checked_at: e.target.value || null,
-                }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-              }}
-            />{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Category
-            </label>{" "}
-            <select
-              value={editing.category || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({ ...prev, category: e.target.value }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-                cursor: "pointer",
-              }}
-            >
-              {" "}
-              <option value="">Select...</option>
-              {BLOG_CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Post Type
-            </label>{" "}
-            <select
-              value={editing.post_type || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({ ...prev, post_type: e.target.value }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-                cursor: "pointer",
-              }}
-            >
-              {" "}
-              <option value="">Select...</option>
-              {BLOG_POST_TYPES.map((t) => (
-                <option key={t.value} value={t.value}>
-                  {t.label}
-                </option>
-              ))}
-            </select>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Hero Image Alt
-            </label>{" "}
-            <input
-              value={editing.hero_image_alt || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({
-                  ...prev,
-                  hero_image_alt: e.target.value,
-                }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-              }}
-            />{" "}
-          </div>{" "}
-        </div>{" "}
-        <div style={{ marginTop: 14 }}>
-          {" "}
-          <label
-            style={{
-              fontSize: 14,
-              color: D.muted,
-              display: "block",
-              marginBottom: 6,
-            }}
-          >
-            Service Areas (tags)
-          </label>{" "}
-          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-            {serviceAreas.map((sa) => {
-              const active = serviceAreaTags.includes(sa.city);
-              return (
-                <button
-                  key={sa.slug}
-                  type="button"
-                  onClick={() => toggleServiceArea(sa.city)}
-                  style={{ ...btnChoice(active), padding: "4px 10px" }}
-                >
-                  {sa.city}
-                </button>
-              );
-            })}
-          </div>{" "}
-        </div>
-        <div style={{ marginTop: 14 }}>
-          {" "}
-          <label
-            style={{
-              fontSize: 14,
-              color: D.muted,
-              display: "block",
-              marginBottom: 6,
-            }}
-          >
-            Publish target
-          </label>
-          <div
-            style={{
-              display: "flex",
-              flexWrap: "wrap",
-              gap: 8,
-              alignItems: "center",
-            }}
-          >
-            <span
-              style={{
-                padding: "4px 10px",
-                borderRadius: 6,
-                fontSize: 14,
-                border: `1px solid ${D.iceBorder}`,
-                background: D.ice,
-                color: D.teal,
-                whiteSpace: "nowrap",
-              }}
-            >
-              Hub — wavespestcontrol.com
-            </span>
-            <span style={{ color: D.muted, fontSize: 14 }}>
-              Blog posts publish only on the Waves hub. Use service/location
-              pages for spoke domains.
-            </span>
-          </div>
-        </div>{" "}
-      </Card>
+      <PostByline
+        post={editing}
+        authors={authors}
+        serviceAreas={serviceAreas}
+        serviceAreaTags={serviceAreaTags}
+        onChange={patch}
+      />
       <PostContent post={editing} onChange={patch} />
       {/* Optimization Suggestions */}
       {optimization && !optimization.parse_error && (
