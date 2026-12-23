@@ -3,6 +3,7 @@
 const SKIP = !process.env.DATABASE_URL;
 const postgres = SKIP ? describe.skip : describe;
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+process.env.GATE_EDIT_APPT_PRICE_SERVICE_SCOPE = 'true'; // read when the gates module loads
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
@@ -96,6 +97,34 @@ postgres('a technician changes a visit price against migrated PostgreSQL', () =>
     expect((await change(parent.id, ask({ price: 500, was: 110 }))).status).toBe(200);
     expect((await change(parent.id, ask({ price: 500, was: 110 }))).status).toBe(409);
     expect(await bells(parent.id)).toHaveLength(2);
+  });
+
+  test.each([
+    ['a plan with no saved price', null],
+    ['a plan whose price the office already set', { estimated_price: 135, primary_line_price: 135 }],
+  ])('a new price on the first visit never reaches visits added to the plan later: %s', async (_name, overrides) => {
+    const first = await visit({ is_recurring: true, recurring_pattern: 'quarterly', recurring_template_overrides: overrides && JSON.stringify(overrides) });
+    expect((await change(first.id, ask())).status).toBe(200);
+    const saved = await trx('scheduled_services').where({ id: first.id }).first();
+    expect(Number(saved.estimated_price)).toBe(110);
+    // What every writer of later visits copies: the plan's first visit with its saved template over it.
+    const { overlayRecurringTemplateOverrides } = require('../routes/admin-schedule')._test;
+    const added = overlayRecurringTemplateOverrides(saved, { recurring_template_overrides: {} });
+    expect([Number(added.estimated_price), Number(added.primary_line_price)]).toEqual([135, 135]);
+  });
+
+  test('with the office\'s own scope switch off, the first visit of a plan stays with the office; a later one saves', async () => {
+    const first = await visit({ is_recurring: true, recurring_pattern: 'quarterly' });
+    const later = await visit({ recurring_parent_id: first.id, is_recurring: true });
+    const { gates } = require('../config/feature-gates');
+    const was = gates.editApptPriceServiceScope;
+    gates.editApptPriceServiceScope = false;
+    try {
+      expect([(await change(first.id, ask())).status, (await change(later.id, ask())).status]).toEqual([409, 200]);
+    } finally {
+      gates.editApptPriceServiceScope = was;
+    }
+    expect([await priceOf(first.id), await priceOf(later.id), await bells(first.id)]).toEqual([135, 110, []]);
   });
 
   test('a visit with no price yet can get one, and a stored discount never changes the price typed', async () => {

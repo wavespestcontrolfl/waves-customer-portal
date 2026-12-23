@@ -8,7 +8,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { techPriceChangesLive } = require('../config/feature-gates');
+const { techPriceChangesLive, isEnabled } = require('../config/feature-gates');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('./technician-visit-scope');
 const { recordAuditEvent } = require('./audit-log');
 const { dateOnlyString } = require('../utils/date-only');
@@ -36,10 +36,20 @@ function reasonFrom(value) {
 // after this read refuses under the save's lock.
 async function ownVisit(req) {
   const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ 'scheduled_services.id': req.params.id }))
-    .first('id', 'customer_id', 'service_type', 'scheduled_date', 'status', 'estimated_price', db.raw("(xmin::text || ':' || ctid::text) as row_version"));
+    .first('id', 'customer_id', 'service_type', 'scheduled_date', 'status', 'estimated_price', 'is_recurring', 'recurring_parent_id', db.raw("(xmin::text || ':' || ctid::text) as row_version"));
   if (!visit) refuse(404, 'Service not found');
   if (visit.status === 'completed') refuse(409, 'This visit is done. Ask the office to change its price.');
   return visit;
+}
+
+// The office save's own "this appointment only" for a repeating visit. Later visits are copied from the plan's first
+// one, so without it a new price there would carry into the plan. Edit appointment sends it behind the same switch;
+// with that off, the first visit's price stays with the office.
+function thisVisitOnly(visit) {
+  if (!visit.is_recurring) return {};
+  if (isEnabled('editApptPriceServiceScope')) return { priceServiceScope: 'this_only' };
+  if (!visit.recurring_parent_id) refuse(409, 'This is the first visit of a repeating plan. Ask the office to change its price.');
+  return {};
 }
 
 async function tellAdmins(req, visit, price, reason) {
@@ -87,7 +97,7 @@ async function changeVisitPrice(req, updateVisitDetails) {
   if (current !== (req.body.was ?? null)) refuse(409, `The price is now ${money(current)}. Close this and open the visit again.`);
   const saved = await updateVisitDetails({
     id: visit.id,
-    body: { estimatedPrice: price, expectedTotal: price },
+    body: { estimatedPrice: price, expectedTotal: price, ...thisVisitOnly(visit) },
     actor: { technicianId: req.technicianId },
     approvedVisitVersion: visit.row_version,
   });
