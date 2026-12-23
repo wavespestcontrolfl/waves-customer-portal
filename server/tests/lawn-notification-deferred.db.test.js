@@ -606,17 +606,14 @@ postgres('deferred standalone lawn assessment notification (real PostgreSQL)', (
       .update({ recommendations: JSON.stringify({ customerTip: 'Mow at 4 inches.' }) });
     const history = jest.spyOn(require('../services/lawn-assessment-history'), 'historyForAssessment')
       .mockImplementation(async (row) => ({ current: current(row) }));
-    const before = process.env.GATE_LAWN_PROPERTY_HISTORY;
-    process.env.GATE_LAWN_PROPERTY_HISTORY = 'true';
+    mockGateEnvValue.mockImplementation((name) => name === 'GATE_LAWN_PROPERTY_HISTORY');
     mockRenderRequiredSmsTemplate.mockClear();
     mockNotify.mockResolvedValue(dispatcherResult({ sent: true, deliveryOutcome: 'accepted' }));
     try {
       await LawnIntel.sendAssessmentNotification(seeded.assessment.id);
+      expect(history).toHaveBeenCalledTimes(1);
       expect(mockRenderRequiredSmsTemplate.mock.calls[0][1].tip_line).toBe(tipLine);
-    } finally {
-      history.mockRestore();
-      if (before === undefined) delete process.env.GATE_LAWN_PROPERTY_HISTORY; else process.env.GATE_LAWN_PROPERTY_HISTORY = before;
-    }
+    } finally { history.mockRestore(); }
   });
 
   test('a queued dispatcher success keeps its claim when the sent-at settlement fails', async () => {

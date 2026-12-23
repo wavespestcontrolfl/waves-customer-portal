@@ -11,15 +11,12 @@
 
 const { customerCopyViolations } = require('./technician-report-copy');
 
-// Says so by itself, whatever it is about: a score or rating word, "72 out of 100", a change in points
-// ("up 17 points", "up 5 from last visit"). "5 points of entry" is not one.
-const POINTS = '\\d{1,3}\\s?(?:points?|pts?)\\b';
+// Says so by itself, whatever it is about: a score or rating word, "72 out of 100", any count of points ("up 17
+// points", "a 10-point improvement"), "up 5 from last visit". "5 points of entry" and "3 points along the drive" are places.
 const SCORE_TALK = new RegExp([
   '\\bscor(?:e|es|ed|ing)\\b|\\bratings?\\b|\\brated\\b',
   '\\b\\d{1,3}\\s?(?:/|out of)\\s?100?\\b',
-  `\\b(?:up|down|gain(?:s|ed)?|los(?:es|t)|improved|rose|fell|dropped|climbed|increased|decreased)(?:\\s+(?:by|about|another|roughly))*\\s+[+-]?${POINTS}`,
-  `(?<!\\d)[+-]${POINTS}`,
-  `\\b${POINTS}\\s+(?:higher|lower|better|worse|gain|drop|increase|decrease|improvement|since|from (?:last|your|the) )`,
+  '\\d[\\s-]?(?:points?|pts?)\\b(?!\\s+(?:of|along|around|near|by|on|at)\\b)',
   '\\b(?:up|down) \\d{1,3} (?:from|since)\\b',
 ].join('|'), 'i');
 // A sentence about one of the things we scored may keep a number only when it is a plain quantity: a time, a size, a
