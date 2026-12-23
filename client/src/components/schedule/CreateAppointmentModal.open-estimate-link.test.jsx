@@ -1,7 +1,8 @@
 /**
  * Booking-win tracking (owner 2026-11-23): booking a visit for a customer who has an open estimate sent in the last
- * 60 days shows "Link it". The button is the same pick as choosing the estimate in the Estimate source picker, so the
- * existing accept-on-book path and its refusals decide the rest. Nothing links, fills or changes without a tap.
+ * 60 days links it by itself when it is the only one (owner 2026-12-23), and "Link it" puts it back once staff take it
+ * off. Both are the same pick as choosing the estimate in the Estimate source picker, so the existing accept-on-book
+ * path and its refusals decide the rest.
  */
 // @vitest-environment jsdom
 import React from 'react';
@@ -55,9 +56,20 @@ describe('isRecentOpenEstimate', () => {
   });
 });
 
-describe('pickAutoScheduleEstimate never auto-links an open estimate', () => {
-  it('returns nothing for a recent open estimate (it must be picked, or linked with the button)', () => {
-    expect(pickAutoScheduleEstimate({ customerId: 'cust-1', estimates: [est()], nowMs: NOW })).toBeNull();
+describe('pickAutoScheduleEstimate and an open estimate', () => {
+  const lines = [{ name: 'Fixture service' }];
+  const pick = (over) => pickAutoScheduleEstimate({ customerId: 'cust-1', estimates: [est({ lines })], openQuoteId: 'est-1', ...over });
+  it('picks the one open estimate, once, and only into an empty booking', () => {
+    expect(pick()?.estimate.id).toBe('est-1');
+    expect(pick({ serviceCount: 1 })).toBeNull();
+    expect(pick({ appliedKey: 'cust-1:est-1' })).toBeNull();
+  });
+  it('picks nothing when no single estimate qualified, or when it has no services to show', () => {
+    expect(pick({ openQuoteId: null })).toBeNull();
+    expect(pick({ estimates: [est({ lines: [] })] })).toBeNull();
+  });
+  it('an accepted estimate still comes first', () => {
+    expect(pick({ estimates: [est({ lines }), est({ id: 'won', status: 'accepted', lines })] })?.estimate.id).toBe('won');
   });
 });
 
@@ -164,18 +176,37 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   beforeEach(() => { installFetch(); });
   afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-  it('shows the notice with a Link it button, and links nothing and fills nothing until it is tapped', async () => {
+  const takeOff = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove line item' }));
+    await screen.findByRole('button', { name: 'Link it' });
+  };
+
+  it('the only open estimate links by itself: its services fill, the form says saving accepts it, and the booking carries it', async () => {
+    const fetcher = installFetch();
     mount();
-    expect(await screen.findByText('This customer has an open estimate from ' + new Date(Date.now() - 5 * 86400000).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'America/New_York' }) + '. Link it so this booking counts as won.')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Link it' })).toBeTruthy();
+    expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
+    expect(pickerValue()).toBe('est-1');
+    expect(screen.getAllByText('Quarterly Lawn Care').length).toBeGreaterThan(0);
+    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(posts(fetcher)).toHaveLength(1));
+    expect(posts(fetcher)[0].sourceEstimateId).toBe('est-1');
+  });
+
+  it('removing its last service takes the estimate off; it does not link itself again, and Link it offers it back', async () => {
+    mount();
+    await takeOff();
     expect(pickerValue()).toBe('');
     expect(screen.queryByText('Quarterly Lawn Care')).toBeNull();
     expect(screen.queryByText(/saving marks it accepted and links it/)).toBeNull();
+    expect(screen.getByTestId('open-estimate-link-notice').textContent).toContain('Link it so this booking counts as won.');
   });
 
   it('Link it is the manual pick: the estimate is chosen in the picker, its lines fill, and the notice goes away', async () => {
     const fetcher = installFetch();
     mount();
+    await takeOff();
     fireEvent.click(await screen.findByRole('button', { name: 'Link it' }));
     await waitFor(() => expect(pickerValue()).toBe('est-1'));
     expect(await screen.findByText(/saving marks it accepted and links it/)).toBeTruthy();
@@ -188,10 +219,10 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(posts(fetcher)[0].sourceEstimateId).toBe('est-1');
   });
 
-  it('the notice goes away once a service is added, and a booking made without the tap sends no estimate link', async () => {
+  it('a booking for something else, after the estimate\'s services are removed, sends no estimate link', async () => {
     const fetcher = installFetch();
     mount();
-    await screen.findByRole('button', { name: 'Link it' });
+    await takeOff();
     await addService('Pest', 'Pest Control Visit');
     // A pick would replace the service list, so the notice is gone once staff add a service.
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Link it' })).toBeNull());
@@ -303,7 +334,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
       String(input).endsWith('/admin/schedule') && options.method === 'POST' ? hold.promise : impl(input, options)
     ))(fetcher.getMockImplementation()));
     mount();
-    await screen.findByRole('button', { name: 'Link it' });
+    await takeOff();
     await addService('Pest', 'Pest Control Visit');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -318,7 +349,7 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     vi.spyOn(window, 'alert').mockImplementation(() => {});
     const fetcher = installFetch({ failSecondPost: true });
     mount();
-    await screen.findByRole('button', { name: 'Link it' });
+    await takeOff();
     await addService('First', 'First seasonal service');
     await addService('Second', 'Second seasonal service');
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
