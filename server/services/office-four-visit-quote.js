@@ -10,7 +10,7 @@ const roundCents = (value) => Math.round(Number(value || 0) * 100) / 100;
 // says 4x on every key. A 4x choice beside 6x or 9x was never sold: requote.
 function quoteInconsistent(estData, rows) {
   const { acceptanceServiceLists, isOfficeFourVisitTreeShrubRow, recurringServiceKey } = quotePage();
-  const shrubs = (acceptanceServiceLists(estData).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
+  const shrubs = (acceptanceServiceLists(estData, { preserveDuplicates: true }).recurringSvcList || []).filter((svc) => recurringServiceKey(svc) === 'tree_shrub');
   return rows.length !== 1 || Number(rows[0].v) !== 4 || !shrubs.length || !shrubs.every(isOfficeFourVisitTreeShrubRow);
 }
 

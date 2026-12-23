@@ -206,14 +206,14 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     return fetcher;
   }
 
-  it('an office 4x shrub line books its own quarterly series beside a 9-visit lawn plan', async () => {
+  it('an office 4x quote books one series per cadence, so quarterly lines never ride 9-visit lawn dates', async () => {
     const fetcher = await linkAndSubmit([officeFourVisitQuote(103.91)]);
     await waitFor(() => expect(posts(fetcher)).toHaveLength(2));
-    const [rest, shrubs] = posts(fetcher);
-    expect(rest.serviceId).toBe('svc-lawn');
-    expect(rest.serviceAddons.map((line) => line.serviceId)).toEqual(['svc-pestq']);
-    expect(shrubs).toMatchObject({ serviceId: 'svc-4x', recurringPattern: 'quarterly', sourceEstimateId: 'est-1', estimatedPrice: 103.91 });
-    expect(shrubs.serviceAddons || []).toEqual([]);
+    const [lawn, quarterly] = posts(fetcher);
+    expect(lawn).toMatchObject({ serviceId: 'svc-lawn', recurringPattern: 'custom', recurringIntervalDays: 42, estimatedPrice: 66 });
+    expect(lawn.serviceAddons || []).toEqual([]);
+    expect(quarterly).toMatchObject({ serviceId: 'svc-pestq', recurringPattern: 'quarterly', sourceEstimateId: 'est-1', estimatedPrice: 199.11 });
+    expect(quarterly.serviceAddons).toEqual([expect.objectContaining({ serviceId: 'svc-4x', price: 103.91, recurringPattern: 'quarterly' })]);
   });
 
   it.each([['shrub', null, 66], ['lawn', 103.91, null]])('an office 4x quote with a blank %s price is not booked until staff enter it', async (_line, shrubPrice, lawnPrice) => {

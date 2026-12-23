@@ -115,6 +115,9 @@ describe('everything else is unchanged', () => {
     beside.result.results.ts.push(staffQuote('four_x').result.results.ts[0]);
     expect(retiredTreeShrubRequoteNeeded(beside)).toBe(true);
     expect(retiredTreeShrubRequoteNeeded(staffQuote('standard'))).toBe(false);
+    const twoShrubRows = staffQuote('four_x');
+    twoShrubRows.result.recurring.services.push({ ...shrubRow(twoShrubRows), tier: 'standard', frequency: 'bimonthly', serviceKey: 'tree_shrub_program', visitsPerYear: 6 });
+    expect(retiredTreeShrubRequoteNeeded(twoShrubRows)).toBe(true);
     const sixOnTheLadder = staffQuote('four_x');
     sixOnTheLadder.result.results.ts[0].v = 6;
     expect(retiredTreeShrubRequoteNeeded(sixOnTheLadder)).toBe(true);

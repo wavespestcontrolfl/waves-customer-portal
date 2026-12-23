@@ -3726,7 +3726,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // Group key + label include the cadence-specific config so different
   // configurations (e.g. "3rd Wed" vs "1st Mon") become separate parent
   // appointments instead of collapsing into one group.
-  const groupKey = (group) => {
+  function groupKey(group) {
     if (group.cadence === 'custom') return `custom:${group.intervalDays}`;
     if (group.cadence === 'monthly_nth_weekday') return `nth:${group.nth}:${group.weekday}`;
     // Seasonal groups are split ONE PER LINE, so the cadence alone would
@@ -3737,8 +3737,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       const primary = group.lines?.[0] || {};
       return `seasonal_feb_oct:${primary.lineId || primary.id || primary.serviceKey || primary.name || ''}`;
     }
-    return group.lines?.[0]?.officeFourVisit ? 'office_four_visit_shrubs' : group.cadence;
-  };
+    return group.cadence;
+  }
   const groupLabel = (group) => {
     if (group.cadence === 'custom') return `Every ${group.intervalDays} days`;
     if (group.cadence === 'monthly_nth_weekday') {
@@ -3815,21 +3815,24 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // whichever group carries the first visit as add-ons — the server's
     // lineDueOnRecurringDate already excludes one_time add-ons from
     // follow-ups — so a seasonal + one-time save stays ONE dispatch job.
-    // An office 4x shrub line books its own series too: riding a faster service it
-    // would keep only the visits whose dates happen to match (none beside 9 lawn visits).
-    const seasonalRows = [...rows.filter((s) => s.cadence === 'seasonal_feb_oct'), ...rows.filter((s) => s.officeFourVisit)];
-    if (!seasonalRows.length) {
+    // An office 4x quote books one series per cadence: riding a faster service, a line
+    // keeps only the visits whose dates happen to match (none beside 9 lawn visits).
+    const oneSeriesPerCadence = rows.some((s) => s.officeFourVisit);
+    const seasonalRows = rows.filter((s) => s.cadence === 'seasonal_feb_oct');
+    if (!seasonalRows.length && !oneSeriesPerCadence) {
       const solo = buildGroup(rows);
       return solo ? [solo] : [];
     }
     const oneTimeRows = rows.filter((s) => (s.cadence || 'one_time') === 'one_time');
     const yearRoundRecurring = rows.filter(
-      (s) => !seasonalRows.includes(s) && (s.cadence || 'one_time') !== 'one_time',
+      (s) => s.cadence !== 'seasonal_feb_oct' && (s.cadence || 'one_time') !== 'one_time',
     );
     const groups = [];
-    if (yearRoundRecurring.length) {
-      groups.push(buildGroup([...yearRoundRecurring, ...oneTimeRows]));
-    }
+    const seriesOf = (s) => (oneSeriesPerCadence ? groupKey(buildGroup([s])) : 'all');
+    [...new Set(yearRoundRecurring.map(seriesOf))].forEach((series, i) => {
+      groups.push(buildGroup([...yearRoundRecurring.filter((s) => seriesOf(s) === series), ...(i === 0 ? oneTimeRows : [])]));
+    });
+    if (!seasonalRows.length) return groups.length ? groups : [buildGroup(oneTimeRows)];
     const [firstSeasonal, ...restSeasonal] = seasonalRows;
     // seasonalIndex = this group's position among the SAME-FAMILY seasonal
     // series this save creates — the duplicate-guard recovery needs it to
@@ -3841,7 +3844,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (firstGroup) groups.push({ ...firstGroup, seasonalIndex: 0 });
     restSeasonal.forEach((row, i) => {
       const g = buildGroup([row]);
-      if (g) groups.push({ ...g, seasonalIndex: row.officeFourVisit ? 0 : i + 1 });
+      if (g) groups.push({ ...g, seasonalIndex: i + 1 });
     });
     return groups.filter(Boolean);
   }
