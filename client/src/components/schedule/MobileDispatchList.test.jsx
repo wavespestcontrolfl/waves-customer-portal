@@ -593,7 +593,7 @@ describe('MobileDispatchList drive legs', () => {
     expect(screen.queryByText(/driving/)).toBeNull();
   });
 
-  it('turns the line red and names the missed window in clock time', () => {
+  it('says how far past the window a late drive lands', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -604,12 +604,16 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    const line = screen.getByText('23 min drive from Sample One · 2h 36m past the 4:00–6:00 PM window');
-    expect(line.parentElement.className).toContain('text-alert-fg');
-    expect(line.parentElement).toHaveClass('justify-center', 'text-center', 'font-medium');
+    const line = screen.getByText('2h 36m past 6:00 PM').closest('[data-drive-late]');
+    // The card above is not Sample One, so the line says where the drive starts.
+    expect(line).toHaveTextContent('2h 36m past 6:00 PM23 min drive from Sample One, about 8:36 PM');
+    expect(line.innerHTML).not.toMatch(/alert/);
+    // A 2-hour window against 2h 36m past it: 3 of 8 segments.
+    expect(line.querySelectorAll('[data-segment="filled"]')).toHaveLength(3);
+    expect(line.querySelectorAll('[data-segment="past"]')).toHaveLength(5);
   });
 
-  it('uses a transparent centered divider on compact phone cards and rounded alert styling when late', () => {
+  it('keeps the plain centered line on time, and leaves the name of the card just above off a late one', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -628,9 +632,7 @@ describe('MobileDispatchList drive legs', () => {
     expect(normalLine).toHaveAttribute('data-drive-line', 'true');
     expect(normalLine).not.toHaveAttribute('data-drive-late');
     expect(normalLine).not.toHaveClass('bg-zinc-50');
-    const lateLine = screen.getByText('23 min drive from Sample Two · 15 min past the 11:00 AM–1:00 PM window').parentElement;
-    expect(lateLine).toHaveClass('phone-drive-line', 'justify-center', 'text-center', 'font-medium', 'text-14', 'bg-alert-bg', 'text-alert-fg');
-    expect(lateLine).toHaveAttribute('data-drive-late', 'true');
+    expect(screen.getByText('15 min past 1:00 PM').closest('[data-drive-late]')).toHaveTextContent(/^15 min past 1:00 PM23 min drive, about 1:15 PM$/);
   });
 
   it("names the window the server measured, not the card's own, and never guesses one", () => {
@@ -647,11 +649,11 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText('45 min drive from Sample One · 15 min past the 1:00–3:00 PM window')).toBeInTheDocument();
-    expect(screen.getByText('20 min drive from Sample Split · 1h past the arrival window')).toBeInTheDocument();
+    expect(screen.getByText('15 min past 3:00 PM')).toBeInTheDocument();
+    expect(screen.getByText('1h past the arrival window')).toBeInTheDocument();
   });
 
-  it('keeps the red on a completed first card whose stop is still at risk', () => {
+  it('stays late on a completed first card whose stop is still at risk', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -663,10 +665,10 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText(/15 min past/).parentElement.className).toContain('text-alert-fg');
+    expect(screen.getByText(/15 min past/)).toBeInTheDocument();
   });
 
-  it('keeps the red while another at-risk visit at the stop is not on the way', () => {
+  it('stays late while another at-risk visit at the stop is not on the way', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -678,10 +680,10 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    expect(screen.getByText(/15 min past/).parentElement.className).toContain('text-alert-fg');
+    expect(screen.getByText(/15 min past/)).toBeInTheDocument();
   });
 
-  it('drops the red once the stop is en route', () => {
+  it('stops reading late once the stop is en route', () => {
     render(
       <MobileDispatchList
         mode="day"
@@ -692,8 +694,54 @@ describe('MobileDispatchList drive legs', () => {
         technicians={[{ id: 'tech-1', name: 'Alex Tech' }]}
       />,
     );
-    const line = screen.getByText('45 min drive from Sample One');
-    expect(line.parentElement.className).not.toContain('text-alert-fg');
+    expect(screen.getByText('45 min drive from Sample One').closest('[data-drive-line]')).not.toHaveAttribute('data-drive-late');
+    expect(screen.queryByText(/past/)).toBeNull();
+  });
+});
+
+describe('MobileDispatchList late line Message', () => {
+  const today = etDateString();
+  const LATE = { ...SERVICE, id: 'svc-late', customerId: 'c-late', customerName: 'Sample Late', customerPhone: '+19415550102',
+    windowStart: '15:00', windowEnd: '16:00', driveInShown: true, drivePrevName: 'Pat Sample', driveFromPrevMin: 16,
+    driveLateMin: 248, driveLateWindowStart: '15:00', driveLateWindowEnd: '17:00' };
+  const ON_TIME = { ...SERVICE, customerId: 'c-1', customerPhone: '+19415550101' };
+  const show = (services, props) => render(
+    <MobileDispatchList mode="day" compactDay date={today} services={services} technicians={[]}
+      onMessage={vi.fn()} onMessageLate={vi.fn()} {...props} />,
+  );
+  const lateButton = () => screen.queryByRole('button', { name: 'Message customer about running late' });
+
+  it('texts the late customer below the line, whose own card drops its Message; the on-time card keeps it', () => {
+    const onMessageLate = vi.fn();
+    show([ON_TIME, LATE], { onMessageLate });
+    fireEvent.click(lateButton());
+    expect(onMessageLate).toHaveBeenCalledWith(LATE, LATE);
+    expect(screen.getByRole('button', { name: 'Message Pat Sample' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Message Sample Late' })).toBeNull();
+  });
+
+  it('texts the visit still at risk, not a finished one on the same card', () => {
+    const onMessageLate = vi.fn();
+    const done = { ...LATE, id: 'svc-done', customerId: 'c-done', customerPhone: '+19415550103', status: 'completed', driveLateServiceIds: ['svc-open'] };
+    const open = { ...ON_TIME, id: 'svc-open', windowStart: '16:00', windowEnd: '17:00' };
+    show([done, open], { onMessageLate });
+    fireEvent.click(lateButton());
+    expect(onMessageLate).toHaveBeenCalledWith(open, done);
+  });
+
+  it.each([
+    ['two customers are late at one stop', [{ ...LATE, driveLateServiceIds: ['svc-late', 'svc-1'] }, ON_TIME], {}],
+    ['the day is not today', [LATE], { date: '2026-07-15' }],
+  ])('offers no late text when %s, and the card keeps its Message', (_why, services, props) => {
+    show(services, props);
+    expect(screen.getByText('4h 8m past 5:00 PM')).toBeInTheDocument();
+    expect(lateButton()).toBeNull();
+    expect(screen.getByRole('button', { name: 'Message Sample Late' })).toBeInTheDocument();
+  });
+
+  it('offers no late text to a customer with no phone', () => {
+    show([{ ...LATE, customerPhone: '' }]);
+    expect(lateButton()).toBeNull();
   });
 });
 
