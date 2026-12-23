@@ -118,6 +118,8 @@ describe('draft_email_reply (email-tools.js)', () => {
     };
     expect(await answer('Yes, $45.00 stands. See you Tuesday, Dec 29 at 10 am.')).toEqual([]);
     expect(await answer('It is $39 a month. See you Friday, Jan 2 at 9am.')).toEqual(['$39', 'Jan 2', '9am']);
+    expect(await answer('That is $45, as quoted.')).toEqual([]);
+    expect(await answer('That is $4500, or $4,500.50.')).toEqual(['$4500', '$4,500.50']);
   });
 
   test('a usable answer is not flagged', async () => {

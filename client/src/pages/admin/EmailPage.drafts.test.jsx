@@ -603,6 +603,9 @@ describe("Email draft and navigation preservation", () => {
     fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
     expect(await screen.findByText(/Check before sending, not in this conversation or our records: \$39\./)).toBeInTheDocument();
     expect(reply).toHaveValue("It is $39 a month.");
+    fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+    expect(screen.getByRole("button", { name: "Undo AI draft" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     fireEvent.click(screen.getByRole("button", { name: "Undo AI draft" }));
     expect(reply).toHaveValue("My own words");
     expect(screen.queryByText(/AI draft loaded/)).toBeNull();

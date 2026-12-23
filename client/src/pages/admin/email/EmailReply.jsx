@@ -20,23 +20,23 @@ import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
 // What the AI wrote replaces the text in the box, so words typed before it can come back.
-function DraftLoaded({ draft: { check, replyId, typed }, editor }) {
+function DraftLoaded({ draft: { check, replyId, typed }, editor, disabled }) {
   return <>
     <ActionFeedback className="mt-2">
       AI draft loaded. {check?.length > 0 ? `Check before sending, not in this conversation or our records: ${check.join(", ")}.` : "Review and edit it before sending."}
     </ActionFeedback>
-    {typed?.trim() && <Button className="mt-2" onClick={() => { editor.setReplyDraft(replyId, typed); editor.clearDraftResult(); }}>Undo AI draft</Button>}
+    {typed?.trim() && <Button className="mt-2" disabled={disabled} onClick={() => { editor.setReplyDraft(replyId, typed); editor.clearDraftResult(); }}>Undo AI draft</Button>}
   </>;
 }
 
-function ReplyStatus({ email, editor }) {
+function ReplyStatus({ email, editor, busy, wordsPending }) {
   const attemptKey = `reply:${email.id}`, feedback = editor.sendFeedback.reply;
   return <>
     {!editor.replySending(email.id) && <EmailSendOutcome attempt={editor.sendAttempts[attemptKey]} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
-    {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} />}
+    {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} disabled={busy || wordsPending} />}
   </>;
 }
 
@@ -95,7 +95,7 @@ function PhoneReply({ label, onClose, shared }) {
       <p className="m-0 break-words font-medium">{label}</p>
       <ReplyCopies {...shared} />
       <ReplyEditor {...shared} active rows={9} />
-      <ReplyStatus email={email} editor={editor} />
+      <ReplyStatus {...shared} />
       {editor.storageError && <ActionFeedback error>{editor.recoveryNotice}</ActionFeedback>}
       <EmailSignature active />
       {original && <details>
@@ -136,7 +136,7 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
   const shared = { email, mailbox, editor, busy, wordsPending };
   // An open reply keeps the screen until it is closed, whichever way the phone is held.
   if (phone || open) return <>
-    {!shown && <section aria-label="Email reply" className="pb-32"><ReplyStatus email={email} editor={editor} /></section>}
+    {!shown && <section aria-label="Email reply" className="pb-32"><ReplyStatus {...shared} /></section>}
     {active && !shown && <div className="admin-sticky-action-bar fixed bottom-[140px] right-9 z-[80]">
       <Button className="px-6" disabled={sending} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); }}>
         {hasDraft ? "Resume reply" : "Reply"}
@@ -148,7 +148,7 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
     <p className="m-0 break-words font-medium">{label}</p>
     <ReplyCopies {...shared} />
     <ReplyEditor {...shared} active={active} rows={7} />
-    <ReplyStatus email={email} editor={editor} />
+    <ReplyStatus {...shared} />
     <div className="flex flex-wrap items-center gap-2">
       <ReplySend {...shared} />
       <DiscardReply email={email} editor={editor} disabled={busy || wordsPending} />

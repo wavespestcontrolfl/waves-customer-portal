@@ -446,10 +446,12 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
   }
 }
 
-// Every price, clock time, weekday and calendar day a draft names, written one way ("Dec 29th" and "December 29" agree).
-const DETAIL_RE = /\$\s?\d[\d,]*(?:\.\d+)?|\b\d{1,2}(?::\d{2})?\s?[ap]\.?m\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s\d{1,2}(?:st|nd|rd|th)?\b/gi;
+// Every price, clock time, weekday and calendar day a draft names, written one way ("Dec 29th" and "December 29" agree, and so do "$45" and "$45.00").
+const DETAIL_RE = /\$\s?\d+(?:,\d{3})*(?:\.\d+)?|\b\d{1,2}(?::\d{2})?\s?[ap]\.?m\b|\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s\d{1,2}(?:st|nd|rd|th)?\b/gi;
 const detailsIn = (text) => new Map([...String(text).matchAll(DETAIL_RE)].map(([found]) => [
-  found.toLowerCase().replace(/^([a-z]{3})[a-z]*\.?\s(\d+).*$/, '$1$2').replace(/[\s,.]|:00/g, ''), found,
+  found.startsWith('$') ? Number(found.replace(/[$,\s]/g, ''))
+    : found.toLowerCase().replace(/^([a-z]{3})[a-z]*\.?\s(\d+).*$/, '$1$2').replace(/[\s.]|:00/g, ''),
+  found,
 ]));
 
 // What the draft may state: the same company facts, records and rules as the automatic reply drafts.
