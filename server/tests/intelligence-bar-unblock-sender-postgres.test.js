@@ -14,7 +14,7 @@ jest.mock('googleapis', () => ({
   google: { gmail: () => ({ users: { settings: { filters: { delete: (...a) => mockFilterDelete(...a), create: jest.fn() } } } }) },
 }));
 const mockGetAuthClient = jest.fn();
-jest.mock('../services/email/gmail-client', () => ({ getAuthClient: (...a) => mockGetAuthClient(...a) }));
+jest.mock('../services/email/gmail-client', () => ({ getAuthClient: (...a) => mockGetAuthClient(...a), listAllMessages: async () => ({ messages: [] }) }));
 
 const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(process.env.DATABASE_URL).hostname); } catch { return false; } })();
 

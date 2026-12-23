@@ -738,7 +738,7 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     expect(screen.queryByRole('region', { name: /Fire ant/i })).toBeNull();
 
     // Tech goes back, corrects the note, and regenerates the report.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Broadcast treated around the foundation. No active fire ants observed today.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
@@ -770,7 +770,7 @@ describe('hidden exterior-only lane cards refresh extracted findings when the no
     addProduct('Temprid FX', '1');
     await generate('Broadcast treated along the fence line where active mounds were seen.');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to the visit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No active fire ants observed around the property.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });

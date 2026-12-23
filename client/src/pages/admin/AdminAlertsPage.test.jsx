@@ -144,7 +144,7 @@ describe("AdminAlertsPage", () => {
     expect(screen.getByText("Alerts access requires an admin account.")).toBeInTheDocument();
   });
 
-  it("renders Needs you by default with blank search filtering", async () => {
+  it("renders Action by default with blank search filtering", async () => {
     renderAlerts();
     expect(await screen.findByText("6 overdue invoices")).toBeInTheDocument();
     expect(screen.getByText("4 unsent drafts")).toBeInTheDocument();
@@ -162,12 +162,32 @@ describe("AdminAlertsPage", () => {
     expect(screen.queryByText("All clear")).not.toBeInTheDocument();
   });
 
-  it("switches to Board tab and renders consolidated dispatch alerts", async () => {
-    renderAlerts("/admin/alerts?tab=dispatch");
+  it("shows the board cards under Action, with no Board tab", async () => {
+    renderAlerts();
     expect(await screen.findByText("Board alerts")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Board" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Action" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getAllByRole("link", { name: "Open map" })).toHaveLength(1);
     expect(screen.getByText(/Jordan S\./)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open closeout" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Not a miss" })).toBeInTheDocument();
+  });
+
+  it("brings the board cards into view for a saved Board link only, once the cards above have loaded", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    renderAlerts("/admin/alerts?tab=dispatch");
+    expect(scroll).not.toHaveBeenCalled();
+    expect(await screen.findByText("6 overdue invoices")).toBeInTheDocument();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(within(scroll.mock.contexts[0]).getByText("Board alerts")).toBeInTheDocument();
+
+    cleanup();
+    scroll.mockClear();
+    renderAlerts();
+    await screen.findByText("6 overdue invoices");
+    expect(scroll).not.toHaveBeenCalled();
+    delete Element.prototype.scrollIntoView;
   });
 
   it("asks before clearing Board alerts and keeps decision cards protected", async () => {
@@ -262,7 +282,7 @@ describe("AdminAlertsPage", () => {
 
     renderAlerts("/admin/alerts?tab=feed");
     expect(await screen.findByText("First page notification")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Second page notification")).toBeInTheDocument();
     const expectedParams = new URLSearchParams({ limit: "30", page: "2", before: cursor });
     expect(adminFetch).toHaveBeenCalledWith(`/admin/notifications?${expectedParams.toString()}`);
@@ -606,7 +626,7 @@ describe("AdminAlertsPage", () => {
     expect(screen.queryByText(/0 overdue visits/i)).not.toBeInTheDocument();
     const staleMsg = screen.getByText("Overdue visits could not be loaded.");
     expect(staleMsg).toBeInTheDocument();
-    fireEvent.click(within(staleMsg.closest('[role="alert"]') || staleMsg.parentElement).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(staleMsg.closest('[role="alert"]') || staleMsg.parentElement).getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

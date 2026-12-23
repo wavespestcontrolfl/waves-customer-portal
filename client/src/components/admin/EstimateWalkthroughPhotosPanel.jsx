@@ -142,11 +142,11 @@ function PhotoEditorRow({ photo, index, total, busy, onSave, onToggleVisible, on
           {rowError ? <div role="alert" className="text-14 text-alert-fg">{rowError}</div> : null}
           <div className="flex flex-wrap items-center gap-2">
             <Button type="button" size="sm" disabled={busy || saving || !draftDirty(draft, photo)} onClick={handleSave}>
-              {saving ? 'Saving…' : 'Save caption'}
+              {saving ? 'Saving…' : 'Save'}
             </Button>
             {unreviewedAi ? (
               <Button type="button" size="sm" variant="secondary" disabled={busy || saving} onClick={() => onMarkReviewed(photo.id)}>
-                Mark reviewed
+                Done
               </Button>
             ) : null}
           </div>

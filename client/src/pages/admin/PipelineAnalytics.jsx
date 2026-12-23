@@ -712,26 +712,6 @@ export default function PipelineAnalytics({
             </Button>
           );
         })}
-        {activeFilter && activeFilter !== "all" && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => onFilterChange("all")}
-          >
-            Clear filter
-          </Button>
-        )}
-        <Button
-          type="button"
-          size="sm"
-          onClick={() =>
-            onFilterChange(activeFilter === "archived" ? "all" : "archived")
-          }
-          aria-pressed={activeFilter === "archived"}
-        >
-          Archived
-        </Button>
       </div>
 
       <div className="flex gap-2 mb-5 flex-wrap">

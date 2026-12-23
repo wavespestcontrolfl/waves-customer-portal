@@ -211,7 +211,7 @@ function CustomerPhotos({ visitId, request }) {
       </div>
     );
   }
-  if (failed) return <p role="alert">The photos did not load. <button type="button" className="tf-button tf-primary" onClick={retry}>Try again</button></p>;
+  if (failed) return <p role="alert">The photos did not load. <button type="button" className="tf-button tf-primary" onClick={retry}>Retry</button></p>;
   return <p role="status">{loaded ? 'These photos are no longer on file.' : 'Loading photos…'}</p>;
 }
 

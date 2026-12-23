@@ -25845,9 +25845,9 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
         // ASSIGNED-TECHNICIAN reads only (isTechnicianRequest): an
         // admin/dispatcher previewing the same stop must not mark a
         // customer's photos "seen" before the technician has actually
-        // opened them. Runs only after the reassignment recheck above
+        // opened them; the Schedule card, which loads by itself, sends peek=1. Runs only after the reassignment recheck above
         // confirms this request still owns the stop.
-        if (isTechnicianRequest(req) && facts.customerFlagged?.length) {
+        if (isTechnicianRequest(req) && req.query.peek !== '1' && facts.customerFlagged?.length) {
           const submissionIds = facts.customerFlagged.map((c) => c.id);
           void db('visit_prep_submissions')
             .whereIn('id', submissionIds)
@@ -25901,7 +25901,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     const withHomeNote = async (payload) => {
       let out = null;
       try {
-        out = await require('../services/home-note').readHomeNote(svc);
+        out = await require('../services/home-note-photos').withPhotos(await require('../services/home-note').readHomeNote(svc));
       } catch (err) {
         logger.warn(`[admin-schedule] visit-brief home note failed for ${svc.id}: ${err.message}`);
       }
@@ -25913,7 +25913,8 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
       const safeNote = (isTechnicianRequest(req) && !allowTechBriefAccessCodes && typeof out.note?.body === 'string')
         ? { ...out.note, body: redactFreeTextAccessCodes(out.note.body) }
         : out.note;
-      return { ...payload, homeNote: { note: safeNote, customerId: out.customerId } };
+      // A photo can show a gate code and cannot be redacted: it goes only to a reader who may see the codes.
+      return { ...payload, homeNote: { note: safeNote, customerId: out.customerId, photos: isTechnicianRequest(req) && !allowTechBriefAccessCodes ? undefined : out.photos } };
     };
     // THE chokepoint for a reassignment or a customer merge/undo during any lookup above: the LAST database operation
     // before the answer goes out, whenever the facts, Away Watch or access-flag lookup ran. The payload may hold live
@@ -25921,7 +25922,7 @@ router.get(['/:id/visit-brief', '/:id/wdo-brief'], async (req, res, next) => {
     // customer the brief was built for (a merge changes the visit's customer while the technician stays assigned).
     // No longer so, or the check itself failing: the whole answer is withheld. All three gates off and no home note looked up: no extra read.
     const stripCodesFromBriefPayload = (payload) => {
-      const next = { ...payload };
+      const next = { ...payload, ...(payload.homeNote && { homeNote: { ...payload.homeNote, photos: undefined } }) };
       delete next.awayWatch;
       const briefCodes = [
         ...Object.values(next.facts?.access?.codes || {}),
@@ -26031,7 +26032,7 @@ router.get('/:id/home-note', async (req, res, next) => {
       .modify((q) => technicianCurrentVisitFilter(req, q))
       .first(HOME_NOTE_VISIT_COLUMNS);
     if (!svc) return homeNoteVisitRefusal(req, res);
-    const out = await HomeNote.readHomeNote(svc);
+    const out = await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(svc));
     // Recheck as the last read before the answer: a note read for a visit reassigned meanwhile is never sent.
     const stillOwned = await db('scheduled_services')
       .where({ 'scheduled_services.id': svc.id, 'scheduled_services.customer_id': svc.customer_id })
@@ -26043,6 +26044,7 @@ router.get('/:id/home-note', async (req, res, next) => {
         && await sameHomeForTechVisitPrefs(db, req.technicianId, stillOwned.customer_id, stillOwned);
       if (!mayReadCodes) {
         out.editable = false;
+        delete out.photos; // a photo can show a gate code and cannot be redacted
         if (typeof out?.note?.body === 'string') {
           const prefs = stillOwned.customer_id
             ? await db('property_preferences').where({ customer_id: stillOwned.customer_id }).first().catch(() => null)
@@ -26055,53 +26057,66 @@ router.get('/:id/home-note', async (req, res, next) => {
     HomeNote.sendHomeNote(res, out);
   } catch (err) { next(err); }
 });
-router.put('/:id/home-note', require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
+// Runs `work(trx, visit)` with the visit row locked and the caller allowed to write this home's note, or answers the refusal.
+async function withWritableHomeNoteVisit(req, work) {
+  if (!isHomeNoteVisitId(req.params.id)) return { status: 404, error: 'Scheduled service not found' };
+  // Required here, not in the file's shared import: that line is part of the handler chain the Intelligence Bar read catalog fingerprints.
+  const { lockOwnedLiveVisit } = require('../services/technician-visit-scope');
+  return db.transaction(async (trx) => {
+    // Same lock order as a customer merge: the customer first, then the visit (the merge locks customers, then repoints visits).
+    // The same scope as the visit-brief read: a visit that is not this technician's is refused here, before any customer lock.
+    const peek = await trx('scheduled_services')
+      .where({ 'scheduled_services.id': req.params.id })
+      .modify((q) => technicianCurrentVisitFilter(req, q))
+      .first('scheduled_services.customer_id');
+    if (!peek) {
+      throw isTechnicianRequest(req)
+        ? Object.assign(new Error('Not assigned to this service'), { status: 403, code: 'service_not_assigned' })
+        : Object.assign(new Error('Service not found'), { status: 404, code: 'not_found' });
+    }
+    if (peek.customer_id) await trx('customers').where({ id: peek.customer_id }).whereNull('deleted_at').forShare().first('id');
+    const svc = await lockOwnedLiveVisit(trx, req, req.params.id, [
+      'id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id',
+      'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
+      'source_estimate_id',
+    ], { allowCompleted: true });
+    if (String(peek.customer_id || '') !== String(svc.customer_id || '')) {
+      return { status: 409, error: 'This visit now belongs to another customer. Reload it.', code: 'customer_changed' };
+    }
+    if (isTechnicianRequest(req)) {
+      const mayReadCodes = technicianMayReadVisitAccessCodes(req, svc)
+        && await sameHomeForTechVisitPrefs(trx, req.technicianId, svc.customer_id, svc);
+      if (!mayReadCodes) {
+        return {
+          status: 403,
+          error: 'Home notes are read-only outside the active visit window at the matching service address.',
+          code: 'home_note_read_only',
+        };
+      }
+    }
+    return work(trx, svc);
+  });
+}
+const homeNoteWriteRoute = (handle) => async (req, res, next) => {
   try {
-    const HomeNote = require('../services/home-note');
-    // Required here, not in the file's shared import: that line is part of the handler chain the Intelligence Bar read catalog fingerprints.
-    const { lockOwnedLiveVisit } = require('../services/technician-visit-scope');
-    if (!isHomeNoteVisitId(req.params.id)) return res.status(404).json({ error: 'Scheduled service not found' });
-    const out = await db.transaction(async (trx) => {
-      // Same lock order as a customer merge: the customer first, then the visit (the merge locks customers, then repoints visits).
-      // The same scope as the visit-brief read: a visit that is not this technician's is refused here, before any customer lock.
-      const peek = await trx('scheduled_services')
-        .where({ 'scheduled_services.id': req.params.id })
-        .modify((q) => technicianCurrentVisitFilter(req, q))
-        .first('scheduled_services.customer_id');
-      if (!peek) {
-        throw isTechnicianRequest(req)
-          ? Object.assign(new Error('Not assigned to this service'), { status: 403, code: 'service_not_assigned' })
-          : Object.assign(new Error('Service not found'), { status: 404, code: 'not_found' });
-      }
-      if (peek.customer_id) await trx('customers').where({ id: peek.customer_id }).whereNull('deleted_at').forShare().first('id');
-      const svc = await lockOwnedLiveVisit(trx, req, req.params.id, [
-        'id', 'customer_id', 'technician_id', 'status', 'scheduled_date', 'property_id',
-        'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip',
-        'source_estimate_id',
-      ], { allowCompleted: true });
-      if (String(peek.customer_id || '') !== String(svc.customer_id || '')) {
-        return { status: 409, error: 'This visit now belongs to another customer. Reload it.', code: 'customer_changed' };
-      }
-      if (isTechnicianRequest(req)) {
-        const mayReadCodes = technicianMayReadVisitAccessCodes(req, svc)
-          && await sameHomeForTechVisitPrefs(trx, req.technicianId, svc.customer_id, svc);
-        if (!mayReadCodes) {
-          return {
-            status: 403,
-            error: 'Home notes are read-only outside the active visit window at the matching service address.',
-            code: 'home_note_read_only',
-          };
-        }
-      }
-      return HomeNote.saveHomeNote(svc, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }, { conn: trx });
-    });
-    HomeNote.sendHomeNote(res, out);
+    require('../services/home-note').sendHomeNote(res, await handle(req, (work) => withWritableHomeNoteVisit(req, work)));
   } catch (err) {
     if (err && err.code === 'service_not_assigned') return res.status(403).json({ error: err.message, code: err.code });
     if (err && err.code === 'not_found') return res.status(404).json({ error: err.message });
     next(err);
   }
-});
+};
+router.put('/:id/home-note', require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, authorize) => {
+  const HomeNote = require('../services/home-note');
+  return authorize((trx, svc) => HomeNote.saveHomeNote(svc, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }, { conn: trx }));
+}));
+// Photos beside the note (services/home-note-photos.js), under the note's own write check.   body { data (base64), expectedCustomerId }
+router.post('/:id/home-note/photos', require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, authorize) => (
+  require('../services/home-note-photos').addPhoto({ ...req.body, actor: require('../services/home-note').homeNoteActor(req) }, authorize)
+)));
+router.delete('/:id/home-note/photos/:photoId', require('../services/home-note').homeNoteLimiter, homeNoteWriteRoute((req, authorize) => (
+  require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor: require('../services/home-note').homeNoteActor(req) }, authorize)
+)));
 
 // POST /api/admin/schedule/:id/access-flags/:questionId   body { verdict: 'right' | 'wrong', evidenceId }
 // The technician's tap on one visit access flag (GATE_VISIT_ACCESS_FLAGS=on; off or shadow = 404). `evidenceId` is
@@ -29246,7 +29261,7 @@ router.post('/generate-report', async (req, res) => {
     // The technician's station statuses (gate on, a bait station form): a serviced
     // station under the completed work, the rest under what the technician
     // observed (visit-station-facts.js stationChecksWriterLines).
-    const stationLines = await require('../services/visit-station-facts').stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks });
+    const stationLines = await require('../services/visit-station-facts').stationChecksWriterLinesForVisit(db, { scheduledServiceId, structuredFindings, stationChecks, inspectionOnly: req.body.stationInspectionOnly === true });
     const asArray = (v) => (Array.isArray(v) ? v.filter(Boolean).map((x) => String(x).trim()).filter(Boolean) : []);
     const areas = asArray(areasServiced);
     const actions = asArray(actionsCompleted);

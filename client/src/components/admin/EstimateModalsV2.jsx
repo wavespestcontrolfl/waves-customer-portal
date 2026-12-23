@@ -257,7 +257,7 @@ export function DeclineModalV2({ estimate, onClose, onSaved, reasonOnly = false 
           onClick={handleSave}
           disabled={saving || incomplete}
         >
-          {saving ? "Saving…" : reasonOnly ? "Save reason" : "Mark as Lost"}
+          {saving ? "Saving…" : reasonOnly ? "Save reason" : "Lost"}
         </Button>
       </EstimateActionFooter>
     </Dialog>

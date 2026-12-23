@@ -873,7 +873,7 @@ it('an initial plan outage cannot fall back to customer-wide history or static l
   expect(fetch.mock.calls.some(([url]) => /completion-actions|lawn-assessment\/history/.test(url))).toBe(false);
   expect(screen.queryByPlaceholderText('Total')).toBeNull();
   failPlan = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry plan' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['15', '10']));
 });
 
@@ -1784,7 +1784,7 @@ it('a draft restored during a plan outage withdraws the suggestions saved under 
   expect(totals().map((_, index) => methodOf(index).value)).toEqual(['', '']);
   expect(screen.queryAllByPlaceholderText('Sq ft')).toHaveLength(0);
   failPlan = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry plan' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(totals().map(input => input.value)).toEqual(['9', '10']));
   expect(totals().map((_, index) => methodOf(index).value)).toEqual(['broadcast_spray', 'broadcast_spray']);
 });
@@ -2036,7 +2036,7 @@ it('edits and removals on a governed draft restored under an initial plan outage
   fireEvent.click(screen.getAllByRole('button', { name: 'Remove product' })[0]);
   await waitFor(() => expect(totals()).toHaveLength(1));
   failPlan = false;
-  fireEvent.click(screen.getByRole('button', { name: 'Retry plan' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(screen.queryByText('Lawn plan unavailable.')).toBeNull());
   await waitFor(() => expect(screen.queryByText('Updating plan suggestions…')).toBeNull());
   expect(totals()).toHaveLength(1);

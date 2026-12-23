@@ -408,7 +408,7 @@ describe('Customer360ProfileV2 profile state', () => {
       expect(fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toHaveLength(2);
     }, { timeout: 15000 });
     await screen.findByRole('heading', { name: 'Updated Customer' }, { timeout: 15000 });
-    fireEvent.click(screen.getByRole('button', { name: 'Back to customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.click(screen.getByRole('tab', { name: 'Activity', exact: true }));
     expect(await screen.findByText('Saved message activity')).toBeInTheDocument();
     expect(fetchMock.mock.calls.filter(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toHaveLength(2);
@@ -482,7 +482,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(JSON.parse(readCall[1].body)).toEqual({ messageIds: ['message-a'], ...readScope });
     const draft = screen.getByRole('textbox', { name: 'Text message' });
     fireEvent.change(draft, { target: { value: 'Keep this draft' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Back to customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     expect(screen.queryByRole('dialog', { name: 'Conversation with Avery Customer' })).not.toBeInTheDocument();
     expect(screen.getByRole('tabpanel', { name: 'Summary' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
@@ -623,7 +623,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(estimateParams.get('address')).toContain('Unit 4');
     expect(screen.getByRole('link', { name: 'Book appointment', exact: true })).toHaveAttribute('href', '/admin/dispatch?tab=schedule&customer=customer-a&chooseTime=1');
     expect(screen.getByRole('link', { name: 'Invoices', exact: true })).toHaveAttribute('href', '/admin/invoices?customer=customer-a');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('dialog', { name: 'Edit customer' })).toBeInTheDocument();
     fireEvent.keyDown(document, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit customer' })).not.toBeInTheDocument());
@@ -638,7 +638,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(screen.queryByRole('link', { name: 'Create estimate', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByText('Balance could not be verified.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/^Balance/)).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Book appointment', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Billing', exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole('tabpanel', { name: 'Summary', exact: true })).toBeInTheDocument();
@@ -646,7 +646,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(within(screen.getByRole('group', { name: 'Customer actions' })).getAllByRole('button').map((button) => button.textContent)).toEqual(['Message']);
     expect(screen.queryByRole('tab', { name: 'Documents', exact: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Invoices', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Edit customer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Prepay invoice' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
@@ -664,7 +664,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="comms" embedded />);
     await screen.findByRole('heading', { name: 'Avery Customer' });
     expect(await screen.findByTestId('sms-followup-summary')).toHaveTextContent('Send the estimate');
-    expect(screen.getByRole('button', { name: 'Mark done' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Done' })).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Customer activity history' })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/timeline'))).toBe(false);
   });
@@ -913,7 +913,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await waitFor(() => expect(propertyFetches()).toBe(1));
 
     // Edit → Save with nothing changed (address tuple identical).
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     await screen.findByRole('dialog', { name: 'Edit customer' });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([, o]) => o?.method === 'PUT')).toBe(true));
@@ -955,7 +955,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(await screen.findByText('100 Old Address, Naples, FL, 34102')).toBeInTheDocument();
     expect(screen.getByText('Verified')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
 
     expect(await screen.findByText('200 Current Address, Naples, FL, 34102')).toBeInTheDocument();
@@ -988,7 +988,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} onCustomerMutation={onCustomerMutation} />);
     expect(await screen.findByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /Primary service location review/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry saved address' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(onCustomerMutation).toHaveBeenCalledWith({ customerId: 'customer-a', action: 'update' }));
     expect(onCustomerMutation).toHaveBeenCalledOnce();
@@ -1023,7 +1023,7 @@ describe('Customer360ProfileV2 profile state', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} onCustomerMutation={onCustomerMutation} />);
     expect(await screen.findByRole('heading', { name: 'Avery Customer' })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole('button', { name: /Primary service location review/ }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry saved address' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
 
     await waitFor(() => expect(onCustomerMutation).toHaveBeenCalledWith({ customerId: 'customer-a', action: 'update' }));
     expect(onCustomerMutation).toHaveBeenCalledOnce();
@@ -1137,14 +1137,14 @@ describe('Customer360ProfileV2 profile state', () => {
     }));
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByDisplayValue('Duette'), { target: { value: 'Parrish' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit customer' })).not.toBeInTheDocument());
     expect(savedPayload).toEqual({
       addressLine1: 'customer-a Main St', addressLine2: 'Unit 4', city: 'Parrish', state: 'FL', zip: '34102',
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByDisplayValue('Parrish')).toBeInTheDocument();
   });
 
@@ -1204,7 +1204,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.getByRole('button', { name: 'Back' })).toBeInTheDocument();
 
     failSecond = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('heading', { name: 'Blair Customer' })).toBeInTheDocument();
   });
 
@@ -1258,7 +1258,7 @@ describe('Customer360ProfileV2 profile state', () => {
       <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />,
     );
     await screen.findAllByText('Avery Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('dialog', { name: 'Edit customer' })).toBeInTheDocument();
 
     rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} />);
@@ -1281,7 +1281,7 @@ describe('Customer360ProfileV2 profile state', () => {
     }));
     const view = render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByDisplayValue('Naples'), { target: { value: 'Parrish' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     view.rerender(<Customer360ProfileV2 customerId="customer-b" onClose={vi.fn()} />);
@@ -1568,7 +1568,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await act(async () => {});
     expect(screen.queryByRole('combobox', { name: 'Send from' })).not.toBeInTheDocument();
     failHistory = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Retry messages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Send from' })).toHaveValue('+12025550199'));
   });
 
@@ -1615,7 +1615,7 @@ describe('Customer360ProfileV2 profile state', () => {
     await waitFor(() => expect(screen.getByRole('combobox', { name: 'Send from' })).toHaveValue('+12025550199'));
     expect(screen.getByRole('textbox', { name: 'Text message' })).toHaveValue('Keep this draft and sender');
     // Closing drops the filter, so the Summary behind the window reads the full thread again.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     await waitFor(() => expect(reads).toBe(3));
     fireEvent.click(screen.getByRole('button', { name: 'Message', exact: true }));
     await waitFor(() => expect(reads).toBe(4));
@@ -1649,7 +1649,7 @@ describe('Customer360ProfileV2 profile state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
     await screen.findByText('Older messages unavailable');
     expect(screen.getByText('Historical text 50')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry messages' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Historical text 100');
     fireEvent.click(screen.getByRole('button', { name: 'Load older messages' }));
     await screen.findByText('Historical text 105');
@@ -1660,7 +1660,7 @@ describe('Customer360ProfileV2 profile state', () => {
     expect(screen.queryByText('Historical text 105')).not.toBeInTheDocument();
     expect(requests.at(-1).has('cursor')).toBe(false);
     // The Summary behind the window reads the same list: it must not keep the window's filter.
-    fireEvent.click(within(messages).getByRole('button', { name: 'Back to customer' }));
+    fireEvent.click(within(messages).getByRole('button', { name: 'Back' }));
     const latest = screen.getByRole('heading', { name: 'Latest communication' }).closest('section');
     expect(await within(latest).findByText('Historical text 1')).toBeInTheDocument();
   });

@@ -50,6 +50,12 @@
 .personal-track span { height: 9px; background: var(--border-default); border-radius: 4px; }
 .personal-track [data-filled=true] { background: var(--accent, var(--waves-ocean)); }
 .personal-row { display: flex; justify-content: space-between; gap: 8px; border-top: 1px solid var(--border-default); padding-top: 10px; }
+.game-cards { font-size: 14px; line-height: 1.45; font-variant-numeric: tabular-nums; }
+.game-next { padding: 10px 12px; border-radius: 8px; background: var(--waves-gold); color: var(--waves-gold-ink); }
+.game-step { display: flex; justify-content: space-between; gap: 8px; padding: 10px 12px; border: 1px solid var(--border-default); border-radius: 8px; }
+.game-step[data-hit=true] { background: var(--waves-gold-ink); border-color: transparent; color: white; }
+.game-option { display: flex; align-items: center; justify-content: space-between; gap: 12px; border-top: 1px solid var(--border-default); padding-top: 12px; }
+.game-last { border-top: 1px solid var(--border-default); padding-top: 10px; color: var(--text-secondary); }
 @media (max-width: 639px) {
   .personal-score table[aria-label="Score parts"] { display: block; min-width: 0; }
   .personal-score table[aria-label="Score parts"] thead { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }

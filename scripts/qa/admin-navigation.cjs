@@ -106,7 +106,7 @@ async function main() {
       (await hrefs(daily.getByRole('link'))).join(',') === '/admin/alerts,/admin/today,/admin/schedule,/admin/communications,/admin/pipeline?tab=leads,/admin/customers,/admin/dashboard'
       && await daily.getByRole('link', { name: 'Customers', exact: true }).getAttribute('aria-current') === 'page');
     check('Desktop Manage lists 4 collapsed groups',
-      (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Team & System'
+      (await manage.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
       && await manage.locator('button[aria-expanded="false"]').count() === 4);
     check('Quotes replaces Sales in desktop navigation',
       await daily.getByRole('link', { name: 'Quotes', exact: true }).getAttribute('href') === '/admin/pipeline?tab=leads'
@@ -151,7 +151,7 @@ async function main() {
 
     const sections = desktop.getByRole('navigation', { name: 'Quotes section' });
     check('Quotes has one section row in workflow order',
-      (await sections.getByRole('button').allTextContents()).join('|') === 'Leads|Follow-Up|Estimates|Sources|Analytics');
+      (await sections.getByRole('button').allTextContents()).join('|') === 'Leads|Estimates');
     check('The leads view is selected', await sections.getByRole('button', { name: 'Leads' }).getAttribute('aria-current') === 'page');
     await desktop.goto(`${server.baseUrl}/admin/pipeline?tab=estimates`);
     await sections.getByRole('button', { name: 'Estimates', exact: true }).waitFor();
@@ -189,13 +189,13 @@ async function main() {
     await search.fill('Recovery');
     check('Old page names retain their canonical routes', await pagesList.getByRole('link', { name: /Recovery/ }).getAttribute('href') === '/admin/billing-recovery');
     await search.fill('Accounting');
-    await pagesList.getByRole('link', { name: /Ledger/ }).waitFor();
-    check('Accounting results preserve Banking, Taxes, Ledger order',
-      (await hrefs(pagesList.getByRole('link'))).join(',') === '/admin/banking,/admin/tax,/admin/accounting');
+    await pagesList.getByRole('link', { name: /Taxes/ }).waitFor();
+    check('Accounting results preserve Banking, Taxes order',
+      (await hrefs(pagesList.getByRole('link'))).join(',') === '/admin/banking,/admin/tax');
     await search.press('ArrowDown');
     check('Down selects the first result', await isFocused(pagesList.getByRole('link', { name: /Banking/ })));
     await desktop.keyboard.press('End');
-    check('End selects the last result', await isFocused(pagesList.getByRole('link', { name: /Ledger/ })));
+    check('End selects the last result', await isFocused(pagesList.getByRole('link', { name: /Taxes/ })));
 
     for (const name of ['Invoices', 'Quotes', 'Taxes']) {
       await search.fill(name);
@@ -278,8 +278,8 @@ async function main() {
     check('Phone bottom bar shows Schedule, Messages, Quotes, Customers, Menu with Menu active',
       (await hrefs(mobileTabs.getByRole('link'))).join(',') === '/admin/dispatch?tab=schedule,/admin/communications,/admin/pipeline,/admin/customers,/admin/more'
       && await mobileTabs.getByRole('link', { name: 'Menu', exact: true }).getAttribute('aria-current') === 'page');
-    check('Phone Menu renders 5 business sections and System links without repeating bottom tabs',
-      (await workspaces.getByRole('button').allTextContents()).join('|') === 'Money|Field|Sales|Growth|Team'
+    check('Phone Menu renders 4 business sections and System links without repeating bottom tabs',
+      (await workspaces.getByRole('button').allTextContents()).join('|') === 'Money|Field|Growth|Company'
       && (await hrefs(system.getByRole('link'))).join(',') === '/admin/agents,/admin/settings'
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
@@ -319,7 +319,7 @@ async function main() {
     await mobile.goto(`${server.baseUrl}/admin/invoices`);
     await mobile.waitForURL(/\/admin\/dispatch/);
     check('An office page is closed in Field view', true);
-    await strip.getByRole('button', { name: 'Back to admin', exact: true }).click();
+    await strip.getByRole('button', { name: 'Back', exact: true }).click();
     await mobileTabs.getByRole('link', { name: 'Quotes', exact: true }).waitFor();
     await mobile.waitForURL(/\/admin\/dispatch\?tab=schedule|\/admin\/schedule/);
     check('One tap goes back to admin, on the admin landing page', await strip.count() === 0);
@@ -405,7 +405,7 @@ async function main() {
     await shot(techDesktop, 'technician-desktop-1440');
     check('Technician desktop gets only permitted Daily links and Manage groups',
       (await hrefs(techNav.getByRole('group', { name: 'Daily', exact: true }).getByRole('link'))).join(',') === '/admin/today,/admin/schedule,/admin/communications,/admin/customers'
-      && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Team & System'
+      && (await techNav.getByRole('group', { name: 'Manage', exact: true }).getByRole('button').allTextContents()).join('|') === 'Field|Company'
       && await techDesktop.getByRole('navigation', { name: 'Admin sections' }).count() === 0);
 
     assert.deepEqual([...new Set(report.unmatched)], [], 'Unmatched synthetic API calls');

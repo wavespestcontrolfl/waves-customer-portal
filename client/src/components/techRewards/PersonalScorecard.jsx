@@ -5,6 +5,7 @@ import { Card } from '../ui/Card';
 import { Select } from '../ui/Select';
 import { centsToDollars, dayLabel } from '../payroll/payrollFormat';
 import { DailyRingsStrip, FridayPayCard, WeeklyPaceCard } from './TechLeanScoreboardCards';
+import { GameCards, PerkPopup } from './ScoreboardGame';
 import './personal-scorecard.css';
 
 const sections = ['Overview', 'Sales', 'Reviews', 'Earnings'];
@@ -54,9 +55,19 @@ function PlanEstimate({ ladder }) {
     <input className="personal-range" type="range" min="1" max={Math.max(next, rows.at(-1).minPlans)}
       aria-label="Plan count for estimate" value={count} onChange={event => setCount(Number(event.target.value))} />
     <span>Include the new sale in this estimate. Rates on earlier sales stay locked.</span>
-    <strong>{ladder.gateEnabled && ladder.qualityGateMet ? 'Qualifying rates' : 'Tier schedule for reference'}</strong>
-    {rows.map(row => <div key={row.minPlans} className="personal-row" data-current={row === band && row.appliedBps === row.rateBps}>
-      <span>{row.label} · {row.minPlans}{row.maxPlans ? `–${row.maxPlans}` : '+'} plans</span>
+  </Card>;
+}
+
+// The rungs, highest first, with the technician's own rung marked while tiers apply.
+function SalesLadder({ ladder }) {
+  const live = ladder.gateEnabled && ladder.qualityGateMet;
+  const current = live && ladder.hasLadderEvents
+    && ladder.rateExamples.find(row => row.maxPlans == null || row.maxPlans >= ladder.effectivePlans90d);
+  return <Card className="grid gap-2 p-4" aria-label="Sales ladder">
+    <strong className="text-ui-title">Sales ladder</strong>
+    {!live && <span>For reference. The base rate applies now.</span>}
+    {[...ladder.rateExamples].reverse().map(row => <div key={row.minPlans} className="personal-row" data-current={row === current}>
+      <span>{row.label} · {row.minPlans}{row.maxPlans ? `–${row.maxPlans}` : '+'} plans{row === current && ' · You are here'}</span>
       <strong>{row.rateBps / 100}%</strong>
     </div>)}
   </Card>;
@@ -100,7 +111,10 @@ function Sales({ board }) {
           <span>One-time jobs pay after completion and payment.</span>
         </>}
       </Card>
-      {examples && board.isCurrentMonth && <PlanEstimate ladder={ladder} />}
+      {examples && <div className="grid gap-3">
+        <SalesLadder ladder={ladder} />
+        {board.isCurrentMonth && <PlanEstimate ladder={ladder} />}
+      </div>}
     </div>
   </>;
 }
@@ -280,11 +294,13 @@ export default function PersonalScorecard({ board, onMonthChange, onRefresh, par
     {monthly.safetyCapped && <strong role="alert" className="text-alert-fg">Safety cap active: held at {monthly.score} (uncapped {monthly.uncappedScore})</strong>}
     {section === 'Overview' ? <>
       <ScoreSummary board={board} months={months} parts={parts} history={history} />
+      <GameCards game={board.game} ladder={leanV3.salesLadder} onPicked={onRefresh} />
       <Milestones board={board} go={setSection} />
       {board.isCurrentMonth && <div className="grid gap-3 lg:grid-cols-2">
         <DailyRingsStrip dailyRings={leanV3.dailyRings} />
         <WeeklyPaceCard weeklyPace={leanV3.weeklyPace} />
       </div>}
     </> : <RewardDetails key={section} board={board} section={section} notice={notice} privateDetails={privateDetails} />}
+    {board.game?.perks[0] && <PerkPopup key={board.game.perks[0].id} perk={board.game.perks[0]} onClosed={onRefresh} />}
   </section>;
 }

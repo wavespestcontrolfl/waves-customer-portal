@@ -212,7 +212,7 @@ export default function TechMixSafetySection({ query = '' }) {
     return (
       <div role="alert" className="tf-alert tf-error" style={{ display: 'grid', gap: 8 }}>
         <div>Could not load mix safety rules: {error}</div>
-        <div><button type="button" className="tf-button" onClick={() => setRetryKey((k) => k + 1)}>Try again</button></div>
+        <div><button type="button" className="tf-button" onClick={() => setRetryKey((k) => k + 1)}>Retry</button></div>
       </div>
     );
   }

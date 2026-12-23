@@ -121,7 +121,7 @@ import {
   useVisitPhotos, useVisitPromises, useVisitTrace,
 } from './FastCompleteReport';
 import { promiseMarksPayload } from '../schedule/PromiseCheck';
-import { NO_STATION_GATE, NO_STATION_READ, StationCard, useStationChecks } from './FastCompleteStations';
+import { NO_STATION_GATE, NO_STATION_READ, NO_STATION_MAP, StationCard, stationMapOf, useStationChecks } from './FastCompleteStations';
 import { SERVICE_COMPLETION_PRESETS } from '../../lib/service-completion-presets';
 import AREA_SCOPES from '../../../../shared/treatment-area-scopes.json';
 import {
@@ -713,13 +713,13 @@ function sheetTitle(reportFlow, visit, done) {
 
 // Whether the header shows Full form: always on the older short form (a
 // re-service outside the report flow); in the report flow only while the form
-// says the visit needs it or the sheet could not open the visit. A bait station
-// visit (`stationsFlow`, GATE_STATION_FAST_COMPLETE) and a rodent trapping
-// visit (`typedType === 'rodent_trapping'`, owner 2026-12-04) always offer it:
-// adding, moving or retiring a station/trap pin and the inspection-only outcome
-// stay on the full form, while the visit routes here whenever it is eligible.
-function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow = false, typedType = null }) {
-  if (!reportFlow || fullFormNeeded || stationsFlow || typedType === 'rodent_trapping') return true;
+// says the visit needs it or the sheet could not open the visit. A rodent trapping
+// visit (`typedType === 'rodent_trapping'`, owner 2026-12-04) always offers it:
+// inspection only, and adding, moving or retiring a pin, stay on the full form there.
+// A bait station visit does both on the sheet and has a small link at its bottom
+// instead (FastCompleteStationInspection.jsx, owner 2026-12-23).
+function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null }) {
+  if (!reportFlow || fullFormNeeded || typedType === 'rodent_trapping') return true;
   return !!(ctx.loadError || ctx.blockedReason);
 }
 
@@ -782,7 +782,7 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
   const [tracing, setTracing] = useState(false);
   // The form's own word that this visit needs the full form (see the header).
   const [fullFormNeeded, setFullFormNeeded] = useState(false);
-  const fullFormOffered = fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, stationsFlow: routedStationsOf(service), typedType: routedTypedOf(service) });
+  const fullFormOffered = fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType: routedTypedOf(service) });
 
   // Dismissing a saved sheet refreshes the schedule like "Next stop" does,
   // so a missed socket update can't leave the visit showing as open.
@@ -1653,7 +1653,7 @@ function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = 
 // The report action both steps offer: write it the first time, or write it
 // again once the visit changed (a fresh draft); null while it is current.
 function writeAction(draft, stale, writeError) {
-  if (!draft) return { label: writeError ? 'Try again' : 'Generate AI report', fresh: false };
+  if (!draft) return { label: writeError ? 'Retry' : 'Generate AI report', fresh: false };
   return stale ? { label: 'Write it again', fresh: true } : null;
 }
 
@@ -1943,6 +1943,7 @@ function useLaneRecord(service) {
     stationRead: NO_STATION_READ,
     stationGate: NO_STATION_GATE,
     stationsChanged: () => {},
+    ...NO_STATION_MAP,
     mode: lane ? 'lane' : null,
     record: lane ? laneRecord : null,
     // What the report is written from, for its stale check.
@@ -2004,7 +2005,7 @@ function useTypedRecord(service, request, note = '') {
       // What the stations stand on: the note's read, or the tech's hand check.
       stationBasis: stations.byHand ? 'hand' : 'note',
       // The roster changed under the sheet since: the report is written again.
-      stationEpoch: stations.rosterEpoch,
+      stationEpoch: stations.rosterEpoch, stationOutcome: stations.outcome.id,
     }
     : record);
   // The record a read lands on: only fields still empty that nobody picked,
@@ -2014,9 +2015,9 @@ function useTypedRecord(service, request, note = '') {
     const merged = facts?.type === schema.type ? mergeTypedRecord(ref.current, facts) : ref.current;
     if (!stations.active) return merged;
     const heardMarks = stations.heardMarks(facts?.stationExceptions);
-    return withCounts(merged, stations.countsFor(heardMarks), heardMarks.statuses);
+    return withCounts(merged, stations.countsFor(heardMarks), stations.checkedStatuses(heardMarks));
   };
-  const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.marks.statuses);
+  const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.checkedStatuses(stations.marks));
   const priorTrapsSet = usePriorTrapsSet({
     serviceId: service?.id,
     request,
@@ -2039,12 +2040,12 @@ function useTypedRecord(service, request, note = '') {
     // A station visit's per-station statuses are part of what the report says
     // (a chip tap makes the draft stale even when the counts do not move).
     signaturePart: (record) => (record
-      ? { typed: record.stationStatuses ? [record.values, record.score, record.stationStatuses, record.stationBasis, record.stationEpoch] : [record.values, record.score] }
+      ? { typed: record.stationStatuses ? [record.values, record.score, record.stationStatuses, record.stationBasis, record.stationEpoch, record.stationOutcome] : [record.values, record.score] }
       : null),
     // How the report write reads the stations from the note (a no-op when not to).
     stationRead: stations.stationRead,
     // The server refused the completion: the stations changed since they were read.
-    stationsChanged: stations.rosterChanged,
+    stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
     // What the stations allow now: Generate waits on the registry (a registry the
     // sheet cannot judge goes to the full form); Complete on the stations being
     // known (the note's read, or the tech's hand check), then on a consumption
@@ -2059,9 +2060,9 @@ function useTypedRecord(service, request, note = '') {
       return creditOffered || entries.length || stationChecks
         ? {
           ...fields,
-          ...(stationChecks ? { writerExtras: { ...fields.writerExtras, stationChecks } } : {}),
+          ...(stationChecks ? { writerExtras: { ...fields.writerExtras, stationChecks, ...stations.outcome.writer } } : {}),
           completionExtras: {
-            ...fields.completionExtras,
+            ...fields.completionExtras, ...stations.outcome.completion,
             ...(creditOffered ? { offerInspectionCredit: offerCredit } : {}),
             // The full form's own body field: a check for every pinned station.
             ...(entries.length ? { termiteStations: entries, stationRosterSeen: entries.map((entry) => entry.id) } : {}),
@@ -2125,7 +2126,8 @@ function productLaneOf(service) {
 }
 
 function stationServicedCountOf(record) {
-  if (!record) return 0;
+  // An inspection only put no bait down.
+  if (!record || record.stationOutcome === 'inspection_only') return 0;
   if (Array.isArray(record.stationStatuses)) return servicedOrActiveStationCount(record.stationStatuses);
   const activity = Number(record.values?.stations_with_activity);
   if (activity > 0) return activity;
@@ -2252,7 +2254,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: isReservice, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: pestSprayEvidence(active, draft), omitAutoTiming: true, noPayLink: [isReservice, recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useState('visit');
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
@@ -2289,8 +2291,8 @@ function ReportFlowForm({
   // wait (a step change would remount it and drop its points, or a save in flight), and so do the header's Full form
   // and Close.
   const [tracerOpen, setTracerOpen] = useState(false); const outlineReuse = useOutlineReuseSkip(trace, traceAvailable, service);
-  const traceHold = tracerOpen ? 'Finish the trace first.' : '';
-  useEffect(() => { onTracing?.(tracerOpen); }, [tracerOpen, onTracing]);
+  const traceHold = tracerOpen ? 'Finish the trace first.' : ''; const mapOpen = [tracerOpen, recordState.stationMapOpen].some(Boolean);
+  useEffect(() => { onTracing?.(mapOpen); }, [mapOpen, onTracing]);
   useEffect(() => () => onTracing?.(false), [onTracing]);
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const formWithAddons = addonCheck.withNote(form);
@@ -2321,7 +2323,7 @@ function ReportFlowForm({
   // the trace), so an outage never leaves the visit with no way to complete.
   const fullFormNeeded = reportFlowNeedsFullForm({ generateMissing: baseGenerateMissing, completeMissing, report, visitPhotos, trace, oneTap });
   useEffect(() => { onFullFormNeeded?.(fullFormNeeded); }, [fullFormNeeded, onFullFormNeeded]);
-  useEffect(() => () => onFullFormNeeded?.(false), [onFullFormNeeded]);
+  useEffect(() => () => onFullFormNeeded?.(false), [onFullFormNeeded]); const fullFormLink = recordState.fullFormLink({ onFullForm, needed: fullFormNeeded, disabled: [locked, writing, preReading, dictationPending, photoHold, mapOpen].some(Boolean) });
 
   // "Update inventory or remove it": once the stock is updated, the tech
   // re-reads it here rather than close the sheet and lose the visit.
@@ -2400,7 +2402,7 @@ function ReportFlowForm({
     form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice)), promiseMarks,
     recordFields: boraCare.mergeRecordFields(recordState.inputs(record, draft?.facts)),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
-  }), ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
+  }), ...recordState.payLinkField, ...boraCare.completionField(rows), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, promiseMarks, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
@@ -2507,7 +2509,7 @@ function ReportFlowForm({
         onWrite={write}
         onSubmit={submit}
         onTrace={() => openTracer()}
-        tracer={tracer} outlineReuse={outlineReuse}
+        tracer={tracer} outlineReuse={outlineReuse} mapOpen={mapOpen} fullFormLink={fullFormLink}
         onBack={() => setStep('visit')}
         onConfirm={() => submission.confirm(summary())}
         // A promise that changed after the report was written: the list
@@ -2552,10 +2554,10 @@ function ReportFlowForm({
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
-      footer={visitFooter.footer}
+      footer={visitFooter.footer} fullFormLink={fullFormLink}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationServicedCount={stationServicedCount} baitAutoAdded={baitAutoAdded} diagUi={diagUi} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      inspectionFindingsCard={<>{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2578,8 +2580,8 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 // prompt, write the report, or complete & send.
 function ReportStep({
   ctx, wrapUp, service, onSiteSince, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
-  blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
-  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest,
+  blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, mapOpen, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
+  onBackFromPrompt, feetField, stockNotices, outlineReuse, pdfPreviewRequest, fullFormLink,
 }) {
   const { draft, writing, writeError } = report;
   const [editing, setEditing] = useState(false);
@@ -2610,8 +2612,8 @@ function ReportStep({
         <ClockHeader enabled={phase1} since={onSiteSince} standardMinutes={25}>
           <WrapUpClock wrapUp={wrapUp} since={onSiteSince} />
         </ClockHeader>
-        <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || !!tracer} onClick={() => { setEditing(false); onBack(); }}>
-          Back to the visit
+        <Button type="button" variant="ghost" className="tech-visit-action tech-report-back" disabled={locked || writing || mapOpen} onClick={() => { setEditing(false); onBack(); }}>
+          Back
         </Button>
         {writing && <WritingView sources={sources} />}
         {writeError && !writing && <ActionFeedback error className="tech-visit-feedback">{writeError}</ActionFeedback>}
@@ -2643,6 +2645,7 @@ function ReportStep({
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
         {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} /></fieldset>}
+        {fullFormLink}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
       {footer}
@@ -2727,7 +2730,7 @@ function VisitStep({
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, noteClipEnabled = false, noteOutcome, stockNotices, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
-  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
+  diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes, fullFormLink,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
@@ -2831,7 +2834,7 @@ function VisitStep({
           <VisitPromisesSlot show={!phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* The Wrap-up: expanded while GATE_FAST_COMPLETE_PHASE1 is off, collapsed to 1 line when on. */}
           <CollapsibleWrapUp enabled={phase1} wrapUp={wrapUp} />
-        </fieldset>
+        </fieldset>{fullFormLink}
       </VisitBody>
       <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
         {stockButton}

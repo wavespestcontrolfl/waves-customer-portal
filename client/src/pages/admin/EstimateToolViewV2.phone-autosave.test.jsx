@@ -150,12 +150,12 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
       expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).not.toBeNull();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
@@ -210,7 +210,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     fireEvent.change(screen.getByPlaceholderText('2000'), { target: { value: '2100' } });
     fireEvent.change(screen.getByPlaceholderText('8000'), { target: { value: '9000' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
-    const saveBtn = await screen.findByRole('button', { name: 'Save draft', exact: true });
+    const saveBtn = await screen.findByRole('button', { name: 'Save', exact: true });
     fireEvent.click(saveBtn);
 
     await screen.findByText(/Draft saved/);
@@ -235,7 +235,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     );
 
     await screen.findByDisplayValue('Existing Contact');
-    fireEvent.click(screen.getByRole('button', { name: 'Save draft', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
     await waitFor(() => expect(fetcher).toHaveBeenCalledWith(
       '/api/admin/estimates/existing-est-1',
       expect.objectContaining({ method: 'PUT' }),

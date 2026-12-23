@@ -13,13 +13,15 @@ import { isReallyMissed } from "./callClassification";
 const PREVIEW = 3;
 const SMS_ALL = "/admin/communications?needsResponse=true#tab=sms";
 const CALLS_ALL = "/admin/communications#tab=calls";
-const LEADS_ALL = "/admin/pipeline?tab=leads&leadsTab=followup";
+const LEADS_ALL = "/admin/pipeline?tab=leads";
 const IDLE = { status: "loading", items: [], total: 0, hasMore: false, error: "" };
 const BUCKETS = [["hotClicks", "Hot click"], ["staleDrafts", "Stale draft"], ["quietCallers", "Quiet caller"]];
 const cleanId = (v) => (typeof v === "string" && v.trim() ? v.trim() : "");
 const smsHref = (m) => (cleanId(m?.twilioSid) ? `/admin/communications?message=${encodeURIComponent(cleanId(m.twilioSid))}#tab=sms` : SMS_ALL);
 const callHref = (c) => (cleanId(c?.id) ? `/admin/communications#tab=calls&call=${encodeURIComponent(cleanId(c.id))}` : CALLS_ALL);
 const leadHref = (l) => (cleanId(l?.leadId) ? `/admin/pipeline?tab=leads&lead=${encodeURIComponent(cleanId(l.leadId))}` : LEADS_ALL);
+// An unsent draft opens the quote: the lead page cannot show a draft that only the quote's own data ties to the lead.
+const followUpHref = (x) => (x?.bucket === "stale_draft" && cleanId(x.estimateId) ? `/admin/pipeline?tab=estimates&selectedQuote=${encodeURIComponent(cleanId(x.estimateId))}` : leadHref(x));
 function fmtWhen(value) {
   if (!value || !Number.isFinite(Date.parse(value))) return "";
   const time = new Date(value);
@@ -54,7 +56,7 @@ const FEEDS = {
     },
   },
   calls: {
-    load: (signal) => adminFetch("/ai/admin/calls?days=7&limit=50&include_month=0", { signal }),
+    load: (signal) => adminFetch("/ai/admin/calls?days=7&limit=50", { signal }),
     fallbackErr: "Could not load missed calls.",
     parse: (d) => {
       const all = rows(d?.calls);
@@ -81,8 +83,9 @@ function QueueRow({ to, primary, badge, secondary, when }) {
   );
 }
 
-function QueueGroup({ title, subtitle, state, emptyText, viewAllTo, viewAllLabel, renderRow, onRetry }) {
-  const preview = state.items.slice(0, PREVIEW);
+// `all`: this is the only list of these rows, so none may hide behind a preview.
+function QueueGroup({ title, subtitle, all, state, emptyText, viewAllTo, viewAllLabel, renderRow, onRetry }) {
+  const preview = all ? state.items : state.items.slice(0, PREVIEW);
   const countLabel = state.status === "ready" ? `${state.total}${state.hasMore ? "+" : ""}` : "—";
   return (
     <Card className="min-w-0 overflow-hidden bg-white">
@@ -146,8 +149,8 @@ export default function WorkQueue() {
         <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
           <QueueGroup title="Needs a reply" state={feeds.sms} emptyText="No unresolved texts right now." viewAllTo={SMS_ALL} viewAllLabel="View texts" onRetry={() => loadFeed("sms")}
             renderRow={(m) => <QueueRow key={m.id || m.twilioSid} to={smsHref(m)} primary={m.customerName || formatPhone(m.from) || "Unknown sender"} secondary={(m.body || "").trim() || (m.media?.length ? "Media attachment" : "No text")} when={fmtWhen(m.createdAt)} />} />
-          <QueueGroup title="Lead follow-ups" state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={LEADS_ALL} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
-            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.hotClickId || x.leadId || x.estimateId}`} to={leadHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
+          <QueueGroup title="Lead follow-ups" all state={feeds.leads} emptyText="No lead follow-ups waiting right now." viewAllTo={LEADS_ALL} viewAllLabel="View leads" onRetry={() => loadFeed("leads")}
+            renderRow={(x) => <QueueRow key={`${x.bucket || x._bucketLabel}-${x.hotClickId || x.leadId || x.estimateId}`} to={followUpHref(x)} primary={x.name || "Lead"} badge={x._bucketLabel} secondary={[x.serviceLabel, x.city].filter(Boolean).join(" · ") || "Open lead"} when={fmtWhen(x.sortAt || x.clickedAt || x.draftCreatedAt || x.createdAt)} />} />
         </div>
       </section>
       <section aria-label="Missed calls for review">

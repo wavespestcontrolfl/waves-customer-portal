@@ -12,7 +12,7 @@ import TaxPage, { estimateQuarter, EquipmentTab, ExpensesTab, MileageTab } from 
 
 let calls;
 
-const PNL = { startDate: '2026-01-01', endDate: '2026-12-22', revenue: { total: 0 }, cogs: { total: 0 }, grossProfit: 0, operatingExpenses: { total: 0 }, netIncome: 0 };
+const PNL = { startDate: '2026-01-01', endDate: '2026-12-22', revenue: { total: 0 }, cogs: { total: 0 }, grossProfit: 0, operatingExpenses: { categories: [], total: 0 }, deductions: { total: 0 }, netIncome: 0, vehicleDeduction: { method: null } };
 const ESTIMATE = { quarter: 'Q4', ytdRevenue: 5000, ytdExpenses: 1000, quarterlyPayment: 361.25 };
 const FIXED = {
   '/admin/tax/bank-import/status': { enabled: false },
@@ -67,8 +67,8 @@ it('opens the tab named in the address and keeps the address in step as tabs are
   open('/admin/tax?tab=filings');
   expect(await screen.findByText('FL DR-15 Q1')).toBeInTheDocument();
 
-  fireEvent.click(nav('Tax sub-section').getByRole('button', { name: 'P&L' }));
-  expect(await screen.findByRole('button', { name: 'Custom' })).toBeInTheDocument();
+  fireEvent.click(nav('Tax sub-section').getByRole('button', { name: 'Income' }));
+  expect(await screen.findByRole('button', { name: 'Download P&L' })).toBeInTheDocument();
   expect(window.location.search).toBe('?tab=pnl');
 
   fireEvent.click(nav('Taxes section').getByRole('button', { name: 'Exports' }));
@@ -105,7 +105,7 @@ it('the Export tax package shortcut shows on the Overview only, and opens Export
 
 it('Custom P&L opens on this year so far and never asks the server while a date is empty', async () => {
   open('/admin/tax?tab=pnl');
-  fireEvent.click(await screen.findByRole('button', { name: 'Custom' }));
+  fireEvent.change(await screen.findByLabelText('Period'), { target: { value: 'custom' } });
   await waitFor(() => expect(pnlAsks()).toHaveLength(1));
   expect(pnlAsks()[0]).toMatch(/^\/admin\/tax\/pnl\?period=custom&start_date=\d{4}-01-01&end_date=\d{4}-\d{2}-\d{2}$/);
 
@@ -119,6 +119,44 @@ it('Custom P&L opens on this year so far and never asks the server while a date 
   fireEvent.change(screen.getByLabelText('End date'), { target: { value: '2026-03-31' } });
   await waitFor(() => expect(pnlAsks()).toHaveLength(2));
   expect(pnlAsks()[1]).toMatch(/&end_date=2026-03-31$/);
+});
+
+it('opens the income statement in the Ledger while the Ledger is on, and does not list it twice', async () => {
+  FIXED['/admin/accounting/status'] = { enabled: true };
+  try {
+    const first = open('/admin/tax?tab=pnl');
+    await waitFor(() => expect(screen.getByTestId('address')).toHaveTextContent('/admin/accounting?tab=reports&report=pnl&basis=tax'));
+    first.unmount();
+    open('/admin/tax?tab=filings');
+    await waitFor(() => expect(nav('Tax sub-section').queryByRole('button', { name: 'Income' })).toBeNull());
+    expect(nav('Tax sub-section').getByRole('button', { name: 'Filings' })).toBeInTheDocument();
+  } finally {
+    delete FIXED['/admin/accounting/status'];
+  }
+});
+
+it('keeps its own income statement when the Ledger is off or cannot be asked', async () => {
+  const answered = fetch.getMockImplementation();
+  for (const status of [{ ok: true, json: async () => ({ enabled: false }) }, { ok: false, status: 500, json: async () => ({ error: 'down' }) }]) {
+    fetch.mockImplementation(async (url, options) => (String(url).endsWith('/admin/accounting/status') ? status : answered(url, options)));
+    const page = open('/admin/tax?tab=pnl');
+    expect(await screen.findByRole('button', { name: 'Download P&L' })).toBeInTheDocument();
+    expect(screen.getByTestId('address')).not.toHaveTextContent('accounting');
+    page.unmount();
+  }
+});
+
+it('asks before it saves the vehicle method, and sends nothing on Cancel', async () => {
+  open('/admin/tax?tab=pnl');
+  const puts = () => calls.filter(({ method }) => method === 'PUT').map(({ path }) => path);
+  const pick = async () => fireEvent.change(await screen.findByLabelText(/^Intended vehicle method/), { target: { value: 'standard_mileage' } });
+  await pick();
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.getByLabelText(/^Intended vehicle method/)).toBeEnabled());
+  expect(puts()).toEqual([]);
+  await pick();
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Save method' }));
+  await waitFor(() => expect(puts()).toEqual(['/admin/revenue/settings']));
 });
 
 it('Add equipment with no purchase date says what is missing beside Save and sends nothing; with all three it saves', async () => {

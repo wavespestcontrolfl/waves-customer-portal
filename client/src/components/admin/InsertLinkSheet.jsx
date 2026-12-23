@@ -179,7 +179,7 @@ function PickRow({ link, busyKey, onText }) {
 function SheetScreen({ onBack, disabled = false, children }) {
   return (
     <SheetBody>
-      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back to Quick Links</Button>
+      <Button variant="ghost" disabled={disabled} onClick={onBack} className="mb-4">Back</Button>
       {children}
     </SheetBody>
   );

@@ -109,7 +109,7 @@ describe("Google profile workspace", () => {
         ],
       });
     fireEvent.change(name, { target: { value: "Fixture Bradenton Saved" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(screen.getByLabelText("Business Name")).toHaveValue("Fixture Bradenton Saved"),
     );
@@ -144,7 +144,7 @@ describe("Google profile workspace", () => {
     fireEvent.click(screen.getByRole("button", { name: "Profile" }));
     fireEvent.click(screen.getByRole("button", { name: "Hours" }));
     fireEvent.click(await screen.findByRole("button", { name: "×" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save Hours" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(calls.find((c) => c.path.endsWith("/special-hours"))?.body).toEqual({ specialHours: [] }),
     );
@@ -185,11 +185,11 @@ describe("Google profile workspace", () => {
     render(<GBPManagement />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Showing Places data only");
     fireEvent.click(screen.getByRole("button", { name: "Profile" }));
-    expect(await screen.findByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Hours" }));
-    expect(await screen.findByRole("button", { name: "Save Hours" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Services" }));
-    expect(await screen.findByRole("button", { name: "Save Services" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getByText(/The saved profile could not be loaded, so saving is off/)).toBeInTheDocument();
     expect(calls.some((c) => c.method === "PUT")).toBe(false);
 
@@ -200,7 +200,7 @@ describe("Google profile workspace", () => {
       expect(calls.filter((c) => c.path === "/admin/reviews/gbp-locations")).toHaveLength(2),
     );
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Showing Places data only"));
-    expect(screen.getByRole("button", { name: "Save Services" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
   it("Sync All reports the locations that failed", async () => {

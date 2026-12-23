@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { reloadAdmin } from "../../lib/fieldViewRole";
 import { useId, useState, useSyncExternalStore } from "react";
-import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
+import { clearStaffDeviceData, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
 import { fieldViewReadiness, subscribeFieldViewReadiness } from "../../lib/fieldView";
 import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom";
 import {
@@ -17,7 +17,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useIsMobile from "../../hooks/useIsMobile";
 import { markUsageSource } from "../../lib/adminUsage";
 import { getAdminMobileMenu } from "../../config/adminNavigation";
-import { clearEmailDrafts } from "../../lib/emailDrafts";
+import { clearEmailDrafts, settleHeldEmail } from "../../lib/emailDrafts";
 import { clearLastAdminRoutes } from "../../lib/lastAdminRoute";
 import { clearScheduleSaveNotices } from "../../components/schedule/ScheduleSaveNotice";
 import { Switch, UiSurface } from "../../components/ui";
@@ -131,16 +131,16 @@ export default function MorePage() {
 
   if (!isMobile) return <Navigate to="/admin" replace />;
 
-  const handleLogout = () => {
-    const token = getAdminAuthToken();
-    void notifyServerLogout(token);
-    void releaseWebPushOnSignOut(token);
+  const handleLogout = async () => {
+    const emailSent = settleHeldEmail();
+    if (emailSent && !(await emailSent)) { navigate("/admin/email"); return; }
+    void notifyServerLogout();
+    void releaseWebPushOnSignOut();
     clearStaffDeviceData();
     clearEmailDrafts();
     clearLastAdminRoutes();
     clearScheduleSaveNotices();
-    localStorage.removeItem("waves_admin_token");
-    localStorage.removeItem("waves_admin_user");
+    ["waves_admin_token", "waves_admin_user"].forEach((key) => localStorage.removeItem(key));
     Promise.resolve(refetchFlags()).catch(() => {});
     navigate("/admin/login", { replace: true });
   };

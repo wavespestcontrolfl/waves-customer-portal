@@ -32,7 +32,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
     return { ok: true, json: async () => ({ templates: [], groups: [] }) };
   }));
   render(<EmailTemplatesPanelV2 />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send history" }));
+  fireEvent.click(await screen.findByRole("button", { name: "History" }));
   await screen.findByText("Synthetic delivery");
   expect(screen.queryByRole("button", { name: "Refresh" })).not.toBeInTheDocument();
   await act(async () => window.dispatchEvent(new Event("focus")));
@@ -40,7 +40,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
   await act(async () => finish({ ok: false, status: 503, json: async () => ({ error: "History unavailable" }) }));
   expect(await screen.findByRole("alert")).toHaveTextContent("History unavailable");
   expect(screen.getByText("Synthetic delivery")).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await act(async () => {});
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(reads).toBe(3);
@@ -48,7 +48,7 @@ it("refreshes send history without hiding it, and offers Retry after a failed ba
 
 it.each([
   {
-    button: "Send history",
+    button: "History",
     endpoint: "send-history",
     oldPayload: { messages: [{ id: "old-message", subject_snapshot: "Older history" }] },
     newPayload: { messages: [{ id: "new-message", subject_snapshot: "Newer history" }] },

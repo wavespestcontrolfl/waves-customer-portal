@@ -432,7 +432,7 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
     expect(screen.queryByText(/No rejected applications/)).not.toBeInTheDocument();
 
     rejectedFails = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText(/No rejected applications/)).toBeInTheDocument();
     expect(screen.queryByText('Failed to load applications')).not.toBeInTheDocument();
   });
@@ -443,7 +443,7 @@ describe('RecruitingPage — queue reads (audit R3)', () => {
     render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
 
     expect(await screen.findByText('Failed to load applications')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
     expect(screen.queryByText(/No new applications/)).not.toBeInTheDocument();
   });
 });
@@ -591,8 +591,8 @@ describe('RecruitingPage — the same person\'s other records (same phone number
     // Open applicant 1, start contact save, close the dialog before it settles.
     fireEvent.click(screen.getByRole('button', { name: 'Open the New record of Jordan Lee' }));
     await screen.findByRole('heading', { name: 'Jordan Lee, Technician' });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Save contact' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: 'Jordan Lee, Technician' })).not.toBeInTheDocument();
@@ -861,7 +861,7 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
       expect(last).toContain('q=Jordan');
     });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(search).toHaveValue('Jordan');
     expect(screen.getByRole('combobox', { name: 'Filter by role' })).toHaveValue('');
     expect(within(screen.getByRole('navigation', { name: 'Application status' })).getByRole('button', { name: /Reviewed/ })).toHaveAttribute('aria-current', 'page');

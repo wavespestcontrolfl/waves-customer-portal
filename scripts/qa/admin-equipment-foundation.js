@@ -1377,7 +1377,7 @@ async function writes(page, server, state, report, device) {
     .click();
   assert.equal(
     await page
-      .getByRole("button", { name: "Save Record", exact: true })
+      .getByRole("button", { name: "Save", exact: true })
       .isDisabled(),
     true,
   );
@@ -1394,7 +1394,7 @@ async function writes(page, server, state, report, device) {
     page,
     state,
     `POST /api/admin/equipment-maintenance/${id}/records`,
-    page.getByRole("button", { name: "Save Record", exact: true }),
+    page.getByRole("button", { name: "Save", exact: true }),
     async () => {
       assert.equal(
         await page.getByLabel("Task Name *", { exact: true }).inputValue(),
@@ -1407,7 +1407,7 @@ async function writes(page, server, state, report, device) {
       await shot(page, report, device + "-failed-maintenance-save",
         page.getByRole("alert").filter({ hasText: /Synthetic request failed|HTTP 503/ }));
       await shot(page, report, device + "-failed-maintenance-save-actions",
-        page.getByRole("button", { name: "Save Record", exact: true }));
+        page.getByRole("button", { name: "Save", exact: true }));
     },
     async () => {
       assert.equal(await page.getByRole("button", { name: "Cancel", exact: true }).isDisabled(), true);
@@ -1991,7 +1991,7 @@ async function readsAndNavigation(page, server, state, report, device) {
   await geometry(page, state, "calibrations-detail-error");
   state.failures.delete(`GET /api/admin/equipment-systems/${systemId}`);
   await calibrationAlert
-    .getByRole("button", { name: "Try again", exact: true })
+    .getByRole("button", { name: "Retry", exact: true })
     .click();
   await page.getByText("Current active calibration", { exact: true }).waitFor();
   await calibrationAlert.waitFor({ state: "hidden" });

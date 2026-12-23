@@ -44,7 +44,6 @@ import {
   Card,
   CardBody,
   Input,
-  Select,
   cn,
   SearchInput,
 } from "../../components/ui";
@@ -128,7 +127,7 @@ import SourceVisitLinks from "../../components/admin/SourceVisitLinks";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import { describeProcessResult } from "../../lib/callProcessResult";
-import { formatETDate, formatETDateOnly, formatETDateTime, formatETTime } from "../../lib/timezone";
+import { formatETDate, formatETDateTime, formatETTime } from "../../lib/timezone";
 import { hadConversation, isReallyMissed, isScreenAbandoned } from "./callClassification";
 
 // A 409 from the process route is the documented blocked-claim conflict and
@@ -162,27 +161,6 @@ function CallSortHeading({ field, label, sort, onChange }) {
       aria-label={`Sort by ${label.toLowerCase()}, ${next === "asc" ? "ascending" : "descending"}`}>
       {label}<Icon aria-hidden="true" size={14} />
     </button>
-  );
-}
-
-// The month's calls: new leads by source, then everyone else. Every call is in one of the two.
-function MonthSources({ title, sources }) {
-  if (!sources.length) return null;
-  const total = sources.reduce((sum, source) => sum + source.count, 0);
-  return (
-    <section className="mt-4">
-      <h4 className="m-0 flex items-baseline justify-between gap-3 pb-2 text-14 font-medium text-ink-primary">
-        {title}<span className="u-nums">{total}</span>
-      </h4>
-      <ul className="m-0 grid list-none gap-x-5 p-0 sm:grid-cols-2 lg:grid-cols-3">
-        {sources.map((source) => (
-          <li key={JSON.stringify([source.kind, source.label, source.detail])} className="flex min-w-0 items-center justify-between gap-3 border-t border-zinc-200 py-2">
-            <LeadSourceCell evidence={source} />
-            <span className="text-14 font-medium u-nums">{source.count}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
   );
 }
 
@@ -552,11 +530,6 @@ function routeFeedbackLabel(feedback) {
   return feedback.verdict === "accept" ? "Accepted" : "Marked wrong";
 }
 
-function percentLabel(value) {
-  const n = Number(value || 0);
-  return `${Math.round(n * 100)}%`;
-}
-
 // Notes and reminders staff spoke on a live call (server/services/live-call-spoken-notes.js, dark behind
 // GATE_CALL_SPOKEN_NOTES). Each block hides when empty; a reminder shows its due time in ET.
 export function SpokenNotesCard({ metadata }) {
@@ -656,7 +629,7 @@ export function SandyTransferCard({ handoff }) {
 
 // The Voicemail tab's own list (/ai/admin/calls?voicemail=1): every voicemail in the tab count's 30-day window
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
-// minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
+// minute while shown, so a return made anywhere (a text delivered after Text) moves its voicemail to Done.
 // Each load also re-reads the tab count (onLoaded: the page's /admin/voicemail/summary).
 function useVoicemailList(view, active, refreshKey, onLoaded) {
   const [list, setList] = useState({ rows: null, error: false, version: 0 });
@@ -667,7 +640,7 @@ function useVoicemailList(view, active, refreshKey, onLoaded) {
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0")
+    adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000")
       .then((d) => {
         if (!live) return;
         setList((prev) => ({ rows: d?.calls || [], error: false, version: prev.version + 1 }));
@@ -726,15 +699,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
-  const [currentMonth, setCurrentMonth] = useState(null);
   const [historySort, setHistorySort] = useState(receivedNewest);
   const [loadedSearch, setLoadedSearch] = useState("");
   const [sortedHistory, setSortedHistory] = useState(null);
-  const [routeCalibration, setRouteCalibration] = useState(null);
-  // The processing pipeline's live state (GET /admin/call-recordings/stats):
-  // what is running, what is stuck, what failed and will retry, what waits on
-  // the office — readable here instead of a SQL console.
-  const [pipeline, setPipeline] = useState(null);
   // Play-from-evidence: the intelligence panel names a moment (a quote's
   // diarized start_ms); the call's audio seeks there and plays through the
   // player's shared seekTo(seconds) handle (same handle the synced-transcript
@@ -892,32 +859,18 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     const q = callListQuery(search, limit);
     loadSeqRef.current += 1;
     const seq = loadSeqRef.current;
-    return Promise.allSettled([
-      adminFetch(`/ai/admin/calls${q}`),
-      adminFetch("/ai/admin/calls/route-calibration?days=30"),
-      adminFetch("/admin/call-recordings/stats"),
-    ])
-      .then(([callsResult, calibrationResult, statsResult]) => {
+    return adminFetch(`/ai/admin/calls${q}`)
+      .then((d) => {
         if (seq !== loadSeqRef.current) return; // superseded
-        if (callsResult.status !== "fulfilled") throw callsResult.reason;
-        const d = callsResult.value;
         setCalls(d.calls || []);
-        setCurrentMonth(d.current_month || null);
         setLoadedSearch(search);
         setCallsError(false);
         pinnedFetchRef.current = null;
-        if (calibrationResult.status === "fulfilled") {
-          setRouteCalibration(calibrationResult.value);
-        }
-        if (statsResult.status === "fulfilled" && statsResult.value && typeof statsResult.value === "object") {
-          setPipeline(statsResult.value);
-        }
         setLoading(false);
       })
       .catch(() => {
         if (seq !== loadSeqRef.current) return; // superseded
         setCallsError(true);
-        setCurrentMonth(null);
         setLoading(false);
       });
   };
@@ -928,7 +881,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     if (historySort === receivedNewest || loading || callsError) return;
     let active = true;
     const [field, order] = historySort.split("_");
-    const query = `${callListQuery(loadedSearch, listRef.current.limit)}&sort=${field}&order=${order}&include_month=0`;
+    const query = `${callListQuery(loadedSearch, listRef.current.limit)}&sort=${field}&order=${order}`;
     adminFetch(`/ai/admin/calls${query}`)
       .then((data) => { if (active) setSortedHistory({ sort: historySort, search: loadedSearch, rows: data.calls || [] }); })
       .catch(() => { if (active) setSortedHistory({ sort: historySort, search: loadedSearch, error: true }); });
@@ -1173,7 +1126,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   // so WorkQueue and CallLogTabV2 share identical missed-call filtering.
   const isAiHandled = (c) => c.answered_by === "ai_agent";
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
-  const answered = calls.filter(isAnswered).length;
   const missed = calls.filter(isReallyMissed).length;
   const voicemailList = useVoicemailList(view, active, calls, onVoicemailChange);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
@@ -1236,9 +1188,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                     <div className="text-14 text-ink-tertiary">{getCallPartyLine(c)} · {timeAgo(c.created_at)}</div>
                   </div>
                   <ActionSlider label="Voicemail actions" actions={[...(target ? [
-                    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call back", onClick: () => handleCallBack(c, true),
+                    { key: "call", label: callbackCallingId === c.id ? "Calling…" : "Call", onClick: () => handleCallBack(c, true),
                       disabled: !!callbackCallingId, title: "Call via Waves: rings your phone first, press 1 to connect" },
-                    { key: "text", label: "Text back", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
+                    { key: "text", label: "Text", onClick: () => handleTextBack(c), title: "Open SMS composer for this caller" },
                   ] : []), doneAction]} />
                 </div>
                 {c.recording_available && (
@@ -1275,113 +1227,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         <CallLogFilterBars
         callFilter={callFilter}
         setCallFilter={setCallFilter}
-        total={calls.length}
-        answered={answered}
         missed={missed}
-        callsError={callsError}
+        unavailable={callsError && calls.length === 0}
         />
-      <PhoneSectionDisclosure title="Call analytics & pipeline" currentMonth={currentMonth}>
-      <Card>
-        <CardBody>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="m-0 text-16 font-medium text-ink-primary">Inbound calls this month</h3>
-            {currentMonth && (
-              <span className="text-14 text-ink-secondary">
-                {formatETDateOnly(currentMonth.start, { month: "long", year: "numeric" })} · Eastern time
-              </span>
-            )}
-          </div>
-          {currentMonth ? (
-            <>
-              <p className="my-2 text-14 text-ink-primary"><strong className="font-medium u-nums">{currentMonth.total}</strong> inbound calls</p>
-              <MonthSources title="New-lead calls by source" sources={currentMonth.sources.filter((source) => source.segment === "new_lead")} />
-              <MonthSources title="All other calls" sources={currentMonth.sources.filter((source) => source.segment !== "new_lead")} />
-            </>
-          ) : (
-            <p className="mb-0 mt-2 text-14 text-ink-secondary">{loading ? "Loading monthly totals…" : "Monthly source totals unavailable."}</p>
-          )}
-        </CardBody>
-      </Card>
-      {pipeline && (
-        <Card>
-          <CardBody>
-            <div className="flex items-center gap-3 flex-wrap text-14 text-ink-secondary" data-testid="pipeline-health">
-              <span className="font-medium text-ink-primary">Pipeline</span>
-              <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.processing) || 0}</span> processing</span>
-              {/* Named for what the counter measures — claims whose heartbeat
-                  went quiet — not the watchdog's wider "stalled" (which also
-                  counts old NULL/pending rows); Codex #3733 P2. */}
-              <span className={Number(pipeline.stalledClaims) > 0 ? "text-warn-fg" : ""}><span className="font-mono u-nums">{Number(pipeline.stalledClaims) || 0}</span> stale claims</span>
-              <span className={Number(pipeline.failed) > 0 ? "text-warn-fg" : ""}><span className="font-mono u-nums">{Number(pipeline.failed) || 0}</span> failed ({Number(pipeline.retrying) || 0} retrying)</span>
-              <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.reviewOpen) || 0}</span> in review</span>
-              <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.parkedRecordings) || 0}</span> parked recordings</span>
-              {/* Mirrors the stall watchdog's eligibility: the metric counts
-                  a row still carrying audio AND a PAN-quarantined call whose
-                  masked transcript is still processable but has no audio (the
-                  r18 change). "with audio" would overclaim the quarantined
-                  case, so the label just says "unfinished" (Codex #3733 P2). */}
-              {pipeline.oldestUnfinishedMinutes != null && (
-                <span className={Number(pipeline.oldestUnfinishedMinutes) > 30 ? "text-warn-fg" : ""}>oldest unfinished <span className="font-mono u-nums">{Math.round(Number(pipeline.oldestUnfinishedMinutes))}</span> min</span>
-              )}
-              {pipeline.p50PassMs7d != null && (
-                <span>p50 pass <span className="font-mono u-nums">{Math.round(Number(pipeline.p50PassMs7d) / 1000)}</span> s (7d)</span>
-              )}
-            </div>
-          </CardBody>
-        </Card>
-      )}
-      {routeCalibration && (
-        <Card>
-          <CardBody>
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div>
-                <div className="text-16 font-medium text-ink-primary">
-                  Route calibration
-                </div>
-                <div className="text-14 text-ink-tertiary mt-0.5">
-                  Last {routeCalibration.windowDays || 30} days
-                  {routeCalibration.missingTable ? " · migration needed" : ""}
-                </div>
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                  <span className="text-14 text-ink-tertiary mr-2">Labels</span>
-                  <span className="text-14 font-mono u-nums text-ink-primary">
-                    {routeCalibration.total || 0}
-                  </span>
-                </div>
-                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                  <span className="text-14 text-ink-tertiary mr-2">Wrong</span>
-                  <span className="text-14 font-mono u-nums text-ink-primary">
-                    {routeCalibration.denied || 0} ({percentLabel(routeCalibration.denyRate)})
-                  </span>
-                </div>
-                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                  <span className="text-14 text-ink-tertiary mr-2">Right</span>
-                  <span className="text-14 font-mono u-nums text-ink-primary">
-                    {routeCalibration.accepted || 0}
-                  </span>
-                </div>
-              </div>
-            </div>
-            {(routeCalibration.byAction || []).length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {(routeCalibration.byAction || []).slice(0, 6).map((row) => (
-                  <div key={row.key} className="px-3 py-2 bg-white border-hairline border-zinc-200 rounded-md">
-                    <div className="text-14 text-ink-primary capitalize">
-                      {routeActionLabel(row.key)}
-                    </div>
-                    <div className="text-14 text-ink-tertiary">
-                      {row.denied || 0} wrong / {row.total || 0} labels
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardBody>
-        </Card>
-      )}
-      </PhoneSectionDisclosure>
         </>
       )}
       <PhoneSectionDisclosure title="Make a Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
@@ -1524,12 +1372,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
               onChange={(e) => setCallLogSearch(e.target.value)}
               className="w-full max-w-none md:max-w-[360px] md:min-w-[200px]"
             />
-            <Select aria-label="Sort call history" className="md:hidden" value={historySort} onChange={(e) => setHistorySort(e.target.value)}>
-              <option value="received_desc">Received · newest first</option>
-              <option value="received_asc">Received · oldest first</option>
-              <option value="source_asc">Source · A–Z</option>
-              <option value="source_desc">Source · Z–A</option>
-            </Select>
           </div>
           {historyError && (
             <ActionFeedback error onRetry={loadCalls} className="mb-3">
@@ -1655,7 +1497,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         so admins can re-run extraction on already-processed
                         rows. */}
                     {(c.twilio_call_sid || getCallBackTarget(c)) && (<>
-                      <div className="mt-1 ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+                      <div className="mt-1 max-md:-mx-2 md:ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                         {getCallBackTarget(c) && (
                           <>
                             <Button
@@ -1667,7 +1509,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             >
                               {callbackCallingId === c.id
                                 ? "Calling…"
-                                : "Call back"}
+                                : "Call"}
                             </Button>
                             <Button
                               variant="primary"
@@ -1675,7 +1517,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                               onClick={() => handleTextBack(c)}
                               title="Open SMS composer for this caller"
                             >
-                              Text back
+                              Text
                             </Button>
                           </>
                         )}

@@ -245,10 +245,10 @@ describe("Company facts tab", () => {
     });
     mount();
     await screen.findByText("Service area");
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Second page")).toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledWith(`/admin/company-facts?status=draft&limit=25&cursor=${encodeURIComponent("CURSOR 1/+=")}`);
-    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
   });
 
   it("adds a draft with the topic and wording, then shows it again", async () => {
@@ -258,7 +258,7 @@ describe("Company facts tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add draft" }));
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Service area" } });
     fireEvent.change(screen.getByLabelText(/The fact/), { target: { value: TEXT } });
-    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/company-facts", { method: "POST", body: JSON.stringify({ topic: "Service area", factText: TEXT }) }));
   });
 
@@ -340,12 +340,12 @@ describe("Company facts tab", () => {
     mount();
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(screen.getByRole("button", { name: "Save" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Nothing has changed yet.")).toBeInTheDocument();
     expect(patches).toEqual([]);
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Service area, renamed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches).toEqual([{ topic: "Service area, renamed", baseTextSha256: sha, baseUpdatedAt: "2026-11-25T15:00:00.000Z", expectStatus: "draft" }]));
   });
 
@@ -373,7 +373,7 @@ describe("Company facts tab", () => {
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Renamed" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     fireEvent.click(screen.getByRole("button", { name: "Approved" }));
     // The save has not answered yet, so the form still counts as unsaved typing.
     fireEvent.click(await screen.findByRole("button", { name: "Discard changes" }));
@@ -405,7 +405,7 @@ describe("Company facts tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
     await waitFor(() => expect(patches).toHaveLength(1));
     fireEvent.change(screen.getByLabelText(/Question it answers/), { target: { value: "New question" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1][1]).toEqual({ question: "New question", baseTextSha256: oldHash, baseUpdatedAt: "2026-11-25T15:00:00.000Z", expectStatus: "draft" });
   });
@@ -424,7 +424,7 @@ describe("Company facts tab", () => {
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/The fact/), { target: { value: "My own wording of it." } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(await screen.findByText(/Someone changed this wording/)).toBeInTheDocument();
     const differs = screen.getByLabelText("Fields that differ");
@@ -507,7 +507,7 @@ describe("Company facts tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Approved" }));
     expect(await screen.findByText(/Could not load the preview/)).toBeInTheDocument();
     expect(screen.queryByText(/not in this list/)).not.toBeInTheDocument();
-    expect(screen.getAllByRole("button", { name: "Try again" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Retry" }).length).toBeGreaterThan(0);
   });
 
   it("keeps every loaded page, and an open editor on an older card, when another card's action refreshes the list", async () => {
@@ -523,7 +523,7 @@ describe("Company facts tab", () => {
     adminFetch.mockImplementation(async (path, options) => { reads.push(path); return base(path, options); });
     mount();
     await screen.findByText("Topic A");
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     await screen.findByText("Topic B (page two)");
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[1]);
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Half-typed on page two" } });
@@ -532,7 +532,7 @@ describe("Company facts tab", () => {
     await waitFor(() => expect(reads.filter((path) => path.startsWith("/admin/company-facts?"))).toHaveLength(2));
     expect(screen.getByLabelText(/Topic/)).toHaveValue("Half-typed on page two");
     expect(screen.getByText("Topic A")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load" })).not.toBeInTheDocument();
   });
 
   it("keeps the list and an open editor when a quiet refresh fails", async () => {
@@ -568,7 +568,7 @@ describe("Company facts tab", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "My new topic" } });
     live.facts = []; // approved meanwhile: it is no longer a draft
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/changed state while you had it open/)).toBeInTheDocument();
     await waitFor(() => expect(patches).toHaveLength(1));
     expect(patches[0]).toMatchObject({ topic: "My new topic", expectStatus: "draft" });
@@ -585,7 +585,7 @@ describe("Company facts tab", () => {
     await screen.findByText("Topic A");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "My new topic" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("This draft was deleted. Your text is still here to copy.")).toBeInTheDocument();
     expect(screen.queryByText(/reloaded/)).not.toBeInTheDocument();
     expect(screen.getByLabelText(/Topic/)).toHaveValue("My new topic");
@@ -604,11 +604,11 @@ describe("Company facts tab", () => {
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "My topic" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/Someone changed this fact while you had it open/)).toBeInTheDocument();
     expect(screen.getByLabelText(/Owner's words/)).toHaveValue("the other admin's quote");
     expect(screen.getByLabelText(/Topic/)).toHaveValue("My topic");
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(patches).toHaveLength(2));
     expect(patches[1]).toMatchObject({ topic: "My topic", baseUpdatedAt: "2026-11-25T17:00:00.000Z" });
     expect(patches[1]).not.toHaveProperty("ownerWords");
@@ -648,7 +648,7 @@ describe("Company facts tab", () => {
     versionB = "2026-11-25T19:00:00.000Z";
     fireEvent.click(screen.getAllByRole("button", { name: "Check again" })[0]);
     await waitFor(() => expect(adminFetch.mock.calls.filter(([, o]) => o?.method === "PATCH")).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Discard this draft" })).getByRole("button", { name: "Discard" }));
     await waitFor(() => expect(deletes).toHaveLength(1));
     expect(deletes[0][1]).toEqual({ baseTextSha256: "b".repeat(64), baseUpdatedAt: "2026-11-25T15:00:00.000Z" });
   });
@@ -662,7 +662,7 @@ describe("Company facts tab", () => {
     mount();
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByText(/Someone changed this fact while you had it open/)).toBeInTheDocument();
     expect(screen.getByText("Service area")).toBeInTheDocument();
   });
@@ -680,7 +680,7 @@ describe("Company facts tab", () => {
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/Owner's words/), { target: { value: "my edited quote" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const differs = await screen.findByLabelText("Fields that differ");
     expect(differs).toHaveTextContent("Owner's words");
     expect(differs).toHaveTextContent("Saved now: the other admin's quote");
@@ -776,10 +776,10 @@ describe("Company facts tab", () => {
     book.C2 = { facts: [fact({ id: ID_B, topic: "Topic X" }), fact({ id: ID_Z, topic: "Topic Z" })], nextCursor: null };
     fireEvent.click(screen.getAllByRole("button", { name: "Check again" })[0]);
     await screen.findByText("Topic N");
-    fireEvent.click(await screen.findByRole("button", { name: "Load more" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Load" }));
     await screen.findByText("Topic Z");
     expect(screen.getAllByText("Topic X")).toHaveLength(1);
-    expect(screen.getAllByRole("button", { name: "Save changes" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Save" })).toHaveLength(1);
   });
 
   it("ignores Load more while a refresh runs, and the next Load more works after it", async () => {
@@ -800,13 +800,13 @@ describe("Company facts tab", () => {
     hold = true;
     fireEvent.click(screen.getAllByRole("button", { name: "Check again" })[0]);
     await waitFor(() => expect(listReads).toHaveLength(1)); // the refresh is in flight
-    expect(screen.getByRole("button", { name: "Load more" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    expect(screen.getByRole("button", { name: "Load" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(listReads).toHaveLength(1); // no cursor read was started
     hold = false;
     release();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Load more" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Topic Late")).toBeInTheDocument();
   });
 
@@ -824,14 +824,14 @@ describe("Company facts tab", () => {
     mount();
     await screen.findByText("Topic A");
     hold = true;
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load" })).toBeInTheDocument());
     release();
     await new Promise((resolve) => setTimeout(resolve, 50));
     // The refresh won: page one with its own cursor, and the slow page was not added behind its back.
     expect(screen.queryByText("Topic Slow Page")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Load more" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Load" })).toBeInTheDocument();
   });
 
   it("closes the discard confirmation and refreshes the card when the discard is refused as stale", async () => {
@@ -847,7 +847,7 @@ describe("Company facts tab", () => {
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     reads.length = 0;
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByText(/The wording changed after you opened it/)).toBeInTheDocument();
     expect(screen.queryByText("Discard this draft for good?")).not.toBeInTheDocument();
     await waitFor(() => expect(reads.length).toBeGreaterThan(0));
@@ -869,7 +869,7 @@ describe("Company facts tab", () => {
     await screen.findByText("Service area");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     reads.length = 0;
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(await screen.findByText(message)).toBeInTheDocument();
     expect(screen.queryByText("Discard this draft for good?")).not.toBeInTheDocument();
     await waitFor(() => expect(reads.length).toBeGreaterThan(0));
@@ -903,7 +903,7 @@ describe("Company facts tab", () => {
     const showFeedback = mount();
     await screen.findByText("Topic A");
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
-    fireEvent.click(screen.getByRole("button", { name: "Discard draft" })); // the request is now in flight
+    fireEvent.click(screen.getByRole("button", { name: "Discard" })); // the request is now in flight
     fireEvent.click(screen.getByRole("button", { name: "Keep" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     fireEvent.change(screen.getByLabelText(/Topic/), { target: { value: "Typed since" } });
@@ -944,12 +944,12 @@ describe("Company facts tab", () => {
     // The question has its own line; its two answers share the row under it, and the yellow one names the action.
     fireEvent.click(screen.getByRole("button", { name: "Discard" }));
     expect(screen.getByText("Discard this draft for good?").tagName).toBe("P");
-    expect(row("Discard this draft").map((button) => button.textContent)).toEqual(["Discard draft", "Keep"]);
+    expect(row("Discard this draft").map((button) => button.textContent)).toEqual(["Discard", "Keep"]);
     expect(yellow(row("Discard this draft"))).toEqual([true, false]);
     fireEvent.click(screen.getByRole("button", { name: "Keep" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(row("Fact form actions").map((button) => button.textContent)).toEqual(["Save changes", "Cancel"]);
+    expect(row("Fact form actions").map((button) => button.textContent)).toEqual(["Save", "Cancel"]);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Approved" }));

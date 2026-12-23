@@ -57,17 +57,23 @@ function mountAssets(role = 'admin') {
     <Route element={<Shell role={role} />}><Route path="/" element={<EquipmentPage />} /></Route>
   </Routes></MemoryRouter>);
 }
-const cardOf = (name) => screen.getByText(name).closest('[class*="p-4"]');
+// The row, opened: its details and Edit show after a tap.
+const cardOf = (name) => {
+  const row = screen.getByText(name).closest('li');
+  const closed = within(row).queryByRole('button', { expanded: false });
+  if (closed) fireEvent.click(closed);
+  return row;
+};
 
 describe('assets custody', () => {
   it('shows the tag, the truck and the holder on the card', async () => {
     mountAssets();
     const card = within(cardOf(await screen.findByText(TOOL.name) && TOOL.name));
-    expect(card.getByText('T-001 · Truck: Synthetic truck · Holder: Synthetic tech')).toBeInTheDocument();
+    for (const text of ['T-001', 'Synthetic truck', 'Synthetic tech']) expect(card.getByText(text)).toBeInTheDocument();
     expect(card.getByText('7/10')).toBeInTheDocument();
     expect(card.getByText('van')).toBeInTheDocument();
     // A row on no truck with no holder carries no custody line.
-    expect(within(cardOf(LOOSE.name)).queryByText(/Truck:|Holder:/)).not.toBeInTheDocument();
+    expect(within(cardOf(LOOSE.name)).queryByText(/^(Truck|Holder)$/)).not.toBeInTheDocument();
   });
 
   it('filters one truck or the rows on no truck', async () => {
@@ -138,7 +144,8 @@ describe('assets custody', () => {
 
   it('a technician sees the custody line but never loads the holder list', async () => {
     mountAssets('technician');
-    expect(await screen.findByText('T-001 · Truck: Synthetic truck · Holder: Synthetic tech')).toBeInTheDocument();
+    await screen.findByText(TOOL.name);
+    for (const text of ['T-001', 'Synthetic truck', 'Synthetic tech']) expect(within(cardOf(TOOL.name)).getByText(text)).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/timetracking/technicians'))).toBe(false);
   });
 });

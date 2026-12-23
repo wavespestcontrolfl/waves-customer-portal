@@ -6,7 +6,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
-  default: ({ sections, activeKey, onSectionChange, ariaLabel, action, actions }) => {
+  default: ({ sections, activeKey, onSectionChange, ariaLabel, secondarySections = [], secondaryActiveKey, onSecondaryChange, secondaryAriaLabel, action, actions }) => {
     const resolvedActions = actions?.length ? actions : [action].filter(Boolean);
     return (
       <div>
@@ -33,6 +33,15 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
             </button>
           ))}
         </nav>
+        {secondarySections.length > 0 && (
+          <nav aria-label={secondaryAriaLabel}>
+            {secondarySections.map(({ key, label }) => (
+              <button key={key} type="button" aria-current={secondaryActiveKey === key ? "page" : undefined} onClick={() => onSecondaryChange(key)}>
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
     );
   },
@@ -102,7 +111,7 @@ describe("ServiceLibraryPage hub", () => {
     fireEvent.click(await screen.findByText(service.name));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Renamed Service" } });
     if (editDuration) fireEvent.change(screen.getByRole("spinbutton", { name: "Duration (min)" }), { target: { value: "40" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true));
     const [url, options] = fetch.mock.calls.find(([, options]) => options?.method === "PUT");
     expect(url).toBe("/api/admin/services/fixture-service");
@@ -148,7 +157,7 @@ describe("ServiceLibraryPage hub", () => {
     expect(from).toHaveAccessibleDescription("Changing any box sets all of them by hand.");
 
     fireEvent.click(screen.getByRole("checkbox", { name: "Customer signature" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([, options]) => options?.method === "PUT")).toBe(true));
     const [, options] = fetch.mock.calls.find(([, options]) => options?.method === "PUT");
     const sent = JSON.parse(options.body);
@@ -157,21 +166,22 @@ describe("ServiceLibraryPage hub", () => {
   });
 
   it.each([
-    ["tab=mixing", "mixing", "Mixing"],
-    ["tab=mix-safety", "mix-safety", "Mix safety"],
-    ["tab=truck-cards", "truck-cards", "Truck cards"],
+    ["tab=mixing", "mixing", "Mixing", "Calculator"],
+    ["tab=mix-safety", "mix-safety", "Mix safety", "Safety"],
+    ["tab=truck-cards", "truck-cards", "Truck cards", "Cards"],
     // Links saved before the treatment screens had their own tabs.
-    ["tab=protocols", "mixing", "Mixing"],
-    ["tab=protocols&protocolTab=mixing", "mixing", "Mixing"],
-    ["tab=protocols&protocolTab=mix-safety", "mix-safety", "Mix safety"],
-    ["tab=protocols&protocolTab=truck-cards", "truck-cards", "Truck cards"],
+    ["tab=protocols", "mixing", "Mixing", "Calculator"],
+    ["tab=protocols&protocolTab=mixing", "mixing", "Mixing", "Calculator"],
+    ["tab=protocols&protocolTab=mix-safety", "mix-safety", "Mix safety", "Safety"],
+    ["tab=protocols&protocolTab=truck-cards", "truck-cards", "Truck cards", "Cards"],
     ...["overview", "products", "bridges", "audit", "readiness", "gates", "calibration", "unknown"]
-      .map((screenKey) => [`tab=protocols&protocolTab=${screenKey}`, "mixing", "Mixing"]),
-  ])("opens ?%s on the %s screen and reports that screen as viewed", async (query, key, label) => {
+      .map((screenKey) => [`tab=protocols&protocolTab=${screenKey}`, "mixing", "Mixing", "Calculator"]),
+  ])("opens ?%s on the %s screen and reports that screen as viewed", async (query, key, screenName, label) => {
     trackAdminPageView.mockClear();
     renderServices(`/admin/service-library?${query}`);
 
-    expect(await screen.findByText(`${label} screen`)).toBeInTheDocument();
+    expect(await screen.findByText(`${screenName} screen`)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Mixing" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-current", "page");
     expect(trackAdminPageView.mock.calls.map(([view]) => view.search)).toEqual([`?tab=${key}`]);
   });
@@ -184,14 +194,14 @@ describe("ServiceLibraryPage hub", () => {
 
   it("shows every area as a tab that menu search also finds, and switches without dropping unrelated query context", async () => {
     renderServices("/admin/service-library?source=settings&tab=protocols&protocolTab=audit");
-    const tabs = ["Catalog", "Mixing", "Mix safety", "Truck cards", "Discounts"];
+    const tabs = ["Catalog", "Mixing", "Safety", "Cards", "Discounts"];
     for (const name of tabs) {
       expect(screen.getByRole("button", { name })).toBeInTheDocument();
       const found = searchAdminWorkspacePages(getAdminWorkspaceGroups("admin"), name).map((page) => page.id);
       expect(found, `menu search for ${name}`).toContain("services");
     }
 
-    fireEvent.click(screen.getByRole("button", { name: "Truck cards" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cards" }));
     expect(await screen.findByText("Truck cards screen")).toBeInTheDocument();
     expect(screen.getByTestId("location-search").textContent).toBe("?source=settings&tab=truck-cards");
 
@@ -258,11 +268,11 @@ describe("ServiceLibraryPage hub", () => {
     );
     renderServices();
     fireEvent.click(await screen.findByText(service.name));
-    expect(screen.getByRole("button", { name: "Save Changes" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Renamed Service" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     expect(
       await screen.findByRole("button", { name: "Saving..." }),
@@ -311,14 +321,14 @@ describe("ServiceLibraryPage hub", () => {
     // An open rule has Back, not a second way to add one.
     expect(headerAction("Add Rule")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Mix safety" }));
+    fireEvent.click(screen.getByRole("button", { name: "Safety" }));
     expect(await screen.findByText("Mix safety screen")).toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=mix-safety");
 
     // Another tab takes the open rule out of the link.
     fireEvent.click(headerAction("Add Rule"));
     await screen.findByText("Mix safety screen, rule new");
-    fireEvent.click(screen.getByRole("button", { name: "Truck cards" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cards" }));
     expect(await screen.findByText("Truck cards screen")).toBeInTheDocument();
     expect(headerAction("Add Rule")).not.toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=truck-cards");

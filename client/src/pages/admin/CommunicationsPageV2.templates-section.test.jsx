@@ -46,14 +46,14 @@ it.each([
   ["#tab=templates&key=bill_late", "Text"],
   ["#tab=email_templates", "Email"],
   ["#tab=email_templates&view=nonsense", "Email"],
-  ["#tab=email_templates&view=history", "Send history"],
+  ["#tab=email_templates&view=history", "History"],
   ["#tab=events", "Automations"],
 ])("%s opens Templates on %s", async (hash, view) => {
   open(hash);
   await waitFor(() => expect(current("Template views")).toBe(view));
   expect(current("Messages section")).toBe("Templates");
   expect(row("Template views").getAllByRole("button").map((b) => b.textContent))
-    .toEqual(["Text", "Email", "Automations", "Send history", "Issues", "Suppressions", "Deliverability"]);
+    .toEqual(["Text", "Email", "Automations", "History", "Issues", "Suppressions", "Deliverability"]);
   if (hash.includes("key=")) expect(await screen.findByRole("textbox")).toHaveValue("Synthetic");
 });
 
@@ -61,7 +61,7 @@ it("goes from any view to any other, naming it in the address, and drops the row
   open("#tab=templates&key=bill_late");
   await screen.findByRole("button", { name: "Open Late bill" });
   const pick = (name) => fireEvent.click(row("Template views").getByRole("button", { name }));
-  pick("Send history");
+  pick("History");
   expect(await screen.findByText("Synthetic delivery")).toBeInTheDocument();
   expect(address()).toBe("#tab=email_templates&view=history");
   pick("Email");

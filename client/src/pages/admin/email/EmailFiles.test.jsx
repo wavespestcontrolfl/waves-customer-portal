@@ -18,6 +18,9 @@ import { EMPTY_COMPOSE, clearEmailDrafts, loadEmailDrafts } from "../../../lib/e
 import { AttachButton, FileList } from "./EmailFiles";
 import useEmailEditor from "./useEmailEditor";
 
+// Leaving the page sends a held email at once, as at the end of the undo wait.
+const skipUndo = () => window.dispatchEvent(new Event("pagehide"));
+
 const email = { id: "e1", gmail_thread_id: "t1", from_address: "pat@example.com", subject: "Quote" };
 const stored = { id: "f1", name: "plan.pdf", size: 2048 };
 const reply = (status, body) => ({ ok: status < 300, status, json: () => Promise.resolve(body) });
@@ -34,8 +37,8 @@ const sent = (path) => JSON.parse(adminFetch.mock.calls.find(([url]) => url.ends
 
 beforeEach(() => {
   clearEmailDrafts(); sessionStorage.clear(); uploads = [];
-  adminFetch.mockImplementation((url, options) => (url.endsWith("/files")
-    ? new Promise((resolve) => uploads.push({ resolve, options }))
+  adminFetch.mockImplementation((url, options) => (/\/files(\/video)?$/.test(url)
+    ? new Promise((resolve) => uploads.push({ url, resolve, options }))
     : Promise.resolve(reply(200, { success: true, messageId: "m1" }))));
 });
 afterEach(() => { cleanup(); adminFetch.mockReset(); });
@@ -49,7 +52,7 @@ it("a picked file uploads, shows its size, goes with the reply, and shows in the
   expect(screen.getByText("(2 KB)")).toBeTruthy();
   let shown;
   await edit(() => editor.setReplyDraft("e1", "Here it is."));
-  await edit(() => editor.handleReply(email, async (_, row) => { shown = row; }));
+  await edit(() => skipUndo(editor.handleReply(email, async (_, row) => { shown = row; })));
   expect(sent("send")).toMatchObject({ body: "Here it is.", fileIds: ["f1"] });
   expect(shown.attachments).toEqual([{ id: "f1", filename: "plan.pdf", size_bytes: 2048 }]);
   expect(screen.queryByRole("list")).toBeNull();
@@ -77,17 +80,18 @@ it("a refused file says why and holds the send until it is dismissed", async () 
 
 it("a file that would pass the limit is refused before it uploads, and the ones that fit stay", async () => {
   render(<Screen />);
-  await pick(file("a.mov", 10e6), file("b.mov", 10e6), file("c.pdf"));
-  await finish(0, reply(201, { file: { id: "a", name: "a.mov", size: 10e6 } }));
-  expect(screen.getByRole("alert").textContent).toBe("Not attached: b.mov. Attachments can add up to 18 MB at most.");
-  expect(uploads.map(({ options }) => options.body.get("file").name)).toEqual(["a.mov", "c.pdf"]);
+  await pick(file("a.zip", 10e6), file("b.zip", 10e6), file("c.pdf"));
+  await finish(0, reply(201, { file: { id: "a", name: "a.zip", size: 10e6 } }));
+  expect(screen.getByRole("alert").textContent).toBe("Not attached: b.zip. Attachments can add up to 18 MB at most.");
+  expect(uploads.map(({ options }) => options.body.get("file").name)).toEqual(["a.zip", "c.pdf"]);
 });
 
 it("two picks in a row share one limit", async () => {
   render(<Screen />);
-  await pick(file("a.mov", 10e6));
-  await pick(file("b.mov", 10e6));
-  expect(screen.getByRole("alert").textContent).toContain("Not attached: b.mov.");
+  await pick(file("a.zip", 10e6));
+  await pick(file("b.zip", 10e6));
+  await finish(0, reply(201, { file: { ...stored, size: 10e6 } }));
+  expect(screen.getByRole("alert").textContent).toContain("Not attached: b.zip.");
   expect(uploads).toHaveLength(1);
 });
 
@@ -125,6 +129,47 @@ it.each([
   expect(uploads[0].options.body.get("file").name).toBe(original.name);
   await finish(0, reply(201, { file: { id: "o1", name: original.name, size: original.size } }));
   expect(editor.composeForm.files).toEqual([{ id: "o1", name: original.name, size: original.size }]);
+});
+
+it("a big video goes up in parts, comes back smaller, and leaves room for what is already attached", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file("plan.pdf", 8e6), file("clip.MOV", 40e6));
+  await finish(0, reply(201, { file: { ...stored, size: 8e6 } }));
+  expect(screen.getByText("Making the video smaller…")).toBeTruthy();
+  for (const index of [1, 2, 3]) await finish(index, reply(201, { file: { id: `part${index}`, name: "clip.MOV", size: 1 } }));
+  expect(uploads[4].url).toMatch(/files\/video$/);
+  expect(JSON.parse(uploads[4].options.body)).toEqual({ parts: ["part1", "part2", "part3"], name: "clip.MOV", room: 18 * 1024 * 1024 - 8e6 });
+  await finish(4, reply(200, { file: { id: "v1", name: "clip.mp4", size: 5 * 1024 * 1024 } }));
+  expect(screen.getByText("(5.0 MB, was 38.1 MB)")).toBeTruthy();
+  await edit(() => editor.setReplyDraft("e1", "Here"));
+  await edit(() => skipUndo(editor.handleReply(email, async () => {})));
+  expect(sent("send").fileIds).toEqual(["f1", "v1"]);
+});
+
+it("a file picked while a video is made smaller waits, then gets only the room the video left", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file("clip.mov", 5e6));
+  await finish(0, reply(201, { file: { id: "part1", name: "clip.mov", size: 1 } }));
+  await pick(file("plan.pdf", 10e6));
+  expect(uploads).toHaveLength(2);
+  await finish(1, reply(200, { file: { id: "v1", name: "clip.mp4", size: 10e6 } }));
+  expect(uploads).toHaveLength(2);
+  expect(screen.getByRole("alert").textContent).toMatch(/plan.pdf. Attachments can add up to 18 MB/);
+  expect(editor.filesOf("e1").map(({ id }) => id)).toEqual(["v1"]);
+});
+
+it("a video refused or cut off says why, and one over the limit never uploads", async () => {
+  render(<Screen replyId="e1" />);
+  await pick(file("long.mp4", 5e6));
+  await finish(0, reply(201, { file: { id: "part1", name: "long.mp4", size: 1 } }));
+  await finish(1, reply(200, { error: "This video is too long to email." }));
+  expect(screen.getByRole("alert").textContent).toMatch(/long.mp4. This video is too long/);
+  await pick(file("cut.mp4", 20e6));
+  await finish(2, reply(502, null));
+  expect(uploads).toHaveLength(3);
+  await pick(file("huge.mov", 400e6));
+  expect(uploads).toHaveLength(3);
+  expect(screen.getByText(/A video can be up to 320.0 MB/)).toBeTruthy();
 });
 
 it("a reload keeps the files, and removing Cc and Bcc keeps them too", async () => {
@@ -181,7 +226,7 @@ it("a file added after an unconfirmed reply stays when that reply is marked as s
   render(<Screen replyId="e1" />);
   await edit(() => editor.setReplyDraft("e1", "Yes."));
   adminFetch.mockImplementationOnce(() => Promise.reject(new Error("offline")));
-  await edit(() => editor.handleReply(email, async () => {}));
+  await edit(() => skipUndo(editor.handleReply(email, async () => {})));
   await pick(file());
   await finish(0, reply(201, { file: stored }));
   await edit(() => editor.reconcileSend("reply:e1", "sent"));
@@ -191,9 +236,9 @@ it("a file added after an unconfirmed reply stays when that reply is marked as s
 
 const lost = () => Promise.reject(new Error("offline"));
 const answers = {
-  "sent normally": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), answer: { success: true, messageId: "m1" } },
+  "sent normally": { path: "/send", go: (id) => (id ? skipUndo(editor.handleReply(email, async () => {})) : skipUndo(editor.handleComposeSend(async () => {}))), answer: { success: true, messageId: "m1" } },
   scheduled: { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), answer: { success: true, scheduled: { status: "scheduled" } } },
-  "marked as sent": { path: "/send", go: (id) => (id ? editor.handleReply(email, async () => {}) : editor.handleComposeSend(async () => {})), then: (id) => editor.reconcileSend(id ? "reply:e1" : "compose", "sent") },
+  "marked as sent": { path: "/send", go: (id) => (id ? skipUndo(editor.handleReply(email, async () => {})) : skipUndo(editor.handleComposeSend(async () => {}))), then: (id) => editor.reconcileSend(id ? "reply:e1" : "compose", "sent") },
   "found under Scheduled": { path: "/schedule", go: (id) => (id ? editor.handleReplySchedule(email, "2027-01-05T09:00") : editor.handleComposeSchedule("2027-01-05T09:00")), then: (id) => editor.confirmScheduleChecked(id), check: { success: true, scheduled: { status: "sent", to: "sam@example.com", subject: "Plan", draftText: "Here" } } },
   "found in Sent": { go: (id) => editor.restoreScheduledDraft({ id: "s1", mayHaveSent: true, replyEmailId: id, to: "sam@example.com", subject: "Plan", draftText: "Here" }), then: (id) => editor.resolveSentCheck(id, true), check: { success: true } },
 };
@@ -225,7 +270,7 @@ it.each(cases)("a file still uploading keeps the draft of an email %s (reply: %s
 });
 
 it.each(cases)("a refused file does not keep the draft of an email %s (reply: %s)", async (how, id) => {
-  await leave(how, id, () => pick(file("tour.mov", 19 * 1024 * 1024)));
+  await leave(how, id, () => pick(file("tour.zip", 19 * 1024 * 1024)));
   expect(textOf(id)).toBe("");
   expect(editor.uploadsOf(id)).toEqual([]);
 });

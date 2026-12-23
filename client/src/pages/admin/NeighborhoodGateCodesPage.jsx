@@ -145,7 +145,7 @@ function EntryRow({ entry, busyKey, editing, formError, onAction, onEdit, onCanc
       <EntryForm
         idPrefix={`edit-${entry.id}`}
         initial={formFromEntry(entry)}
-        submitLabel="Save changes"
+        submitLabel="Save"
         busy={busy}
         error={formError}
         onSubmit={(body) => onSaveEdit(entry, body)}
@@ -526,12 +526,12 @@ function gateCodeSections({ onlyNeighborhood, unplaced, unplacedFailed, tab, fou
   return [
     { key: "neighborhoods", label: "Neighborhoods" },
     ...(!onlyNeighborhood ? [
-      { key: "needs_confirm", label: "Needs confirm" },
-      { key: "missing_codes", label: "Missing codes" },
+      { key: "needs_confirm", label: "Review" },
+      { key: "missing_codes", label: "Missing" },
     ] : []),
-    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Homes not placed (${unplaced.length})` : "Homes not placed" }] : []),
-    { key: "gates", label: "Entrances & exits" },
-    ...(found.available ? [{ key: "found", label: `Found in messages (${found.total})` }] : []),
+    ...(showUnplacedTab ? [{ key: "unplaced", label: unplaced.length ? `Unplaced (${unplaced.length})` : "Unplaced" }] : []),
+    { key: "gates", label: "Entrances" },
+    ...(found.available ? [{ key: "found", label: `Found (${found.total})` }] : []),
   ];
 }
 

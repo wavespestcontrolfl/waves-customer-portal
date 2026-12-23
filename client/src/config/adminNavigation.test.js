@@ -32,7 +32,9 @@ describe("grouped workspaces (5 flat groups)", () => {
     ]) {
       expect(searchAdminWorkspacePages(admin, query).map((item) => item.id), query).toContain(id);
     }
-    expect(searchAdminWorkspacePages(admin, 'accounting').map((item) => item.id)).toEqual(['banking', 'taxes', 'books']);
+    expect(searchAdminWorkspacePages(admin, 'accounting').map((item) => item.id)).toEqual(['banking', 'taxes']);
+    // Hidden from every menu (owner 2026-12-23); its address still opens.
+    expect(searchAdminWorkspacePages(admin, 'Ledger')).toEqual([]);
     const tech = getAdminWorkspaceGroups('technician', { agent_estimate: true });
     expect(searchAdminWorkspacePages(tech, 'Sales')).toEqual([]);
     expect(searchAdminWorkspacePages(tech, 'Contracts')).toEqual([]);
@@ -101,17 +103,26 @@ describe("getAdminMobileTabs", () => {
 });
 
 describe("getAdminMobileMenu", () => {
-  it("groups every non-tab admin destination into 5 business groups and System with no Quick access list", () => {
+  it("groups every non-tab admin destination into 4 business groups and System with no Quick access list", () => {
     const menu = getAdminMobileMenu("admin");
     expect(menu.quickAccess).toBeUndefined();
-    expect(menu.businessGroups.map(({ id }) => id)).toEqual(["money", "fieldOps", "salesExtras", "growth", "team"]);
+    expect(menu.businessGroups.map(({ id }) => id)).toEqual(["money", "fieldOps", "growth", "team"]);
     expect(menu.businessGroups.find(({ id }) => id === "money").items.map(({ id }) => id)).toEqual([
-      "invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books",
+      "invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes",
     ]);
     expect(menu.businessGroups.find(({ id }) => id === "fieldOps").items.map(({ id }) => id)[0]).toBe("today");
-    expect(menu.businessGroups.find(({ id }) => id === "salesExtras").items.map(({ id }) => id)).not.toContain("pipeline");
-    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff", "recruiting"]);
+    expect(menu.businessGroups.find(({ id }) => id === "team").items.map(({ id }) => id)).toEqual(["staff", "contracts"]);
     expect(menu.systemLinks.map(({ id }) => id)).toEqual(["agents", "settings"]);
+  });
+
+  it("puts each phone Menu page under the same group name as the desktop sidebar", () => {
+    const desktop = getAdminWorkspaceGroups("admin").filter(({ id }) => id !== "daily");
+    const desktopGroupOf = Object.fromEntries(desktop.flatMap(({ label, items }) => items.map(({ id }) => [id, label])));
+    const phone = getAdminMobileMenu("admin").businessGroups;
+    expect(phone.map(({ label }) => label)).toEqual(desktop.map(({ label }) => label));
+    for (const { label, items } of phone) {
+      for (const { id } of items) if (desktopGroupOf[id]) expect([id, label]).toEqual([id, desktopGroupOf[id]]);
+    }
   });
 
   it("filters out all admin-only groups and links for a technician", () => {
@@ -180,10 +191,10 @@ describe("admin navigation registry", () => {
     const owner = getAdminWorkspaceGroups("admin", { agent_estimate: true });
     expect(owner.map(({ id, items }) => ({ id, itemIds: items.map((item) => item.id) }))).toEqual([
       { id: "daily", itemIds: ["alerts", "today", "schedule", "communications", "pipeline", "customers", "dashboard"] },
-      { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
+      { id: "money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes"] },
       { id: "fieldOps", itemIds: ["jobs", "assessments", "services", "pricing", "equipment", "inventory", "compliance", "knowledge"] },
-      { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
-      { id: "teamSystem", itemIds: ["staff", "recruiting", "contracts", "agents", "settings"] },
+      { id: "growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids"] },
+      { id: "teamSystem", itemIds: ["staff", "contracts", "agents", "settings"] },
     ]);
   });
 

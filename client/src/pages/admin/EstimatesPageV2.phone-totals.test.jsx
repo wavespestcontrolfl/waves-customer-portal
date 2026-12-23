@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The desktop pipeline totals on a phone: the same numbers from the same rows, loaded only when opened.
+// Quote totals and the one row of lists, the same on a computer and a phone. Totals load only when opened.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -90,7 +90,9 @@ const cards = (root) => ["Pipeline value", "Avg ticket", "Offer acceptance", "MR
 
 it("shows the desktop's numbers on a phone, archived wins included", async () => {
   await renderList(1440);
-  const desktop = [...cards(screen), ...funnel(screen)];
+  openTotals();
+  await totals().findByText("Pipeline value");
+  const desktop = [...cards(totals()), ...funnel(totals())];
   expect(desktop.join(" ")).toContain("$100 MRR added"); // 70 open + 30 archived
   cleanup();
   await renderList(390);
@@ -101,8 +103,21 @@ it("shows the desktop's numbers on a phone, archived wins included", async () =>
   expect(totals().getByText("Source card")).toBeInTheDocument();
 });
 
-it("loads the totals only when they are opened", async () => {
-  await renderList(390);
+it.each([1440, 390])("shows the same eight lists at %ipx, which stay on screen while a list loads", async (width) => {
+  await renderList(width);
+  const row = () => within(screen.getByRole("group", { name: "Estimate list" })).getAllByRole("button");
+  expect(row().map((b) => b.textContent)).toEqual([
+    "All (4)", "Drafts (0)", "Call today (0)", "Awaiting (2)", "Reason (0)", "Won (2)", "Lost (1)", "Archived",
+  ]);
+  fireEvent.click(row()[6]);
+  expect(screen.getByText("Loading estimates…")).toBeInTheDocument();
+  expect(row()[6]).toHaveAttribute("aria-pressed", "true");
+  await screen.findByText("Fixture lost-1");
+  expect(screen.queryByText("Fixture sent-1")).toBeNull();
+});
+
+it.each([1440, 390])("loads the totals only when they are opened at %ipx", async (width) => {
+  await renderList(width);
   expect(totals().getByRole("button", { name: "Quote totals" })).toHaveAttribute("aria-expanded", "false");
   expect(archivedWinReads).toBe(1); // the list's own load
   openTotals();
@@ -132,6 +147,17 @@ it("keeps the same totals while the phone list shows Archived", async () => {
   expect(cards(totals())[0]).toContain("2 open");
 });
 
+it("(desktop) a tile outside the row is named, with a way back", async () => {
+  const { container } = await renderList(1440);
+  openTotals();
+  await totals().findByText("Pipeline value");
+  fireEvent.click(totals().getByRole("button", { name: /^Sent / }));
+  await waitFor(() => expect(rowIds(container)).toEqual(["sent-1", "sent-2"]));
+  expect(totals().getByText("Showing: Sent")).toBeInTheDocument();
+  fireEvent.click(totals().getByRole("button", { name: "Show all" }));
+  await waitFor(() => expect(rowIds(container)).toHaveLength(4));
+});
+
 it("a tile closes the totals, clears the date filter and lists exactly its quotes, named with a way back", async () => {
   const { container } = await renderList(390);
   fireEvent.click(screen.getAllByRole("button", { name: /^Date/ })[0]);
@@ -156,7 +182,7 @@ it("a failed load says so and retries; a capped load says the totals may be low"
   expect(totals().queryByText("Pipeline value")).toBeNull();
   failTotals = false;
   truncated = true;
-  fireEvent.click(totals().getByRole("button", { name: "Try again" }));
+  fireEvent.click(totals().getByRole("button", { name: "Retry" }));
   await totals().findByText("Pipeline value");
   expect(totals().getByText(/these KPIs may undercount/)).toBeInTheDocument();
 });

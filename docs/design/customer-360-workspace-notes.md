@@ -1,12 +1,12 @@
 # Customer workspace
 
-[Customers](../../client/src/pages/admin/CustomersPageV2.jsx) opens the directory at `/admin/customers`. Selecting a record sets `customerId`. Preserve the list search and filters when returning through All customers. Older links with `tableControls=0`, `customer360=workspace` or `customer360=overlay` open the same directory and full-page record.
+[Customers](../../client/src/pages/admin/CustomersPageV2.jsx) opens the directory at `/admin/customers`. Selecting a record sets `customerId`. Preserve the selected list and search when returning through All customers. Older links with `tableControls=0`, `customer360=workspace` or `customer360=overlay` open the same directory and full-page record.
 
 Phone and desktop share the [New customer dialog](../../client/src/components/admin/NewCustomerDialog.jsx). Opening `/admin/customers/new` shows that form directly. Cancel returns to the directory. A successful save opens the returned customer ID. Keep any prefilled details and show a failed save in the open form.
 
 ## Opening and leaving a record
 
-- Open a filtered list with `?healthRisk=at_risk` or `?homeNotes=missing`. Keep the filter when adding or removing `customerId`. A fresh link to the bare directory must clear the previous link’s filter.
+- `?healthRisk=at_risk` opens the Risk list. Keep the list when adding or removing `customerId`. A fresh link to the bare directory must clear the previous link’s list.
 - Read the selected ID from the URL on refresh and Back/Forward. Guard unsaved work before leaving its owner, including a change to another customer. Cancel obsolete questions and ignore late responses. A saved URL restores selection only.
 - Use the [admin UI contract](admin-ui-consistency-contract.md) for headers, sliders, search, actions and role checks. Use the [shared catalog](../../client/src/pages/admin/_DesignSystemPage.jsx) for working control examples.
 
@@ -18,7 +18,7 @@ Use [Customer360Sections](../../client/src/components/admin/Customer360Sections.
 
 | Section | What belongs here |
 | --- | --- |
-| Summary | Next appointment, latest communication and service, attention items, access notes and commitments |
+| Summary | Attention items with the balance, next appointment, access notes, latest communication and service, then discounts and referral. Each fact appears once; membership and "Customer since" stay in the header |
 | Activity | Searchable timeline, messages, permitted calls, notes, service history and photos |
 | Billing (admin only) | Invoices, payments, saved methods, account credit and historical estimates |
 | Property | Property details, service information and site notes |
@@ -45,9 +45,9 @@ Contract history cards retain statuses, dates, audit events, and existing action
 
 ## Directory health and retention
 
-Only Directory appears in the Customers header. Old Map (`?view=map`) and Opportunities (`?view=intelligence`) links resolve to Directory: both views were removed (owner 2026-12-21). Keep search and filters together below the header. Previous `?view=health` links resolve to Directory. Each name carries the recorded numeric score in a circle, using the existing green/amber/red score bands. A recorded zero remains zero; missing scores display a dash. Stored letter grades remain available as a filter. The filter sheet combines grade, health score range, risk, 30-day churn probability, and recorded retention outcomes with the existing customer search and filters. List and count queries apply the same predicates before pagination. Retention filters use the existing 30-day creation cohort and return each customer once.
+Only Directory appears in the Customers header. Old Map (`?view=map`) and Opportunities (`?view=intelligence`) links resolve to Directory: both views were removed (owner 2026-12-21). Keep the lists (All, Active, Leads, Owes, Risk, Past) and the search together below the header. There is no Filters button (owner 2026-12-23). Previous `?view=health` links resolve to Directory. Each name carries the recorded numeric score in a circle, using the existing green/amber/red score bands. A recorded zero remains zero; missing scores display a dash. The office search understands tier, card, house note, last visit, health grade and risk words. List and count queries apply the same predicates before pagination.
 
-The directory replaces health and retention charts, aggregate cards, and the separate Health tab. Opportunities retains prepared outreach approval/skip and service opportunity actions. Technician list responses and membership filtering continue to exclude private health, retention, and billing information.
+The directory replaces health and retention charts, aggregate cards, and the separate Health tab. Technician list responses and membership filtering continue to exclude private health, retention, and billing information.
 
 ## Verification
 

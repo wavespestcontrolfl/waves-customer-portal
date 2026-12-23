@@ -22,6 +22,7 @@ jest.mock('../services/tech-scorecard-v2-scoreboard', () => ({
   getScoreboardV2: jest.fn(),
   getWaitingOnYou: jest.fn(),
 }));
+jest.mock('../services/tech-scoreboard-game', () => ({ pickChallenge: jest.fn(), markPerkSeen: jest.fn(), sendPerk: jest.fn() }));
 jest.mock('../services/tech-rewards-pay-lines', () => ({
   ...jest.requireActual('../services/tech-rewards-pay-lines'),
   setSeasonPrizeChoice: jest.fn(),
@@ -39,6 +40,7 @@ const { setSeasonPrizeChoice } = require('../services/tech-rewards-pay-lines');
 const { PayrollError } = require('../services/payroll-w4');
 const truckPhotoCheck = require('../services/tech-truck-photo-check');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
+const game = require('../services/tech-scoreboard-game');
 const techRouter = require('../routes/tech-rewards-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 
@@ -263,5 +265,33 @@ describe('admin preview, waiting-on-you, truck-photo resolve, and prize choice (
     expect((await get(adminBase, `/${OTHER}?month=bad`, 'admin')).status).toBe(400);
     scoreboardV2.getScoreboardV2.mockRejectedValueOnce(Object.assign(new Error('boom'), { code: 'XX' }));
     expect((await get(adminBase, `/${OTHER}`, 'admin')).status).toBe(500);
+  });
+});
+
+describe('challenge and perks', () => {
+  const PERK = '00000000-0000-4000-8000-0000000000aa';
+  const post = (base, path, options) => req(base, path, { method: 'POST', body: {}, ...options });
+
+  test('a pick and a closed perk always use the caller, whatever the body names', async () => {
+    expect((await post(techBase, '/challenge', { body: { key: 'reviews', technicianId: OTHER } })).status).toBe(200);
+    expect(game.pickChallenge).toHaveBeenCalledWith(OWN, 'reviews');
+    expect((await post(techBase, `/perks/${PERK}/seen`)).status).toBe(200);
+    expect(game.markPerkSeen).toHaveBeenCalledWith(OWN, PERK);
+  });
+  test('gate off refuses both before any write', async () => {
+    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
+    expect((await post(techBase, '/challenge', { body: { key: 'reviews' } })).status).toBe(404);
+    expect((await post(techBase, `/perks/${PERK}/seen`)).status).toBe(404);
+    expect(game.pickChallenge).not.toHaveBeenCalled();
+    expect(game.markPerkSeen).not.toHaveBeenCalled();
+  });
+  test('only a full-access admin sends a perk', async () => {
+    game.sendPerk.mockResolvedValue({ id: PERK, title: 'Lunch' });
+    const body = { title: 'Lunch' };
+    expect((await post(adminBase, `/${OTHER}/perks`, { role: 'technician', body })).status).toBe(403);
+    expect((await post(adminBase, `/${OTHER}/perks`, { role: 'admin', email: 'someone@example.com', body })).status).toBe(403);
+    expect(game.sendPerk).not.toHaveBeenCalled();
+    expect((await post(adminBase, `/${OTHER}/perks`, { role: 'admin', body })).status).toBe(200);
+    expect(game.sendPerk).toHaveBeenCalledWith(OTHER, 'Lunch', { actorId: OWN });
   });
 });

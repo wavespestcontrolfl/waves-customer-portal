@@ -191,8 +191,8 @@ describe('TimeTrackingPage pay stubs deep-link resolution', () => {
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'ready')).toBe('pay-stubs');
     expect(resolveStaffTab('pay-stubs', 'admin', false, 'ready')).toBe('pay-stubs');
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'loading')).toBeNull();
-    expect(resolveStaffTab('pay-stubs', 'admin', false, 'off')).toBe('timesheet');
-    expect(resolveStaffTab('pay-stubs', 'admin', false, 'error')).toBe('timesheet');
+    expect(resolveStaffTab('pay-stubs', 'admin', false, 'off')).toBe('approvals');
+    expect(resolveStaffTab('pay-stubs', 'admin', false, 'error')).toBe('approvals');
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'off')).toBe('dashboard');
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'error')).toBe('dashboard');
     expect(resolveStaffTab('pay-stubs', 'technician')).toBe('dashboard');
@@ -200,8 +200,8 @@ describe('TimeTrackingPage pay stubs deep-link resolution', () => {
 });
 
 describe('TimeTrackingPage office-only leaves', () => {
-  it('opens Dashboard for a technician link to Timesheet, Entries, Approvals, Analytics or Documents and leaves an admin where it asked', () => {
-    for (const leaf of ['timesheet', 'entries', 'approvals', 'analytics', 'documents']) {
+  it('opens Dashboard for a technician link to Entries, Timesheets, Analytics, Documents or Recruiting and leaves an admin where it asked', () => {
+    for (const leaf of ['entries', 'approvals', 'analytics', 'documents', 'recruiting']) {
       expect(resolveStaffTab(leaf, 'technician')).toBe('dashboard');
       expect(resolveStaffTab(leaf)).toBe('dashboard');
       expect(resolveStaffTab(leaf, 'admin')).toBe(leaf);

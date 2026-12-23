@@ -304,7 +304,7 @@ describe('recoverable states', () => {
     render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} />);
     expect(await screen.findByText('Couldn’t load this visit’s products. Try again.')).toBeTruthy();
     expect(screen.queryByText('This visit needs the full form.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByRole('button', { name: /^Merit 2F/ })).toBeTruthy();
   });
 
@@ -959,7 +959,7 @@ describe('one-tap product helpers', () => {
     expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1.5/3 lb chips fill only on tap', async () => {
+  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
     await readyVisit(makeRequest({
       context: {
         ...CONTEXT,
@@ -991,14 +991,14 @@ describe('one-tap product helpers', () => {
     const palmGroup = screen.getByRole('group', { name: 'LESCO 8-0-12 Palm & Tropical' });
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose total count'), { target: { value: '5' } });
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose large count'), { target: { value: '2' } });
-    fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 10.5 lb · 5 palms (1.5 lb std / 3 lb lg)' }));
-    expect(within(palmGroup).getByLabelText('How much?').value).toBe('10.5');
+    fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 7 lb · 5 palms (0.5 lb small / 1 lb medium / 2 lb large)' }));
+    expect(within(palmGroup).getByLabelText('How much?').value).toBe('7');
 
     // Non-granular liquid palm products (Palm-Jet) never get granular lb chips or PalmDoseHelper.
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Palm-Jet' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /Arborjet Palm-Jet Palm Nutrition/ }));
     const palmJetGroup = screen.getByRole('group', { name: 'Arborjet Palm-Jet Palm Nutrition' });
     expect(within(palmJetGroup).queryByLabelText('Palm dose total count')).toBeNull();
-    expect(within(palmJetGroup).queryByRole('button', { name: /10\.5 lb/ })).toBeNull();
+    expect(within(palmJetGroup).queryByRole('button', { name: /Use 7 lb/ })).toBeNull();
   });
 });

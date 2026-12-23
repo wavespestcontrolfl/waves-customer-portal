@@ -101,17 +101,17 @@ describe('Customer360ContactAccessCard', () => {
     fireEvent.click(within(card).getByRole('button', { name: 'Manage app access for Taylor Spouse' }));
     const dialog = await screen.findByRole('dialog');
     fireEvent.click(within(dialog).getByRole('radio', { name: /Full access/i }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save access' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Select how you verified/i);
 
     fireEvent.click(within(dialog).getByRole('radio', { name: /Called back primary phone/i }));
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save access' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent(/Enter a short verification note/i);
 
     fireEvent.change(within(dialog).getByLabelText(/Verification note/i), {
       target: { value: 'Called primary holder back; confirmed spouse full access' },
     });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save access' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       expect.stringMatching(/\/admin\/customers\/cust-1\/contact-access$/),
@@ -133,7 +133,7 @@ describe('Customer360ContactAccessCard', () => {
     const revokeDialog = await screen.findByRole('dialog');
     fireEvent.click(within(revokeDialog).getByRole('radio', { name: /No app login/i }));
     expect(within(revokeDialog).queryByText('Primary holder verification')).not.toBeInTheDocument();
-    fireEvent.click(within(revokeDialog).getByRole('button', { name: 'Save access' }));
+    fireEvent.click(within(revokeDialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(card).getByText('No login')).toBeInTheDocument());
   });
 });
@@ -144,7 +144,7 @@ it('offers Try again when app access does not load', async () => {
   vi.stubGlobal('fetch', fetchMock);
   render(<Customer360ContactAccessCard customerId="c1" isAdmin />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Server busy');
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Taylor Spouse')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });

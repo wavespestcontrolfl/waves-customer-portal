@@ -434,6 +434,9 @@ router.post('/files', receiveFile, async (req, res) => {
   }
 });
 
+// POST /files/video — a video uploaded in parts, made small enough to email.
+router.post('/files/video', require('../services/email/email-video').videoRoute);
+
 // POST /send — send or reply. The send itself is services/email/send-message.js, shared with the Intelligence Bar's
 // compose_email card.
 router.post('/send', async (req, res) => {

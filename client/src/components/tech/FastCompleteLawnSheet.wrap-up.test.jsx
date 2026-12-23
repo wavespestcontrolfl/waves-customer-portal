@@ -286,4 +286,13 @@ describe('while the review send time is being re-checked', () => {
     await act(async () => { await Promise.resolve(); });
     expect(completeCalls()).toHaveLength(0);
   });
+
+  test("the sprinkler card shows nothing of another customer the visit was moved to", async () => {
+    const base = makeRequest();
+    const request = vi.fn(async (path, options) => (path.includes('/visit-customer-info/')
+      ? { info: { customerId: 'cust-2', editable: true, sprinklers: { irrigationZones: 9, version: 's1' } } } : base(path, options)));
+    await openSheet({ request });
+    expect(await screen.findByText(/now belongs to another customer/)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Edit sprinklers' })).toBeNull();
+  });
 });

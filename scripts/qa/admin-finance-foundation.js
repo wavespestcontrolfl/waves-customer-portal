@@ -74,6 +74,7 @@ const pnl = {
     ],
     total: 100,
   },
+  deductions: { mileage: 0, depreciation: 0, total: 0 },
   netIncome: 4800,
   netMargin: 0.96,
   vehicleDeductionMethod: null,
@@ -663,7 +664,7 @@ async function views(page, server, state, report, device) {
     .getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true })
     .waitFor();
   await waitForFonts(page);
-  for (const section of ["Payouts", "Cashflow", "Reconciliation", "Exports"]) {
+  for (const section of ["Payouts", "Cashflow", "Exports"]) {
     await bankSection(page, section);
     await widths(page, state, `Banking ${section}`);
     await shot(
@@ -700,7 +701,7 @@ async function views(page, server, state, report, device) {
     "false",
     "Date click closes the row once",
   );
-  await payoutRow.getByText("Paid", { exact: true }).click();
+  await payoutRow.getByText("To match", { exact: true }).click();
   await page.getByText("Synthetic invoice payment", { exact: true }).waitFor();
   await widths(page, state, "Payout transactions");
   await shot(page, report, `${device}-banking-transactions`);
@@ -865,11 +866,10 @@ async function workflows(page, server, state, report, device) {
     );
     await dialog.waitFor({ state: "hidden" });
   }
-  await bankSection(page, "Reconciliation");
+  await bankSection(page, "Payouts");
+  await page.getByRole("button", { name: "Payout 9/8/2026, $1,234.56", exact: true }).click();
   await page.getByLabel("Actual amount", { exact: true }).fill("119.50");
-  await page
-    .getByLabel("Notes", { exact: true })
-    .fill("Synthetic preserved note");
+  await page.getByLabel("Notes", { exact: true }).fill("Synthetic preserved note");
   await retryWrite(
     page,
     state,
@@ -1012,7 +1012,7 @@ async function workflows(page, server, state, report, device) {
     .waitFor();
   await shot(page, report, `${device}-expenses-read-error`);
   state.failures.delete("GET /api/admin/tax/expenses");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.getByText("Total expenses", { exact: true }).waitFor();
   state.empty = true;
   await taxSection(page, "Assets");
@@ -1031,7 +1031,7 @@ async function workflows(page, server, state, report, device) {
   );
   await shot(page, report, `${device}-balance-read-error`);
   state.failures.delete("GET /api/admin/banking/balance");
-  await page.getByRole("button", { name: "Try again", exact: true }).click();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
   await page.waitForTimeout(250);
   assert.equal(
     await page

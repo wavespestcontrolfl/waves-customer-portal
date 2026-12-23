@@ -333,7 +333,7 @@ describe('dashboard request recovery', () => {
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(41);
+    expect(adminFetch).toHaveBeenCalledTimes(47);
     expect(adminFetch.mock.calls.slice(4, 17).map(([path]) => path)).toEqual([
       '/admin/dashboard/alerts',
       '/admin/dashboard/today-completion',

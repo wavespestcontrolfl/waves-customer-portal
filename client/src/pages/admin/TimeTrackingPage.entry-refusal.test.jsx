@@ -36,7 +36,7 @@ const ENTRY = {
   clock_out: "2026-07-07T20:00:00.000Z",
   duration_minutes: 480,
 };
-const WEEK_LINK = "Open in Approvals";
+const WEEK_LINK = "Open in Timesheets";
 
 beforeEach(() => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
@@ -58,6 +58,7 @@ function stub({ entry = ENTRY, put = () => json(entry), del = () => json(entry) 
     if (options.method === "DELETE") return del();
     if (u.includes("/admin/timetracking/entries?")) return json({ entries: [entry], total: 1 });
     if (u.includes("/admin/timesheets/pending")) return json({ techs: [] });
+    if (u.includes("/admin/timetracking/daily")) return json([]);
     return json({ allTechs: [{ id: "tech-1", name: "Field Tech" }] });
   }));
   return calls;
@@ -108,7 +109,7 @@ describe("entries the server refuses to change", () => {
       fireEvent.change(screen.getByRole("combobox", { name: "Tech" }), { target: { value: "tech-1" } });
       expect(toggle).toHaveTextContent("1");
       await waitFor(() => expect(calls.some(([u]) => u.includes("technicianId=tech-1"))).toBe(true));
-      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      fireEvent.click(screen.getByRole("button", { name: "Clear" }));
       expect(screen.getByRole("combobox", { name: "Tech" })).toHaveValue("");
     } finally {
       window.innerWidth = width;
@@ -122,7 +123,7 @@ describe("entries the server refuses to change", () => {
 
     expect(within(await entryRow()).getByText("Approved week")).toBeInTheDocument();
     const dialog = await openEdit();
-    expect(dialog).toHaveTextContent("This entry's week is approved. Unlock the week in Approvals before you change it.");
+    expect(dialog).toHaveTextContent("This entry's week is approved. Unlock the week in Timesheets before you change it.");
     fireEvent.click(within(dialog).getByRole("button", { name: WEEK_LINK }));
     expect(onOpenApprovals).toHaveBeenCalledWith("2026-07-06");
   });
@@ -146,7 +147,7 @@ describe("entries the server refuses to change", () => {
     expect(within(dialog).getByRole("textbox", { name: "Notes" })).toBeInTheDocument();
     expect(within(dialog).getByRole("textbox", { name: /^Reason for the change/ })).toBeRequired();
     expect(dialog).toHaveTextContent("Original: Tue, Jul 7, 7:30 AM to Tue, Jul 7, 4:15 PM");
-    expect(within(dialog).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Save changes"]);
+    expect(within(dialog).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Save"]);
   });
 
   it("shows the server's reason for a refused save and keeps the draft open", async () => {
@@ -158,14 +159,14 @@ describe("entries the server refuses to change", () => {
     expect(within(dialog).queryByRole("button", { name: WEEK_LINK })).not.toBeInTheDocument();
     const reason = within(dialog).getByRole("textbox", { name: /^Reason for the change/ });
     fireEvent.change(reason, { target: { value: "Clock-out was late" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent(REFUSAL);
     expect(within(alert).getByRole("button", { name: WEEK_LINK })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Edit time entry" })).toBeInTheDocument();
     expect(reason).toHaveValue("Clock-out was late");
-    expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled();
     expect(showToast).not.toHaveBeenCalledWith("Entry updated");
     expect(showToast).not.toHaveBeenCalledWith("Edit failed");
     expect(calls.filter(([, o]) => o.method === "PUT")).toHaveLength(1);
@@ -181,7 +182,7 @@ describe("entries the server refuses to change", () => {
       target: { value: "Typo in the notes" },
     });
     const loadsBefore = calls.filter(([u]) => u.includes("/entries?")).length;
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
 
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("Entry updated"));
     expect(screen.queryByRole("dialog", { name: "Edit time entry" })).not.toBeInTheDocument();

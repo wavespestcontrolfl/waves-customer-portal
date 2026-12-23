@@ -103,7 +103,7 @@ describe("CommunicationsPageV2 Queue tab gating and lazy load", () => {
     expect(screen.getByRole("link", { name: "Quotes awaiting approval" }))
       .toHaveAttribute("href", "/admin/pipeline?tab=estimates&filter=awaiting_approval");
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/admin/leads/followup-queue"))).toBe(true);
-    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/ai/admin/calls?days=7&limit=50&include_month=0"))).toBe(true);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/ai/admin/calls?days=7&limit=50"))).toBe(true);
   });
 });
 
@@ -142,8 +142,9 @@ describe("WorkQueue", () => {
       if (u.pathname.endsWith("/followup-queue")) {
         return json({
           hotClicks: [{ bucket: "hot_click", leadId: "lead-1", name: "Dana Click", serviceLabel: "pest control", city: "Sarasota", clickedAt: "2026-12-15T15:00:00Z" }],
-          staleDrafts: [{ bucket: "stale_draft", leadId: "lead-2", name: "Evan Draft", serviceLabel: "lawn care", draftCreatedAt: "2026-12-14T15:00:00Z" }],
-          quietCallers: [{ bucket: "quiet_caller", leadId: "lead-3", name: "Fran Quiet", serviceLabel: "rodent control", createdAt: "2026-12-13T15:00:00Z" }],
+          staleDrafts: [{ bucket: "stale_draft", leadId: "lead-2", estimateId: "quote-2", name: "Evan Draft", serviceLabel: "lawn care", draftCreatedAt: "2026-12-14T15:00:00Z" }],
+          quietCallers: [{ bucket: "quiet_caller", leadId: "lead-3", name: "Fran Quiet", serviceLabel: "rodent control", createdAt: "2026-12-13T15:00:00Z" },
+            { bucket: "quiet_caller", leadId: "lead-4", name: "Fourth Quiet", serviceLabel: "pest control", createdAt: "2026-12-12T15:00:00Z" }],
           winback: [{ bucket: "winback", leadId: "lead-wb", name: "Ignored Winback", serviceLabel: "pest control" }],
         });
       }
@@ -174,8 +175,10 @@ describe("WorkQueue", () => {
 
     expect(screen.getByRole("link", { name: /No Sid Sender/ })).toHaveAttribute("href", "/admin/communications?needsResponse=true#tab=sms");
     expect(screen.getByRole("link", { name: /Dana Click/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-1");
-    expect(screen.getByRole("link", { name: /Evan Draft/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-2");
+    expect(screen.getByRole("link", { name: /Evan Draft/ })).toHaveAttribute("href", "/admin/pipeline?tab=estimates&selectedQuote=quote-2");
     expect(screen.getByRole("link", { name: /Fran Quiet/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-3");
+    // No other page lists these people, so the queue shows past the usual three.
+    expect(screen.getByRole("link", { name: /Fourth Quiet/ })).toHaveAttribute("href", "/admin/pipeline?tab=leads&lead=lead-4");
 
     const missedSection = screen.getByRole("region", { name: "Missed calls for review" });
     const callLink = within(missedSection).getByRole("link", { name: /Gail Caller/ });
@@ -216,7 +219,7 @@ describe("WorkQueue", () => {
 
     // Retry only the failed calls feed.
     callsFail = false;
-    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No missed calls in recent activity.")).toBeInTheDocument();
 
     // Refresh while attempt #1 SMS is still pending: abort + discard stale response.
@@ -229,7 +232,7 @@ describe("WorkQueue", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({})));
     mountQueue();
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(3));
-    expect(screen.getAllByRole("button", {name: "Try again"})).toHaveLength(3);
+    expect(screen.getAllByRole("button", {name: "Retry"})).toHaveLength(3);
     expect(screen.queryByText("No unresolved texts right now.")).toBeNull();
   });
 

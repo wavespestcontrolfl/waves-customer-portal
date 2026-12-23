@@ -9,6 +9,7 @@ import { downloadCsv } from "./api";
 import { STATEMENT_MODELS } from "./statementModels";
 import { statementPeriods } from "./statementPeriods";
 import useReport from "./useReport";
+import { TaxReport } from "../tax/TaxIncome";
 
 const POINT_IN_TIME = new Set(["balance-sheet", "trial-balance"]);
 
@@ -16,6 +17,18 @@ function reportQueryString(reportType, { from, to, basis }) {
   if (POINT_IN_TIME.has(reportType)) return `?asOf=${encodeURIComponent(to)}`;
   const range = `?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`;
   return reportType === "pnl" ? `${range}&basis=${encodeURIComponent(basis)}` : range;
+}
+
+function BasisField({ basis, onChange }) {
+  return (
+    <Field label="Basis">
+      <Select value={basis} onChange={(e) => onChange(e.target.value)}>
+        <option value="accrual">Accrual</option>
+        <option value="cash">Cash</option>
+        <option value="tax">Tax worksheet</option>
+      </Select>
+    </Field>
+  );
 }
 
 function CustomDates({ range, pointInTime, onChange }) {
@@ -40,14 +53,7 @@ function PeriodControls({ reportType, period, periods, onPeriodChange, range, on
           <option value="custom">Custom dates</option>
         </Select>
       </Field>
-      {reportType === "pnl" ? (
-        <Field label="Basis">
-          <Select value={basis} onChange={(e) => onBasisChange(e.target.value)}>
-            <option value="accrual">Accrual</option>
-            <option value="cash">Cash</option>
-          </Select>
-        </Field>
-      ) : null}
+      {reportType === "pnl" ? <BasisField basis={basis} onChange={onBasisChange} /> : null}
       {period === "custom" ? <CustomDates range={range} pointInTime={POINT_IN_TIME.has(reportType)} onChange={onRangeChange} /> : null}
     </>
   );
@@ -87,40 +93,58 @@ function hasDates(reportType, { from, to }) {
   return Boolean(to && (from || POINT_IN_TIME.has(reportType)));
 }
 
-export default function ReportsTab({ reportType = "pnl" }) {
-  const today = etDateString(new Date());
-  const periods = statementPeriods(today);
-  const [period, setPeriod] = useState(periods[0].key);
+// The income statement has a third basis, built from the tax records instead of the journal. One set of dates serves
+// every statement and basis, so a change of basis compares the same days.
+export default function ReportsTab({ reportType = "pnl", basis = "accrual", onBasisChange }) {
+  const periods = statementPeriods(etDateString(new Date()));
+  // A link straight to the tax worksheet opens on this month, as the Taxes screen did.
+  const [period, setPeriod] = useState(basis === "tax" ? "this-month" : periods[0].key);
   const [customRange, setCustomRange] = useState({ from: "", to: "" });
-  const [basis, setBasis] = useState("accrual");
-  const [exportError, setExportError] = useState("");
-  const [account, setAccount] = useState(null);
-
   const range = periods.find((option) => option.key === period) || customRange;
   const ready = hasDates(reportType, range);
-  const query = reportQueryString(reportType, { ...range, basis });
-  const { data, error, reload } = useReport(reportType, query, ready);
-  // A register can show accrual entries only, so cash-basis figures have none that match them.
-  const canOpenAccounts = !(reportType === "pnl" && basis === "cash");
 
   const changePeriod = (next) => {
     if (next === "custom") setCustomRange({ from: range.from, to: range.to });
     setPeriod(next);
   };
+  const controls = (
+    <PeriodControls
+      reportType={reportType}
+      period={period}
+      periods={periods}
+      onPeriodChange={changePeriod}
+      range={range}
+      onRangeChange={setCustomRange}
+      basis={basis}
+      onBasisChange={onBasisChange}
+    />
+  );
+  if (reportType === "pnl" && basis === "tax") {
+    return (
+      <TaxReport
+        note="The tax worksheet adds up payments, expenses and the equipment list, not the journal, so its totals can differ from Accrual and Cash."
+        query={ready ? `?period=custom&start_date=${range.from}&end_date=${range.to}` : null}
+        period={`${range.from}-to-${range.to}`}
+        controls={controls}
+      />
+    );
+  }
+  return <LedgerReport reportType={reportType} basis={basis} range={range} ready={ready} controls={controls} />;
+}
+
+function LedgerReport({ reportType, basis, range, ready, controls }) {
+  const [exportError, setExportError] = useState("");
+  const [account, setAccount] = useState(null);
+
+  const query = reportQueryString(reportType, { ...range, basis });
+  const { data, error, reload } = useReport(reportType, query, ready);
+  // A register can show accrual entries only, so cash-basis figures have none that match them.
+  const canOpenAccounts = !(reportType === "pnl" && basis === "cash");
 
   return (
     <div className="space-y-3">
       <div className="grid grid-cols-2 items-end gap-3 md:flex md:flex-wrap">
-        <PeriodControls
-          reportType={reportType}
-          period={period}
-          periods={periods}
-          onPeriodChange={changePeriod}
-          range={range}
-          onRangeChange={setCustomRange}
-          basis={basis}
-          onBasisChange={setBasis}
-        />
+        {controls}
         <ExportActions reportType={reportType} range={range} basis={basis} disabled={!ready} onError={setExportError} />
       </div>
       {exportError ? <ActionFeedback error>{exportError}</ActionFeedback> : null}

@@ -422,7 +422,7 @@ function ActionNotice({ notice, onClose }) {
   );
 }
 
-const TABS = { visits: "Visits", drafts: "Drafts", unpaid: "Unpaid", "at-risk": "At risk" };
+const TABS = { visits: "Visits", drafts: "Drafts", unpaid: "Unpaid", "at-risk": "Risk" };
 
 // One search narrows every list at once, so a tab's count shows where the match is.
 const searchLists = (query, { leaks, drafts, aging, atRisk }) => ({

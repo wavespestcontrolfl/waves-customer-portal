@@ -189,7 +189,7 @@ describe('IssueWarrantyDialog', () => {
     await screen.findByText(/Could not load the FDACS-13692 notices/);
     expect(screen.getByRole('button', { name: 'Preview warranty' })).toBeDisabled();
     fail = false;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText(/FDACS-13692 on file: paper, signed 08\/20\/2026/);
     expect(screen.queryByText(/Could not load the FDACS-13692 notices/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Preview warranty' })).toBeEnabled();

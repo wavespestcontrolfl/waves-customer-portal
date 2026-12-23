@@ -29,11 +29,14 @@ jest.mock('../services/email/spam-blocker', () => ({ unblockSender: jest.fn(), m
 jest.mock('../services/staff-oauth-state', () => ({}));
 // S3, reduced to a map of what was stored.
 const mockStored = new Map();
+let mockOnDelete = null;
 jest.mock('@aws-sdk/client-s3', () => ({
+  DeleteObjectCommand: class { constructor(input) { this.gone = input; } },
   PutObjectCommand: class { constructor(input) { this.put = input; } },
   GetObjectCommand: class { constructor(input) { this.get = input; } },
   S3Client: class {
-    async send({ put, get }) {
+    async send({ put, get, gone }) {
+      if (gone) { await mockOnDelete?.(gone.Key); if (mockStored.get(gone.Key) === 'stuck') throw new Error('S3 is down'); return mockStored.delete(gone.Key); }
       if (put) return mockStored.set(put.Key, put.Body);
       if (!mockStored.has(get.Key)) throw new Error('NoSuchKey');
       return { Body: { transformToByteArray: async () => mockStored.get(get.Key) } };
@@ -57,6 +60,7 @@ const express = require('express');
 const gmail = require('../services/email/gmail-client');
 const { notifyAdmin } = require('../services/notification-service');
 const { sendDueScheduledEmails } = require('../services/email/scheduled-email-sender');
+const { deleteOldFiles } = require('../services/email/email-files');
 const { recordLeaseFreeJobEnd } = require('../utils/cron-lock');
 const migration = require('../models/migrations/20261022130000_scheduled_emails');
 const restoredMigration = require('../models/migrations/20261022150000_scheduled_emails_restored_at');
@@ -240,6 +244,85 @@ jest.setTimeout(30000);
       expect(await send(fileIds)).toMatchObject({ status: 400, body: { status: 'failed', error: expect.stringContaining(reason) } });
       expect(await queue({ fileIds })).toMatchObject({ status: 400, body: { keyChecked: true, error: expect.stringContaining(reason) } });
       expect(gmail.sendMessage).not.toHaveBeenCalled();
+    });
+
+    test('stored copies go after 30 days, unless a scheduled email still needs them', async () => {
+      const kept = {}, ids = {};
+      for (const name of ['new', 'unused', 'stuck', 'waiting', 'failed', 'takenBack', 'sent']) ids[name] = (await attach(`${name}.pdf`)).body.file.id;
+      const schedule = async (name, change) => {
+        const { scheduled } = (await queue({ fileIds: [ids[name]] })).body;
+        await database('scheduled_emails').where({ id: scheduled.id }).update(change);
+      };
+      const old = database.raw("now() - interval '31 days'");
+      await schedule('waiting', { updated_at: old });
+      await schedule('failed', { status: 'failed', updated_at: old });
+      await schedule('takenBack', { status: 'cancelled' });
+      await schedule('sent', { status: 'sent', updated_at: old });
+      await database('email_files').whereNot({ id: ids.new }).update({ created_at: old });
+      mockStored.set(`email-files/${ids.stuck}`, 'stuck');
+
+      await expect(deleteOldFiles()).rejects.toThrow('1 of 3');
+      for (const { name } of await database('email_files').select('name')) kept[name] = true;
+      // A copy that could not be deleted keeps its row, so the next night tries again.
+      expect(Object.keys(kept).sort()).toEqual(['failed.pdf', 'new.pdf', 'stuck.pdf', 'takenBack.pdf', 'waiting.pdf']);
+      expect(mockStored.size).toBe(5);
+
+      mockStored.set(`email-files/${ids.stuck}`, 'ok');
+      expect(await deleteOldFiles()).toBe(1);
+      expect(await send([ids.stuck])).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+    });
+
+    // The portal's image installs ffmpeg; a machine without it skips this one.
+    const { spawnSync } = require('child_process');
+    const ffmpeg = (...args) => spawnSync('ffmpeg', ['-v', 'error', ...args], { maxBuffer: 64e6 });
+    (ffmpeg('-version').error ? test.skip : test)('a video uploaded in parts comes back as one smaller MP4', async () => {
+      const clip = `${require('os').tmpdir()}/${randomUUID()}.mov`;
+      ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=4', '-f', 'lavfi', '-i', 'sine=d=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '10', '-metadata', 'location=+27.3-082.5/', clip);
+      const video = require('fs').readFileSync(clip);
+      require('fs').unlinkSync(clip);
+      const upload = async (bytes) => {
+        const half = Math.ceil(bytes.length / 2);
+        return [(await attach('clip.mov', bytes.subarray(0, half), 'video/quicktime')).body.file.id, (await attach('clip.mov', bytes.subarray(half), 'video/quicktime')).body.file.id];
+      };
+      const { body: { file } } = await call('POST', '/files/video', { parts: await upload(video), name: 'clip.mov', room: 1e6 });
+      expect(file.name).toBe('clip.mp4');
+      expect(file.size).toBeLessThan(1e6);
+      const made = mockStored.get(`email-files/${file.id}`);
+      expect(made.length).toBe(file.size);
+      expect(made.subarray(4, 8).toString()).toBe('ftyp');
+      expect(made.includes('+27.3')).toBe(false);
+      // The parts are gone.
+      expect(await database('email_files').select('id')).toEqual([{ id: file.id }]);
+
+      // Not a video after all: it goes as it is if it fits, and is refused if it does not.
+      const text = Buffer.from('#EXTM3U\nfile:///etc/passwd');
+      expect((await call('POST', '/files/video', { parts: await upload(text), name: 'list.mov', room: 1e6 })).body.file).toMatchObject({ name: 'list.mov', size: text.length });
+      expect((await call('POST', '/files/video', { parts: await upload(text), name: 'list.mov', room: 5 })).body).toEqual({ error: 'This video could not be made small enough. Trim it and attach it again.' });
+      expect((await call('POST', '/files/video', { parts: ['../x'], name: 'a.mov', room: 5 })).status).toBe(400);
+    });
+
+    test('a video too long to stay clear is refused with a length that fits', () => {
+      const { planVideo } = require('../services/email/email-video');
+      expect(planVideo(30, 18e6)).toEqual({ kbps: 2500, edge: 1280 });
+      expect(planVideo(240, 18e6)).toEqual({ kbps: 476, edge: 854 });
+      expect(() => planVideo(900, 18e6)).toThrow('Trim it to 5 minutes');
+      expect(() => planVideo(900, 3e6)).toThrow('Trim it to 50 seconds');
+      expect(() => planVideo(30, 1e5)).toThrow('no room left');
+    });
+
+    test('a file chosen for an email while the cleanup runs is kept, or refused if it has just gone', async () => {
+      const first = (await attach('first.pdf')).body.file.id, second = (await attach('second.pdf')).body.file.id;
+      await database('email_files').update({ created_at: database.raw("now() - interval '31 days'") });
+      await database('email_files').where({ id: first }).update({ created_at: database.raw("now() - interval '32 days'") });
+      let late;
+      mockOnDelete = async () => {
+        late = queue({ fileIds: [first] });
+        expect((await queue({ fileIds: [second] })).status).toBe(200);
+      };
+      expect(await deleteOldFiles().finally(() => { mockOnDelete = null; })).toBe(1);
+      expect(await late).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
+      expect([...mockStored.keys()]).toEqual([`email-files/${second}`]);
+      expect(await database('email_files').pluck('id')).toEqual([second]);
     });
 
     test('a forward and the files beside it share one size limit', async () => {

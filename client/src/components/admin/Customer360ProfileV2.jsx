@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "./AdminLink";
 import { useCanHandleBilling, useIsStaffAdmin } from "../../hooks/useStaffRole";
 /**
  * The customer record. One layout (`CustomerRecordLayout`) in two frames (`CustomerRecordFrame`):
@@ -833,7 +834,7 @@ function ContractAnswer({ action, err, url, onCopy }) {
   return (
     <div className="col-span-full flex flex-col items-start gap-2 text-14">
       {url && <div className="break-all text-ink-primary">{url}</div>}
-      {url && <Button className="w-full sm:w-auto" onClick={onCopy}>Copy link</Button>}
+      {url && <Button className="w-full sm:w-auto" onClick={onCopy}>Copy</Button>}
       {action && <div role="status" className="text-ink-primary">{action}</div>}
       {err && <div role="alert" className="text-alert-fg">{err}</div>}
     </div>
@@ -5034,7 +5035,7 @@ function CustomerWorkspaceHeader({ c, isAdmin, unreadConversations, onEdit, onMe
             <Link className={linkAction} to={bookingUrl(c.id)}>Book appointment</Link>
             <Link className={linkAction} to={customerEstimateHref({ ...c, address })}>Create estimate</Link>
             <Link className={linkAction} to={`/admin/invoices?customer=${c.id}`}>Invoices</Link>
-            <Button className="shrink-0" onClick={onEdit}>Edit customer</Button>
+            <Button className="shrink-0" onClick={onEdit}>Edit</Button>
             {c.phone && <Button className="shrink-0" onClick={onSendLink}>Send link</Button>}
           </>
         )}
@@ -5252,7 +5253,6 @@ function CustomerProfileOverview({
   commsErr,
   data,
   unreadConversations,
-  prefs,
   alerts,
   openMessages,
   changeWorkspaceTab,
@@ -5280,7 +5280,6 @@ function CustomerProfileOverview({
         commsError={commsErr}
         balance={data.billingSummary}
         unread={unreadConversations}
-        preferences={prefs}
         alerts={alerts}
         onMessage={openMessages}
         onTab={changeWorkspaceTab}
@@ -5327,13 +5326,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={p.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(p.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5386,13 +5385,13 @@ function CustomerProfileOverview({
               );
               if (!onSelectCustomer) {
                 return (
-                  <a
+                  <AdminLink
                     key={n.id}
                     href={`/admin/customers?customerId=${encodeURIComponent(n.id)}`}
                     className={cn(className, "block no-underline")}
                   >
                     {content}
-                  </a>
+                  </AdminLink>
                 );
               }
               return (
@@ -5565,12 +5564,12 @@ function CustomerProfileBilling({
             {invoices.map((inv, i) => (
               <TR key={i}>
                 <TD>
-                  <a
+                  <AdminLink
                     className="c360-invoice-reference u-focus-ring"
                     href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}&invoice=${encodeURIComponent(inv.id)}`}
                   >
                     #{inv.invoice_number || inv.id.slice(0, 8)}
-                  </a>
+                  </AdminLink>
                 </TD>
                 <TD data-label="Date">{fmtDate(inv.created_at || inv.invoice_date)}</TD>
                 <TD align="right" className="u-nums" data-label="Amount">
@@ -5592,12 +5591,12 @@ function CustomerProfileBilling({
       ) : (
         <div className="text-14 text-ink-secondary mb-4">No invoices</div>
       )}
-      <a
+      <AdminLink
         className={buttonStyles({ className: "mb-6 w-full !no-underline sm:w-auto" })}
         href={`/admin/invoices?customerId=${encodeURIComponent(c.id)}`}
       >
         All invoices
-      </a>
+      </AdminLink>
       {paymentHistory}
       {cards.length > 0 && (
         <div className="mt-4">
@@ -6775,7 +6774,7 @@ export function CustomerNeighborhoodBlock({ customerId }) {
         <AccessPrefsSubheading>Neighborhood</AccessPrefsSubheading>
         <div className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           {loadError}
-          <Button className="w-full sm:w-auto" onClick={() => load()}>Try again</Button>
+          <Button className="w-full sm:w-auto" onClick={() => load()}>Retry</Button>
         </div>
       </div>
     );
@@ -6844,7 +6843,7 @@ export function CustomerAccessCodesBlock({ customerId, onChanged }) {
         <AccessPrefsSubheading>Access codes</AccessPrefsSubheading>
         <div className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
           {loadError}
-          <Button className="w-full sm:w-auto" onClick={() => load()}>Try again</Button>
+          <Button className="w-full sm:w-auto" onClick={() => load()}>Retry</Button>
         </div>
       </div>
     );
@@ -8526,7 +8525,7 @@ function CustomerConversationLoadError({ error, loading, onRetry }) {
   return (
     <div className="flex flex-col items-center gap-3 py-6">
       <p role="alert" className="text-alert-fg text-14">{error}</p>
-      <Button onClick={onRetry} disabled={loading} className="w-full sm:w-auto">Retry messages</Button>
+      <Button onClick={onRetry} disabled={loading} className="w-full sm:w-auto">Retry</Button>
     </div>
   );
 }
@@ -9812,7 +9811,7 @@ function CustomerProfilePending({
                 {profileLoadError ||
                   "The customer profile could not be loaded."}
               </div>
-              <Button className="w-full sm:w-auto" onClick={onRetry}>Try again</Button>
+              <Button className="w-full sm:w-auto" onClick={onRetry}>Retry</Button>
             </div>
           </div>
         )}
@@ -10094,7 +10093,7 @@ export default function Customer360ProfileV2({
           <strong>{c.firstName} {c.lastName}</strong>
           <p className="text-14 text-ink-secondary">{phoneLabel(c.phone)}</p>
         </div>
-        <Button variant="ghost" onClick={closeMessages}>Back to customer</Button>
+        <Button variant="ghost" onClick={closeMessages}>Back</Button>
       </SheetHeader>
       <SheetBody>
         <CustomerConversation
@@ -10134,7 +10133,6 @@ export default function Customer360ProfileV2({
         commsErr={commsErr}
         data={data}
         unreadConversations={unreadConversations}
-        prefs={prefs}
         alerts={alerts}
         openMessages={openMessages}
         changeWorkspaceTab={changeWorkspaceTab}

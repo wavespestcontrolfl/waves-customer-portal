@@ -277,12 +277,12 @@ describe("MobileEstimateRow send and booking-link actions", () => {
     for (const source of ["plan_start", "plan_restart"]) {
       renderRow({ estimate: { ...ESTIMATE, source } });
       openActions();
-      expect(screen.queryByRole("button", { name: "Edit estimate" })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
       cleanup();
     }
     renderRow();
     openActions();
-    expect(screen.getByRole("button", { name: "Edit estimate" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
   });
 
   it("offers Send booking link only on a row the server marks eligible", () => {

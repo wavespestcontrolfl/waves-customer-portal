@@ -192,10 +192,10 @@ it('offers Try again after a failed home office load, and the retry unlocks Save
     return base(url, opts);
   });
   render(<SharedBillsPanel />);
-  const retry = await screen.findByRole('button', { name: 'Try again' });
+  const retry = await screen.findByRole('button', { name: 'Retry' });
   expect(screen.getByRole('button', { name: 'Save home office' })).toBeDisabled();
   fail = false;
   fireEvent.click(retry);
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save home office' })).not.toBeDisabled());
-  expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
 });

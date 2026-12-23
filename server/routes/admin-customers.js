@@ -15,6 +15,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { LIFETIME_REVENUE_SQL, lifetimeRevenueFor } = require('../services/customer-lifetime-revenue');
 const { technicianCurrentVisitFilter, technicianServicesCustomer } = require('../services/technician-visit-scope');
+const { readsAllMessages } = require('../services/tech-messages');
 const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { techHandlesBilling, billingAccess, billingTech, alertTechBilling, alertUnsettledTechRefund, techPaymentHistory, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
@@ -2951,6 +2952,10 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
   );
 }
 
+// The recipient search in Messages (suggest=1 with search words) finds every customer for a technician who may use
+// office messages (tech-messages.js).
+const isMessagesRecipientSearch = (req) => readsAllMessages(req) && req.query.suggest === '1' && Boolean(String(req.query.search || '').trim());
+
 // GET /api/admin/customers — directory + pipeline
 router.get('/', async (req, res, next) => {
   try {
@@ -2978,7 +2983,7 @@ router.get('/', async (req, res, next) => {
     // Admin requests are unscoped.
     const isTechRequest = req.techRole === 'technician';
     const scopeTechAssigned = (q) => {
-      if (isTechRequest) {
+      if (isTechRequest && !isMessagesRecipientSearch(req)) {
         q.whereIn('customers.id', technicianCurrentVisitFilter(
           req,
           db('scheduled_services').select('customer_id'),
@@ -5300,7 +5305,7 @@ router.get('/:id/home-note', requireAdmin, async (req, res, next) => {
   try {
     const HomeNote = require('../services/home-note');
     const row = await homeNoteCustomer(req, res);
-    if (row) HomeNote.sendHomeNote(res, await HomeNote.readHomeNote(row));
+    if (row) HomeNote.sendHomeNote(res, await require('../services/home-note-photos').withPhotos(await HomeNote.readHomeNote(row)));
   } catch (err) { next(err); }
 });
 router.put('/:id/home-note', requireAdmin, require('../services/home-note').homeNoteLimiter, async (req, res, next) => {
@@ -5311,6 +5316,21 @@ router.put('/:id/home-note', requireAdmin, require('../services/home-note').home
     HomeNote.sendHomeNote(res, await HomeNote.saveHomeNote(row, { ...HomeNote.saveInput(req), actor: HomeNote.homeNoteActor(req) }));
   } catch (err) { next(err); }
 });
+
+// Photos beside the note (services/home-note-photos.js).   POST body { data (base64), expectedCustomerId }
+const homeNotePhotoRoute = (handle) => async (req, res, next) => {
+  try {
+    const HomeNote = require('../services/home-note');
+    const row = await homeNoteCustomer(req, res);
+    if (row) HomeNote.sendHomeNote(res, await handle(req, HomeNote.homeNoteActor(req), (work) => db.transaction((trx) => work(trx, row))));
+  } catch (err) { next(err); }
+};
+router.post('/:id/home-note/photos', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+  require('../services/home-note-photos').addPhoto({ ...req.body, actor }, authorize)
+)));
+router.delete('/:id/home-note/photos/:photoId', requireAdmin, require('../services/home-note').homeNoteLimiter, homeNotePhotoRoute((req, actor, authorize) => (
+  require('../services/home-note-photos').removePhoto({ photoId: req.params.photoId, actor }, authorize)
+)));
 
 // PUT /api/admin/customers/:id/property-preferences
 //

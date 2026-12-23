@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from '../admin/AdminLink';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -497,12 +498,12 @@ export default function ScheduleCustomerSidebar({
               <div className="text-14 text-ink-secondary mt-1">{siblingCoverage.detail}</div>
             )}
             {officeActions && (
-              <a
+              <AdminLink
                 href={`/admin/invoices?customer=${encodeURIComponent(service.customerId)}`}
                 className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'mt-4 w-full min-h-11 no-underline' })}
               >
                 Take payment
-              </a>
+              </AdminLink>
             )}
           </Section>
 
@@ -526,7 +527,7 @@ export default function ScheduleCustomerSidebar({
                 disabled={!noteDirty || savingNote}
                 variant="primary" density="comfortable" className="min-h-11"
               >
-                {savingNote ? 'Saving...' : 'Save note'}
+                {savingNote ? 'Saving...' : 'Save'}
               </Button>
             </div>
           </Section>

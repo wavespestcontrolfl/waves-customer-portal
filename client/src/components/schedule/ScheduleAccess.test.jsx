@@ -77,7 +77,7 @@ describe('ScheduleAccessSection (Details)', () => {
     render(<ScheduleAccessSection service={SERVICE} variant="sheet" actions />);
     expect(await screen.findByRole('alert')).toHaveTextContent("Could not load this stop's accepted codes.");
     fetch.mockResolvedValueOnce(json(200, { accessCodes: [] }));
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
     expect(fetch).toHaveBeenCalledTimes(2);
   });
@@ -177,7 +177,7 @@ describe('ScheduleAccessSection (Report gate issue)', () => {
     render(<ScheduleAccessSection service={GATED} variant="sheet" actions />);
     fireEvent.click(screen.getByRole('button', { name: 'Report gate issue' }));
     fireEvent.change(screen.getByLabelText('Gate issue type'), { target: { value: 'closed' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send report' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => {
       expect(fetch).toHaveBeenCalledWith('/api/admin/community-gates/visits/visit-7/report', expect.objectContaining({
         method: 'POST',

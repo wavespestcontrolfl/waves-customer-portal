@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -186,7 +187,7 @@ const WORKSPACES = [
       },
       {
         key: "geo-grid",
-        label: "Geo-Grid",
+        label: "Grid",
       },
     ],
   },
@@ -418,12 +419,12 @@ function SyncHealthCard() {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
       <span>Search Console and Google Business Profile connections live in Settings &gt; Integrations.</span>
-      <a
+      <AdminLink
         href="/admin/settings?tab=integrations&category=data"
         className="font-medium text-[var(--waves-ocean)] underline"
       >
         Open Integrations
-      </a>
+      </AdminLink>
     </div>
   );
 }
@@ -925,7 +926,7 @@ function GeoGridTab() {
           disabled={!heat?.pins?.length}
           title="Export this heat map to CSV"
         >
-          Export CSV
+          Export
         </Button>
         {cfg.gated && (
           <span className="text-zinc-700 text-ui-body">
@@ -1728,7 +1729,7 @@ function LlmHeaderCard({ llmDash, llmError, llmScanning, handleLlmScan, canRunSe
           onClick={onRetry}
           className="[margin-top:12px]"
         >
-          Retry loading observations
+          Retry
         </Button>
       )}
     </UiCard>
@@ -3053,7 +3054,7 @@ function LinkBuildingBoard({ canRun }) {
                             className="[margin-right:6px]"
                           >
                             {p.outreach_status === "drafted"
-                              ? "Edit draft"
+                              ? "Edit"
                               : "Draft"}
                           </Button>
                         )}
@@ -3570,7 +3571,7 @@ function OutreachDraftModal({ prospect, onClose, onSaved }) {
           loading={busy}
           disabled={!to || !subject || !body}
         >
-          {busy ? "Saving…" : "Save draft"}
+          {busy ? "Saving…" : "Save"}
         </Button>
       </DialogFooter>
     </Dialog>
@@ -8403,7 +8404,7 @@ function ActionsTab({ domain }) {
                                     })
                                   }
                                 >
-                                  Mark done
+                                  Done
                                 </Button>
                               )}
                             </TD>

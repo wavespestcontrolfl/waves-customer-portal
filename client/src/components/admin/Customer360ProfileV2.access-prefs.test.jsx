@@ -205,8 +205,7 @@ describe('Customer 360 → Property → Access & Preferences', () => {
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     await screen.findAllByText('Avery Customer');
     await openPropertyTab();
-    fireEvent.click(await screen.findByRole('button', { name: 'Add note' }));
-    fireEvent.change(screen.getByLabelText('About this home'), { target: { value: 'Typed before editing prefs' } });
+    fireEvent.change(await screen.findByLabelText('About this home'), { target: { value: 'Typed before editing prefs' } });
     fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
     await screen.findByText('Access Notes');
     expect(screen.getByLabelText('About this home')).toHaveValue('Typed before editing prefs');

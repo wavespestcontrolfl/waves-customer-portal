@@ -137,7 +137,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
         <span>{loadError}</span>
         <div className="mt-2">
           <Button className="w-full sm:w-auto" onClick={() => setRetryKey((k) => k + 1)}>
-            Retry product labels
+            Retry
           </Button>
         </div>
       </ActionFeedback>

@@ -89,18 +89,15 @@ describe("Schedule closeout, drive-off, and chemical review hold guards", () => 
     ];
     render(
       <RouteFocus
-        layout={{
-          focus: {
-            kind: "multi_active",
-            stops,
-            onSiteCount: 1,
-            enRouteCount: 1,
-            doneCount: 0,
-            totalCount: 2,
-            leftCount: 2,
-          },
+        focus={{
+          kind: "multi_active",
+          stops,
+          onSiteCount: 1,
+          enRouteCount: 1,
+          doneCount: 0,
+          totalCount: 2,
+          leftCount: 2,
         }}
-        date="2026-12-19"
         verifiedRole="admin"
         isMobile={false}
         services={stops}

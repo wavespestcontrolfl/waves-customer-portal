@@ -66,7 +66,7 @@ const TAB_LIST = [
   { key: TABS.SCHEDULE, label: "Schedule" },
   { key: TABS.PROTOCOLS, label: "Protocols" },
   // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
-  { key: TABS.GATE_CODES, label: "Gate codes", adminOnly: true },
+  { key: TABS.GATE_CODES, label: "Gates", adminOnly: true },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
   { key: TABS.REPORTS, label: "Reports" },
   // Scoreboard left the phone header, and Resources replaces the field More page (owner 2026-12-21).

@@ -9,7 +9,8 @@
 
 const db = require('../models/db');
 const { lockCustomerComms } = require('../utils/customer-comms-lock');
-const { isMistingSystemIdentity, mistingInstallInvoiceLines } = require('../utils/mosquito-misting-system');
+const { mistingInstallInvoiceLines } = require('../utils/mosquito-misting-system');
+const { recurringServiceKey } = require('./estimates/recurring-service-key');
 const { ANNUAL_PREPAY_COVERAGE_LINE_KIND } = require('../utils/annual-prepay-line-kinds');
 const logger = require('./logger');
 const { isAssignable } = require('./technician-eligibility');
@@ -319,54 +320,6 @@ function determineTier(serviceCount, hasRecurringServices = false) {
   if (serviceCount >= t.bronze.minServices)   return { tier: 'Bronze',   discount: t.bronze.discount };
   if (hasRecurringServices)                   return { tier: 'Bronze',   discount: t.bronze.discount };
   return { tier: 'none', discount: 0 };
-}
-
-function recurringServiceKey(svc = {}) {
-  // serviceKey/service_key joined the vocabulary (codex r22 pre-push P1):
-  // a persisted { service_key: 'palm_injection' } line otherwise resolved
-  // through its LABEL alone and could misclassify.
-  const raw = String(svc.service || svc.serviceKey || svc.service_key || svc.key || svc.name || svc.label || svc.displayName || '').toLowerCase();
-  const words = raw.replace(/[_-]+/g, ' ');
-  if (
-    raw.includes('palm_injection')
-    || raw.includes('palm_treatment')
-    || /\bpalm injection\b|\bpalm tree\b|\bpalms?\b/.test(words)
-  ) return 'palm_injection';
-  // NOT commercial — commercial_rodent_bait must reach the commercial block below
-  // and keep its distinct (non-WaveGuard-discountable) key.
-  if (
-    !raw.includes('commercial') && (
-      raw.includes('rodent_bait')
-      || raw.includes('rodent_monitoring')
-      || (raw.includes('rodent') && /bait|station|monitor/.test(raw))
-    )
-  ) return 'rodent_bait';
-  // The mosquito MISTING system plan (GATE_MOSQUITO_MISTING) is its own identity: it must never read as the barrier
-  // mosquito program (solo-mosquito setup fee, prepay waiver, tier count, seeder routing). It is never a commercial
-  // auto-priced program, so this runs before the commercial and residential mosquito checks.
-  if (isMistingSystemIdentity(raw)) return 'mosquito_misting';
-  // Commercial auto-priced lines keep a DISTINCT key — they must never be
-  // classified as residential lawn_care/tree_shrub, which are discountable for
-  // annual prepay (the flat commercial price would then get a 5% prepay cut).
-  if (raw.includes('commercial')) {
-    if (raw.includes('lawn') || raw.includes('turf')) return 'commercial_lawn';
-    if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'commercial_tree_shrub';
-    if (raw.includes('mosquito')) return 'commercial_mosquito';
-    // Only the recurring BAIT/monitoring/station programs get the bait key —
-    // commercial termite trenching/WDO or rodent trapping/exclusion are one-time
-    // specialty work and must not inherit the recurring line's prepay/tax/schedule
-    // behavior (mirrors the residential rodent_bait gate).
-    if (raw.includes('termite') && /bait|station|monitor/.test(raw)) return 'commercial_termite_bait';
-    if (raw.includes('rodent') && /bait|station|monitor/.test(raw)) return 'commercial_rodent_bait';
-    if (raw.includes('pest')) return 'commercial_pest';
-  }
-  if (!raw.includes('commercial') && /\b(?:foam\s*recurring|recurring\s*(?:termite\s*)?foam)\b/.test(words)) return 'foam_recurring';
-  if (raw.includes('pest')) return 'pest_control';
-  if (raw.includes('lawn')) return 'lawn_care';
-  if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'tree_shrub';
-  if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('termite') && raw.includes('bait')) return 'termite_bait';
-  return raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 }
 
 // Combined-service routing (combined-service-completions.md cutover): the
