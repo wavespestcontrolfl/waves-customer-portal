@@ -713,7 +713,7 @@ describe('GET /admin/estimates/:id/acceptance', () => {
 describe('GET /admin/estimates/:id/accepted', () => {
   beforeEach(() => { jest.clearAllMocks(); mockAuth.role = 'admin'; });
   const read = async (id, row) => {
-    tableDb({ estimates: [], single: row ? { estimates: { id, ...row } } : {} });
+    tableDb({ estimates: [], single: row ? { estimates: { id, ...row }, activity_log: { admin_user_id: 'staff-1', metadata: { source: 'verbal_yes' } } } : {} });
     let reply;
     await withServer(async (baseUrl) => {
       const res = await fetch(`${baseUrl}/estimates/${id}/accepted`);

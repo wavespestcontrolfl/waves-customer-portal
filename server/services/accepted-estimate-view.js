@@ -10,6 +10,7 @@
 const db = require('../models/db');
 const { normalizeProposal } = require('./estimate-proposal');
 const { withoutDuplicateWaveGuardSetupRow } = require('./estimate-document-setup-fee');
+const { ACCEPT_SOURCE } = require('./commercial-first-visit');
 const { serviceKeysFromText } = require('./estimate-service-lines');
 const { loadCloseoutInputs, deriveBillingExpectation } = require('./closeout-status');
 const { resolveBillingLane } = require('./billing-lane');
@@ -43,21 +44,29 @@ function agreedLines(proposal) {
   ];
 }
 
-// How it was accepted. Every accept stamps price_locked_by; a row from before that column says nothing.
-function acceptedVia(estimate) {
-  if (estimate.price_locked_by === 'manual_accept') return 'staff';
-  return estimate.price_locked_by === 'customer_accept' ? 'customer' : null;
+// Who accepted it, or null when that is not on record. 'manual_accept' is also stamped when a commercial customer books
+// their first visit online and when a recorded call is accepted for them, so staff is named only from the accept's log row.
+async function acceptedVia(estimate, knex) {
+  if (estimate.price_locked_by === 'customer_accept') return 'customer';
+  if (estimate.price_locked_by !== 'manual_accept') return null;
+  const log = await knex('activity_log').where({ estimate_id: estimate.id, action: 'estimate_manual_accept' })
+    .orderBy('created_at', 'desc').first('admin_user_id', 'metadata');
+  if (log?.metadata?.source === ACCEPT_SOURCE) return 'customer';
+  return log?.admin_user_id ? 'staff' : null;
 }
 
 // A failed read must never look like a price: the visit's bill is then unknown.
 function billingReadFailed(inputs) {
   return !inputs.visit || inputs.customerLookupFailed || inputs.payerBilled === null || inputs.autopayActive === null
+    || inputs.liveInvoiceLookupFailed || inputs.terminalInvoiceLookupFailed
     || inputs.siblingInvoiceLookupFailed === true || inputs.annualCoverageLookupFailed === true || inputs.duesLookupFailed === true;
 }
 
 async function visitBill(visit, knex) {
   const base = { id: visit.id, date: dateOnlyString(visit.scheduled_date), serviceType: visit.service_type };
   const inputs = await loadCloseoutInputs(visit.id, { knex });
+  // The visit's own invoice is its bill (it is reused, never repriced) and is listed with the invoices.
+  if (inputs.liveInvoice || inputs.terminalInvoice) return { ...base, kind: 'invoiced', amount: null, stampedPrice: false };
   if (inputs.siblingInvoice?.invoice) return { ...base, kind: 'covered_sibling_invoice', amount: null, stampedPrice: false };
   const expected = billingReadFailed(inputs) ? null : deriveBillingExpectation(inputs);
   if (!expected) return { ...base, kind: 'unknown', amount: null, stampedPrice: false };
@@ -182,7 +191,7 @@ async function acceptedEstimateView(estimate, pdfOptions, { knex = db } = {}) {
   const summary = normalizeManualDiscountSummary(data || {});
   const discount = recurring || !/^recurring/.test(summary?.scope || '') ? summary : null;
   return {
-    accepted: { at: estimate.accepted_at, via: acceptedVia(estimate) },
+    accepted: { at: estimate.accepted_at, via: await acceptedVia(estimate, knex) },
     agreed: {
       lines: lines.map(({ label, amount, unit, visitsPerYear }) => ({ label, amount, unit, visitsPerYear })),
       monthlyAverage: recurring ? amountOrNull(estimate.monthly_total) : null,

@@ -51,7 +51,6 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
     const sold = await sale();
     await visit(sold);
     const view = await read(sold);
-    expect(view.accepted).toMatchObject({ via: 'staff' });
     expect(view.agreed.lines).toEqual([{ label: 'Pest Control', amount: 94, unit: 'per_application', visitsPerYear: 4 }]);
     expect(view.billed.visits).toEqual([expect.objectContaining({ date: inDays(5), kind: 'invoice', amount: 94, agreedAmount: 94, differs: false })]);
   });
@@ -137,6 +136,36 @@ postgres('acceptedEstimateView (PostgreSQL)', () => {
       id: randomUUID(), customer_id: sold.customerId, customer_name: 'Fixture Customer', status: 'accepted', token: randomUUID(), monthly_total: 4, accepted_service_mode: 'one_time',
     });
     expect((await read(sold)).billed.monthly).toEqual({ amount: 45, agreedAmount: 41, differs: true });
+  });
+
+  test('a visit that already has an invoice is billed by that invoice, not by its row price', async () => {
+    const sold = await sale();
+    const row = await visit(sold);
+    const invoice = (status) => trx('invoices').insert({
+      id: randomUUID(), customer_id: sold.customerId, scheduled_service_id: row.id, invoice_number: `FIX-${status}`, token: randomUUID(), status, total: 120, subtotal: 120, amount_paid: 0,
+    });
+    await invoice('void');
+    expect((await read(sold)).billed.visits[0]).toMatchObject({ kind: 'invoice', amount: 94, differs: false });
+    await invoice('sent');
+    const { visits, invoices } = (await read(sold)).billed;
+    expect(visits[0]).toMatchObject({ kind: 'invoiced', amount: null, agreedAmount: null, differs: null });
+    expect(invoices).toEqual([expect.objectContaining({ number: 'FIX-sent', total: 120, due: 120 })]);
+  });
+
+  test('says who accepted it only when that is on record', async () => {
+    const { ACCEPT_SOURCE } = require('../services/commercial-first-visit');
+    const via = async ({ log, ...columns }) => {
+      const sold = await sale(columns);
+      if (log) await trx('activity_log').insert({ estimate_id: sold.estimate.id, action: 'estimate_manual_accept', ...log });
+      return (await read(sold)).accepted.via;
+    };
+    const [staff] = await trx('technicians').insert({ id: randomUUID(), name: 'Fixture Staff' }).returning('id');
+    expect(await via({ price_locked_by: 'customer_accept' })).toBe('customer');
+    expect(await via({ log: { admin_user_id: staff.id, metadata: JSON.stringify({ source: 'verbal_yes' }) } })).toBe('staff');
+    expect(await via({ log: { metadata: JSON.stringify({ source: ACCEPT_SOURCE }) } })).toBe('customer');
+    // Accepted by a process with nobody on staff behind it, and a manual accept whose log row was never written.
+    expect(await via({ log: { metadata: JSON.stringify({ source: 'phone_yes' }) } })).toBeNull();
+    expect(await via({})).toBeNull();
   });
 
   test('lists the invoices of its visits without voided ones, and a settled one owes nothing', async () => {
