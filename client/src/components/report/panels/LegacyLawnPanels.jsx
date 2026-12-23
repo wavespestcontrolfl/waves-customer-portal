@@ -1,16 +1,14 @@
 import { useEffect } from 'react';
 import { FileCheck2 } from 'lucide-react';
+import { outsideSlider } from '../../../lib/lawn-slider';
 import {
   CALIBRATION_STATUS_LABELS,
   formatDate,
   formatEnumLabel,
   formatIrrigationInches,
-  formatShortDate,
   formatWaterInches,
   lawnAssessmentBody,
-  lawnMetricRows,
   lawnPhotoAlt,
-  lawnScoreLabel,
   lawnWaterLine,
   trackReportEvent,
 } from './reportPanelUtils';
@@ -78,63 +76,6 @@ export function LawnMowingHeight({ mowing }) {
   );
 }
 
-export function LawnTrendChart({ trend = [], summary }) {
-  const width = 320;
-  const height = 120;
-  const padding = { top: 12, right: 16, bottom: 24, left: 36 };
-  const chartWidth = width - padding.left - padding.right;
-  const chartHeight = height - padding.top - padding.bottom;
-  const points = trend.filter((point) => point.overallScore != null);
-  if (points.length < 2) return null;
-  const xFor = (index) => {
-    if (points.length <= 1) return padding.left + chartWidth / 2;
-    return padding.left + (index * chartWidth) / (points.length - 1);
-  };
-  const yFor = (score) => {
-    const clamped = Math.max(0, Math.min(100, Number(score) || 0));
-    return padding.top + ((100 - clamped) * chartHeight) / 100;
-  };
-  const path = points.map((point, index) => `${index === 0 ? 'M' : 'L'} ${xFor(index)} ${yFor(point.overallScore)}`).join(' ');
-
-  return (
-    <svg
-      className="lawn-trend-chart"
-      role="img"
-      aria-label={summary || 'Lawn health trend over recent assessments'}
-      viewBox={`0 0 ${width} ${height}`}
-    >
-      {[0, 50, 100].map((value) => (
-        <g key={value}>
-          <line x1={padding.left} x2={width - padding.right} y1={yFor(value)} y2={yFor(value)} className="chart-gridline" />
-          <text x={padding.left - 8} y={yFor(value)} textAnchor="end" dominantBaseline="middle" className="chart-label">{value}</text>
-        </g>
-      ))}
-      <line x1={padding.left} y1={padding.top} x2={padding.left} y2={height - padding.bottom} className="chart-axis" />
-      <line x1={padding.left} y1={yFor(0)} x2={width - padding.right} y2={yFor(0)} className="chart-axis" />
-      {points.length > 1 && <path d={path} className="lawn-health-line" fill="none" />}
-      {points.map((point, index) => {
-        const label = point.date ? formatDate(point.date).replace(/, \d{4}$/, '') : `Visit ${index + 1}`;
-        return (
-          <g
-            key={`${point.date || index}-${point.overallScore}`}
-            className="pressure-point-hit"
-            tabIndex={0}
-            role="img"
-            aria-label={`${label}: ${point.overallScore}% lawn health`}
-          >
-            <title>{`${label}: ${point.overallScore}% lawn health`}</title>
-            <circle cx={xFor(index)} cy={yFor(point.overallScore)} r="10" className="pressure-point-target" />
-            <circle cx={xFor(index)} cy={yFor(point.overallScore)} r={index === points.length - 1 ? 4 : 3} className="lawn-health-point" />
-            <text x={xFor(index)} y={height - 6} textAnchor="middle" className="chart-label">
-              {formatShortDate(point.date) || `V${index + 1}`}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
 export function LawnAssessmentCard({ assessment, mode, token, embedded = false }) {
   useEffect(() => {
     if (mode !== 'live' || !assessment) return;
@@ -142,35 +83,23 @@ export function LawnAssessmentCard({ assessment, mode, token, embedded = false }
   }, [assessment, mode, token]);
 
   if (!assessment?.scores) return null;
-  const score = assessment.scores.overallScore;
   const Root = embedded ? 'div' : 'section';
   const profile = assessment.turfProfile;
   const irrigationInches = formatIrrigationInches(profile?.irrigationInchesPerWeek);
   const rawGrass = String(profile?.grassType || '').toLowerCase().trim();
   const hasKnownGrass = !!rawGrass && rawGrass !== 'unknown' && rawGrass !== 'mixed';
   const grassLabel = hasKnownGrass ? formatEnumLabel(profile.grassType) : 'lawn';
-  const fungusControl = Number(assessment.scores?.fungusControl);
-  const overwateringObserved = assessment.overwateringSignal === true
-    || (Number.isFinite(fungusControl) && fungusControl > 0 && fungusControl <= 50);
-  const metricRows = lawnMetricRows(assessment);
-  const visiblePhotos = (assessment.photos || []).filter((photo) => photo.url).slice(0, 3);
-  const trendPoints = (assessment.trend || []).filter((point) => point.overallScore != null);
-  const hasTrend = trendPoints.length >= 2;
+  const overwateringObserved = assessment.overwateringSignal === true;
+  const body = lawnAssessmentBody(assessment);
+  const visiblePhotos = outsideSlider(assessment.photos).slice(0, 3);
 
   return (
     <Root className={`${embedded ? 'lawn-assessment-card lawn-assessment-card-embedded' : 'report-card lawn-assessment-card'}`} data-section="lawn-assessment">
       <div className="section-eyebrow">Lawn intelligence</div>
-      <div className={`lawn-assessment-layout${hasTrend ? '' : ' lawn-assessment-layout-no-trend'}`}>
+      <div className="lawn-assessment-layout lawn-assessment-layout-no-trend">
         <div>
-          <h2>{assessment.customerSummary || 'Lawn health assessment is ready.'}</h2>
-          <div className="lawn-overall-score">
-            <span>{score != null ? `${score}%` : '-'}</span>
-            <div>
-              <strong>{lawnScoreLabel(score)}</strong>
-              <em>Overall lawn health</em>
-            </div>
-          </div>
-          <p className="pressure-summary">{lawnAssessmentBody(assessment)}</p>
+          <h2>{assessment.customerSummary || 'What we found today'}</h2>
+          {body ? <p className="pressure-summary">{body}</p> : null}
           {profile && (
             <div className="lawn-profile-line">
               {[
@@ -182,17 +111,8 @@ export function LawnAssessmentCard({ assessment, mode, token, embedded = false }
             </div>
           )}
         </div>
-        {hasTrend && <LawnTrendChart trend={assessment.trend || []} summary={assessment.customerSummary} />}
       </div>
       <LawnWaterBalance water={assessment.waterContext} grassLabel={grassLabel} mode={mode} overwateringObserved={overwateringObserved} />
-      <div className="lawn-score-grid">
-        {metricRows.map(([label, value]) => (
-          <div className="lawn-score-cell" key={label}>
-            <div className="sr-cell-label">{label}</div>
-            <div className="lawn-score-value">{value != null ? `${value}%` : '-'}</div>
-          </div>
-        ))}
-      </div>
       {visiblePhotos.length > 0 && (
         <div className="lawn-photo-strip">
           {visiblePhotos.map((photo) => (
@@ -201,11 +121,6 @@ export function LawnAssessmentCard({ assessment, mode, token, embedded = false }
               <figcaption>{photo.labelPicked || photo.zoneLabel || formatEnumLabel(photo.zone || photo.type || 'Turf photo')}</figcaption>
             </figure>
           ))}
-        </div>
-      )}
-      {assessment.beforeAfter?.improvement?.overall != null && (
-        <div className="lawn-before-after-line">
-          Since first assessment: {assessment.beforeAfter.improvement.overall > 0 ? '+' : ''}{assessment.beforeAfter.improvement.overall} overall points.
         </div>
       )}
     </Root>

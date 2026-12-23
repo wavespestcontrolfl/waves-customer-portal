@@ -1,5 +1,6 @@
 import { isTreeShrubFastCompleteEligible } from "./tree-shrub-fast-complete";
-import { TERMITE_FINDINGS_TYPE, isTermiteShortFormKey } from "./termite-short-form";
+import { TERMITE_FINDINGS_TYPE, TERMITE_INSPECTION_TYPE, isTermiteShortFormKey } from "./termite-short-form";
+import { RODENT_TRAPPING_TYPE, isRodentTrappingShortFormKey } from "./rodent-trapping-short-form";
 import { carriesAreaAddOnWork } from "./areaAddOns";
 import { isLawnFastCompleteEligible, isLawnReserviceFastCompleteEligible, LAWN_FINDINGS_TYPE } from "./lawn-fast-complete";
 import { isBoraCareFastCompleteEligible, isFastCompleteReportEligible, isLaneReportEligible, isTypedReportEligible } from "./pest-fast-complete";
@@ -110,17 +111,30 @@ function ownRecordRefused(service) {
 }
 
 const TERMITE_CLOSED_STATUSES = new Set(["completed", "cancelled", "skipped", "no_show"]);
-// A termite treatment (trenching, liquid, foam, spot) opens its short form (owner
-// 2026-12-23). New-construction pre-treats share the typed form and keep the full one.
-export function shouldOpenTermiteTreatmentFastComplete(service) {
-  const profile = service?.completionProfile;
-  return profile?.findingsType === TERMITE_FINDINGS_TYPE
-    && isTermiteShortFormKey(profile.serviceKey)
+// The short form a termite or rodent trapping visit's own type takes, or null: a treatment (trenching,
+// liquid, foam, spot) or an inspection (owner 2026-12-23). New-construction
+// pre-treats share the treatment's typed form and keep the full one.
+// A trapping visit takes its own (owner 2026-12-23), but not one booked with sealing or
+// cleanup, which records that work too and keeps the sheet or form it had.
+function shortFormOf(profile) {
+  if (profile?.findingsType === TERMITE_INSPECTION_TYPE) return TERMITE_INSPECTION_TYPE;
+  if (profile?.findingsType === RODENT_TRAPPING_TYPE) return isRodentTrappingShortFormKey(profile.serviceKey) ? RODENT_TRAPPING_TYPE : null;
+  return profile?.findingsType === TERMITE_FINDINGS_TYPE && isTermiteShortFormKey(profile.serviceKey) ? TERMITE_FINDINGS_TYPE : null;
+}
+
+function shouldOpenShortForm(service) {
+  return shortFormOf(service?.completionProfile) != null
     && !TERMITE_CLOSED_STATUSES.has(String(service.status || ""))
     && !carriesAreaAddOnWork(service)
     && !ownRecordRefused(service)
     && "propertyId" in service
     && !refusesInvoicedVisit(service);
+}
+
+// Which short form a row in the pages' one short-form slot opens: a saved attempt the
+// sheet that made it (its off-route row has no profile), any other by the visit's type.
+export function shortFormKindOf(row) {
+  return row?.savedCompletionKind || row?.completionProfile?.findingsType || null;
 }
 
 // A visit returning from the payment flow, or already invoiced.
@@ -225,7 +239,7 @@ export function fastCompleteSheetFor(service, { stationMapOff = false, stationSh
   if (service == null) return null;
   if (shouldOpenLawnReserviceFastComplete(service)) return "lawn_reservice";
   if (shouldOpenTreeShrubFastComplete(service)) return "tree_shrub";
-  if (shouldOpenTermiteTreatmentFastComplete(service)) return "termite_treatment";
+  if (shouldOpenShortForm(service)) return shortFormOf(service.completionProfile);
   if (shouldOpenLawnFastComplete(service)) return "lawn";
   if (shouldOpenAssessmentFastComplete(service)) return "assessment";
   if (shouldOpenPestFastComplete(service) || shouldOpenSpecialtyFastComplete(service, { stationMapOff, stationSheetOn })) return "pest";

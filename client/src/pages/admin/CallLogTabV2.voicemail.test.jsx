@@ -92,7 +92,7 @@ describe("CallLogTabV2 voicemail view", () => {
     render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
     expect(await screen.findByText("Olive Older")).toBeInTheDocument();
     expect(screen.queryByText("Nora Open")).not.toBeInTheDocument();
-    expect(fetch.mock.calls.map(([u]) => String(u))).toContain("/api/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0");
+    expect(fetch.mock.calls.map(([u]) => String(u))).toContain("/api/ai/admin/calls?voicemail=1&days=30&limit=1000");
   });
 
   it("says the voicemail list failed to load instead of showing an empty inbox, and retries", async () => {

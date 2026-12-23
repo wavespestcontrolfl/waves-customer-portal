@@ -549,7 +549,7 @@ function VisitAccessCodes({ request, customerId, visitIds, shownCodes }) {
         <SectionLabel>Access codes</SectionLabel>
         <p role="alert" style={factRowStyle}>
           Could not load this stop's access codes.{' '}
-          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Try again</button>
+          <button type="button" onClick={() => setAttempt((n) => n + 1)}>Retry</button>
         </p>
       </>
     );
@@ -1267,7 +1267,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           {/* A visit with an existing linked report continues it (in-place
               editor) instead of creating a duplicate; a sent/closed report
               or completed visit is terminal (openProjectOrContinue no-ops). */}
-          {closeoutAvailable ? 'Open closeout' : project?.status === 'sent'
+          {closeoutAvailable ? 'Closeout' : project?.status === 'sent'
             ? 'Sent'
             : project?.status === 'closed' || service.status === 'completed'
               ? 'Completed'
@@ -1281,7 +1281,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
         {service.traceEligible !== false && (
           <button className="tf-button" onClick={() => onZone(service)} aria-label="Trace treatment zone" style={btn}><Map aria-hidden="true" />Zone</button>
         )}
-        <button className="tf-button" onClick={() => onLead(service)} style={btn}><Flag aria-hidden="true" />Flag opportunity</button>
+        <button className="tf-button" aria-label="Flag opportunity" onClick={() => onLead(service)} style={btn}><Flag aria-hidden="true" />Flag</button>
         {/* The technician estimate tool (GATE_TECH_ESTIMATES): present only when the tool's setup answered. */}
         {onEstimate && <button className="tf-button" onClick={() => onEstimate(service)} style={btn}><ClipboardList aria-hidden="true" />Estimate</button>}
         <ConsultationOutcomeAction service={service} onOutcome={onOutcome} style={btn} />
@@ -1350,7 +1350,7 @@ const setTextBtnStyle = {
 // the stop's visit ids go up, so the card holds when the member the panel
 // leads with finishes. The server shows a reply only when it cannot belong to
 // another visit of the same customer; otherwise it says so and the tech checks
-// the thread. Check again stays on the card: a customer often answers twice.
+// the thread. Check stays on the card: a customer often answers twice.
 function SetTextReply({ request, visitIds, customerName }) {
   const [tick, setTick] = useState(0);
   const [state, setState] = useState({ data: null, error: '' });
@@ -1362,7 +1362,7 @@ function SetTextReply({ request, visitIds, customerName }) {
       .catch((err) => { if (live) setState({ data: null, error: String(err?.message || err).slice(0, 160) }); });
     return () => { live = false; };
   }, [request, idsKey, tick]);
-  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check again</button>;
+  const again = <button type="button" onClick={() => setTick((t) => t + 1)} style={{ ...setTextBtnStyle, minHeight: 40, marginLeft: 8 }}>Check</button>;
   if (state.error) return <p role="alert" style={{ ...factMutedStyle, color: DARK.amber, marginTop: 6 }}>Couldn't check for a reply.{again}</p>;
   const d = state.data;
   if (!d?.setText) return null;
@@ -1480,7 +1480,7 @@ function HomeSections({ stop, byService, request, onSaved, onInfoChanged }) {
       {members.map((member) => (
         <div key={member.id}>
           {members.length > 1 && <SectionLabel>{member.customerName || member.customer_name}</SectionLabel>}
-          <CustomerInfoCard request={request} serviceId={member.id} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
+          <CustomerInfoCard request={request} serviceId={member.id} customerId={member.customer_id || member.customerId} onChanged={onInfoChanged} style={{ margin: '14px 0' }} />
         </div>
       ))}
     </>

@@ -231,18 +231,23 @@ describe("AdminInvoicesPage ET day grouping, receipt warning, Tap-to-Pay latch, 
 
     const row = await screen.findByRole("button", { name: /Pat Sample.*WPC-PR4-001/ });
     fireEvent.click(row);
-    const tapBtn = await screen.findByRole("button", { name: "Charge in person", exact: true });
+    const openPayment = async () => {
+      fireEvent.click(await screen.findByRole("button", { name: "Payment", exact: true }));
+      return screen.getByRole("button", { name: "Charge in person", exact: true });
+    };
+    const tapBtn = await openPayment();
     fireEvent.click(tapBtn);
     fireEvent.click(tapBtn);
 
     expect(launchTapToPay).toHaveBeenCalledTimes(1);
-    expect(tapBtn).toBeDisabled();
+    const reopened = await openPayment();
+    expect(reopened).toBeDisabled();
 
     await act(async () => {
       pendingTap.resolve({ status: "canceled" });
       await pendingTap.promise;
     });
-    await waitFor(() => expect(tapBtn).toBeEnabled());
+    await waitFor(() => expect(reopened).toBeEnabled());
   });
 
   it("FollowupPanel spaces text cleanly and ignores stale responses when switching invoices mid-flight", async () => {

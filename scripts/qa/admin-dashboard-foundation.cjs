@@ -101,6 +101,13 @@ function dashboardFixture(api, method = 'GET') {
   if (api === '/admin/dashboard/churn-reasons') return { reasons: [], totals: { customers: 0, mrr: 0 } };
   if (api === '/admin/command-center/stale-visits') return { visits: [], total: 0 };
   if (api === '/admin/dashboard/calls-by-source') return { sources: [], period: { label: 'This month' } };
+  if (api === '/admin/dashboard/calls-this-month') return { start: '2026-09-01', total: 250, sources: [
+    { kind: 'google_ads', label: 'Google Ads', detail: 'Pest', segment: 'new_lead', count: 24 },
+    { kind: 'google_business', label: 'Google Business Profile', detail: 'Maps listing · Sarasota', segment: 'new_lead', count: 41 },
+    { kind: 'unknown', caller_type: 'existing_customer', label: 'Existing customer', detail: '', segment: 'other', count: 185 },
+  ] };
+  if (api === '/admin/call-recordings/stats') return { processing: 1, stalledClaims: 0, failed: 2, retrying: 1, reviewOpen: 3, parkedRecordings: 0, oldestUnfinishedMinutes: 12, p50PassMs7d: 41000 };
+  if (api === '/ai/admin/calls/route-calibration') return { windowDays: 30, total: 40, accepted: 36, denied: 4, denyRate: 0.1, byAction: [{ key: 'auto_route', denied: 3, total: 30 }, { key: 'needs_review', denied: 1, total: 10 }] };
   if (api === '/admin/dashboard/leads-by-source') return { sources: [], period: { label: 'This month' } };
   if (api === '/admin/dashboard/channel-mix') return { channels: [] };
   if (api === '/admin/dashboard/lead-funnel') return { sources: [], totals: {} };

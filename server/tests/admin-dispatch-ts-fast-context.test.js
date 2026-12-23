@@ -1,6 +1,6 @@
 /**
  * GET /admin/dispatch/:serviceId/tree-shrub/fast-context (T&S Fast Complete)
- * and the additive `suggestedCondition` on POST .../tree-shrub/assess-preview.
+ * and POST .../tree-shrub/assess-preview, which returns signs in words and no score.
  *
  *  - No per-tech flag (owner 2026-10-01).
  *  - A technician only reads their own visit; admins read any.
@@ -120,12 +120,10 @@ describe('GET tree-shrub/fast-context', () => {
   });
 });
 
-describe('POST tree-shrub/assess-preview suggestedCondition', () => {
+describe('POST tree-shrub/assess-preview returns signs and no rating', () => {
   const PREVIEW = '/:serviceId/tree-shrub/assess-preview';
   const photos = [{ data: 'data:image/jpeg;base64,AAAA' }];
-  const previewResult = (overallScore) => ({
-    scores: { overallScore, foliageFullness: overallScore }, scoredCount: 1, photoCount: 1, observations: 'Looks fine.', findings: [],
-  });
+  const SIGNS = { foliageFullness: 'none', leafColorVigor: 'moderate', pestActivity: 'none', diseaseLeafSpot: 'none', waterHeatStress: 'minor' };
   beforeEach(() => {
     mockDbCurrent = (table) => {
       const chain = {};
@@ -136,26 +134,22 @@ describe('POST tree-shrub/assess-preview suggestedCondition', () => {
   });
   afterEach(() => { mockDbCurrent = null; previewTreeShrubAssessment.mockReset(); });
 
-  test.each([[90, 'Excellent'], [75, 'Good'], [60, 'Fair'], [30, 'Poor']])('score %i suggests %s beside the unchanged response', async (score, expected) => {
-    previewTreeShrubAssessment.mockResolvedValue(previewResult(score));
+  test('the read is signed over its words; no score and no suggested condition ride with it', async () => {
+    previewTreeShrubAssessment.mockResolvedValue({ signs: SIGNS, scoredCount: 1, photoCount: 1, observations: 'Pale new growth.', findings: [] });
     const res = await invoke('post', PREVIEW, { params, body: { photos } });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject({ status: 'complete', suggestedCondition: expected, scores: { overallScore: score } });
+    expect(res.body).toMatchObject({ status: 'complete', signs: SIGNS });
     expect(res.body.signature).toBeTruthy();
     expect(res.body.photosHash).toBeTruthy();
+    expect(Object.keys(res.body)).not.toEqual(expect.arrayContaining(['suggestedCondition']));
+    expect(JSON.stringify(res.body)).not.toMatch(/"scores"|overallScore/);
   });
 
-  test('a score-less preview suggests nothing', async () => {
-    previewTreeShrubAssessment.mockResolvedValue(previewResult(null));
-    const res = await invoke('post', PREVIEW, { params, body: { photos } });
-    expect(res.body.suggestedCondition).toBeNull();
-  });
-
-  test('an unscorable preview stays a failed 200 with a null suggestion', async () => {
+  test('a preview that could not read the photos stays a failed 200', async () => {
     previewTreeShrubAssessment.mockResolvedValue(null);
     const res = await invoke('post', PREVIEW, { params, body: { photos } });
     expect(res.statusCode).toBe(200);
-    expect(res.body).toMatchObject({ status: 'failed', scores: null, suggestedCondition: null });
+    expect(res.body).toMatchObject({ status: 'failed', signs: null });
   });
 });
 

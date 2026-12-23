@@ -44,13 +44,15 @@ import {
   Card,
   CardBody,
   Input,
-  Select,
   cn,
   SearchInput,
 } from "../../components/ui";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 
 const Customer360ProfileV2 = lazyPanel(() => import("../../components/admin/Customer360ProfileV2"));
+
+// A technician opens only the profiles on their own route: the server marks the others (profile_closed).
+const openableCustomer = (call) => (call.profile_closed ? null : call.customer_id);
 
 function CallCallerLabel({ customerId, displayName, className, onOpenCustomer }) {
   if (!customerId) return <span className={className}>{displayName}</span>;
@@ -128,7 +130,8 @@ import SourceVisitLinks from "../../components/admin/SourceVisitLinks";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constants/phoneNumbers";
 import { describeProcessResult } from "../../lib/callProcessResult";
-import { formatETDate, formatETDateOnly, formatETDateTime, formatETTime } from "../../lib/timezone";
+import { formatPhone } from "../../lib/formatPhone";
+import { formatETDate, formatETDateTime, formatETTime } from "../../lib/timezone";
 import { hadConversation, isReallyMissed, isScreenAbandoned } from "./callClassification";
 
 // A 409 from the process route is the documented blocked-claim conflict and
@@ -165,28 +168,7 @@ function CallSortHeading({ field, label, sort, onChange }) {
   );
 }
 
-// The month's calls: new leads by source, then everyone else. Every call is in one of the two.
-function MonthSources({ title, sources }) {
-  if (!sources.length) return null;
-  const total = sources.reduce((sum, source) => sum + source.count, 0);
-  return (
-    <section className="mt-4">
-      <h4 className="m-0 flex items-baseline justify-between gap-3 pb-2 text-14 font-medium text-ink-primary">
-        {title}<span className="u-nums">{total}</span>
-      </h4>
-      <ul className="m-0 grid list-none gap-x-5 p-0 sm:grid-cols-2 lg:grid-cols-3">
-        {sources.map((source) => (
-          <li key={JSON.stringify([source.kind, source.label, source.detail])} className="flex min-w-0 items-center justify-between gap-3 border-t border-zinc-200 py-2">
-            <LeadSourceCell evidence={source} />
-            <span className="text-14 font-medium u-nums">{source.count}</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function CallSourceDetails({ call }) {
+function CallSourceDetails({ call, technician }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="group min-w-0 text-14" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -196,24 +178,27 @@ function CallSourceDetails({ call }) {
       </summary>
       <div className="mt-1 space-y-2 border-0 border-l-2 border-solid border-zinc-200 pl-3 leading-snug text-ink-secondary">
         <p className="m-0">{call.source_evidence?.basis || "No acquisition evidence was recorded for this call."}</p>
-        {call.to_phone && <p className="m-0">Dialed line · {NUMBER_LABEL_MAP[call.to_phone] || call.to_phone}</p>}
+        {call.to_phone && <p className="m-0">Dialed line · {NUMBER_LABEL_MAP[call.to_phone] || formatPhone(call.to_phone)}</p>}
         {call.related_lead?.id && (
           <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring">
             Open linked lead{call.related_lead.status ? ` · ${call.related_lead.status.replace(/_/g, " ")}` : ""}
           </Link>
         )}
-        {open && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
+        {open && !technician && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
       </div>
     </details>
   );
 }
 
+// A caller nobody knows can become a lead, from an admin login.
+const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && Boolean(getCallBackTarget(call));
+
 // The call's own source, then how the caller first came to Waves, kept apart.
-function CallSource({ call }) {
+function CallSource({ call, technician }) {
   const origin = call.original_source;
   return (
     <>
-      <CallSourceDetails call={call} />
+      <CallSourceDetails call={call} technician={technician} />
       {origin && (
         <p className="mb-1 mt-0 text-14 leading-snug text-ink-secondary">
           Originally came from {origin.label}{origin.detail ? ` · ${origin.detail}` : ""}
@@ -453,9 +438,9 @@ function getCallDisplayName(call) {
 
   if (linkedName) return linkedName;
   if (extractedName) return extractedName;
-  return call.direction === "outbound"
+  return formatPhone(call.direction === "outbound"
     ? call.to_phone || call.from_phone || "Unknown"
-    : call.from_phone || call.to_phone || "Unknown";
+    : call.from_phone || call.to_phone || "Unknown");
 }
 
 function getCallBackTarget(call) {
@@ -525,7 +510,7 @@ function getCallPartyLine(call) {
   if (!call) return "";
   const isOutbound = call.direction === "outbound";
   const wavesNumber = isOutbound ? call.from_phone : call.to_phone;
-  const wavesLabel = NUMBER_LABEL_MAP[wavesNumber] || wavesNumber || "Waves";
+  const wavesLabel = NUMBER_LABEL_MAP[wavesNumber] || formatPhone(wavesNumber) || "Waves";
   const other = getCallDisplayName(call);
   return isOutbound
     ? `You (${wavesLabel}) → ${other}`
@@ -550,11 +535,6 @@ function routeActionLabel(value) {
 function routeFeedbackLabel(feedback) {
   if (!feedback?.verdict) return "Not reviewed";
   return feedback.verdict === "accept" ? "Accepted" : "Marked wrong";
-}
-
-function percentLabel(value) {
-  const n = Number(value || 0);
-  return `${Math.round(n * 100)}%`;
 }
 
 // Notes and reminders staff spoke on a live call (server/services/live-call-spoken-notes.js, dark behind
@@ -667,7 +647,7 @@ function useVoicemailList(view, active, refreshKey, onLoaded) {
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0")
+    adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000")
       .then((d) => {
         if (!live) return;
         setList((prev) => ({ rows: d?.calls || [], error: false, version: prev.version + 1 }));
@@ -695,6 +675,57 @@ function useRetainedCallsRefresh(active, loadCalls) {
   }, [active]);
 }
 
+// A finished call that has its transcript: running it again is a choice, so that button sits inside the opened call.
+const isFinishedCall = (call) => call.processing_status === "processed" && !!call.transcription;
+const FAILED_PASS = new Set(["extraction_failed", "no_transcription"]);
+
+// Process: a recording with no transcript yet (the server's claim guard keeps a live pass safe). Reprocess: a failed
+// pass, which is unfinished work and so not forced, or a call already marked processed, which is.
+function processActionFor(call) {
+  if (!call.twilio_call_sid) return null;
+  if (call.recording_available && !call.transcription) return { label: "Process", force: false };
+  if (call.processing_status === "processed") return { label: "Reprocess", force: true };
+  return FAILED_PASS.has(call.processing_status) && call.transcription ? { label: "Reprocess", force: false } : null;
+}
+
+function CallProcessButton({ call, processingCallSid, onProcess }) {
+  if (call.twilio_call_sid && processingCallSid === call.twilio_call_sid) {
+    return <span className="text-14 text-ink-tertiary italic">{call.processing_status === "processed" ? "Reprocessing…" : "Processing…"}</span>;
+  }
+  const action = processActionFor(call);
+  return action && (
+    <Button size="sm" disabled={!!processingCallSid} onClick={() => onProcess(call.twilio_call_sid, action.force)}>{action.label}</Button>
+  );
+}
+
+function RowResult({ severity, className, children }) {
+  return <div className={cn("text-14", PROCESS_RESULT_CLASS[severity], className)}>{children}</div>;
+}
+
+function CallRouteReview({ call, result, saving, onFeedback }) {
+  const decision = call.routeDecision;
+  const reasons = Array.isArray(decision.blockedReasons) ? decision.blockedReasons.slice(0, 3).map(routeActionLabel) : [];
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3 flex-wrap">
+        <div className="min-w-0">
+          <div className="text-14 text-ink-primary font-medium capitalize">AI route: {routeActionLabel(decision.finalAction)}</div>
+          <div className="text-14 text-ink-tertiary">
+            {routeFeedbackLabel(call.routeFeedback)}{reasons.length > 0 ? ` · ${reasons.join(", ")}` : ""}
+          </div>
+        </div>
+        <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
+          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "accept")} disabled={saving}
+            title="Save this routing decision as correct training feedback">Right</Button>
+          <Button variant="primary" size="sm" onClick={() => onFeedback(call, "deny")} disabled={saving}
+            title="Save this routing decision as incorrect training feedback">Wrong</Button>
+        </div>
+      </div>
+      {result?.callId === call.id && <RowResult severity={result.ok ? "ok" : "failed"} className="mt-2">{result.text}</RowResult>}
+    </div>
+  );
+}
+
 function callDialogIdentity(call, action) {
   if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
   const to = getCallBackTarget(call);
@@ -711,7 +742,7 @@ function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCal
   const { ask, dialog } = useRowDialogs(shown === "calls" ? filteredCalls : [], callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
-    `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
+    `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
   );
   const askFeedback = (call) => ask(call,
@@ -722,19 +753,15 @@ function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCal
 }
 
 // view "voicemail" is the Voicemail tab; anything else is Calls.
-export default function CallLogTabV2({ active, mobileActionTarget, view, onVoicemailChange }) {
+// technician = a technician who may use office messages: the same calls, without the office's own actions. The server
+// leaves out the lead record, the routing review and the call id that Process needs (tech-messages.js).
+export default function CallLogTabV2({ active, mobileActionTarget, view, onVoicemailChange, technician }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
-  const [currentMonth, setCurrentMonth] = useState(null);
   const [historySort, setHistorySort] = useState(receivedNewest);
   const [loadedSearch, setLoadedSearch] = useState("");
   const [sortedHistory, setSortedHistory] = useState(null);
-  const [routeCalibration, setRouteCalibration] = useState(null);
-  // The processing pipeline's live state (GET /admin/call-recordings/stats):
-  // what is running, what is stuck, what failed and will retry, what waits on
-  // the office — readable here instead of a SQL console.
-  const [pipeline, setPipeline] = useState(null);
   // Play-from-evidence: the intelligence panel names a moment (a quote's
   // diarized start_ms); the call's audio seeks there and plays through the
   // player's shared seekTo(seconds) handle (same handle the synced-transcript
@@ -892,32 +919,18 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     const q = callListQuery(search, limit);
     loadSeqRef.current += 1;
     const seq = loadSeqRef.current;
-    return Promise.allSettled([
-      adminFetch(`/ai/admin/calls${q}`),
-      adminFetch("/ai/admin/calls/route-calibration?days=30"),
-      adminFetch("/admin/call-recordings/stats"),
-    ])
-      .then(([callsResult, calibrationResult, statsResult]) => {
+    return adminFetch(`/ai/admin/calls${q}`)
+      .then((d) => {
         if (seq !== loadSeqRef.current) return; // superseded
-        if (callsResult.status !== "fulfilled") throw callsResult.reason;
-        const d = callsResult.value;
         setCalls(d.calls || []);
-        setCurrentMonth(d.current_month || null);
         setLoadedSearch(search);
         setCallsError(false);
         pinnedFetchRef.current = null;
-        if (calibrationResult.status === "fulfilled") {
-          setRouteCalibration(calibrationResult.value);
-        }
-        if (statsResult.status === "fulfilled" && statsResult.value && typeof statsResult.value === "object") {
-          setPipeline(statsResult.value);
-        }
         setLoading(false);
       })
       .catch(() => {
         if (seq !== loadSeqRef.current) return; // superseded
         setCallsError(true);
-        setCurrentMonth(null);
         setLoading(false);
       });
   };
@@ -928,7 +941,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     if (historySort === receivedNewest || loading || callsError) return;
     let active = true;
     const [field, order] = historySort.split("_");
-    const query = `${callListQuery(loadedSearch, listRef.current.limit)}&sort=${field}&order=${order}&include_month=0`;
+    const query = `${callListQuery(loadedSearch, listRef.current.limit)}&sort=${field}&order=${order}`;
     adminFetch(`/ai/admin/calls${query}`)
       .then((data) => { if (active) setSortedHistory({ sort: historySort, search: loadedSearch, rows: data.calls || [] }); })
       .catch(() => { if (active) setSortedHistory({ sort: historySort, search: loadedSearch, error: true }); });
@@ -1069,7 +1082,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       // NOTHING RAN — painting those in the success style is how a stuck
       // call read as processed on 2026-08-31.
       const verdict = describeProcessResult(res);
-      setProcessResult({ ...verdict, callSid });
+      setProcessResult({ ...verdict, callSid, forced: alreadyProcessed });
       await loadCalls();
     } catch (err) {
       const conflict = processConflict(err);
@@ -1078,7 +1091,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         severity: "failed",
         text: `Process failed — ${err.message || "unknown error"}`,
       };
-      setProcessResult({ ...verdict, callSid });
+      setProcessResult({ ...verdict, callSid, forced: alreadyProcessed });
     } finally {
       setProcessingCallSid(null);
     }
@@ -1173,7 +1186,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   // so WorkQueue and CallLogTabV2 share identical missed-call filtering.
   const isAiHandled = (c) => c.answered_by === "ai_agent";
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
-  const answered = calls.filter(isAnswered).length;
   const missed = calls.filter(isReallyMissed).length;
   const voicemailList = useVoicemailList(view, active, calls, onVoicemailChange);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
@@ -1229,7 +1241,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                 <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center gap-2">
-                      <CallCallerLabel customerId={c.customer_id} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
+                      <CallCallerLabel customerId={openableCustomer(c)} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
                       <Badge tone={DIRECTION_TONE[c.direction]}>{DIRECTION_LABEL[c.direction]}</Badge>
                       {isDeadAirVm(c) && <Badge tone="neutral">Dead air</Badge>}
                     </div>
@@ -1275,113 +1287,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         <CallLogFilterBars
         callFilter={callFilter}
         setCallFilter={setCallFilter}
-        total={calls.length}
-        answered={answered}
         missed={missed}
-        callsError={callsError}
+        unavailable={callsError && calls.length === 0}
         />
-      <PhoneSectionDisclosure title="Call analytics & pipeline" currentMonth={currentMonth}>
-      <Card>
-        <CardBody>
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="m-0 text-16 font-medium text-ink-primary">Inbound calls this month</h3>
-            {currentMonth && (
-              <span className="text-14 text-ink-secondary">
-                {formatETDateOnly(currentMonth.start, { month: "long", year: "numeric" })} · Eastern time
-              </span>
-            )}
-          </div>
-          {currentMonth ? (
-            <>
-              <p className="my-2 text-14 text-ink-primary"><strong className="font-medium u-nums">{currentMonth.total}</strong> inbound calls</p>
-              <MonthSources title="New-lead calls by source" sources={currentMonth.sources.filter((source) => source.segment === "new_lead")} />
-              <MonthSources title="All other calls" sources={currentMonth.sources.filter((source) => source.segment !== "new_lead")} />
-            </>
-          ) : (
-            <p className="mb-0 mt-2 text-14 text-ink-secondary">{loading ? "Loading monthly totals…" : "Monthly source totals unavailable."}</p>
-          )}
-        </CardBody>
-      </Card>
-      {pipeline && (
-        <Card>
-          <CardBody>
-            <div className="flex items-center gap-3 flex-wrap text-14 text-ink-secondary" data-testid="pipeline-health">
-              <span className="font-medium text-ink-primary">Pipeline</span>
-              <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.processing) || 0}</span> processing</span>
-              {/* Named for what the counter measures — claims whose heartbeat
-                  went quiet — not the watchdog's wider "stalled" (which also
-                  counts old NULL/pending rows); Codex #3733 P2. */}
-              <span className={Number(pipeline.stalledClaims) > 0 ? "text-warn-fg" : ""}><span className="font-mono u-nums">{Number(pipeline.stalledClaims) || 0}</span> stale claims</span>
-              <span className={Number(pipeline.failed) > 0 ? "text-warn-fg" : ""}><span className="font-mono u-nums">{Number(pipeline.failed) || 0}</span> failed ({Number(pipeline.retrying) || 0} retrying)</span>
-              <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.reviewOpen) || 0}</span> in review</span>
-              <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.parkedRecordings) || 0}</span> parked recordings</span>
-              {/* Mirrors the stall watchdog's eligibility: the metric counts
-                  a row still carrying audio AND a PAN-quarantined call whose
-                  masked transcript is still processable but has no audio (the
-                  r18 change). "with audio" would overclaim the quarantined
-                  case, so the label just says "unfinished" (Codex #3733 P2). */}
-              {pipeline.oldestUnfinishedMinutes != null && (
-                <span className={Number(pipeline.oldestUnfinishedMinutes) > 30 ? "text-warn-fg" : ""}>oldest unfinished <span className="font-mono u-nums">{Math.round(Number(pipeline.oldestUnfinishedMinutes))}</span> min</span>
-              )}
-              {pipeline.p50PassMs7d != null && (
-                <span>p50 pass <span className="font-mono u-nums">{Math.round(Number(pipeline.p50PassMs7d) / 1000)}</span> s (7d)</span>
-              )}
-            </div>
-          </CardBody>
-        </Card>
-      )}
-      {routeCalibration && (
-        <Card>
-          <CardBody>
-            <div className="flex items-center justify-between gap-3 flex-wrap">
-              <div>
-                <div className="text-16 font-medium text-ink-primary">
-                  Route calibration
-                </div>
-                <div className="text-14 text-ink-tertiary mt-0.5">
-                  Last {routeCalibration.windowDays || 30} days
-                  {routeCalibration.missingTable ? " · migration needed" : ""}
-                </div>
-              </div>
-              <div className="flex gap-2 flex-wrap">
-                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                  <span className="text-14 text-ink-tertiary mr-2">Labels</span>
-                  <span className="text-14 font-mono u-nums text-ink-primary">
-                    {routeCalibration.total || 0}
-                  </span>
-                </div>
-                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                  <span className="text-14 text-ink-tertiary mr-2">Wrong</span>
-                  <span className="text-14 font-mono u-nums text-ink-primary">
-                    {routeCalibration.denied || 0} ({percentLabel(routeCalibration.denyRate)})
-                  </span>
-                </div>
-                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                  <span className="text-14 text-ink-tertiary mr-2">Right</span>
-                  <span className="text-14 font-mono u-nums text-ink-primary">
-                    {routeCalibration.accepted || 0}
-                  </span>
-                </div>
-              </div>
-            </div>
-            {(routeCalibration.byAction || []).length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-2">
-                {(routeCalibration.byAction || []).slice(0, 6).map((row) => (
-                  <div key={row.key} className="px-3 py-2 bg-white border-hairline border-zinc-200 rounded-md">
-                    <div className="text-14 text-ink-primary capitalize">
-                      {routeActionLabel(row.key)}
-                    </div>
-                    <div className="text-14 text-ink-tertiary">
-                      {row.denied || 0} wrong / {row.total || 0} labels
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </CardBody>
-        </Card>
-      )}
-      </PhoneSectionDisclosure>
         </>
       )}
       <PhoneSectionDisclosure title="Make a Call" meta="Dial" mobileActionTarget={mobileActionTarget}>
@@ -1524,12 +1432,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
               onChange={(e) => setCallLogSearch(e.target.value)}
               className="w-full max-w-none md:max-w-[360px] md:min-w-[200px]"
             />
-            <Select aria-label="Sort call history" className="md:hidden" value={historySort} onChange={(e) => setHistorySort(e.target.value)}>
-              <option value="received_desc">Received · newest first</option>
-              <option value="received_asc">Received · oldest first</option>
-              <option value="source_asc">Source · A–Z</option>
-              <option value="source_desc">Source · Z–A</option>
-            </Select>
           </div>
           {historyError && (
             <ActionFeedback error onRetry={loadCalls} className="mb-3">
@@ -1585,16 +1487,13 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                 const dur = c.duration_seconds
                   ? `${Math.floor(c.duration_seconds / 60)}:${String(c.duration_seconds % 60).padStart(2, "0")}`
                   : "--";
-                const isUnknown = !c.first_name && !c.customer_id;
                 const displayName = getCallDisplayName(c);
-                const contactNumber = c.direction === "inbound" ? c.from_phone : c.to_phone;
-                const routeDecision = c.routeDecision;
-                const routeFeedback = c.routeFeedback;
-                const routeBlockedReasons = Array.isArray(
-                  routeDecision?.blockedReasons,
-                )
-                  ? routeDecision.blockedReasons
-                  : [];
+                const contactNumber = formatPhone(c.direction === "inbound" ? c.from_phone : c.to_phone);
+                const target = getCallBackTarget(c);
+                const finished = isFinishedCall(c);
+                const processNote = processResult && processResult.callSid === c.twilio_call_sid ? processResult : null;
+                const noteInside = finished && processNote?.forced;
+                const processButton = <CallProcessButton call={c} processingCallSid={processingCallSid} onProcess={handleProcessCall} />;
 
                 return (
                   <div
@@ -1614,10 +1513,10 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         </span>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-14 font-medium text-ink-primary">
-                            <CallCallerLabel customerId={c.customer_id} displayName={displayName} className="[overflow-wrap:anywhere] font-medium" onOpenCustomer={setSelected360Id} />
-                            {c.caller_history && (
+                            <CallCallerLabel customerId={openableCustomer(c)} displayName={displayName} className="[overflow-wrap:anywhere] font-medium" onOpenCustomer={setSelected360Id} />
+                            {c.caller_history === "returning" && (
                               <span className="rounded-sm border border-solid border-zinc-200 px-1.5 text-14 font-normal text-ink-secondary">
-                                {c.caller_history === "first" ? "First call on file" : "Returning caller"}
+                                Returning caller
                               </span>
                             )}
                           </div>
@@ -1637,7 +1536,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                       </div>
                       <div className="order-3 min-w-0">
                         {c.direction === "inbound" ? (
-                          <CallSource call={c} />
+                          <CallSource call={c} technician={technician} />
                         ) : <span className="text-14 text-ink-secondary">Outbound call</span>}
                       </div>
                       <div className="order-2 flex flex-col items-end gap-1 md:order-4">
@@ -1649,14 +1548,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                       </div>{" "}
                     </div>
                     {/* Action row — Create Lead for unknown inbound callers.
-                        Transcription + Gemini extraction (name / email /
-                        address → customers + estimates) runs automatically
-                        in the background; a discreet Reprocess link is kept
-                        so admins can re-run extraction on already-processed
-                        rows. */}
-                    {(c.twilio_call_sid || getCallBackTarget(c)) && (<>
-                      <div className="mt-1 ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                        {getCallBackTarget(c) && (
+                        Processing runs by itself in the background: a button to
+                        run it shows here only when it failed or left no transcript. */}
+                    {(target || (!finished && processActionFor(c))) && (
+                      <div className="mt-1 max-md:-mx-2 md:ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+                        {target && (
                           <>
                             <Button
                               variant="primary"
@@ -1677,138 +1573,29 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             >
                               Text
                             </Button>
+                            {canCreateLead(c, technician) && (
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() =>
+                                  handleCreateLead(
+                                    target,
+                                    c.direction === "outbound" ? "" : c.caller_city,
+                                    c.direction === "outbound" ? "" : c.caller_state,
+                                  )
+                                }
+                              >
+                                Create Lead
+                              </Button>
+                            )}
                           </>
                         )}
-                        {isUnknown && getCallBackTarget(c) && (
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() =>
-                              handleCreateLead(
-                                getCallBackTarget(c),
-                                c.direction === "outbound" ? "" : c.caller_city,
-                                c.direction === "outbound" ? "" : c.caller_state,
-                              )
-                            }
-                          >
-                            Create Lead
-                          </Button>
-                        )}
-                        {c.twilio_call_sid &&
-                          (() => {
-                            const isManual =
-                              processingCallSid === c.twilio_call_sid;
-                            const isProcessed =
-                              c.processing_status === "processed";
-                            const hasTranscript = !!(
-                              c.transcription && c.transcription.length > 0
-                            );
-                            if (isManual) {
-                              return (
-                                <span className="text-14 text-ink-tertiary italic">
-                                  {isProcessed
-                                    ? "Reprocessing…"
-                                    : "Processing…"}
-                                </span>
-                              );
-                            }
-                            // Stuck: has recording but no transcript (auto-processor lost on
-                            // restart, Gemini errored, row wedged in processing_status='processing').
-                            // Process defers to the backend claim guard — actively-processing
-                            // rows safely no-op, stale 'processing' rows (>10min) get reclaimed.
-                            if (c.recording_available && !hasTranscript) {
-                              return (
-                                <Button size="sm" onClick={() => handleProcessCall(c.twilio_call_sid)} disabled={!!processingCallSid}>
-                                  Process
-                                </Button>
-                              );
-                            }
-                            if (isProcessed) {
-                              return (
-                                <Button size="sm" disabled={!!processingCallSid}
-                                  // Reprocess: this row already finished, so force applies as well as operator.
-                                  onClick={() => handleProcessCall(c.twilio_call_sid, true)}>
-                                  Reprocess
-                                </Button>
-                              );
-                            }
-                            return null;
-                          })()}
+                        {!finished && processButton}
                       </div>
-                        {processResult &&
-                          processResult.callSid === c.twilio_call_sid && (
-                            <div
-                              className={cn(
-                                "mt-1 ml-8 text-14",
-                                PROCESS_RESULT_CLASS[processResult.severity],
-                              )}
-                            >
-                              {processResult.text}
-                            </div>
-                          )}
-                        {callbackResult &&
-                          callbackResult.callId === c.id && (
-                            <div
-                              className={cn(
-                                "mt-1 ml-8 text-14",
-                                callbackResult.ok
-                                  ? "text-ink-secondary"
-                                  : "text-alert-fg",
-                              )}
-                            >
-                              {callbackResult.text}
-                            </div>
-                          )}
-                    </>)}
-                    {routeDecision && (
-                      <div className="mt-2 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
-                        <div className="flex items-center justify-between gap-3 flex-wrap">
-                          <div className="min-w-0">
-                            <div className="text-14 text-ink-primary font-medium capitalize">
-                              AI route: {routeActionLabel(routeDecision.finalAction)}
-                            </div>
-                            <div className="text-14 text-ink-tertiary">
-                              {routeFeedbackLabel(routeFeedback)}
-                              {routeBlockedReasons.length > 0
-                                ? ` · ${routeBlockedReasons.slice(0, 3).map(routeActionLabel).join(", ")}`
-                                : ""}
-                            </div>
-                          </div>
-                          <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleRouteFeedback(c, "accept")}
-                              disabled={!!routeFeedbackSavingId}
-                              title="Save this routing decision as correct training feedback"
-                            >
-                              Right
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => handleRouteFeedback(c, "deny")}
-                              disabled={!!routeFeedbackSavingId}
-                              title="Save this routing decision as incorrect training feedback"
-                            >
-                              Wrong
-                            </Button>
-                          </div>
-                        </div>
-                        {routeFeedbackResult &&
-                          routeFeedbackResult.callId === c.id && (
-                            <div
-                              className={cn(
-                                "mt-2 text-14",
-                                routeFeedbackResult.ok
-                                  ? "text-ink-secondary"
-                                  : "text-alert-fg",
-                              )}
-                            >
-                              {routeFeedbackResult.text}
-                            </div>
-                          )}
-                      </div>
+                    )}
+                    {processNote && !noteInside && <RowResult severity={processNote.severity} className="mt-1 ml-8">{processNote.text}</RowResult>}
+                    {callbackResult?.callId === c.id && (
+                      <RowResult severity={callbackResult.ok ? "ok" : "failed"} className="mt-1 ml-8">{callbackResult.text}</RowResult>
                     )}
                     {/* Recording — proxy through the admin audio endpoint so
                         the browser gets past Twilio's Basic-auth gate. */}
@@ -1937,7 +1724,11 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                       onPlayAt={c.recording_available ? (ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000) : null}
                       onCallChanged={loadCalls}
                       refreshKey={[c.processing_status, c.processing_generation, c.updated_at].map((v) => v ?? "").join("|")}
-                    />
+                    >
+                      {c.routeDecision && <CallRouteReview call={c} result={routeFeedbackResult} saving={!!routeFeedbackSavingId} onFeedback={handleRouteFeedback} />}
+                      {finished && processButton}
+                      {noteInside && <RowResult severity={processNote.severity}>{processNote.text}</RowResult>}
+                    </CallIntelligencePanel>
                   </div>
                 );
               })}

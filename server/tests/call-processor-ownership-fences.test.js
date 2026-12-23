@@ -313,7 +313,7 @@ describe('an explicit unlink gates lead creation', () => {
     const site = body.slice(at, at + 400);
     expect(site).toContain("await db('customers').where({ id: customerLinkOverride.customer_id }).whereNull('deleted_at').first()");
     expect(site).toContain(': null)');
-    expect(site).toContain(': await findCustomerForCallContact(contactPhone, {});');
+    expect(site).toContain(': await callerLookup(findCustomerForCallContact, db, call)(contactPhone, {});');
     // The override is resolved BEFORE Step 2 reads it.
     expect(body.indexOf('const customerLinkOverride = (() => {')).toBeLessThan(at);
   });

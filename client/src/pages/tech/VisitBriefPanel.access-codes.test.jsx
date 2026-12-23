@@ -111,7 +111,7 @@ describe('VisitBriefPanel access codes', () => {
     const request = vi.fn(() => { calls += 1; return calls === 1 ? Promise.reject(Object.assign(new Error('timeout'), { status: 504 })) : Promise.resolve({ accessCodes: [code()] }); });
     renderPanel(request);
     expect(await screen.findByRole('alert')).toHaveTextContent("Could not load this stop's access codes");
-    screen.getByRole('button', { name: 'Try again' }).click();
+    screen.getByRole('button', { name: 'Retry' }).click();
     expect(await screen.findByText('1234')).toBeInTheDocument();
   });
 

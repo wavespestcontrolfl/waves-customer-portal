@@ -274,7 +274,7 @@ it.each([
   const desktopRow = within(rowOf(desktop.container, "par-1"));
   const canSchedule = desktopRow.queryByRole("button", { name: "Schedule" }) !== null;
   const wanted = menuLabels(await openMenu(desktop.container, "par-1"));
-  expect(wanted).toContain("Commercial proposal");
+  expect(wanted).toContain(extra.status === "accepted" ? "View accepted estimate" : "Commercial proposal");
   cleanup();
 
   const phone = renderPage(390);
@@ -282,7 +282,7 @@ it.each([
   const offered = menuLabels(await openMenu(phone.container, "par-1"));
   expect(offered).toEqual(expect.arrayContaining(wanted));
   expect(offered.includes("Schedule")).toBe(canSchedule);
-  expect(offered).toContain("Flag as urgent");
+  expect(offered.includes("Flag as urgent")).toBe(extra.status !== "accepted");
 });
 
 it("(mobile) Flag as urgent saves and shows the Urgent badge; a refused save says why and shows none", async () => {

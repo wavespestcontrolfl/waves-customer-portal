@@ -4,6 +4,8 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const NotificationService = require('../services/notification-service');
+const { readsAllMessages, bellRole } = require('../services/tech-messages');
+const { openBookingScope } = require('../services/portal-inbox');
 const PushService = require('../services/push-notifications');
 const { computeDashboardAlerts } = require('../services/dashboard-alerts');
 const { isBellPolicyEnabled } = require('../services/notification-bell-policy');
@@ -571,9 +573,21 @@ router.put('/:id/read', async (req, res, next) => {
 // lands on the text the admin actually saw; a changed row answers 409 and the
 // bell reloads it.
 const NOTIFICATION_VERSION_RE = /^[0-9a-f]{32}$/i;
-router.put('/:id/done', requireAdmin, async (req, res, next) => {
+// A technician who may use office messages marks one kind of bell done: a booking a visitor left unfinished, which the
+// Portal tab lists (services/portal-inbox.js).
+async function doneAccess(req, res, next) {
+  if (!readsAllMessages(req)) return requireAdmin(req, res, next);
   try {
     const id = String(req.params.id);
+    const open = UUID_RE.test(id) && await openBookingScope(db('notifications as n')).where('n.id', id).first('n.id');
+    return open ? next() : res.status(404).json({ error: 'not_found' });
+  } catch (err) { return next(err); }
+}
+
+router.put('/:id/done', doneAccess, async (req, res, next) => {
+  try {
+    const id = String(req.params.id);
+    const role = bellRole(req);
     if (id.startsWith('live:')) return res.status(400).json({ error: 'Live alerts clear when their count does' });
     const version = req.body?.version;
     if (typeof version !== 'string' || !NOTIFICATION_VERSION_RE.test(version)) {
@@ -581,9 +595,9 @@ router.put('/:id/done', requireAdmin, async (req, res, next) => {
     }
     if (await hiddenFromLogin(req, id)) return res.status(404).json({ error: 'not_found' });
     const resolution = typeof req.body?.resolution === 'string' ? req.body.resolution : null;
-    const updated = await NotificationService.markAdminDone([id], { by: String(req.technicianId), resolution, role: req.techRole, technicianId: req.technicianId, expectedVersion: version.toLowerCase() });
+    const updated = await NotificationService.markAdminDone([id], { by: String(req.technicianId), resolution, role, technicianId: req.technicianId, expectedVersion: version.toLowerCase() });
     if (!updated) {
-      const state = await NotificationService.getAdminNotificationState(id, { role: req.techRole, technicianId: req.technicianId });
+      const state = await NotificationService.getAdminNotificationState(id, { role, technicianId: req.technicianId });
       if (state && !state.done && state.version !== version.toLowerCase()) return res.status(409).json({ error: 'changed' });
     }
     // Done on a text follow-up bell also settles

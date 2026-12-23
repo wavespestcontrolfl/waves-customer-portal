@@ -133,7 +133,9 @@ async function verifySelfServeCancelFlow(page, ctx) {
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   assert.equal((await reasonPreview).status(), 200);
 
+  // The answer can arrive before the page draws the next screen: wait for the offer or the final step, then look.
   const skipOfferBtn = page.getByRole('button', { name: /Continue with cancellation/ });
+  await skipOfferBtn.or(page.getByRole('button', { name: 'Cancel my plan', exact: true })).first().waitFor();
   if (await skipOfferBtn.count()) await skipOfferBtn.first().click();
 
   const submitCancel = page.waitForResponse((res) => res.url().endsWith('/api/requests') && res.request().method() === 'POST');

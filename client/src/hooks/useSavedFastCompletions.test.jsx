@@ -20,6 +20,6 @@ it('scans again when the last listed sheet opens or closes', async () => {
   await waitFor(() => expect(listFastCompletionAttempts).toHaveBeenCalledTimes(3));
 });
 
-it('reopens a saved termite treatment in its own sheet', () => {
-  expect(savedCompletionKind({ body: { structuredFindings: { type: 'termite_treatment', values: {} } } }, null)).toBe('termite_treatment');
+it.each(['termite_treatment', 'termite_inspection', 'rodent_trapping'])('reopens a saved %s in its own sheet', (type) => {
+  expect(savedCompletionKind({ body: { structuredFindings: { type, values: {} } } }, null)).toBe(type);
 });

@@ -924,7 +924,7 @@ describe('route wiring contracts', () => {
     const end = source.indexOf("router.post('/:serviceId/rain-out'", start);
     const block = source.slice(start, end);
     expect(block).toContain('const photosHash = treeShrubPhotosHash(photos.map((p) => p && p.data));');
-    expect(block).toContain('treeShrubReviewSignature(result.scores, result.scoredCount, req.params.serviceId, photosHash, result.observations)');
+    expect(block).toContain('treeShrubReviewSignature(result.signs, result.scoredCount, req.params.serviceId, photosHash, result.observations)');
     expect(block).toContain('return res.json({ ...result, photosHash, status: \'complete\' });');
   });
 

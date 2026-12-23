@@ -2417,7 +2417,7 @@ async function callHandler(req, res, next) {
       // /outbound-connect <Dial callerId>). The lead auto-bridge splits the
       // two legs the same way (routes/lead-webhook.js).
       bridged = await placeBridgeCall({
-        to: dialTo, bridgePhone, from, bridgeFrom: TWILIO_NUMBERS.mainLine.number, customer, source, adminUserId: req.technicianId, metadata, leadName,
+        to: dialTo, bridgePhone, from, bridgeFrom: TWILIO_NUMBERS.mainLine.number, customer, source, adminUserId: req.technicianId, metadata: await require('../services/call-second-phone').callbackMetadata(db, metadata, customer), leadName,
       });
     } catch (err) {
       // An ambiguous create can already be ringing. Its claim and initiated

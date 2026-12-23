@@ -3,28 +3,12 @@
 // most urgent first. More than one swipes. The weather and plan checks keep their strip above; with no low product it is
 // the only thing here. Stock is never red.
 import { useRef } from 'react';
-import { Minus, Plus } from 'lucide-react';
 import { Button, cn } from '../ui';
 import ProductPhoto from '../ProductPhoto';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
+import CountButtons from './CountButtons';
 import SegmentBar, { SEGMENTS } from './SegmentBar';
 import { useStockOrders } from './StockOrders';
-
-function CountButtons({ item, order, busy, setCount }) {
-  const { count } = order.request;
-  return (
-    <div className="flex items-center">
-      <Button variant="ghost" className="min-w-11 !px-0" disabled={busy} onClick={() => setCount(item, order, count - 1)}
-        aria-label={count > 1 ? `One less ${item.name}` : `Take ${item.name} off the order list`}>
-        <Minus size={18} aria-hidden="true" />
-      </Button>
-      <span className="min-w-6 text-center font-semibold u-nums" aria-label={`${count} on the order list`}>{count}</span>
-      <Button variant="ghost" className="min-w-11 !px-0" disabled={busy} onClick={() => setCount(item, order, count + 1)} aria-label={`One more ${item.name}`}>
-        <Plus size={18} aria-hidden="true" />
-      </Button>
-    </div>
-  );
-}
 
 function OrderControl({ item, state, stockOrders }) {
   const { order, busy } = state;
@@ -32,7 +16,8 @@ function OrderControl({ item, state, stockOrders }) {
   if (order?.request) return <CountButtons item={item} order={order} busy={busy} setCount={setCount} />;
   if (!order || order.onList) return null;
   if (!order.orderSize) return <span className="text-ink-secondary">{isAdmin ? 'No stock unit' : 'Tell the office'}</span>;
-  const verb = isAdmin ? 'Order' : 'Ask';
+  // Add: the cart orders, this only puts it there.
+  const verb = isAdmin ? 'Add' : 'Ask';
   return <Button variant="primary" className="min-h-11" disabled={busy} aria-label={`${verb} ${item.name}`} onClick={() => setCount(item, order, 1)}>{verb}</Button>;
 }
 
@@ -43,8 +28,7 @@ const segmentsLeft = (share) => (share > 0 ? Math.max(1, Math.round(share * SEGM
 function StockSlide({ item, stockOrders, onOpen }) {
   const state = stockOrders.stateOf(item);
   const onList = state.order?.onList;
-  const size = state.order?.request ? `, ${state.order.orderSize.label}` : '';
-  const line = state.error || (onList ? `${onList}${size}` : item.note);
+  const line = state.error || (state.order?.request ? `In the cart, ${state.order.orderSize.label}` : onList || item.note);
   return (
     <div className="phone-stock-slide" data-testid={`stock-tile-${item.productId}`}>
       <ProductPhoto url={item.order?.photoUrl} size={44} />

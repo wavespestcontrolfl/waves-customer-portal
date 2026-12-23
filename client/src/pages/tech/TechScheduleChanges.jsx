@@ -110,7 +110,7 @@ function detailLines(change) {
   return lines.filter((line) => line.text);
 }
 
-// One today/tomorrow change: its own card with Got it.
+// One today/tomorrow change: its own card with Done.
 function SoonCard({ change, onDismiss, busy }) {
   const p = change.payload || {};
   return (
@@ -121,7 +121,7 @@ function SoonCard({ change, onDismiss, busy }) {
         {detailLines(change).map((line, i) => (
           <p key={i} className={line.struck ? 'tf-muted tf-struck' : 'tf-muted'}>{line.text}</p>
         ))}
-        <div className="tf-actions"><button type="button" className="tf-button" onClick={() => onDismiss(change)} disabled={busy}>Got it</button></div>
+        <div className="tf-actions"><button type="button" className="tf-button" onClick={() => onDismiss(change)} disabled={busy}>Done</button></div>
       </div>
     </article>
   );
@@ -129,7 +129,7 @@ function SoonCard({ change, onDismiss, busy }) {
 
 // A stop Quick Move handed to the customer to pick a day (the tech app's
 // "Let {first} pick a day"). Held in the Today page's own state, so it is gone
-// after a reload; Got it clears it.
+// after a reload; Done clears it.
 export function HandoffCards({ cards, onDismiss }) {
   return cards.map((card) => (
     <article key={card.id} className="tf-card" data-testid="quick-move-handoff">
@@ -140,7 +140,7 @@ export function HandoffCards({ cards, onDismiss }) {
         <p className="tf-muted tf-struck">{`Was ${card.was}`}</p>
         <p>{`Now ${card.first} picks a day by ${card.pickByLabel}`}</p>
         <p className="tf-muted">{`Off your route. If ${card.first} doesn't pick, Auto-Dispatch books it.`}</p>
-        <div className="tf-actions"><button type="button" className="tf-button" onClick={() => onDismiss(card.id)}>Got it</button></div>
+        <div className="tf-actions"><button type="button" className="tf-button" onClick={() => onDismiss(card.id)}>Done</button></div>
       </div>
     </article>
   ));
@@ -178,8 +178,7 @@ function summaryOf(changes, total = changes.length) {
   } else if (changes.length) {
     parts.push(`Newest ${changes.length} shown`);
   }
-  const allMoves = complete && changes.every((c) => c.type === 'visit_rescheduled');
-  return { title, detail: parts.join(' · '), counts, complete, total: n, reviewLabel: allMoves ? 'Review moves' : 'Review changes' };
+  return { title, detail: parts.join(' · '), counts, complete, total: n };
 }
 
 const FILTERS = [['ALL', 'All'], ['EARLIER', 'Earlier'], ['LATER', 'Later']];
@@ -230,9 +229,9 @@ function ReviewList({ changes, summary, onClearAll, onBack, busy, canOpenDispatc
         </ul>
         {summary.total > changes.length && <p className="tf-muted">{summary.total - changes.length} more not shown. Clear all covers them too.</p>}
         <div className="tf-actions">
-          {canOpenDispatch && <Link className="tf-button" to="/admin/dispatch?tab=schedule">Open in Dispatch</Link>}
+          {canOpenDispatch && <Link className="tf-button" to="/admin/dispatch?tab=schedule">Dispatch</Link>}
           <button type="button" className="tf-button tf-primary" onClick={onClearAll} disabled={busy}>
-            {busy ? 'Clearing…' : `Got it, clear all ${summary.total}`}
+            {busy ? 'Clearing…' : `Clear all ${summary.total}`}
           </button>
         </div>
       </div>
@@ -334,7 +333,7 @@ export default function TechScheduleChanges({ canOpenDispatch = false, onReady =
               <h2>{summary.title}</h2>
               {summary.detail && <p className="tf-muted">{summary.detail}</p>}
               <div className="tf-actions">
-                <button type="button" className="tf-button" onClick={() => setReviewing(true)}>{summary.reviewLabel}</button>
+                <button type="button" className="tf-button" onClick={() => setReviewing(true)}>Review</button>
                 <button type="button" className="tf-button tf-ghost" onClick={clearAll} disabled={busy}>Clear all</button>
               </div>
             </div>

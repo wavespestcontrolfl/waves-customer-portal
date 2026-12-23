@@ -39,7 +39,7 @@ jest.setTimeout(60000);
     // The DB-side defaults a LIKE copy loses on columns the app fills; ids are given in the inserts.
     [{ id: techId }] = await mockConn('technicians').insert({ id: randomUUID(), name: 'Alex Sample', email: 'alex@example.test', supply_store: 'Synthetic Supply North', role: 'technician' }).returning('id');
     const [vendor, other] = await mockConn('vendors').insert([{ id: randomUUID(), name: 'Synthetic Supply', code: 9998 }, { id: randomUUID(), name: 'Other Supply', code: 9999 }]).returning('id');
-    const [cross] = await mockConn('products_catalog').insert({ id: randomUUID(), name: 'LESCO CrossCheck Plus', active: true, inventory_unit: 'gal', inventory_on_hand: '0.01' }).returning('id');
+    const [cross] = await mockConn('products_catalog').insert({ id: randomUUID(), name: 'LESCO CrossCheck Plus', active: true, inventory_unit: 'gal', inventory_on_hand: '0.005' }).returning('id');
     await mockConn('products_catalog').insert({ id: randomUUID(), name: 'Synthetic Yard Sign', active: true, inventory_unit: 'each', inventory_on_hand: 0, per_completion_usage: 1, per_completion_service_lines: JSON.stringify(['pest']) });
     // A kit product (one per pest visit) with orders in every state the list must read: marked ordered by hand,
     // a placing automatic order on a still-open request, an ordered request whose order was revoked (its own
@@ -90,19 +90,19 @@ jest.setTimeout(60000);
     const [tech] = list.technicians;
     expect(tech).toMatchObject({ technicianId: techId, technicianName: 'Alex Sample', supplyStore: 'Synthetic Supply North' });
     // Three booked pest visits (cancelled, completed, moved, no-show, skipped, hold, past and next-week ones are not counted;
-    // the pending booking with a customer is): 7.5 fl oz of CrossCheck.
+    // the pending booking with a customer is): 3.75 fl oz of CrossCheck.
     expect(tech.warnings).toEqual([
       '1 visit of types this list does not plan yet', // the roach job; the assessment applies nothing
       'The pest house mix is missing from the catalog (surfactant, taurus sc), so it is left out', // only CrossCheck is in this fixture catalog
       'An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.', // the placing stake order
     ]);
     const cross = tech.items.find((i) => i.name === 'LESCO CrossCheck Plus');
-    // 0.01 gal on hand: the technician and the unassigned visit each buy a 2.5 gal pack; about 4.9 gal is left of
+    // 0.005 gal on hand: the technician and the unassigned visit each buy a 2.5 gal pack; about 4.9 gal is left of
     // the 5 gal bought, which is over one pack, so no spare is added. 100.00 + the price comparison's 15.00 shipping
     // estimate for a vendor it has no rule for.
     expect(cross).toMatchObject({ unit: 'gal', packs: 1, packLabel: '2.5 gal', estCostCents: 11500, reasons: ['pest_mix'], otherBranch: false }); // the row's branch "North" is a word of the store "Synthetic Supply North"
     expect(list.unassigned.items.find((i) => i.name === 'LESCO CrossCheck Plus')).toMatchObject({ packs: 1, reasons: ['pest_mix'] });
-    expect(cross.needQty).toBeCloseTo(7.5 / 128, 4);
+    expect(cross.needQty).toBeCloseTo(3.75 / 128, 4);
     // The pending row at one dollar is not eligible: the approved 2.5 gal row decides the pack and the price.
     expect(list.unassigned.items.find((i) => i.name === 'Synthetic Yard Sign')).toMatchObject({ needQty: 1, shortQty: 1, packs: null }); // no price on file
     // 1 (marked ordered) + 1 (placing order) + 1 (revoked order: the request's own figure) = 3 on order for the 4 stakes needed
@@ -144,7 +144,7 @@ jest.setTimeout(60000);
 
   test('alerts are written on the connection the run was given: inside a caller\'s transaction they roll back with it', async () => {
     const list = await buildWeeklyBuyList({ knex: mockConn, now: NOW });
-    const key = `weekly-buy:${techId}:2026-12-07`;
+    const key = 'weekly-buy:all:2026-12-07';
     await expect(mockConn.transaction(async (trx) => {
       await runWeeklyBuyList({ knex: trx, list });
       expect(await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key])).toHaveLength(1); // visible to the caller's connection
@@ -155,19 +155,19 @@ jest.setTimeout(60000);
 
   test('the alert store: raise, rerun quietly, close when nothing is left, end last week', async () => {
     const list = await buildWeeklyBuyList({ knex: mockConn, now: NOW });
-    const key = `weekly-buy:${techId}:2026-12-07`;
+    const key = 'weekly-buy:all:2026-12-07';
     const rows = () => mockConn('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key]);
-    expect((await runWeeklyBuyList({ knex: mockConn, list })).raised).toBeGreaterThanOrEqual(1);
+    expect((await runWeeklyBuyList({ knex: mockConn, list })).raised).toBe(1);
     const [row] = await rows();
-    expect(row.title).toBe("Inventory — buy Alex's supplies, week of Dec 7");
+    expect(row.title).toBe("Inventory — buy supplies, week of Dec 7");
     expect(row.done_at).toBeNull();
-    expect((await runWeeklyBuyList({ knex: mockConn, list })).unchanged).toBeGreaterThanOrEqual(1);
+    expect((await runWeeklyBuyList({ knex: mockConn, list })).unchanged).toBe(1);
     expect(await rows()).toHaveLength(1);
     // Last week's alert closes on this week's run.
     await mockConn('notifications').insert({ id: randomUUID(), recipient_type: 'admin', category: 'system', title: 'Old week', body: 'x', metadata: JSON.stringify({ dedupeKey: `weekly-buy:${techId}:2026-11-30` }) });
     const empty = { ...list, technicians: [], unassigned: { ...list.unassigned, items: [], warnings: [] } };
     const result = await runWeeklyBuyList({ knex: mockConn, list: empty });
-    expect(result.closed).toBe(3); // this week's two alerts (nothing short now) and last week's
+    expect(result.closed).toBe(2); // this week's alert (nothing short now) and last week's
     expect((await rows())[0].done_at).not.toBeNull();
     expect((await mockConn('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`weekly-buy:${techId}:2026-11-30`]))[0].done_at).not.toBeNull();
   });

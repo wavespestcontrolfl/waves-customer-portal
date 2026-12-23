@@ -136,6 +136,7 @@ async function openExpandedInvoice(invoice) {
 
 async function openPaymentPlan(invoice) {
   await openExpandedInvoice(invoice);
+  fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
   fireEvent.click(
     screen.getByRole("button", { name: "Payment plan", exact: true }),
   );

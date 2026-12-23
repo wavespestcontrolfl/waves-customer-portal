@@ -2,10 +2,10 @@
 //
 // What the termite treatment short form works out for the technician: the mix
 // math, the typed record it sends, and the few facts it reads from the note
-// (termite type, evidence, areas treated). The note is read on the phone with
-// plain phrases, never a paid AI call, and only what the tech plainly wrote is
-// kept: a denied, doubtful or unclear mention stays blank. Everything read is
-// shown on the sheet and can be tapped off.
+// (termite type, evidence, areas treated). The termite inspection's record and
+// areas are at the end. The note is read on the phone with plain phrases, never a
+// paid AI call, and only what the tech plainly wrote is kept: a denied, doubtful
+// or unclear mention stays blank. Everything read is shown and can be tapped off.
 import shortForm from '../../../shared/termite-short-form.json';
 import { lookupPretreatProduct } from './termitePretreatRates';
 import { submittedAmount } from './measure-units';
@@ -14,6 +14,7 @@ import { termiteRecordFromVisit } from './typed-findings-rules';
 
 export const TERMITE_FINDINGS_TYPE = 'termite_treatment';
 export const isTermiteShortFormKey = (key) => Object.hasOwn(shortForm.serviceKeys, String(key || ''));
+export const TERMITE_INSPECTION_TYPE = 'termite_inspection';
 
 // The work, as the tech taps it. `method` is the typed form's treatment_method,
 // `application` the way a product with no way of its own went down
@@ -150,22 +151,22 @@ const AREAS = [
   ['Crawlspace', /\bcrawl\s?space\b/i],
   ['Exposed wood framing', /\b(?:exposed|bare)\s+(?:wood|framing)\b/i],
 ];
-const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
+export const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
-const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
+export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan\w*|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already)\b/i;
 const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
 const TREATED = /\b(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied)\b/i;
 const OBSERVED = /\b(?:saw|seen|found|noted|noticed|tubes?|tubing|damaged?|swarmers?|frass|pellets|live|activity|evidence)\b/i;
 
-const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
+export const sentencesOf = (note) => String(note || '').split(/[.;!?\n]+(?=\s|$)/);
 // A clause that opens with its own verb starts a new statement, so an earlier "no" does not reach it.
 const NEW_STATEMENT = /^\s*(?:(?:and|then|also|i|we)\s+)*(?:treated|trenched|rodded|drilled|foamed|injected|sprayed|applied|saw|found|noted|noticed|prevent)/i;
 
 // "No live termites, frass, or wood damage" denies all three: a denial carries
 // along the commas until "but" or a new statement. A doubtful one stays blank.
-function clausesOf(sentence) {
+export function clausesOf(sentence) {
   return sentence.split(/\bbut\b|\bhowever\b|\bthough\b/i).flatMap((part) => {
     let denied = false;
     return part.split(',').map((clause) => {
@@ -187,24 +188,24 @@ function states(clause, phrase) {
   const about = `${before} ${after.split(/\b(?:and|then|so)\b/i)[0]}`;
   return ![DENIED_BEFORE.test(before), DENIED_AFTER.test(after), OTHER_DAY.test(about), LOOKED_FOR.test(before)].includes(true);
 }
-const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
+export const namesStated = (clauses, list) => list.filter(([, phrase]) => clauses.some((clause) => states(clause, phrase))).map(([name]) => name);
 
 // Another place in a list ("treated the attic, the garage and back crawlspace"):
 // nothing but the place and small words. Any other action is not a list item.
 const LIST_WORDS = /\b(?:the|a|an|or|also|both|all|of|in|on|at|to|around|along|front|back|rear|sides?|left|right|north|south|east|west|interior|exterior|perimeter|framing|areas?)\b/gi;
-const isPlaceOnly = (part) => !/\w/.test(AREAS.reduce((rest, [, phrase]) => rest.replace(phrase, ' '), part).replace(LIST_WORDS, ' '));
+const isPlaceOnly = (part, areas) => !/\w/.test(areas.reduce((rest, [, phrase]) => rest.replace(phrase, ' '), part).replace(LIST_WORDS, ' '));
 
-// The parts of the note that say where the tech treated: a part with its own
-// "treated", or a bare place listed after one. Inspecting, seeing, advising or
-// planning is not treating, so "Trenched the house, inspected the attic" leaves
-// the attic out.
-function treatedClauses(note) {
+// The parts of the note that say where the tech did one thing: a part with its own
+// `did` verb and no `other` one, or a bare place listed after one. Seeing, advising
+// or planning is not treating, so "Trenched the house, inspected the attic" leaves
+// the attic out of the areas treated.
+function placeClauses(note, { did, other = null, areas }) {
   return sentencesOf(note).flatMap((sentence) => {
     let listing = false;
     return clausesOf(sentence).flatMap((clause) => clause.split(/\b(?:and|then|after|before|while|when|where)\b/i)).filter((part) => {
-      const treated = TREATED.test(part) && !OTHER_DAY.test(part);
-      const counts = treated ? !OBSERVED.test(part) : listing && isPlaceOnly(part);
-      listing = treated ? !DENIED_BEFORE.test(part) : counts;
+      const done = did.test(part) && !OTHER_DAY.test(part);
+      const counts = done ? !other?.test(part) : listing && isPlaceOnly(part, areas);
+      listing = done ? !DENIED_BEFORE.test(part) : counts;
       return counts;
     });
   });
@@ -230,7 +231,98 @@ export function readTermiteNote(note, off = new Set()) {
   return {
     termite: off.has(termite) ? '' : termite,
     evidence: evidence.filter((name) => !off.has(name)),
-    areas: namesStated(treatedClauses(text), AREAS).filter((name) => !off.has(name)),
+    areas: namesStated(placeClauses(text, { did: TREATED, other: OBSERVED, areas: AREAS }), AREAS).filter((name) => !off.has(name)),
     rodding: clauses.some((clause) => states(clause, /\brod(?:ded|ding)\b/i)) && !/\btrench/i.test(text),
+  };
+}
+
+// ── the inspection ──────────────────────────────────────────────────────────
+// The tech's words, and what the typed termite_inspection record calls them.
+export const INSPECTION_RESULTS = [
+  { value: 'No activity', label: 'Nothing' },
+  { value: 'Old / inactive damage', label: 'Old damage' },
+  { value: 'Active infestation', label: 'Active' },
+];
+const NOTHING_FOUND = INSPECTION_RESULTS[0].value;
+export const foundTermites = (result) => !!result && result !== NOTHING_FOUND;
+export const INSPECTION_TERMITES = [
+  { value: 'Eastern subterranean', label: 'Subterranean' },
+  { value: 'Formosan', label: 'Formosan' },
+  { value: 'Drywood', label: 'Drywood' },
+  { value: 'Dampwood', label: 'Dampwood' },
+  { value: 'Unknown', label: 'Not sure' },
+];
+
+// Past tense only: "check the attic" may be advice.
+const INSPECTED = /\b(?:checked|inspected|walked|looked|examined|probed|searched|crawled|went(?=\s+(?:through|around|over)\b))\b/i;
+const INSPECTED_AREAS = [
+  ['Outside of the home', /\b(?:exterior|outside|outdoors)(?:\s+(?:perimeter|walls?))?\b|\bperimeter\b|\baround\s+(?:the\s+)?(?:whole\s+|entire\s+)?(?:house|home|building)\b/i],
+  ['Foundation / slab edge', /\bfoundation(?:\s+walls?)?\b|\bslab(?:\s+edges?)?\b|\bstem\s+walls?\b/i],
+  ['Garage', /\bgarage(?:\s+walls?)?\b/i],
+  // "Inside the garage" is the garage.
+  ['Inside of the home', /\b(?:interior|inside|indoors)\b(?!\s+(?:of\s+)?(?:the\s+)?(?:garage|attic|crawl|cabinet))(?:\s+walls?\b)?|\bbaseboards?\b/i],
+  ['Plumbing', /\b(?:under\s+(?:the\s+|all\s+(?:the\s+)?)?)?(?:sinks?|plumbing|bath\s+traps?|water\s+heater)\b|\bbathrooms?\b/i],
+  ['Attic', /\battic\b/i],
+  ['Crawlspace', /\bcrawl\s?space\b/i],
+  ['Lanai / patio', /\blanai\b|\bpatio\b|\bporch\b/i],
+  ['Eaves / soffits', /\beaves?\b|\bsoffits?\b/i],
+];
+
+// The customer's report never shows the note itself, so the sentences that say what
+// was found and what the tech recommends are quoted, word for word, into the fields
+// the report does show. Dictation often runs them together: "tubes on the wall
+// recommend treating it" is split where the advice starts.
+// A sentence with any "not" or "if" before the verb stays whole, and so does "to recommend":
+// cutting its opening could turn the advice around.
+const ADVICE_START = /(?=\b(?:recommend|suggest|advise)(?:ing)?\b)/i;
+const QUALIFIED = /n['’]?t\b|\b(?:nothing|nobody|neither|nor|hardly|rarely|unless|until|when|before|after|stop\w*|declin\w*|refus\w*|instead|to\s*$)/i;
+function splitAdvice(sentence) {
+  const [before, ...advice] = sentence.split(ADVICE_START);
+  return DENIED_BEFORE.test(before) || QUALIFIED.test(before) ? [sentence] : [before, advice.join('')];
+}
+const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
+const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|infestations?|galler(?:y|ies))\b/i;
+// Words the server's customer-copy screen (customerCopyViolations) refuses on a report. A
+// line with one is left off, and the sheet names the word so the tech can reword it.
+const REFUSED_WORDS = /\b(?:infestations?|dangerous|toxic|poison(?:ous)?|safe(?:ly)?|solved|eliminated|eradicated|exterminated|guarantee[ds]?|clear(?:ed)?|resolved|gone|proof|epa)\b/i;
+// Never quoted: what people said, how to get in, prices and times.
+const NOT_FOR_REPORT = /\b(?:customers?|homeowners?|owners?|tenants?|clients?|neighbou?rs?|said|says|told|asked|codes?|gate|lock\s?box|keypad|combo|combination|pin|pass(?:word|code|phrase)|keys?|alarm|minutes?|hours?)\b|\d{4,}|\$/i;
+
+const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
+/** `isSeen(sentence)` picks what the report quotes as found; advice is found the same way for every form. */
+export function reportLines(note, isSeen = (part) => SEEN.test(part)) {
+  const parts = sentencesOf(note).flatMap(splitAdvice)
+    .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:(?:and|so|then|i|we)(?:['’]d|\s+would)?\s*)*$/gi, '').trim())
+    .filter((part) => part && !NOT_FOR_REPORT.test(part));
+  const quote = (matches) => [...new Set(parts.filter((part) => matches(part) && !REFUSED_WORDS.test(part)).map(asSentence))];
+  const refused = parts.filter((part) => isSeen(part) || ADVICE.test(part)).map((part) => REFUSED_WORDS.exec(part)?.[0].toLowerCase()).find(Boolean) || '';
+  return { found: quote((part) => isSeen(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)), refused };
+}
+
+/** What the note plainly says: where the tech looked, and the lines the report quotes. `off` holds what the tech tapped off. */
+export function readInspectionNote(note, off = new Set()) {
+  const parts = placeClauses(note, { did: INSPECTED, areas: INSPECTED_AREAS });
+  // The verb is spent on naming the part, so "looked in the garage" is a place, not a search for something.
+  const clauses = parts.map((part) => part.replace(INSPECTED, ' '));
+  const kept = (names) => names.filter((name) => !off.has(name));
+  const { found, advice, refused } = reportLines(note);
+  return { areas: kept(namesStated(clauses, INSPECTED_AREAS)), found: kept(found), advice: kept(advice), refused };
+}
+
+/** The lines the report will quote for this result: what was found only counts when something was. */
+export const quotedLines = (result, { found, advice }) => [...(foundTermites(result) ? found : []), ...advice];
+
+/** The typed termite_inspection record. `heard` is readInspectionNote's. */
+export function inspectionFindings({ result, termite, checkedAll, notChecked, notice, heard }) {
+  const { areas, advice } = heard;
+  const extent = foundTermites(result) ? heard.found.join(' ') : '';
+  return {
+    ...(areas.length ? { areas_inspected: areas.join(', ') } : {}),
+    areas_not_inspected: checkedAll === 'Yes' ? 'None' : notChecked.trim(),
+    termite_type: foundTermites(result) ? termite : 'None observed',
+    activity_status: result,
+    ...(extent ? { infestation_extent: extent } : {}),
+    ...(advice.length ? { treatment_recommendation: advice.join(' ') } : {}),
+    inspection_notice_affixed: notice,
   };
 }

@@ -93,7 +93,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { gateEnvValue, fullAutoInventoryLive } = require('../../config/feature-gates');
+const { gateEnvValue, fullAutoInventoryLive, techCartOrdersLive } = require('../../config/feature-gates');
 const { startOfETMonth, addETDays, etDateString } = require('../../utils/datetime-et');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { auditVendorOrder } = require('../audit-log');
@@ -124,7 +124,10 @@ const {
 
 const GATE = 'GATE_AUTO_ORDER';
 const SOURCE_AUTO_INVENTORY = 'auto_inventory';
-const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY];
+// A technician's cart, inside the weekly limit or approved by the office (tech-cart.js).
+const SOURCE_CART_ORDER = 'cart_order';
+const { exceptDrafts } = require('./live-restock-request');
+const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY, SOURCE_CART_ORDER];
 const RESTOCK_TAB = '/admin/inventory?tab=restock';
 // The DB policy key: an injected test env may override it; prod always reads POLICY_KEY.
 const policyKey = (env) => (env && env !== process.env && env.AUTO_ORDER_HISTORY_POLICY_KEY) || POLICY_KEY;
@@ -221,6 +224,11 @@ const versioned = (bell) => ({ ...bell, v: `${Date.now().toString(36)}${Math.ran
 const dollars = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
 const bellKey = (ledgerId, v = null) => (v ? `auto-order:${ledgerId}:${v}` : `auto-order:${ledgerId}`);
 const num = (v) => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? null : n; };
+
+// A technician's cart line may cost no more than was approved. Only a store whose own checkout total is checked before the
+// order is sent can hold that (the Mac runs such an adapter); a total read from past orders has its own limits.
+const capsAtCheckout = (adapter) => Boolean(adapter.quotesAtPlace || adapter.remoteRunner);
+const cartAdapters = () => Object.fromEntries(Object.entries(loadAdapters()).filter(([, adapter]) => capsAtCheckout(adapter)));
 
 /**
  * true when the dispatcher WILL try to order from this vendor (gates +
@@ -830,7 +838,7 @@ async function deliverBell(conn, { notify, ledgerId, requestId, productName, ven
 
 /** Re-ring every terminal ledger row whose persisted bell never landed. */
 async function reringPendingBells({ conn = db, notify = null, now = new Date() } = {}) {
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const rows = await conn('vendor_orders as vo')
     .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
     .leftJoin('products_catalog as pc', 'pc.id', 'prr.product_id')
@@ -852,7 +860,7 @@ async function reringPendingBells({ conn = db, notify = null, now = new Date() }
     .whereRaw(`(${maybePlacedSql('vo')} OR prr.status = 'open')`)
     .whereRaw("jsonb_exists(vo.evidence, 'bell')")
     .whereRaw("NULLIF(vo.evidence->>'bellAt', '') IS NULL")
-    .select('vo.id', 'vo.evidence', 'vo.placed_at', 'vo.error', 'prr.id as request_id', 'pc.name as product_name', 'v.name as vendor_name', ...FERTILIZER_COLUMNS.map((c) => `pc.${c}`));
+    .select('vo.id', 'vo.evidence', 'vo.placed_at', 'vo.error', 'prr.id as request_id', 'prr.source', 'pc.name as product_name', 'v.name as vendor_name', ...FERTILIZER_COLUMNS.map((c) => `pc.${c}`));
   const rung = [];
   const pending = [];
   const held = [];
@@ -862,7 +870,7 @@ async function reringPendingBells({ conn = db, notify = null, now = new Date() }
     // June 1 - Sept 30: a pre-submit park's "order manually" for N/P
     // fertilizer waits (unsent) for the first run after Sept 30. A dispatched
     // order's reconciliation bell (placed_at set) still goes out.
-    if (!isMaybePlaced(row) && fertilizerBlackoutHold({ name: row.product_name, ...row }, now)) { held.push(row.id); continue; }
+    if (!isMaybePlaced(row) && heldForBlackout(row, { name: row.product_name, ...row }, now)) { held.push(row.id); continue; }
     const ok = await deliverBell(conn, { notify, ledgerId: row.id, requestId: row.request_id, productName: row.product_name || '?', vendorName: row.vendor_name || '?', title: bell.title, body: bell.body || '', v: bell.v || null });
     (ok ? rung : pending).push(row.id);
   }
@@ -990,6 +998,8 @@ function autoInventoryIneligibility({ product, request, vendor, env = process.en
 }
 function claimIneligibility({ product, request, vendor, env = process.env }) {
   if (request.source === SOURCE_AUTO_INVENTORY) return autoInventoryIneligibility({ product, request, vendor, env });
+  // A person asked for this one: the stock count and the reorder settings do not decide it.
+  if (request.source === SOURCE_CART_ORDER) return product.active === false ? 'product_inactive' : null;
   const onHand = num(product.inventory_on_hand);
   const threshold = num(product.low_stock_threshold);
   if (product.active === false) return 'product_inactive';
@@ -1020,6 +1030,8 @@ function macRunnerSkip(adapter, m) {
 }
 
 function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
+  // Switched off with a line still waiting: the office gets the "order manually" bell.
+  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) ? null : 'vendor_gated';
   if (request.source !== SOURCE_AUTO_INVENTORY) return adapterKey === 'siteone' && fullAutoInventoryLive(env) ? 'siteone_full_auto_only' : null;
   if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
   if (adapterKey !== 'siteone' || !siteoneRunsOnMac(env) || !registry[adapterKey] || registry[adapterKey].remoteRunner) return 'auto_inventory_mac_only';
@@ -1027,12 +1039,17 @@ function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
   return null;
 }
 
+// The summer hold is for automatic buying; what a technician ordered is not held (owner 2026-12-23: skip it for now).
+const heldForBlackout = (request, product, now) => request.source !== SOURCE_CART_ORDER
+  && require('./fertilizer-blackout').fertilizerBlackoutHold(product, now);
+
 function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env }) {
   if (onlyAdapters && !onlyAdapters.includes(adapterKey)) return 'out_of_scope';
   const autoSkip = autoInventoryVendorSkip({ request, adapterKey, registry, env });
   if (autoSkip) return autoSkip;
   if (!vendor || vendor.active === false || !adapterKey || !registry[adapterKey]) return 'no_adapter';
   if (!gateEnvValue(VENDOR_GATE[adapterKey])) return 'vendor_gated';
+  if (request.source === SOURCE_CART_ORDER && !capsAtCheckout(registry[adapterKey])) return 'vendor_gated'; // the office orders it
   if (deadAdapters && deadAdapters.has(adapterKey)) return 'adapter_down';
   return null;
 }
@@ -1147,7 +1164,11 @@ async function cancelAtClaim(trx, { request, product, m, ineligible }) {
  * the reconciliation.
  */
 async function lockedProductGuards(trx, { request }) {
-  const sibling = await trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered']).whereNot('id', request.id).first('id', 'source', 'status');
+  const siblings = exceptDrafts(trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered'])).whereNot('id', request.id);
+  // A second technician asking for the product, before or after the office decides, does not stop the order already approved:
+  // that one never goes through the portal beside this one (tech-cart.js comingFrom).
+  if (request.source === SOURCE_CART_ORDER) siblings.whereRaw("metadata->'cart' IS NULL");
+  const sibling = await siblings.first('id', 'source', 'status');
   if (sibling) return { skipped: 'sibling_live_request', sibling };
   const unreconciled = await trx('vendor_orders as vo')
     .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')
@@ -1238,7 +1259,7 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   const resolved = await resolveClaimVendor(trx, { request, registry, deadAdapters, login, onlyAdapters, env });
   if (resolved.skipped) return resolved;
   const { vendor, adapterKey, m, credentials = null } = resolved;
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await trx('products_catalog').where({ id: request.product_id }).forUpdate().first('id', 'name', 'active', 'auto_reorder_enabled', 'inventory_on_hand', 'low_stock_threshold', 'auto_reorder_vendor_id', 'reorder_quantity', 'inventory_unit', ...FERTILIZER_COLUMNS);
   if (!product) return { skipped: 'no_product' };
   const ineligible = claimIneligibility({ product, request, vendor, env });
@@ -1248,7 +1269,7 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   // June 1 - Sept 30: order no N/P fertilizer. Checked after the cancel
   // checks, so only a still-valid request waits (open, unclaimed, no hand-off
   // bell) for the first run after Sept 30.
-  if (fertilizerBlackoutHold(product, now)) return { skipped: 'fertilizer_blackout' };
+  if (heldForBlackout(request, product, now)) return { skipped: 'fertilizer_blackout' };
   const quantity = Number(request.requested_quantity);
   if (!Number.isFinite(quantity) || quantity <= 0) return { skipped: 'no_quantity' };
   // A manual-order bell an earlier (gated) sweep rang for this request is
@@ -1847,7 +1868,16 @@ async function parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, quoteC
   return park(conn, { ...ctx, markRequestOrdered: true, reason: 'no_final_total', message: `${vendor.name} order ${placed.externalOrderNumber || '?'} was placed but no positive total was confirmed or reserved — verify the charge with the vendor and record it.${counted}`, amountCents, evidence: placed.evidence || null, placed });
 }
 
-const defaultOrderCaps = (request) => (request.source === SOURCE_AUTO_INVENTORY ? require('./auto-inventory-shadow').AUTO_INVENTORY_CAPS : null);
+// A cart line keeps the shared caps, and checkout may never come to more than what was approved for it.
+function cartOrderCaps(request, env) {
+  const limits = caps(env);
+  const approved = num(meta(request.metadata).cart?.maxCents) || 0;
+  return limits.perOrder == null ? limits : { ...limits, perOrder: Math.min(limits.perOrder, approved) };
+}
+function defaultOrderCaps(request, env) {
+  if (request.source === SOURCE_CART_ORDER) return cartOrderCaps(request, env);
+  return request.source === SOURCE_AUTO_INVENTORY ? require('./auto-inventory-shadow').AUTO_INVENTORY_CAPS : null;
+}
 
 async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   const { request, vendor, adapterKey, product, ledger, pricing, order, credentials } = claim;
@@ -1860,7 +1890,7 @@ async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   let placed = null;
   let quoteCents = null;
   let historyCents = null; // last identical order's total (history adapters); quoteCents is then the cap hold
-  let orderCaps = defaultOrderCaps(request);
+  let orderCaps = defaultOrderCaps(request, env);
   let delivery = null;
   try {
     const unpriced = await parkIfUnpriced(conn, { ctx, pricing, order, vendor, product });
@@ -1929,20 +1959,22 @@ const withAdapterDown = (result, err) => (err.adapterDown ? { ...result, adapter
 // the run goes red, re-rung next run), or { requestClosed } — the request
 // was received or cancelled since it was scanned / claimed, so no bell:
 // staff must never be told to buy a closed need (Codex r26 P2).
+const HANDOFF_SOURCES = ['auto_reorder', SOURCE_CART_ORDER];
+const handsOff = (request) => request?.status === 'open' && HANDOFF_SOURCES.includes(request.source);
 const HANDOFF_SKIPS = new Set(['no_adapter', 'vendor_gated', 'adapter_unconfigured']);
 async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   const request = await conn('product_restock_requests').where({ id: requestId }).first();
-  if (!request || request.status !== 'open' || request.source !== 'auto_reorder') return { requestClosed: true };
+  if (!handsOff(request)) return { requestClosed: true };
   // An automatic order already out for the product (this request's own
   // ambiguous / stale park, or a late order on a received sibling): the
   // ledger bell says do-not-reorder; a gate closed since must not hand the
   // office an "order manually" bell beside it (hook r27 P0/P1).
   if (await findLiveAutoOrder(conn, request.product_id) || await hasLiveSkuOrderForRequest(conn, requestId, request)) return { autoOrderLive: true };
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await conn('products_catalog').where({ id: request.product_id }).first('id', 'name', 'inventory_unit', 'inventory_on_hand', ...FERTILIZER_COLUMNS);
   if (!product) return { bellLost: true };
   // June 1 - Sept 30: no "order manually" hand-off for N/P fertilizer (owner 2026-11-24).
-  if (fertilizerBlackoutHold(product, now)) return { held: 'fertilizer_blackout' };
+  if (heldForBlackout(request, product, now)) return { held: 'fertilizer_blackout' };
   // notifyAdmin resolves null when it could not persist the row: a null
   // hand-off is NOT a delivered bell (Codex r17 P2).
   const rung = await require('./auto-reorder').ringRestockBell({ notify, product, request });
@@ -1954,7 +1986,7 @@ async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   // Closed while the bell was being written (received / cancelled): retire
   // what was just rung — staff must not be told to buy it (Codex r27 P2).
   const after = await conn('product_restock_requests').where({ id: requestId }).first('status', 'source');
-  if (!after || after.status !== 'open' || after.source !== 'auto_reorder') {
+  if (!handsOff(after)) {
     await retireRequestBell(conn, requestId);
     return { requestClosed: true };
   }
@@ -1991,14 +2023,14 @@ const isDryRunPark = (ledger) => !!ledger && ledger.status === 'needs_review' &&
 // request after the hold ends). Runs on every pass, a request already handed off included.
 async function macHandOffBlocker(trx, { request, m, now }) {
   const vendor = m.vendorId ? await trx('vendors').where({ id: m.vendorId }).forUpdate().first('id', 'name', 'code', 'active', 'updated_at') : null;
-  const { FERTILIZER_COLUMNS, fertilizerBlackoutHold } = require('./fertilizer-blackout');
+  const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
   const product = await trx('products_catalog').where({ id: request.product_id }).forUpdate().first('id', 'name', 'active', 'auto_reorder_enabled', 'inventory_on_hand', 'low_stock_threshold', 'auto_reorder_vendor_id', 'reorder_quantity', 'inventory_unit', ...FERTILIZER_COLUMNS);
   if (!product || !vendor) return { hold: {} };
   const ineligible = claimIneligibility({ product, request, vendor });
   if (ineligible) return { hold: await cancelAtClaim(trx, { request, product, m, ineligible }) };
   const guarded = await lockedProductGuards(trx, { request });
   if (guarded) return { hold: guarded };
-  if (fertilizerBlackoutHold(product, now)) return { hold: { held: 'fertilizer_blackout' } };
+  if (heldForBlackout(request, product, now)) return { hold: { held: 'fertilizer_blackout' } };
   if (await findLiveAutoOrder(trx, request.product_id)) return { hold: { autoOrderLive: true } };
   return null;
 }
@@ -2009,7 +2041,7 @@ async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = fals
   await require('./auto-reorder').lockProductPricing(trx, peek.product_id);
   const ledger = await trx('vendor_orders').where({ restock_request_id: requestId }).forUpdate().first('id', 'status', 'error', 'updated_at');
   const request = await trx('product_restock_requests').where({ id: requestId }).forUpdate().first();
-  if (!request || request.status !== 'open' || request.source !== 'auto_reorder') return {};
+  if (!handsOff(request)) return {};
   const m = meta(request.metadata);
   let lastTouch = null;
   if (!m.macHandedOffAt) {
@@ -2285,6 +2317,7 @@ module.exports = {
   reringPendingBells,
   dispatchRestockOrder,
   canAutoOrder,
+  cartAdapters,
   outstandingVendorOrder,
   reserveUnderCaps,
   monthlySpentCents,
@@ -2294,6 +2327,7 @@ module.exports = {
   assertManualActionAllowed,
   orderedQuantityFor,
   DISPATCHABLE_SOURCES,
+  SOURCE_CART_ORDER,
   AUTO_ORDER_GATE: GATE,
   _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, caps, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, CAPS_LOCK_KEY, POLICY_KEY, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, startClaimHeartbeat, bellAlertParts, deliveryEvidence, autoInventoryPackMismatch },
 };

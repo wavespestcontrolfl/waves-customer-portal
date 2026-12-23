@@ -220,6 +220,44 @@ describe('scrubPans — spoken-digit form', () => {
       const wrapped = 'four two four two four two four two\nfour two four two four two four two';
       expect(scrubPans(wrapped)).toBe('[card ending 4242]');
     });
+    it('masks a NUMERIC readback with a filler between groups (gemini-transcribe-1 wrote a paused card this way)', () => {
+      for (const said of ['4111 1111 uh 1111 1111', '4111, 1111, um, uh, 1111, 1111', '4111 1111 uhm... 1111 1111', 'It is 4111 1111 uh 1111 1111 expires 04/29.']) {
+        const r = scrubPansDetailed(said);
+        expect(r.count).toBe(1);
+        expect(r.text).toContain('[card ending 1111]');
+        expect(r.text).not.toMatch(/\d{4}[ ,]+\d{4}/);
+      }
+      // A false start before the filler must not unmask the full card after it, and vice versa.
+      for (const said of ['411 111, uh, 4111 1111 1111 1111', '4111 1111 1111 1111 um 411 111 1111', '941 555 0142 uh 4111 1111 1111 1111', '4111, uh, 4111 1111 1111 1111', '4111, uh, 4111 1111 uh 1111 1111', 'zero uh 4111 1111 1111 1111', '407555, um, 4111 1111 uh 1111 1111', `four one, uhm, four ${'one '.repeat(15)}`]) {
+        const r = scrubPansDetailed(said);
+        expect(r.count).toBe(1);
+        expect(r.text).toContain('[card ending 1111]');
+        expect(r.text).not.toContain('1111 1111');
+      }
+      expect(scrubPansDetailed('4111 1111 uh 1111 1111 12 28 1 2 3').text).toBe('[card ending 1111] [code removed]');
+      expect(scrubPansDetailed('4111 1111 uh 1111 1111123').text).toBe('[card ending 1111] [code removed]');
+      expect(scrubPansDetailed('4242 4242 uh 4242 4242 12/28 103').text).toBe('[card ending 4242] [code removed]');
+      for (const said of ['4242 4242 uh 4242... 4242', '4242 4242... 4242 4242']) expect(scrubPansDetailed(said).text).toBe('[card ending 4242]');
+      for (const said of ['4242 4242 uh 4242 4242, um, 12/28 123', '4242 4242 uh 4242 4242 uh 12/28 um 123', '4242 4242 uh 4242 424212/28 123', '4242 4242 uh 4242 424212/28123', '4242 4242 uh 4242 42421228123', '4242 4242 uh 4242 4242 1228 um 123', '4242 4242 uh 4242 4242 12/28123', '4242 4242 uh 4242 4242, um, 12/28 1 2 3', '4242 4242 4242 4242, um, 12/28 123']) {
+        expect(scrubPansDetailed(said).text).toBe('[card ending 4242] [code removed]');
+      }
+      expect(scrubPansDetailed('3782 um 822463 10005').text).toBe('[card ending 0005]');
+      // Phone corrections (these join to a number that passes the card check), phones and addresses stay:
+      // a hit here would delete the recording.
+      expect(scrubPansDetailed('3782 uh 822463 10005 1/2028 1 2 3 4').text).toBe('[card ending 0005] [code removed]');
+      // Never hides less than the text read as it stands (a false start right before the card).
+      for (const said of ['411 111, 5387-2176-9447-3630, 12/28 1 2 3', '4242, um, 4242-4242 4242-4242123']) expect(scrubPansDetailed(said).count).toBe(1);
+      expect(scrubPansDetailed('4242, um, 4242-4242 4242-4242123').text).toBe('4242, um, [card ending 4242] [code removed]');
+      // A phone number after the card is not its expiry and code.
+      for (const phone of ['941 555 0142', '239 555 0142', '9415550142']) expect(scrubPansDetailed(`4242 4242 uh 4242 4242 um ${phone}`).text).toBe(`[card ending 4242] um ${phone}`);
+      for (const kept of ['4075 5501 uh 4075550100', '4075 5501 uh 4075 5501 00', 'My phone and ZIP are 3475550104, um, 34293', '40755501, uh, 4075550100', 'My number is 40755501, uh, 40755501 00', '4 0 7 5 5 5 0 1, uh, 4 0 7 5 5 5 0 1 0 0', 'My number is 407555, um, 4075550101', '407 555, um, 407 555 0101', '239 555 uh 239 555 0142', '5 6 1 3 9 8 6 2 4 9 uh 5 6 1 3 9 8 6 2 4 9', '2-3-9-1-3-0-0-3-7-0 um 2-3-9-1-3-0-0-3-7-0']) {
+        expect(scrubPansDetailed(kept)).toEqual({ text: kept, count: 0 });
+      }
+      for (const kept of ['941 555 uh 0142', 'call 941 555 0142 um 941 555 0143', '4127 uh Marlin Perch Lane 34293']) {
+        expect(scrubPansDetailed(kept)).toEqual({ text: kept, count: 0 });
+      }
+    });
+
     it('masks a spoken readback with fillers between groups (round 5 — the prompt preserves "um"/"uh")', () => {
       const withFillers = 'four two four two um four two four two uh four two four two four two four two';
       expect(scrubPans(`Caller: ${withFillers} thanks`)).toBe('Caller: [card ending 4242] thanks');

@@ -1,5 +1,5 @@
 /* The lawn report's Hybrid Glass story order (LawnLayoutBody adds .lawn-story-layout; the status card is one of its sections).
-   Glass card materials remain owned by glass-theme.css; this sheet sets layout, compact toolbar hierarchy, unified hero score,
+   Glass card materials remain owned by glass-theme.css; this sheet sets layout, compact toolbar hierarchy, unified hero,
    solid Waves Yellow action card, stacked weekly care rows, and flat/print fallbacks. */
 .service-report-v1 .report-action-bar.report-action-bar-compact { padding: 8px 10px !important; margin-bottom: 12px !important; }
 .service-report-v1 .report-action-bar.report-action-bar-compact .section-eyebrow { display: none !important; }
@@ -18,16 +18,10 @@ html[data-glass-theme] .service-report-v1 .report-action-bar.report-action-bar-c
 .service-report-v1 .lawn-story-layout .lawn-story-personal > [data-glass="card"],
 .service-report-v1 .lawn-story-layout .lawn-trend-grid > [data-glass="card"] { margin-block: 0 !important; }
 .service-report-v1 .lawn-story-layout .service-status-card { padding: 24px; }
-.service-report-v1 .lawn-story-layout .lawn-hero-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 230px); gap: 16px; align-items: stretch; }
 .service-report-v1 .lawn-story-layout .smart-status-result { font-size: 22px; line-height: 1.35; font-weight: 700; color: #04395E; }
 .service-report-v1 .lawn-story-layout .service-status-grid { grid-template-columns: minmax(0, 1fr); margin-top: 18px; }
 .service-report-v1 .lawn-story-layout .service-status-main { display: flex; flex-direction: column-reverse; align-items: flex-start; gap: 12px; }
 .service-report-v1 .lawn-story-layout .status-badge { padding: 5px 10px; font-size: 14px; }
-.service-report-v1 .lawn-story-layout .lawn-story-condition { display: flex; flex-direction: column; align-items: flex-start; justify-content: center; padding: 16px 18px; border-radius: 12px; border: 1px solid rgba(4, 57, 94, 0.14); gap: 6px; }
-.service-report-v1 .lawn-story-layout .lawn-story-score { font-size: 40px; font-weight: 700; letter-spacing: -.04em; line-height: 1; color: #04395E; }
-.service-report-v1 .lawn-story-layout .lawn-story-score span { font-size: 20px; letter-spacing: 0; font-weight: 400; color: var(--muted); margin-left: 6px; }
-.service-report-v1 .lawn-story-layout .lawn-story-condition p { font-size: 15px; line-height: 1.4; margin: 0; font-weight: 600; color: #04395E; }
-.service-report-v1 .lawn-story-layout .lawn-story-condition a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-size: 14px; font-weight: 600; text-underline-offset: 3px; color: #04395E; }
 /* Solid opaque Waves Yellow is reserved exclusively for active homeowner care steps ("Your part"). */
 .service-report-v1 .lawn-story-layout .lawn-your-part-action,
 html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action { background: linear-gradient(180deg, #F8C53E 0%, #F4B014 100%) !important; border: 1.5px solid #C68B00 !important; color: #02263F !important; box-shadow: 0 12px 28px rgba(198, 139, 0, 0.22) !important; }
@@ -53,7 +47,6 @@ html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-act
 .service-report-v1 .lawn-layout .lawn-detail-summary:hover { background: rgba(4, 57, 94, 0.05); }
 .service-report-v1 .lawn-layout.lawn-story-layout summary:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; }
 .service-report-v1 .lawn-story-layout p { max-inline-size: 70ch; }
-@media (max-width: 640px) { .service-report-v1 .lawn-story-layout .lawn-hero-header { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) {
   .service-report-v1 .report-action-bar.report-action-bar-compact { padding: 6px 8px !important; }
   .service-report-v1 .report-action-bar.report-action-bar-compact .report-action-buttons,
@@ -63,8 +56,7 @@ html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-act
   .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-label-full { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .service-report-v1.customer-report-template .report-action-bar.report-action-bar-compact .report-action-label-short { display: inline; }
   .service-report-v1 .lawn-fact-list.lawn-water-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
-  .service-report-v1 .lawn-story-layout .service-status-card, .service-report-v1 .lawn-story-layout .lawn-story-condition { padding: 18px; }
-  .service-report-v1 .lawn-story-layout .lawn-story-score { font-size: 38px; }
+  .service-report-v1 .lawn-story-layout .service-status-card { padding: 18px; }
   .service-report-v1 .lawn-story-layout .smart-status-result { font-size: 19px; }
   .service-report-v1 .lawn-story-layout .treatment-story-card { padding: 16px; }
 }
@@ -86,9 +78,7 @@ html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-act
 }
 @media print {
   .service-report-v1 .lawn-story-layout .plan-visit-reschedule { display: none !important; }
-  .service-report-v1 .lawn-story-layout .service-report-hero, .service-report-v1 .lawn-story-layout .lawn-hero-header { display: block; }
-  .service-report-v1 .lawn-story-layout .lawn-story-condition { margin-top: 12px !important; }
-  .service-report-v1 .lawn-story-layout .lawn-story-condition a { display: none; }
+  .service-report-v1 .lawn-story-layout .service-report-hero { display: block; }
   .service-report-v1 .lawn-story-layout .lawn-your-part-action, html[data-glass-theme] .service-report-v1 .lawn-story-layout .lawn-your-part-action { background: #FFFFFF !important; border: 1px solid #D4D4D4 !important; box-shadow: none !important; }
   .service-report-v1 .lawn-story-layout .lawn-story-personal > [data-glass="card"] { margin-block: 16px !important; }
 }

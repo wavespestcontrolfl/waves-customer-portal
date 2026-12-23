@@ -39,6 +39,7 @@ beforeEach(async () => {
   }));
   render(<MemoryRouter initialEntries={['/admin/invoices']}><AdminInvoicesPage /></MemoryRouter>);
   fireEvent.click(await screen.findByRole('button', { name: /Synthetic Customer.*SYNTHETIC-PLAN-DATES/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Payment', exact: true }));
   fireEvent.click(await screen.findByRole('button', { name: 'Payment plan', exact: true }));
   await screen.findByLabelText('Next payment');
 });

@@ -55,10 +55,18 @@ async function openPage(path = "/admin/invoices") {
 }
 async function expand() {
   fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
-  await screen.findByRole("button", { name: "Add payment", exact: true });
+  await screen.findByRole("button", { name: "Payment", exact: true });
+}
+const PAYMENT_LIST = ["Add payment", "Apply credit", "Payment plan"];
+const MORE_LIST = ["Edit", "Copy link", "Annual prepay", "Undo payment", "Void"];
+// Presses an invoice action, opening the list that holds it first.
+function press(name) {
+  if (PAYMENT_LIST.includes(name)) fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
+  if (MORE_LIST.includes(name)) fireEvent.click(screen.getByRole("button", { name: "More actions", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name, exact: true }));
 }
 async function dialogFrom(button, title) {
-  fireEvent.click(screen.getByRole("button", { name: button, exact: true }));
+  press(button);
   return within(await screen.findByRole("dialog", { name: title, exact: true }));
 }
 // Answers the page's own question popup. `fill` is typed into its text box first.
@@ -80,7 +88,7 @@ describe("Invoice foundation workflow preservation", () => {
     await openPage("/admin/invoices?customerId=customer-example&source=qa");
     const row = screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ });
     expect(row).toHaveAttribute("aria-expanded", "false");
-    expect(screen.queryByRole("button", { name: "Add payment", exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Payment", exact: true })).not.toBeInTheDocument();
     expect(requests.find(request => request.key === "GET /api/admin/invoices").url.searchParams.get("customerId")).toBe(customer.id);
     fireEvent.click(row);
     expect(row).toHaveAttribute("aria-expanded", "true");
@@ -101,7 +109,7 @@ describe("Invoice foundation workflow preservation", () => {
   it("reloads the section on screen when an action finishes after the section changed", async () => {
     await openPage(); await expand();
     const release = pending(`POST /api/admin/invoices/${invoice.id}/void`);
-    fireEvent.click(screen.getByRole("button", { name: "Void", exact: true }));
+    press("Void");
     await answer("Void", { says: "Void this invoice?" });
     fireEvent.click(screen.getByRole("button", { name: "Paid", exact: true }));
     const lists = () => requests.filter(request => request.key === "GET /api/admin/invoices").map(request => request.url.searchParams.get("status"));
@@ -295,7 +303,7 @@ describe("Invoice foundation workflow preservation", () => {
   it("keeps an edited invoice draft after failure and omits unchanged line items from the update", async () => {
     rows = [{ ...invoice, status: "draft" }];
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     fireEvent.change(await screen.findByLabelText("Notes (optional)"), { target: { value: "Edited notes" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`, release = pending(key);
     const submit = screen.getByRole("button", { name: "Save" });
@@ -316,7 +324,7 @@ describe("Invoice foundation workflow preservation", () => {
     await refetchFlags();
     try {
       await openPage(); await expand();
-      fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+      press("Edit");
       const message = await screen.findByLabelText("Email message (optional)");
       fireEvent.click(screen.getAllByRole("button", { name: "Write with AI" }).at(-1));
       await waitFor(() => expect(message).toHaveValue("Thank you, Avery."));
@@ -869,7 +877,7 @@ describe("Invoice foundation workflow preservation", () => {
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     fireEvent.change(await screen.findByLabelText("Add a discount"), { target: { value: "Ten" } });
     fireEvent.click(await screen.findByRole("button", { name: /Ten Percent/ }));
     const key = `PUT /api/admin/invoices/${invoice.id}`;
@@ -900,7 +908,7 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.set(`GET /api/admin/invoices/${invoice.id}`, () => response(discountedInvoice));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ error: "stacking probe down" }, 503));
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     fireEvent.change(await screen.findByLabelText("Notes (optional)"), { target: { value: "Notes-only edit" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`;
     overrides.set(key, () => response({ ...discountedInvoice, status: "draft" }));
@@ -931,7 +939,7 @@ describe("Invoice foundation workflow preservation", () => {
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ error: "stacking probe down" }, 503));
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     fireEvent.change(screen.getAllByLabelText("Price ($)")[0], { target: { value: "150" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`;
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -964,7 +972,7 @@ describe("Invoice foundation workflow preservation", () => {
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     const priceInputs = await screen.findAllByLabelText("Price ($)");
     fireEvent.change(priceInputs[0], { target: { value: "200" } });
     // Before this fix the aggregate (and, since round 6, the row's own
@@ -1001,7 +1009,7 @@ describe("Invoice foundation workflow preservation", () => {
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     fireEvent.change(await screen.findByLabelText("Add a discount"), { target: { value: "Wave" } });
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /WaveGuard Gold/ })).not.toBeInTheDocument();
@@ -1111,9 +1119,9 @@ describe("Invoice sends and results tell the truth", () => {
     const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce();
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Copy link", exact: true }));
+    press("Copy link");
     expect(await screen.findByText("Could not copy the pay link")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Copy link", exact: true }));
+    press("Copy link");
     expect(await screen.findByText("Pay link copied")).toBeInTheDocument();
   });
 });
@@ -1197,7 +1205,7 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
       { client_id: "line-2", description: "Deposit paid", quantity: 1, unit_price: -50, amount: -50, category: "deposit_credit" },
     ] }];
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     const total = await screen.findByText("Total", { exact: true });
     expect(total.parentElement).toHaveTextContent("$70.00");
   });
@@ -1208,7 +1216,7 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
       { client_id: "line-2", description: "Deposit paid", quantity: 1, unit_price: -50, amount: -50, category: "deposit_credit" },
     ] }];
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     const total = await screen.findByText("Total", { exact: true });
     expect(total.parentElement).toHaveTextContent("$37.21");
   });
@@ -1219,7 +1227,7 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
       { client_id: "line-2", description: "Commercial lawn care", quantity: 1, unit_price: 98.38, amount: 98.38 },
     ] }];
     await openPage(); await expand();
-    fireEvent.click(screen.getByRole("button", { name: "Edit", exact: true }));
+    press("Edit");
     const total = await screen.findByText("Total", { exact: true });
     expect(total.parentElement).toHaveTextContent("$132.66");
   });
@@ -1251,20 +1259,24 @@ describe("Undo payment (GATE_UNDO_MANUAL_PAYMENT)", () => {
     await screen.findByRole("button", { name: /^(Send|Resend) receipt$/ });
   }
 
+  const openMore = () => fireEvent.click(screen.getByRole("button", { name: "More actions", exact: true }));
   it("shows the button only while the gate is on, for an off-card payment recorded today with no receipt out", async () => {
     rows = [paidToday()]; listWith(false);
     await openPage(); await expandPaid();
+    openMore();
     expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
     cleanup(); listWith(true);
     const yesterday = new Date(Date.now() - 26 * 3600 * 1000).toISOString();
     for (const over of [{ payment_method: "card" }, { payment_recorded_at: yesterday }, { receipt_sent_at: new Date().toISOString() }]) {
       rows = [paidToday(over)];
       await openPage(); await expandPaid();
+      openMore();
       expect(screen.queryByRole("button", { name: "Undo payment", exact: true })).not.toBeInTheDocument();
       cleanup();
     }
     rows = [paidToday()];
     await openPage(); await expandPaid();
+    openMore();
     expect(screen.getByRole("button", { name: "Undo payment", exact: true })).toBeInTheDocument();
   });
 

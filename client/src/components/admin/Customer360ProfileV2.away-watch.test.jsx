@@ -61,7 +61,7 @@ async function openEditor() {
   render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
   await screen.findAllByText('Avery Customer');
   fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
-  await screen.findByText('Access & Preferences');
+  await screen.findByText('Access');
 }
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

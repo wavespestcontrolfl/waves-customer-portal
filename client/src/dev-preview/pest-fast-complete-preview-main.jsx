@@ -38,9 +38,8 @@ const PEST_VISIT = {
   id: PEST_ID, customerName: 'Jordan Sample', customerId: 'cust-preview', propertyId: 'prop-preview', catalogServiceId: 'cat-1',
   serviceType: 'Quarterly Pest Control', scheduledDate: '2026-10-05', address: ADDRESS, serviceKey: 'pest_general_quarterly', status: 'confirmed',
 };
-const SCORES = { turf_density: 78, weed_suppression: 64, color_health: 71, stress_damage: 58 };
-const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.', ...SCORES };
-const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [], aiScores: SCORES };
+const ASSESSMENT = { id: 'assessment-preview', confirmed_by_tech: false, observations: 'Thin turf along the sunny edge.' };
+const REVIEW = { status: 'complete', findings: [], addedDetails: [], photoQuality: [] };
 const REPORT = 'WHAT WE FOUND\nGhost ants were trailing along the counter, light activity.\n\nWHAT WE DID AND WHY\nWe baited the counter edge and treated around the outside.\n\nWHAT TO EXPECT\nA few more ants near the bait for a few days.\n\nWHAT\'S NEXT\nKeeping the counters wiped helps the bait work.';
 
 const PLANNED = [
@@ -107,7 +106,7 @@ async function request(path, options = {}) {
   if (bare === '/admin/schedule/generate-report') { await wait(600); return { report: REPORT }; }
   if (bare.endsWith('/voice-facts')) return { available: true, status: 'read', areas: ['Inside', 'Outside'], pests: ['ghost ants'] };
   if (bare.includes('/lawn-assessment/service/')) return { shotListEnabled: true, assessment: null };
-  if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, adjustedScores: SCORES, observations: ASSESSMENT.observations }; }
+  if (bare.endsWith('/lawn-assessment/assess')) { await wait(700); return { success: true, assessment: ASSESSMENT, visitAssessment: REVIEW, observations: ASSESSMENT.observations }; }
   if (bare.endsWith('/lawn-assessment/confirm')) return { success: true, confirmed: true, assessment: { ...ASSESSMENT, confirmed_by_tech: true }, visitAssessment: REVIEW };
   if (bare.endsWith('/property-areas')) return { enabled: true, propertyId: 'prop-preview', customerId: 'cust-preview', addressKey: 'preview', version: 'c'.repeat(64), areas: { beds: null, mosquito: null, lawn: { sqft: 5750, source: 'recorded', reviewedAt: null } } };
   if (/^\/admin\/customers\//.test(bare)) return { customer: { email: 'jordan.sample@example.com' } };

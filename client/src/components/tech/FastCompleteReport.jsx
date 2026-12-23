@@ -1162,7 +1162,7 @@ function usePromisesStillOpen({ base, request, ids }) {
   return open;
 }
 
-// After Complete & send: what the server says went out, what it billed, and
+// After Send and finish: what the server says went out, what it billed, and
 // which promises are off the customer's open list. Off the list is not proof
 // the completion closed one (the office may have moved it to another
 // customer), so it never says "closed".

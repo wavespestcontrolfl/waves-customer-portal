@@ -2538,6 +2538,23 @@ postgres('access codes section', () => {
     });
 
     describe('the call\'s owner is one rule: its own customer, else the far-end phone\'s', () => {
+      test('a call known only by a saved second phone files its code for the office; the office\'s own link saves it', async () => {
+        const c = await owner('+19415550100');
+        const mark = (extra = {}) => JSON.stringify({ second_phone_link: { customer_id: c.id }, ...extra });
+        const callId = await phoneCall(GATE_CALL, { customerId: c.id });
+        await trx('call_log').where({ id: callId }).update({ metadata: mark() });
+        // Someone whose main phone has the same ten digits is not whose it is either.
+        await owner(FAR);
+        await sweepCalls(stub([callItem()]));
+        expect(await callRows({ source_id: callId })).toEqual([expect.objectContaining({ customer_id: null, status: 'found' })]);
+        // The query and the code agree on whose it is, so it is read once.
+        expect(await sweepCalls(stub([callItem()]))).toMatchObject({ calls: { read: 0 } });
+        expect((await trx('property_preferences').where({ customer_id: c.id }).first())?.neighborhood_gate_code || null).toBeNull();
+        await trx('call_log').where({ id: callId }).update({ metadata: mark({ customer_link_override: { customer_id: c.id } }) });
+        await sweepCalls(stub([callItem()]));
+        expect(await callRows({ source_id: callId, status: 'active' })).toEqual([expect.objectContaining({ customer_id: c.id })]);
+      });
+
       test('a link cleared and the phone now another customer\'s: the old account\'s active code retires with its profile copy, and the new owner gets it', async () => {
         const a = await owner();
         const callId = await phoneCall(GATE_CALL, { customerId: a.id });

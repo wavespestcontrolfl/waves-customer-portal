@@ -87,6 +87,22 @@ describe('adjust time on site', () => {
     expect(wrapUp.fields()).not.toHaveProperty('timeOnSite');
   });
 
+  test('opened from "Finish Dana P.?", the truck\'s minutes are filled in for an admin and can be cleared', async () => {
+    setRole('admin');
+    await show({ service: { ...SERVICE, onSiteMinutes: '34' } });
+    const input = screen.getByLabelText('Adjust time on site (minutes)');
+    expect(input.value).toBe('34');
+    expect(wrapUp.fields().timeOnSite).toBe(34);
+    fireEvent.change(input, { target: { value: '' } });
+    expect(wrapUp.fields()).not.toHaveProperty('timeOnSite');
+  });
+
+  test('a technician opened the same way still posts no timeOnSite', async () => {
+    setRole('technician');
+    await show({ service: { ...SERVICE, onSiteMinutes: '34' } });
+    expect(wrapUp.fields()).not.toHaveProperty('timeOnSite');
+  });
+
   test('a value outside 1 to 720 stops the submit and says so; the number never ships', async () => {
     setRole('admin');
     await show();

@@ -14,11 +14,9 @@ import {
   PrintContext,
   TreeShrubSnapshotHero,
   TreeShrubInsightCards,
-  TreeShrubVisualDiagnosisBars,
   PlantGroupStatusCards,
   LandscapeWaterContextCard,
   TreeShrubPhotoCards,
-  TreeShrubTrends,
 } from './TreeShrubReportV2';
 
 export default function TreeShrubReportV2Section({ data, print = false }) {
@@ -28,11 +26,9 @@ export default function TreeShrubReportV2Section({ data, print = false }) {
       <div className="report-v2-embed" style={{ maxWidth: 720, margin: '0 auto', padding: '8px 16px 0' }}>
         {data.snapshot ? <TreeShrubSnapshotHero snapshot={data.snapshot} techParagraph={data.techParagraph} /> : null}
         {data.insights?.length ? <TreeShrubInsightCards insights={data.insights} /> : null}
-        {data.diagnosis?.length ? <TreeShrubVisualDiagnosisBars categories={data.diagnosis} /> : null}
         {data.plantGroups?.length ? <PlantGroupStatusCards plantGroups={data.plantGroups} /> : null}
         {(data.photos?.length || data.photoSummary) ? <TreeShrubPhotoCards photos={data.photos} summary={data.photoSummary} /> : null}
         {data.water ? <LandscapeWaterContextCard water={data.water} /> : null}
-        {data.trends ? <TreeShrubTrends trends={data.trends} /> : null}
       </div>
     </PrintContext.Provider>
   );

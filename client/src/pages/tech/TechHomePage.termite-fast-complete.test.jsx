@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Termite treatment short form routing: trenching, liquid, foam and spot visits open
+// Termite short form routing (inspections at the end): trenching, liquid, foam and spot visits open
 // it from Today; a pre-treat and the sheet's own Full form keep the Dispatch deep link.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
@@ -24,6 +24,18 @@ vi.mock('../../components/tech/FastCompleteTermiteTreatmentSheet', () => ({
     <div>
       Termite sheet for {service.id} at {service.routedPropertyId}{collectOnSheet ? ' with payment' : ''}
       <button type="button" onClick={onFullForm}>Sheet full form</button>
+    </div>
+  ),
+}));
+vi.mock('../../components/tech/FastCompleteRodentTrappingSheet', () => ({
+  default: ({ service, collectOnSheet, onFullForm }) => <div>Trapping sheet for {service.id}{collectOnSheet ? ' with payment' : ''}<button type="button" onClick={onFullForm}>Trapping full form</button></div>,
+}));
+vi.mock('../../components/tech/FastCompleteTermiteInspectionSheet', () => ({
+  default: ({ service, onCompleted, onFullForm }) => (
+    <div>
+      Inspection sheet for {service.id}{service.inspectionCredit ? ' with credit' : ''}
+      <button type="button" onClick={() => onCompleted?.({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Inspection completed unpaid</button>
+      <button type="button" onClick={onFullForm}>Inspection full form</button>
     </div>
   ),
 }));
@@ -88,4 +100,23 @@ it('keeps the full form for a new-construction pre-treat', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
   await waitFor(() => expect(assign).toHaveBeenCalledWith(DEEP_LINK('svc-pretreat')));
   expect(screen.queryByText(/Termite sheet/)).not.toBeInTheDocument();
+});
+
+it('opens the inspection short form, with the credit where offered, and its Full form', async () => {
+  rows = [row('svc-insp', { inspectionCreditAvailable: true, completionProfile: { category: 'inspection', serviceKey: 'termite_inspection', findingsType: 'termite_inspection' } })];
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
+  expect(await screen.findByText('Inspection sheet for svc-insp with credit')).toBeInTheDocument();
+  expect(screen.queryByText(/Termite sheet/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Inspection full form' }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(DEEP_LINK('svc-insp')));
+});
+
+it('opens the trapping short form, and its Full form', async () => {
+  rows = [row('svc-trap', { serviceType: 'Rodent Trapping Service', completionProfile: { category: 'rodent', serviceKey: 'rodent_trapping', findingsType: 'rodent_trapping' } })];
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: /Project Report/ }));
+  expect(await screen.findByText('Trapping sheet for svc-trap with payment')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Trapping full form' }));
+  await waitFor(() => expect(assign).toHaveBeenCalledWith(DEEP_LINK('svc-trap')));
 });

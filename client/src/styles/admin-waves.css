@@ -23,6 +23,19 @@ html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-fiel
   --text-secondary: #475569;
   --text-tertiary: #64748b;
   --waves-navy: #1b2c5b;
+  /* WaveGuard tier shields: the metal is the same in light and dark mode. */
+  --waveguard-bronze-light: #e3a26b;
+  --waveguard-bronze-dark: #a5602a;
+  --waveguard-bronze-ink: #4a2508;
+  --waveguard-silver-light: #f1f4f7;
+  --waveguard-silver-dark: #a9b2bd;
+  --waveguard-silver-ink: #2b3a4f;
+  --waveguard-gold-light: #ffe27a;
+  --waveguard-gold-dark: #dfa512;
+  --waveguard-gold-ink: #4a3300;
+  --waveguard-platinum-light: #e3f4ff;
+  --waveguard-platinum-dark: #6fb4de;
+  --waveguard-platinum-ink: #0b2f4f;
   --waves-ocean: #065a8c;
   --waves-ice: #e3f5fd;
   --waves-ice-border: #b8e3fa;

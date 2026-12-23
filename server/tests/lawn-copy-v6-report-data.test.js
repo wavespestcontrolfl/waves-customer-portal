@@ -200,14 +200,14 @@ describe('the lawn v6 copy on the report payload', () => {
     const frozen = storedLawnCopyV6For(recs['svc-cur'].structured_notes, 'la-cur');
     // Fixed sentences from this visit's facts; today's expectation table has no
     // approved row, so whatToExpect is null.
-    expect(frozen.fields.headline).toBe(data.reportV2.snapshot.statusHeadline);
+    expect(frozen.fields.headline).toBeNull();
     expect(frozen.fields.whatWeDid).toBe(buildTreatmentSummary(data.reportV2.treatment, { noTiming: true }));
     expect(frozen.fields.whatWeDid).toBeTruthy();
     expect(frozen.fields.whatToExpect).toBeNull();
     expect(frozen.copyVersion).toBe('lawn_report_v6_fixed_1');
     expect(data.reportV2.copyV6).toEqual({ ...frozen.fields, whatToExpectStatic: null });
     const out = reconciled(data);
-    expect(out.reportV2.lead.headline).toBe(frozen.fields.headline);
+    expect(out.reportV2.lead.headline).toBe(data.reportV2.snapshot.statusHeadline);
     expect(out.reportV2.lead.applied).toBe(frozen.fields.whatWeDid);
     expect(Object.keys(out.reportV2.lead)).not.toContain('whatToExpect');
     expect(Object.prototype.hasOwnProperty.call(out.reportV2, 'copyV6')).toBe(false);
@@ -224,24 +224,18 @@ describe('the lawn v6 copy on the report payload', () => {
     expect(JSON.stringify(again.reportV2.copyV6)).toBe(JSON.stringify(first.reportV2.copyV6));
   });
 
-  test('a frozen headline replaces the live status line, so a later assessment correction cannot reach the lead fallback or the PDF', async () => {
+  test('an old frozen headline (a verdict read from the score) never prints: the headline is this visit\'s own finding', async () => {
     const recs = records();
     await render(recs);
-    // The record froze an older headline (the assessment was corrected since).
-    recs['svc-cur'].structured_notes.lawnCopyV6['la-cur'].fields.headline = 'Stable — watching watering';
+    recs['svc-cur'].structured_notes.lawnCopyV6['la-cur'].fields.headline = 'Looking healthy';
     const { data } = await render(recs, {}, service(recs['svc-cur'].structured_notes));
-    expect(data.reportV2.snapshot.statusHeadline).toBe('Stable — watching watering');
-    // Under a watering banner the lead drops the watering headline; its
-    // fallback is now the same frozen line, never the corrected one.
-    const banner = { state: 'hold', lines: ['Skip your turf watering until Thu 3 PM.'] };
-    const { deriveLawnLead } = require('../services/service-report/lawn-report-lead');
-    const withBanner = deriveLawnLead({ ...data.reportV2, banner }, { copyV6: data.reportV2.copyV6 });
-    expect([null, 'Stable — watching watering']).toContain(withBanner.headline);
+    expect(data.reportV2.snapshot.statusHeadline).not.toBe('Looking healthy');
+    expect(reconciled(data).reportV2.lead.headline).toBe(data.reportV2.snapshot.statusHeadline);
   });
 
   test('a failed freeze serves the copy and marks the render uncacheable', async () => {
     const { data } = await render(records(), {}, undefined, { failUpdate: true });
-    expect(data.reportV2.copyV6.headline).toBe(data.reportV2.snapshot.statusHeadline);
+    expect(data.reportV2.copyV6.whatWeDid).toBeTruthy();
     expect(data.lawnAssessment.weekWeatherUncacheable).toBe(true);
   });
 
