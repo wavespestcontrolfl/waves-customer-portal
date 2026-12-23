@@ -42,6 +42,7 @@ async function sendChange(item, order, count, isAdmin) {
 // `onStale`: reads the day's checks again after the server said the list changed under us.
 export function StockOrdersProvider({ isAdmin, onStale, children }) {
   const [changes, setChanges] = useState({});
+  const [saves, setSaves] = useState(0);
   const sending = useRef(new Set());
 
   const setCount = useCallback(async (item, order, count) => {
@@ -54,6 +55,7 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
       const saved = await sendChange(item, order, count, isAdmin);
       // Server times on both sides. A read older than the change keeps showing the change; a newer read wins.
       save({ busy: false, order: saved.order, at: [saved.at, item.ordersReadAt].filter(Boolean).sort().at(-1) });
+      setSaves((n) => n + 1);
     } catch (err) {
       save({ busy: false, order: null, error: err.message || 'Not saved. Try again.' });
       if (err.status === 409) onStale?.();
@@ -65,11 +67,14 @@ export function StockOrdersProvider({ isAdmin, onStale, children }) {
   const value = useMemo(() => ({
     isAdmin,
     setCount,
+    // Goes up with every saved change, so the cart reads itself again. `reread`: the day's checks too.
+    saves,
+    reread: () => onStale?.(),
     stateOf: (item) => {
       const change = changes[item.productId];
       const order = change?.order && change.at >= item.ordersReadAt ? change.order : item.order;
       return { order, busy: change?.busy === true, error: change?.error || '' };
     },
-  }), [changes, isAdmin, setCount]);
+  }), [changes, isAdmin, onStale, saves, setCount]);
   return <StockOrdersContext.Provider value={value}>{children}</StockOrdersContext.Provider>;
 }

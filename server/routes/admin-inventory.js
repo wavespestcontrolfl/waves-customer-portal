@@ -3212,6 +3212,18 @@ router.get('/order-catalog', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// GET /order-cart — the open order list by store, with prices; /low adds what else is low (admin-only, read-only).
+router.get('/order-cart', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await require('../services/procurement/order-cart').buildOrderCart());
+  } catch (err) { next(err); }
+});
+router.get('/order-cart/low', requireAdmin, async (req, res, next) => {
+  try {
+    res.json(await require('../services/procurement/order-cart').buildCartSuggestions());
+  } catch (err) { next(err); }
+});
+
 router.get('/restock-requests', async (req, res, next) => {
   try {
     const isAdmin = req.techRole === 'admin';

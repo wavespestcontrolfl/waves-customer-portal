@@ -89,6 +89,7 @@ import StopScope, { stopScopeOf } from "../../components/schedule/StopScope";
 import QuickActionMenu from "../../components/schedule/QuickActionMenu";
 import useStopQuickLinks from "../../components/schedule/useStopQuickLinks";
 import useDispatchReadiness from "../../components/schedule/useDispatchReadiness";
+import OrderCart from "../../components/schedule/OrderCart";
 import { StockOrdersProvider } from "../../components/schedule/StockOrders";
 import ScheduleClientSearch from "../../components/schedule/ScheduleClientSearch";
 import { onSiteTimeOf } from "../../lib/on-site-time";
@@ -2951,7 +2952,7 @@ export default function DispatchPageV2({
         onClose={closeStopMenu}
       />
     </div>
-    </StockOrdersProvider>
+    <OrderCart /></StockOrdersProvider>
     </VisitDetailsContext.Provider>
   );
 }
