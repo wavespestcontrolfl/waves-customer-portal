@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { setDictationPending } from "../../hooks/dictationPending";
 import DictationTalkBar, { talkBarPhase } from "./DictationTalkBar";
+import { boxArea, fitsUncut, insideArea, isCovered, onScrollRest } from "../../lib/rideWithBox";
 
 /**
  * DictationButton — Waves talk-to-text mic for ask bars and dedicated fields.
@@ -122,10 +123,7 @@ function overlayHostFor(el) {
   return modal || (typeof document !== "undefined" ? document.body : null);
 }
 
-function computeOverlayBox(anchorEl, barHeight) {
-  if (!anchorEl || typeof window === "undefined") return null;
-  const field = findCompanionField(anchorEl);
-  if (!field) return null;
+function computeOverlayBox(anchorEl, field, barHeight, { area, clippers }) {
   const fieldRect = field.getBoundingClientRect();
   if (fieldRect.width < 100 || fieldRect.height < 24) return null;
   const micRect = anchorEl.getBoundingClientRect();
@@ -142,7 +140,13 @@ function computeOverlayBox(anchorEl, barHeight) {
     ? fieldRect.bottom - barHeight
     : fieldRect.top + (fieldRect.height - barHeight) / 2;
   const top = Math.max(8, Math.min(viewBottom - barHeight - 8, rawTop));
-  return { style: { top, left, width, zIndex: OVERLAY_Z }, docked: hasDraft, host: overlayHostFor(field) };
+  // Over its box, the bar sits in the box's own area and scrolls with it. When the box is off screen, or something
+  // would cover the bar or cut it off, it floats over the page so a recording can always be finished.
+  const barBox = { top, left, width, height: barHeight };
+  if (top === rawTop && fitsUncut(clippers, barBox) && !isCovered({ area, clippers }, barBox)) {
+    return { style: { ...insideArea(area, { top, left }), width, margin: 0, zIndex: 3 }, docked: hasDraft, host: area, rides: true };
+  }
+  return { style: { top, left, width, zIndex: OVERLAY_Z }, docked: hasDraft, host: overlayHostFor(field), rides: false };
 }
 
 function useTalkOverlay(anchorRef, active, barHeight) {
@@ -152,13 +156,25 @@ function useTalkOverlay(anchorRef, active, barHeight) {
       setOverlay(null);
       return undefined;
     }
-    const update = () => setOverlay(computeOverlayBox(anchorRef.current, barHeight));
+    const field = findCompanionField(anchorRef.current);
+    if (!field) return undefined;
+    const spot = boxArea(field);
+    let rides = false;
+    const update = () => {
+      const next = computeOverlayBox(anchorRef.current, field, barHeight, spot);
+      rides = Boolean(next?.rides);
+      setOverlay(next);
+    };
+    const rest = onScrollRest(update);
+    const onScroll = () => (rides ? rest.moved() : update());
     update();
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
+    window.addEventListener("scroll", onScroll, true);
     return () => {
+      rest.stop();
+      spot.release();
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [anchorRef, active, barHeight]);
   return overlay;
@@ -170,7 +186,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
   const measuredFor = useRef(null);
   useLayoutEffect(() => {
     const host = overlay?.host;
-    if (!host || host === document.body || !portalRef.current) return;
+    if (!host || overlay.rides || host === document.body || !portalRef.current) return;
     const key = `${overlay.style.left},${overlay.style.top}`;
     if (measuredFor.current?.key === key && measuredFor.current.host === host) return;
     measuredFor.current = { key, host };
@@ -185,7 +201,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
   if (!overlay?.host) {
     return <span ref={spacerRef} className="inline-flex min-w-0 flex-1">{talkBar}</span>;
   }
-  const shift = nudge.host === overlay.host ? nudge : { x: 0, y: 0 };
+  const shift = nudge.host === overlay.host && !overlay.rides ? nudge : { x: 0, y: 0 };
   const style = { ...overlay.style, left: overlay.style.left + shift.x, top: overlay.style.top + shift.y };
   return (
     <>
@@ -196,7 +212,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
         style={{ width: size, height: size, visibility: "hidden", pointerEvents: "none" }}
       />
       {createPortal(
-        <div ref={portalRef} className="fixed" data-focused-box-mic="true" style={style}>
+        <div ref={portalRef} className={overlay.rides ? "absolute" : "fixed"} data-focused-box-mic="true" style={style}>
           {talkBar}
         </div>,
         overlay.host,
