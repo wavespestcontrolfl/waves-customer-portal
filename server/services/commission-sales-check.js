@@ -8,6 +8,8 @@
  */
 const db = require('../models/db');
 const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
+const { membershipDuesCoverVisit } = require('./billing-lane');
+const { applyCollectedDuesPaymentFilter, applyStampedDuesInvoiceFilter } = require('./monthly-dues-evidence');
 const { verifyCommissionPlan } = require('./verified-commission-plan');
 const { etDateString } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
@@ -60,6 +62,7 @@ async function readOpenSales(conn, today) {
   const { rows } = await conn.raw(`
     SELECT e.id AS estimate_id, e.sold_by_source, e.accepted_service_mode, e.annual_total, ${day('d.sold_on', 'sold_on')},
            t.id AS technician_id, t.name AS technician_name, c.first_name, c.last_name, c.active AS customer_active,
+           c.id AS customer_id, c.billing_mode, c.monthly_rate, c.waveguard_tier, c.payer_id,
            p.id AS event_id, p.service_category, p.locked_rate_bps, p.is_annual_prepay, ${day('p.visit_1_completed_on', 'first_on')},
            ${day('p.visit_2_paid_on', 'second_on')}, ${day('p.day_180_on', 'day_180_on')},
            EXISTS (SELECT 1 FROM commission_plan_events later WHERE later.technician_id = t.id AND later.accepted_on > d.sold_on) AS newer_checked
@@ -83,23 +86,52 @@ async function readVisitDays(conn, estimateIds) {
     WITH done AS (
       SELECT COALESCE(ss.source_estimate_id, parent.source_estimate_id) AS estimate_id,
              (COALESCE(ss.completed_at AT TIME ZONE '${STAFF_TIME_ZONE}', ss.scheduled_date))::date AS done_on,
-             (SELECT MIN(i.paid_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
-               WHERE i.scheduled_service_id = ss.id AND i.status = 'paid') AS paid_on
+             ss.is_recurring, ss.payer_id, COALESCE(ss.estimated_price, 0) > 0 AS priced,
+             (SELECT MIN(COALESCE(i.paid_at, i.prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}')::date FROM invoices i
+               WHERE i.scheduled_service_id = ss.id AND i.status IN ('paid', 'prepaid')) AS paid_on
         FROM scheduled_services ss
         LEFT JOIN scheduled_services parent ON parent.id = ss.recurring_parent_id
        WHERE ss.status = 'completed' AND ss.is_callback IS NOT TRUE
          AND COALESCE(ss.source_estimate_id, parent.source_estimate_id) = ANY(?::uuid[])
     ), days AS (
-      SELECT estimate_id, done_on, MAX(paid_on) AS paid_on,
-             ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
+      SELECT estimate_id, done_on, MAX(paid_on) AS paid_on, BOOL_OR(is_recurring) AS is_recurring,
+             MAX(payer_id) AS payer_id, BOOL_OR(priced) AS priced, ROW_NUMBER() OVER (PARTITION BY estimate_id ORDER BY done_on) AS n
         FROM done GROUP BY estimate_id, done_on
     )
     SELECT estimate_id, n::int AS n, ${day('done_on', 'done_on')}, ${day('GREATEST(done_on, paid_on)', 'settled_on')},
-           paid_on IS NOT NULL AS paid
+           paid_on IS NOT NULL AS paid, is_recurring, payer_id, priced
       FROM days WHERE n <= 2`, [estimateIds]);
   const byEstimate = new Map();
   for (const row of rows) byEstimate.set(row.estimate_id, { ...byEstimate.get(row.estimate_id), [row.n]: row });
   return byEstimate;
+}
+
+// The day settled monthly dues paid for a member's visit, which has no invoice of its own. Coverage is the billing
+// lane's own decision; an active card or money still processing is not a payment here.
+async function readDuesPaidOn(conn, row, visit) {
+  const covered = membershipDuesCoverVisit({
+    visitIsPayerBilled: Boolean(visit.payer_id || row.payer_id), perApplicationBilling: row.billing_mode === 'per_application',
+    annualPrepayBilling: row.billing_mode === 'annual_prepay' || row.is_annual_prepay, customerAutopayActive: false,
+    duesCollectedThisMonth: true, hasVisitPrice: visit.priced, isRecurring: visit.is_recurring === true,
+    waveguardTier: row.waveguard_tier, monthlyRate: row.monthly_rate, billingMode: row.billing_mode,
+  });
+  if (!covered) return null;
+  const month = visit.done_on.slice(0, 7);
+  const payment = await applyCollectedDuesPaymentFilter(conn('payments').where({ customer_id: row.customer_id }), month, { statuses: ['paid'] })
+    .orderBy('payment_date').first(conn.raw(day('payment_date', 'paid_on')));
+  if (payment) return payment.paid_on;
+  const invoice = await applyStampedDuesInvoiceFilter(conn('invoices').where({ customer_id: row.customer_id }), month, { openInvoiceCovers: false, settledOnly: true })
+    .first(conn.raw(day(`COALESCE(paid_at, prepaid_at) AT TIME ZONE '${STAFF_TIME_ZONE}'`, 'paid_on')));
+  return invoice?.paid_on || null;
+}
+
+async function addDuesPayments(conn, rows, visits) {
+  for (const row of rows) {
+    const second = visits.get(row.estimate_id)?.[2];
+    if (!row.first_on || row.second_on || !second || second.paid) continue;
+    const paidOn = await readDuesPaidOn(conn, row, second);
+    if (paidOn) Object.assign(second, { paid: true, settled_on: paidOn > second.done_on ? paidOn : second.done_on });
+  }
 }
 
 // The next thing the office records for this sale. `suggestedOn` set means the records say it has happened.
@@ -132,6 +164,7 @@ async function listSales({ now = new Date() } = {}, conn = db) {
   const today = etDateString(now);
   const rows = await readOpenSales(conn, today);
   const visits = await readVisitDays(conn, rows.filter((row) => row.event_id).map((row) => row.estimate_id));
+  await addDuesPayments(conn, rows, visits);
   const items = rows.map((row) => toItem(row, visits.get(row.estimate_id), today));
   return { asOf: today, dueCount: items.filter((item) => item.due).length, items: [...items.filter((i) => i.due), ...items.filter((i) => !i.due)] };
 }

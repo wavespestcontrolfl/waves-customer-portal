@@ -156,7 +156,7 @@ function SaleDialog({ item, older, today, onClose, onSaved }) {
 const olderUnchecked = (items, item) => items.find(other => item.step === 'check' && other.step === 'check' && !other.tooLate
   && other.technicianId === item.technicianId && other.soldOn < item.soldOn);
 
-export default function SalesCheck() {
+export default function SalesCheck({ onSaved }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [open, setOpen] = useState(null);
@@ -176,6 +176,6 @@ export default function SalesCheck() {
         {item.step === 'check' ? 'Check' : 'Update'}</Button>}
     </div>)}
     {open && <SaleDialog key={open.estimateId} item={open} older={olderUnchecked(data.items, open)} today={data.asOf}
-      onClose={() => setOpen(null)} onSaved={() => { setOpen(null); load(); }} />}
+      onClose={() => setOpen(null)} onSaved={() => { setOpen(null); load(); onSaved?.(); }} />}
   </Card>;
 }

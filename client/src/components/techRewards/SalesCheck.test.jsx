@@ -51,15 +51,18 @@ describe('SalesCheck', () => {
   });
 
   it('saves a sale only after the review, with the rate it showed', async () => {
-    render(<SalesCheck />);
+    const onSaved = vi.fn();
+    render(<SalesCheck onSaved={onSaved} />);
     await fillCheck();
     answers = [reply({ rateBps: 500, previewBps: 750 }), reply({ rateBps: 500, applied: true })];
     press('Review');
     expect(await screen.findByText('Taylor Sample earns 5%')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('The sales ladder is off. With it on, this sale would earn 7.5%.');
+    expect(onSaved).not.toHaveBeenCalled();
     items = [];
     press('Save');
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(onSaved).toHaveBeenCalledTimes(1);
     const body = {
       kind: 'check', originationVerified: true, priceListVerified: true, serviceCategory: 'pest', isRecurring: true,
       isAnnualPrepay: false, firstYearValueCents: 105850, evidenceRef: 'call-1042',

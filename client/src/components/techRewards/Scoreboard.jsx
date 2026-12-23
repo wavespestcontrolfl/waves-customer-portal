@@ -425,7 +425,7 @@ export function ScoreboardPreview() {
       onResolveTruckCheck={handleResolveTruckCheck}
       onSavePrizeChoice={handleSavePrizeChoice}
     />
-    <SalesCheck />
+    <SalesCheck onSaved={() => setReloadTick(t => t + 1)} />
     <Card className="grid gap-4 p-4" aria-label="Rewards">
       <Field label="Technician">
         <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>

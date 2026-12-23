@@ -163,6 +163,35 @@ postgres('sales check', () => {
     expect(await itemFor('2027-07-08', id)).toBeUndefined();
   });
 
+  it('counts settled monthly dues as paying for a member visit, never a card on file or money still processing', async () => {
+    const id = await sale(await seller(), '2027-01-08');
+    await save(id);
+    await visit(id, '2027-01-11', { is_recurring: true });
+    const { customerId } = await visit(id, '2027-01-14', { is_recurring: true, estimated_price: '50.00' });
+    await step(id, { firstCompletedOn: '2027-01-11' });
+    await trx('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership', monthly_rate: '50.00', autopay_enabled: true });
+    const waiting = { step: 'second', due: false, suggestedOn: null };
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    const pay = (patch) => trx('payments').insert({
+      customer_id: customerId, amount: '50.00', payment_date: '2027-01-16', description: 'WaveGuard Monthly', ...patch,
+    });
+    await pay({ status: 'processing' });
+    await pay({ status: 'paid', metadata: JSON.stringify({ billed_month: '2026-12' }) });
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await pay({ status: 'paid', metadata: JSON.stringify({ billed_month: '2027-01' }) });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ step: 'second', due: true, suggestedOn: '2027-01-16' });
+    // The same money does not pay for a visit billed on its own.
+    await trx('customers').where({ id: customerId }).update({ billing_mode: 'per_application' });
+    expect(await itemFor('2027-01-20', id)).toMatchObject(waiting);
+    await trx('payments').where({ customer_id: customerId }).del();
+    await trx('customers').where({ id: customerId }).update({ billing_mode: 'monthly_membership' });
+    await trx('invoices').insert({
+      customer_id: customerId, invoice_number: 'SAMPLE-SC-2', token: randomUUID(), status: 'paid', paid_at: '2027-01-12T16:00:00Z',
+      subtotal: '50.00', total: '50.00', line_items: JSON.stringify([{ description: 'Dues', membership_dues_month: '2027-01' }]),
+    });
+    expect(await itemFor('2027-01-20', id)).toMatchObject({ due: true, suggestedOn: '2027-01-14' });
+  });
+
   it('offers the second visit of a plan paid for the year without a visit invoice, and drops a cancelled plan', async () => {
     const id = await sale(await seller(), '2027-01-08');
     await save(id, { ...CHECK, isAnnualPrepay: true });
