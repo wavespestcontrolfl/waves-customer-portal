@@ -15,9 +15,7 @@ import {
   Select,
   Textarea,
   UiSurface,
-  cn,
 } from "../../components/ui";
-import lawnScores from "@lawn-scores";
 import LawnVisitReview, { createVisitReview, visitReviewPayload } from "../../components/lawn/LawnVisitReview";
 import { formatETDateOnly } from "../../lib/timezone";
 import { invoiceDateOnly } from "../../lib/invoiceDates";
@@ -43,7 +41,7 @@ const MAX_PHOTOS = 3;
 const LEAVE_QUESTIONS = {
   capture: "Leave without analyzing these photos?",
   analyzing: "Leave before the analysis finishes?",
-  review: "Leave without confirming the scores?",
+  review: "Leave without confirming the photos?",
   profile: "Leave without saving the turf profile?",
 };
 
@@ -69,11 +67,6 @@ function profileForm(row) {
   return form;
 }
 
-// Score bands keep their accepted meaning (75 and up good, 50 and up watch,
-// under 50 poor) in theme colors that hold in dark mode.
-const scoreTone = (v) =>
-  v >= 75 ? "text-waves-success" : v >= 50 ? "text-warn-fg" : "text-alert-fg";
-
 // The server sends a visit's start as a TIME ("08:00:00"): show "8:00 AM".
 const visitTime = (start) =>
   /^\d{1,2}:\d{2}(:\d{2})?$/.test(start || "") ? formatTimeWindow(start) : start;
@@ -82,22 +75,6 @@ const visitTime = (start) =>
 const OPTION_LABELS = { st_augustine: "St. Augustine", in_ground: "In-ground" };
 const optionLabel = (value) =>
   OPTION_LABELS[value] || (value.charAt(0).toUpperCase() + value.slice(1)).replace(/_/g, " ");
-
-// Claude and Gemini disagreed by more than 20 points (one flag per photo, so
-// metrics are counted). The visit read sends no flags.
-function DivergenceNote({ flags }) {
-  const count = new Set((flags || []).map((f) => f.metric)).size;
-  if (!count) return null;
-  return (
-    <div role="note" className="waves-tint-warn mb-3 rounded-[10px] border p-3">
-      AI models disagreed on {count} metric{count === 1 ? "" : "s"} by more
-      than 20 points. Check the marked tiles by eye before confirming.
-    </div>
-  );
-}
-
-// GATE_LAWN_SCORE_SCALE_V2: an analysis read under score scale 2 (its row says so).
-const readsScale2 = (result) => Number(result?.assessment?.score_scale) === 2;
 
 function resizeImage(dataUrl, maxEdge = 1600, quality = 0.85) {
   return new Promise((resolve) => {
@@ -246,10 +223,6 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
   const profileHomeStampRef = useRef(null);
   // The profile form holds edits that were never sent (Back warns first).
   const profileDirty = useRef(false);
-  // Tech-confirmed scores, seeded from the /assess scores. The tech only fills
-  // a metric the AI left blank (see fillTechScore); recordTechCalibration on
-  // the server compares these with the AI read.
-  const [techScores, setTechScores] = useState(null);
   const [protocolChecks, setProtocolChecks] = useState({
     irrigation_inches_per_week: "",
     protocol_field_notes: "",
@@ -361,7 +334,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
       if (seq !== viewSeq.current) return;
       // HTTP 200 with success:false (every photo failed the quality check, or
       // the AI read failed) stores no assessment: stay on capture with the
-      // server's retake message instead of an empty, unconfirmable scorecard.
+      // server's retake message instead of an empty review.
       if (r.success === false || !r.assessment?.id) {
         throw new Error(r.message || "no assessment was returned");
       }
@@ -370,10 +343,6 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
       // The AI's grass read needs nothing here: the server already stored it on
       // a profile that had none, and the profile view always reads the server.
       setAssessmentConfirmed(false);
-      // Seed from the server's season-adjusted scores so the review
-      // tiles match what will be persisted if the tech makes no changes.
-      const initialScores = r.adjustedScores || r.displayScores;
-      setTechScores({ ...initialScores });
       setProtocolChecks({ irrigation_inches_per_week: "", protocol_field_notes: "" });
       setStep("review");
     } catch (e) {
@@ -390,21 +359,6 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
     const seq = viewSeq.current;
     setConfirming(true);
     try {
-      // The analysis seeded every score key; the tech only fills a blank one.
-      const adjustedScores = { ...techScores };
-      // Stress is never edited here on scale 1 (this panel only ever fills
-      // Fungus/Thatch when the AI left them blank) — drop it so the server
-      // always derives it itself from whatever Fungus/Thatch end up known,
-      // rather than echoing back a value the client happens to be holding.
-      // Score scale 2 (GATE_LAWN_SCORE_SCALE_V2): Condition is a rating the
-      // server never derives, so a Condition the AI left blank is filled here
-      // like any other blank score; an AI-rated one is still dropped.
-      const aiCondition = lawnScores.lawnScoreValue(
-        (result.adjustedScores || result.displayScores)?.stress_damage,
-      );
-      if (!(readsScale2(result) && aiCondition == null)) {
-        delete adjustedScores.stress_damage;
-      }
       const protocol_field_checks = Object.fromEntries(
         Object.entries(protocolChecks).filter(
           ([, value]) => value !== "" && value !== null,
@@ -414,7 +368,6 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
         method: "POST",
         body: JSON.stringify({
           assessmentId: result.assessment.id,
-          adjustedScores,
           protocol_field_checks,
           ...visitReviewPayload(visitReview),
         }),
@@ -431,7 +384,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
       }
       if (response.confirmed === false) {
         setAssessmentConfirmed(false);
-        setNotice({ text: "Scores saved. Complete the missing scores before confirming." });
+        setNotice({ text: "The photos were not confirmed. Try again." });
       } else {
         setAssessmentConfirmed(true);
         setNotice({ text: "Assessment confirmed." });
@@ -448,27 +401,12 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
     setStep("select");
     setPhotos([]);
     setResult(null);
-    setTechScores(null);
     setProtocolChecks({
       irrigation_inches_per_week: "",
       protocol_field_notes: "",
     });
     setAssessmentConfirmed(false);
     setSelectedCustomer(null);
-  };
-
-  // Scores read from the photos stay fixed on this panel; the only entry is a
-  // metric the AI left blank (this control renders for those alone). The visit
-  // completion screen lets the tech change any score until Confirm (owner
-  // 2026-10-04), and the server accepts either.
-  const fillTechScore = (key, rawValue) => {
-    setTechScores((prev) => {
-      if (!prev) return prev;
-      if (rawValue === "") return { ...prev, [key]: null };
-      const n = Number(rawValue);
-      if (!Number.isFinite(n)) return prev;
-      return { ...prev, [key]: Math.max(0, Math.min(100, Math.round(n))) };
-    });
   };
 
   // History and Profile open at once with "Loading…" (a slow field connection
@@ -751,81 +689,16 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
           Analyzing photos…
         </ActionFeedback>
       )}
-      {/* STEP 4: Review Scores */}
+      {/* STEP 4: Review the photo read */}
       {step === "review" && result && (
         <div className="mx-auto max-w-[520px]">
           {" "}
           <Card className="mb-4 p-4">
             {" "}
             <h2 className="mb-3 text-18 font-medium text-zinc-900">
-              AI Scorecard — {selectedCustomer.firstName}{" "}
+              Photo review — {selectedCustomer.firstName}{" "}
               {selectedCustomer.lastName}
             </h2>
-            <DivergenceNote flags={result.divergenceFlags} />
-            {/* A metric the AI scored is shown as read. A metric the AI left
-                blank gets an entry so the tech can fill it (see fillTechScore). */}
-            <div className="grid grid-cols-2 gap-2">
-              {[
-                // Tech review stays granular so a blank underlying signal
-                // (disease/thatch) can still be filled to complete Stress
-                // derivation. Customers see the four consolidated categories
-                // on the report.
-                { key: "turf_density", label: "Turf Density" },
-                { key: "weed_suppression", label: "Weed Suppression" },
-                { key: "color_health", label: "Color Health" },
-                { key: "fungus_control", label: "Fungus Control" },
-                { key: "thatch_level", label: "Thatch Level" },
-                // Score scale 2: Condition is its own rating, never derived.
-                ...(readsScale2(result)
-                  ? [{ key: "stress_damage", label: "Condition" }]
-                  : []),
-              ].map((m) => {
-                const aiVal = lawnScores.lawnScoreValue(
-                  (result.adjustedScores || result.displayScores)?.[m.key],
-                );
-                const flag = (result.divergenceFlags || []).find(
-                  (f) => f.metric === m.key,
-                );
-                const read = (
-                  <>
-                    <div className="font-medium text-ink-primary">{m.label}</div>
-                    {aiVal == null ? (
-                      <>
-                        <Input
-                          type="number"
-                          min={0}
-                          max={100}
-                          value={techScores?.[m.key] ?? ""}
-                          aria-label={`Enter ${m.label}`}
-                          disabled={locked}
-                          placeholder="0-100"
-                          onChange={(e) => fillTechScore(m.key, e.target.value)}
-                          className="mt-1"
-                        />
-                        <div className="mt-1 text-ink-secondary">AI left this blank</div>
-                      </>
-                    ) : (
-                      <div className={cn("u-nums text-22 font-medium", scoreTone(aiVal))}>
-                        {aiVal}%
-                      </div>
-                    )}
-                    {flag && (
-                      <div className="mt-1">
-                        Claude {flag.claude}% · Gemini {flag.gemini}%
-                      </div>
-                    )}
-                  </>
-                );
-                // Not a Card: dark mode paints a card's surface over the tint.
-                return flag ? (
-                  <div key={m.key} className="waves-tint-warn min-w-0 rounded-[14px] border p-3">
-                    {read}
-                  </div>
-                ) : (
-                  <Card key={m.key} className="min-w-0 p-3">{read}</Card>
-                );
-              })}
-            </div>
             <Card className="mt-3 p-3">
               <div className="mb-2 text-ui-body font-medium text-zinc-900">
                 Irrigation check
@@ -902,7 +775,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
           ) : (
             <div className="grid grid-cols-2 gap-2">
               <Button onClick={handleConfirm} disabled={confirming}>
-                {confirming ? "Confirming..." : "Confirm Scores"}
+                {confirming ? "Confirming..." : "Confirm photos"}
               </Button>
               <Button
                 onClick={() => { setNotice(null); setStep("capture"); }}
@@ -944,41 +817,6 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                     {!a.confirmed_by_tech && <Badge tone="neutral">Not confirmed</Badge>}
                   </div>{" "}
                 </div>{" "}
-                <div className="grid grid-cols-3 gap-2 sm:grid-cols-6 md:gap-3">
-                  {[
-                    ["Turf", a.turf_density],
-                    ["Weed", a.weed_suppression],
-                    ["Color", a.color_health],
-                    ["Fungus", a.fungus_control],
-                    ["Thatch", a.thatch_level],
-                    // Score scale 2 rates Condition on its own; scale 1 derived it.
-                    ...(Number(a.score_scale) === 2 ? [["Condition", a.stress_damage]] : []),
-                  ].map(([label, raw]) => {
-                    // A metric nobody scored is "—", never a red 0%.
-                    const val = lawnScores.lawnScoreValue(raw);
-                    return (
-                    <div key={label} className="min-w-0 text-center">
-                      {" "}
-                      <div
-                        className={cn(
-                          "u-nums font-medium md:text-16",
-                          val == null ? "text-ink-secondary" : scoreTone(val),
-                        )}
-                      >
-                        {val == null ? (
-                          <>
-                            <span aria-hidden="true">—</span>
-                            <span className="sr-only">Not scored</span>
-                          </>
-                        ) : `${val}%`}
-                      </div>{" "}
-                      <div className="truncate text-ui-caption text-ink-secondary">
-                        {label}
-                      </div>{" "}
-                    </div>
-                    );
-                  })}
-                </div>
                 {a.observations && (
                   <div className="mt-2 text-ui-caption text-ink-secondary">
                     {a.observations}

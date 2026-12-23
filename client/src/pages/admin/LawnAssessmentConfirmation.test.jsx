@@ -7,7 +7,6 @@ import { CompletionPanel } from './SchedulePage';
 
 const scores = { turf_density: 80, weed_suppression: 80, color_health: null, fungus_control: 85, thatch_level: 85, stress_damage: 85 };
 const assessment = { id: 'fixture-assessment', confirmed_by_tech: false, ...scores };
-const message = 'Scores saved. Complete the missing scores before confirming.';
 const notConfirmed = 'The photos were not confirmed. Try again.';
 const service = { id: 'fixture-service', customerId: 'fixture-customer', serviceType: 'Every 6 Weeks Lawn Care Service', completionProfile: { serviceKey: 'lawn', requiresProducts: false }, scheduledDate: '2026-09-09', status: 'on_site', price: 0 };
 let confirmation;
@@ -21,7 +20,7 @@ beforeEach(() => {
   localStorage.setItem('lawn_guide_seen', '1');
   vi.stubGlobal('alert', vi.fn());
   vi.stubGlobal('Image', class { width = 1; height = 1; set src(_value) { queueMicrotask(() => this.onload?.()); } });
-  confirmation = { success: true, confirmed: false, missingScores: ['color_health'], assessment };
+  confirmation = { success: true, confirmed: false, assessment };
   loadedAssessment = assessment;
   analysisScores = scores;
   visitAssessment = null;
@@ -49,40 +48,18 @@ it('keeps the field panel editable after a pending save and accepts a later lega
   });
   const analyze = await screen.findByRole('button', { name: /Analyze 1 Photo/ });
   fireEvent.click(analyze);
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm Scores' }));
-  await screen.findByText(message);
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm photos' }));
+  await screen.findByText(notConfirmed);
   expect(screen.queryByText('0%')).toBeNull();
-  // color_health is the one AI-blank metric: one fill-in entry, never a 0%.
-  expect(screen.getAllByText('AI left this blank')).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
   expect(screen.getByRole('button', { name: 'Retake' }).disabled).toBe(false);
-  expect(screen.getByRole('button', { name: 'Confirm Scores' }).disabled).toBe(false);
+  expect(screen.getByRole('button', { name: 'Confirm photos' }).disabled).toBe(false);
 
   // Existing deployments omit the new top-level confirmed field.
   confirmation = { success: true, assessment: { ...assessment, confirmed_by_tech: true } };
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
   await screen.findByRole('button', { name: 'Done' });
   expect(screen.getByText('Assessment confirmed.')).toBeTruthy();
-});
-
-it('allows explicit technician scores when analysis returned no scores', async () => {
-  analysisScores = null;
-  const view = render(<LawnAssessmentPanel />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Assess' }));
-  fireEvent.change(view.container.querySelector('input[type="file"]'), {
-    target: { files: [new File(['fixture'], 'lawn.jpg', { type: 'image/jpeg' })] },
-  });
-  fireEvent.click(await screen.findByRole('button', { name: /Analyze 1 Photo/ }));
-  // Every metric is AI-blank here, so every tile is a fill-in entry.
-  fireEvent.change(await screen.findByLabelText('Enter Turf Density'), { target: { value: '5' } });
-  fireEvent.change(screen.getByLabelText('Enter Fungus Control'), { target: { value: '0' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));
-  await screen.findByText(message);
-  const sent = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('lawn-assessment/confirm'))[1].body);
-  expect(sent.adjustedScores).toEqual({ turf_density: 5, fungus_control: 0 });
-  // Untouched unavailable metrics remain unknown, never invented defaults,
-  // and every tile still says the AI left it blank once it is filled.
-  expect(screen.getAllByText('AI left this blank')).toHaveLength(5);
 });
 
 it('keeps a pending assessment out of closeout and allows a later completed confirmation', async () => {
@@ -144,11 +121,11 @@ it('sends visit review state from the field panel and adopts saved decisions ret
     target: { files: [new File(['fixture'], 'lawn.jpg', { type: 'image/jpeg' })] },
   });
   fireEvent.click(await screen.findByRole('button', { name: /Analyze 1 Photo/ }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Confirm Scores' }));
-  await screen.findByText(message);
+  fireEvent.click(await screen.findByRole('button', { name: 'Confirm photos' }));
+  await screen.findByText(notConfirmed);
   const first = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('lawn-assessment/confirm'))[1].body);
   expect(first.reviewedFindings[0]).toMatchObject({ keep: false, name: 'thinning turf' });
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
   await waitFor(() => expect(fetch.mock.calls.filter(([url]) => url.endsWith('lawn-assessment/confirm'))).toHaveLength(2));
   const second = JSON.parse(fetch.mock.calls.filter(([url]) => url.endsWith('lawn-assessment/confirm')).at(-1)[1].body);
   expect(second.reviewedFindings[0]).toEqual({ finding_id: 'F1', keep: true, name: null, tech_note: 'Saved note' });
@@ -185,7 +162,7 @@ it('posts explicit empty observation edits and locks the field review after fina
   fireEvent.click(screen.getByRole('checkbox', { name: 'Keep Possible drought' }));
   fireEvent.change(screen.getByLabelText('Technician note for Possible drought'), { target: { value: 'Confirmed in field' } });
   fireEvent.click(screen.getByRole('button', { name: 'Remove technician detail 1' }));
-  fireEvent.click(screen.getByRole('button', { name: 'Confirm Scores' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm photos' }));
   await screen.findByRole('button', { name: 'Done' });
   const sent = JSON.parse(fetch.mock.calls.find(([url]) => url.endsWith('lawn-assessment/confirm'))[1].body);
   expect(sent.observationEdit).toBe('');
