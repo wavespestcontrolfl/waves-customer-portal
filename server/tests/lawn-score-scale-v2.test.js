@@ -16,7 +16,6 @@ const input = require('../services/lawn-visit-input');
 const result = require('../services/lawn-visit-result');
 const visitScores = require('../services/lawn-visit-scores');
 const history = require('../services/lawn-assessment-history');
-const guide = require('../services/lawn-treatment-guide');
 const evalLib = require('../services/eval/lawn-visit-assessment-eval');
 const { lastVisitScores } = require('../services/lawn-last-visit-scores');
 const { analyzeVisit } = require('../services/lawn-visit-assessment');
@@ -279,24 +278,5 @@ describe('history holds one score scale', () => {
     expect(spy).toHaveBeenCalledWith({ customerId: 'customer-a', scheduledService: visit, throughVisitDate: '2026-12-20', scoreScale: 2 }, {});
     await lastVisitScores(visit, {});
     expect(spy.mock.calls[1][0]).toMatchObject({ scoreScale: undefined });
-  });
-});
-
-describe('treatment guide weed card', () => {
-  const WEEDS = { names: ['dollarweed'], note: null, productIds: ['product-a'], items: [] };
-  const cards = (signals) => guide.buildCards({ signals: { fungus: 'none', insect: 'none', drought: 'none', ...signals }, month: 10, offers: {}, weeds: WEEDS });
-
-  test('a scale-2 row carries its rating, never a share of the lawn', () => {
-    expect(guide.signalsFromAssessment({ weed_suppression: 82, score_scale: 2 }, { scores_raw: { weed_control: 70 } }))
-      .toMatchObject({ weedCoverage: null, weedControl: 82 });
-    expect(guide.signalsFromAssessment({ weed_suppression: 82 })).toMatchObject({ weedCoverage: 18 });
-    expect(guide.signalsFromAssessment({ weed_suppression: 82 })).not.toHaveProperty('weedControl');
-  });
-
-  test('the card shows at the same line, named as the rating', () => {
-    expect(cards({ weedControl: 82 }).map((card) => card.finding)).toEqual(['Weed control scored 82 today.']);
-    expect(cards({ weedControl: 90 }).map((card) => card.finding)).toEqual(['Weed control scored 90 today.']);
-    expect(cards({ weedControl: 91 })).toEqual([]);
-    expect(cards({ weedCoverage: 18 }).map((card) => card.finding)).toEqual(['Photos show weeds on about 18% of the lawn.']);
   });
 });

@@ -5864,12 +5864,12 @@ function buildFactsBlock(context, extras = {}) {
 
   const billingLines = billingFactLines(context, extras);
 
-  // v10: lawn health — latest vs baseline, one line (only when assessed).
+  // v10: lawn checks on file, one line (only when assessed). Never a score.
   const lawn = context.lawnHealth;
   const lawnLine = lawn && lawn.unavailable
-    ? realAnswersWording('records unavailable right now — give no lawn score, and promise no confirmation', "records unavailable right now — defer lawn-score questions and say you'll confirm")
+    ? realAnswersWording('records unavailable right now — say nothing about past lawn checks, and promise no confirmation', "records unavailable right now — defer questions about past lawn checks and say you'll confirm")
     : lawn && lawn.latest
-    ? `overall ${lawn.latest.overall ?? '?'} as of ${formatEtDate(lawn.latest.date)} (baseline ${lawn.baseline?.overall ?? '?'} on ${formatEtDate(lawn.baseline?.date)}; turf ${lawn.latest.turfDensity ?? '?'}, weeds ${lawn.latest.weedSuppression ?? '?'}, color ${lawn.latest.colorHealth ?? '?'}, stress ${lawn.latest.stressDamage ?? '?'})`
+    ? `last checked ${formatEtDate(lawn.latest.date)}. Never give or estimate a lawn score.`
     : null;
 
   // v10: pending estimate as a fact, not just a flag. NO amounts (standing

@@ -1,7 +1,7 @@
 /**
- * GET /admin/dispatch/:serviceId/termite-treatment/fast-context: a technician only
+ * GET /admin/dispatch/:serviceId/termite-treatment/fast-context and termite-inspection/fast-context: a technician only
  * reads their own visit, a missing visit is 404, a visit that is not a short-form
- * termite treatment is a 409, and an ineligible one is a 200 with its reason.
+ * termite visit of that type is a 409, and an ineligible one is a 200 with its reason.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
@@ -25,10 +25,10 @@ jest.mock('../services/job-costing', () => ({
   resolveServiceRecord: jest.requireActual('../services/job-costing').resolveServiceRecord,
 }));
 jest.mock('../services/time-tracking', () => ({ adminEditEntry: jest.fn(async () => ({})) }));
-jest.mock('../services/termite-treatment-fast-context', () => ({ buildTermiteTreatmentFastContext: jest.fn() }));
+jest.mock('../services/termite-treatment-fast-context', () => ({ buildTermiteTreatmentFastContext: jest.fn(), buildTermiteInspectionFastContext: jest.fn() }));
 
 const router = require('../routes/admin-dispatch');
-const { buildTermiteTreatmentFastContext } = require('../services/termite-treatment-fast-context');
+const contexts = require('../services/termite-treatment-fast-context');
 
 function routeLayer(method, routePath) {
   return router.stack.find((l) => l.route && l.route.path === routePath && l.route.methods[method]);
@@ -50,7 +50,6 @@ function invoke(method, routePath, { params = {}, body, actor = { techRole: 'adm
   });
 }
 
-const FAST = '/:serviceId/termite-treatment/fast-context';
 const params = { serviceId: 'visit-1' };
 
 // A scripted db: scheduled_services -> the owning row (assertRecapOwnership).
@@ -62,10 +61,16 @@ const dbWithOwner = (technician_id, calls = []) => (table) => {
   return chain;
 };
 
-describe('GET termite-treatment/fast-context', () => {
+describe.each([
+  ['termite-treatment', 'buildTermiteTreatmentFastContext', 'not_termite_treatment'],
+  ['termite-inspection', 'buildTermiteInspectionFastContext', 'not_termite_inspection'],
+])('GET %s/fast-context', (segment, builder, otherType) => {
+  const FAST = `/:serviceId/${segment}/fast-context`;
+  const build = contexts[builder];
+
   afterEach(() => {
     mockDbCurrent = null;
-    buildTermiteTreatmentFastContext.mockReset();
+    build.mockReset();
   });
 
   test('is registered on the router after the router-level auth', () => {
@@ -78,39 +83,39 @@ describe('GET termite-treatment/fast-context', () => {
 
   test('the owning technician gets the context under {enabled:true}', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
-    buildTermiteTreatmentFastContext.mockResolvedValue({ ok: true, eligible: true, reason: null, service: { id: 'visit-1' }, products: [], wrapUp: true });
+    build.mockResolvedValue({ ok: true, eligible: true, reason: null, service: { id: 'visit-1' }, products: [], wrapUp: true });
     const res = await invoke('get', FAST, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ enabled: true, eligible: true, reason: null, service: { id: 'visit-1' }, products: [], wrapUp: true });
-    expect(buildTermiteTreatmentFastContext).toHaveBeenCalledWith('visit-1');
+    expect(build).toHaveBeenCalledWith('visit-1');
   });
 
   test("a technician cannot read another technician's visit", async () => {
     mockDbCurrent = dbWithOwner('tech-2');
     const res = await invoke('get', FAST, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(res.statusCode).toBe(403);
-    expect(buildTermiteTreatmentFastContext).not.toHaveBeenCalled();
+    expect(build).not.toHaveBeenCalled();
   });
 
   test('an admin reads any visit; an ineligible visit is a 200 with its reason', async () => {
     mockDbCurrent = dbWithOwner('tech-2');
-    buildTermiteTreatmentFastContext.mockResolvedValue({ ok: true, eligible: false, reason: 'grouped_visit', service: { id: 'visit-1' } });
+    build.mockResolvedValue({ ok: true, eligible: false, reason: 'grouped_visit', service: { id: 'visit-1' } });
     const res = await invoke('get', FAST, { params });
     expect(res.statusCode).toBe(200);
     expect(res.body).toMatchObject({ enabled: true, eligible: false, reason: 'grouped_visit', service: { id: 'visit-1' } });
   });
 
-  test('a visit whose completion profile is not a termite treatment is refused with a 409', async () => {
+  test('a visit whose completion profile is another type is refused with a 409', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
-    buildTermiteTreatmentFastContext.mockResolvedValue({ ok: false, reason: 'not_termite_treatment' });
+    build.mockResolvedValue({ ok: false, reason: otherType });
     const res = await invoke('get', FAST, { params });
     expect(res.statusCode).toBe(409);
-    expect(res.body).toEqual({ error: 'not_termite_treatment', code: 'not_termite_treatment' });
+    expect(res.body).toEqual({ error: otherType, code: otherType });
   });
 
   test('a visit that disappears is 404', async () => {
     mockDbCurrent = dbWithOwner('tech-1');
-    buildTermiteTreatmentFastContext.mockResolvedValue({ ok: false, reason: 'not_found' });
+    build.mockResolvedValue({ ok: false, reason: 'not_found' });
     const res = await invoke('get', FAST, { params });
     expect(res.statusCode).toBe(404);
     expect(res.body).toEqual({ error: 'not_found', code: 'not_found' });

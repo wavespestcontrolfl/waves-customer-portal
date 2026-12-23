@@ -23,6 +23,7 @@ function fixture(api, method, body) {
   if (api === '/admin/notifications/unread-count') return { count: 0 };
   if (api === '/admin/communications/unread-count') return { conversations: 0, messages: 0 };
   if (api === '/admin/usage/track') return { ok: true };
+  if (api === '/tech/dictation/availability') return { available: false };
   if (api === '/admin/pricing-config') return { configs };
   if (api === '/admin/pricing-config/audit-log') return { logs: [
     { config_key: 'global_labor_rate', changed_by: 'Fixture operator', changed_at: '2026-09-12T12:14:59Z', reason: 'Synthetic later change' },
@@ -83,7 +84,8 @@ async function main() {
     // .first(): the hub's outer surface, which holds the whole page.
     const surface = page.locator('[data-ui-density="comfortable"]').first();
     await surface.waitFor();
-    const inlineStyles = await surface.locator('[style]:not(.ui-select)').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
+    // The shared search box draws the Waves icon as a mask, which needs its own style.
+    const inlineStyles = await surface.locator('[style]:not(.ui-select):not(span[style*="mask"])').evaluateAll((elements) => elements.filter((element) => element.getAttribute('style')?.trim()).map((element) => ({ tag: element.tagName, style: element.getAttribute('style') })).slice(0, 8));
     assert.deepEqual(inlineStyles, [], `page-local inline styles must be absent: ${JSON.stringify(inlineStyles)}`);
     const undersizedText = await surface.evaluate((rootElement) => Array.from(rootElement.querySelectorAll('*'))
       .filter((element) => element.children.length === 0 && element.textContent.trim() && getComputedStyle(element).display !== 'none')
@@ -142,7 +144,7 @@ async function main() {
       await assertFoundation(desktop);
       await shot(desktop, 'pricing-list-desktop-1440');
       await openService(desktop, 'Labor & fees');
-      await desktop.getByText('Loaded labor rate', { exact: true }).waitFor();
+      await desktop.getByText('Labor', { exact: true }).waitFor();
       await assertFoundation(desktop);
       await desktop.getByTitle('Click to edit').first().click();
       const editor = desktop.locator('input[type="number"]').last();
@@ -154,10 +156,10 @@ async function main() {
       await openService(desktop, 'Lawn');
       await desktop.getByRole('table', { name: 'Monthly lawn prices' }).waitFor();
       await openService(desktop, 'WaveGuard');
-      await desktop.getByRole('table', { name: 'Service discount rules' }).waitFor();
+      await desktop.getByRole('heading', { name: 'Discounts by service' }).waitFor();
       await shot(desktop, 'pricing-waveguard-desktop-1440');
       await desktop.getByRole('searchbox', { name: 'Search' }).fill('labor rate');
-      await desktop.getByText('Loaded labor rate', { exact: true }).waitFor();
+      await desktop.getByText('Labor', { exact: true }).waitFor();
       assert.equal(await desktop.getByRole('table').count(), 0);
     });
     await scenario('price history distinguishes writes within one minute', async () => {
@@ -172,9 +174,9 @@ async function main() {
     const mobile = await openPage(390);
     for (const [name, url, ready] of [
       ['list', '/admin/pricing-logic', (page) => page.getByRole('button', { name: 'Price history', exact: true })],
-      ['service', '/admin/pricing-logic?service=global', (page) => page.getByText('Loaded labor rate', { exact: true })],
+      ['service', '/admin/pricing-logic?service=global', (page) => page.getByText('Labor', { exact: true })],
       ['history', '/admin/pricing-logic?service=history', (page) => page.getByText('Recent changes', { exact: true })],
-      ['margins', '/admin/pricing-logic?section=margins', (page) => page.getByRole('table', { name: 'Service margins' })],
+      ['margins', '/admin/pricing-logic?section=margins', (page) => page.getByRole('group', { name: 'Service margins' })],
     ]) {
       await scenario(`mobile ${name} is readable without page overflow`, async () => {
         await mobile.goto(`${server.baseUrl}${url}`);

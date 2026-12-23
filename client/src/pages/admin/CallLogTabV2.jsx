@@ -51,6 +51,9 @@ import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudi
 
 const Customer360ProfileV2 = lazyPanel(() => import("../../components/admin/Customer360ProfileV2"));
 
+// A technician opens only the profiles on their own route: the server marks the others (profile_closed).
+const openableCustomer = (call) => (call.profile_closed ? null : call.customer_id);
+
 function CallCallerLabel({ customerId, displayName, className, onOpenCustomer }) {
   if (!customerId) return <span className={className}>{displayName}</span>;
   return (
@@ -164,7 +167,7 @@ function CallSortHeading({ field, label, sort, onChange }) {
   );
 }
 
-function CallSourceDetails({ call }) {
+function CallSourceDetails({ call, technician }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="group min-w-0 text-14" onToggle={(e) => setOpen(e.currentTarget.open)}>
@@ -180,18 +183,21 @@ function CallSourceDetails({ call }) {
             Open linked lead{call.related_lead.status ? ` · ${call.related_lead.status.replace(/_/g, " ")}` : ""}
           </Link>
         )}
-        {open && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
+        {open && !technician && <SourceVisitLinks kind="call" id={call.id} read={adminFetch} />}
       </div>
     </details>
   );
 }
 
+// A caller nobody knows can become a lead, from an admin login.
+const canCreateLead = (call, technician) => !technician && !call.first_name && !call.customer_id && Boolean(getCallBackTarget(call));
+
 // The call's own source, then how the caller first came to Waves, kept apart.
-function CallSource({ call }) {
+function CallSource({ call, technician }) {
   const origin = call.original_source;
   return (
     <>
-      <CallSourceDetails call={call} />
+      <CallSourceDetails call={call} technician={technician} />
       {origin && (
         <p className="mb-1 mt-0 text-14 leading-snug text-ink-secondary">
           Originally came from {origin.label}{origin.detail ? ` · ${origin.detail}` : ""}
@@ -695,7 +701,9 @@ function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCal
 }
 
 // view "voicemail" is the Voicemail tab; anything else is Calls.
-export default function CallLogTabV2({ active, mobileActionTarget, view, onVoicemailChange }) {
+// technician = a technician who may use office messages: the same calls, without the office's own actions. The server
+// leaves out the lead record, the routing review and the call id that Process needs (tech-messages.js).
+export default function CallLogTabV2({ active, mobileActionTarget, view, onVoicemailChange, technician }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
@@ -1181,7 +1189,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                 <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center gap-2">
-                      <CallCallerLabel customerId={c.customer_id} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
+                      <CallCallerLabel customerId={openableCustomer(c)} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
                       <Badge tone={DIRECTION_TONE[c.direction]}>{DIRECTION_LABEL[c.direction]}</Badge>
                       {isDeadAirVm(c) && <Badge tone="neutral">Dead air</Badge>}
                     </div>
@@ -1427,7 +1435,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                 const dur = c.duration_seconds
                   ? `${Math.floor(c.duration_seconds / 60)}:${String(c.duration_seconds % 60).padStart(2, "0")}`
                   : "--";
-                const isUnknown = !c.first_name && !c.customer_id;
                 const displayName = getCallDisplayName(c);
                 const contactNumber = c.direction === "inbound" ? c.from_phone : c.to_phone;
                 const routeDecision = c.routeDecision;
@@ -1456,7 +1463,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         </span>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-14 font-medium text-ink-primary">
-                            <CallCallerLabel customerId={c.customer_id} displayName={displayName} className="[overflow-wrap:anywhere] font-medium" onOpenCustomer={setSelected360Id} />
+                            <CallCallerLabel customerId={openableCustomer(c)} displayName={displayName} className="[overflow-wrap:anywhere] font-medium" onOpenCustomer={setSelected360Id} />
                             {c.caller_history && (
                               <span className="rounded-sm border border-solid border-zinc-200 px-1.5 text-14 font-normal text-ink-secondary">
                                 {c.caller_history === "first" ? "First call on file" : "Returning caller"}
@@ -1479,7 +1486,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                       </div>
                       <div className="order-3 min-w-0">
                         {c.direction === "inbound" ? (
-                          <CallSource call={c} />
+                          <CallSource call={c} technician={technician} />
                         ) : <span className="text-14 text-ink-secondary">Outbound call</span>}
                       </div>
                       <div className="order-2 flex flex-col items-end gap-1 md:order-4">
@@ -1521,7 +1528,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             </Button>
                           </>
                         )}
-                        {isUnknown && getCallBackTarget(c) && (
+                        {canCreateLead(c, technician) && (
                           <Button
                             variant="primary"
                             size="sm"

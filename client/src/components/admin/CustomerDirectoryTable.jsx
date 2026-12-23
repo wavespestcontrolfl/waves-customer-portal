@@ -2,14 +2,13 @@
 import "./customer-directory.css";
 import CallBridgeLink from "./CallBridgeLink";
 import CustomerHealthGrade from "./CustomerHealthGrade";
+import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import DidYouMean, { isApproximateRow } from "./DidYouMean";
 import { Children, Fragment, useEffect, useId, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, Phone, ShieldCheck, Trash2 } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, MessageSquare, MoreHorizontal, Phone, Trash2 } from "lucide-react";
 import { Button, buttonStyles, Table, THead, TBody, TR, TH, TD } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 import { canMessageCustomer, useCustomerSms } from "./customer360/CustomerSmsPanel";
-
-const WAVEGUARD_TIERS = ["Bronze", "Silver", "Gold", "Platinum"];
 
 function formatCustomerName(customer) {
   return [customer.firstName, customer.lastName].filter(Boolean).join(" ") || "Unnamed customer";
@@ -79,7 +78,7 @@ function CustomerDirectoryCells({ customer, visible, compact, propertyId }) {
       {maskedPhone && <span className="directory-phone"><Phone size={14} aria-hidden="true" />{maskedPhone}</span>}
     </TD>}
     {visible.has("tier") && <TD data-label="WaveGuard Tier">
-      {tier && (compact ? <><ShieldCheck size={16} aria-hidden="true" /><span>WaveGuard {tier}</span></> : tier)}
+      {tier && <TierShield tier={tier} size={compact ? 24 : 28} />}
     </TD>}
     {visible.has("nextService") && <TD data-label="Next service">
       <ServiceDate date={customer.nextServiceDate} compact={compact} />

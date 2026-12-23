@@ -126,7 +126,7 @@ const PROJECT_TYPES = {
       // notice was affixed. The routine-maintenance clause covers the FORM,
       // not the content.
       { key: 'areas_not_inspected', label: 'Areas not inspected / why', type: 'textarea', placeholder: 'Visible accessible areas not inspected and why; inaccessible areas (e.g. attic decked over, locked shed). Write "None" if everything visible was inspected.' },
-      { key: 'termite_type', label: 'Termite species (if found)', type: 'select', options: ['None observed', 'Eastern subterranean', 'Formosan', 'Drywood', 'Dampwood', 'Unknown — sample collected'] },
+      { key: 'termite_type', label: 'Termite species (if found)', type: 'select', options: ['None observed', 'Eastern subterranean', 'Formosan', 'Drywood', 'Dampwood', 'Unknown', 'Unknown — sample collected'] },
       { key: 'activity_status', label: 'Activity status', type: 'select', options: ['No activity', 'Old / inactive damage', 'Active infestation'] },
       { key: 'infestation_extent', detail: true, label: 'Infestation extent', type: 'textarea' },
       { key: 'treatment_recommendation', detail: true, label: 'Recommended treatment', type: 'textarea' },
