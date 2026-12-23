@@ -546,6 +546,21 @@ describe('gallons sprayed on an added product', () => {
     expect(sent).not.toHaveProperty('rate');
   });
 
+  test('the visit card sets the strength, not the bottom of the label; two cards that differ leave it to the technician', async () => {
+    const openWith = async (cardStartRate) => {
+      const request = makeRequest({ products: [...CATALOG, TAURUS_BY_THE_GALLON] });
+      await openSheet(vi.fn(async (url, options) => (String(url).includes('/default-products')
+        ? { source: 'none', programKey: 'pest', products: [], cardRates: [{ id: 'demand', cardStartRate }] }
+        : request(url, options))));
+      return addProduct('Demand CS');
+    };
+    const editor = await openWith(0.8);
+    fireEvent.click(within(gallons(editor)).getByRole('button', { name: '1½' }));
+    expect(within(editor).getByLabelText('How much?').value).toBe('1.2');
+    cleanup();
+    expect(gallons(await openWith(''))).toBeNull();
+  });
+
   test('a product with no rate per gallon asks only how much', async () => {
     await openSheet();
     expect(gallons(addProduct('Advion Ant Bait Gel'))).toBeNull();

@@ -10,6 +10,7 @@ import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, perGallonOf } from '../../lib/spray-gallons';
 import GallonsPicker from './GallonsPicker';
+import SlideRow from './SlideRow';
 import { Chip, isSendableRateUnit } from './FastCompleteParts';
 
 /** What a product's line says: "1½ gal · 0.6 fl oz", or just the amount. */
@@ -19,12 +20,23 @@ export function rowAmountText(row) {
   return gallonsOf(row) ? `${gallonsText(gallonsOf(row))} · ${amount}` : amount;
 }
 
+// "0.6 fl oz (3½ tsp)": the unit the box below is in, and the spoons a small amount is measured with.
+function mixText(amount, unit) {
+  const spoons = amountText(amount, unit);
+  const plain = `${amount} ${unit.replace('_', ' ')}`;
+  return spoons.includes('tsp') ? `${plain} (${spoons})` : spoons;
+}
+
 /** The gallons question for a sprayed product; its answer fills "How much?" below. Nothing for a product not mixed by the gallon. */
 export function SprayGallons({ row, method, locked, onChange }) {
   const each = perGallonOf(row, method);
   if (!each) return null;
-  const hint = `${amountText(each.amount, each.unit)} in each gallon`;
-  return <GallonsPicker row={row} hint={hint} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))} />;
+  const gallons = gallonsOf(row);
+  return (
+    <GallonsPicker row={row} hint={`Mix ${mixText(each.amount, each.unit)} in each gallon`} locked={locked} onChange={(patch) => onChange(gallonsPatch(row, each, patch))}>
+      {gallons && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${mixText(Math.round(each.amount * gallons * 1000) / 1000, each.unit)}`}</p>}
+    </GallonsPicker>
+  );
 }
 
 export function ProductSizingBadge({ badge }) {
@@ -53,7 +65,7 @@ export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale }) {
   const home = pestHomeSize(dosageHints);
   const inUse = pestFeetInUse(rows, home.feet);
   return (
-    <div className="tech-speed-chips" role="group" aria-label="Feet around the home">
+    <SlideRow role="group" aria-label="Feet around the home">
       {pickerFeet(home.feet).map((feet) => (
         <Chip
           key={feet}
@@ -63,7 +75,7 @@ export function PestHomeSizeSwitcher({ rows, dosageHints, locked, onScale }) {
           onClick={() => onScale(pestTankPatches(rows, feet))}
         />
       ))}
-    </div>
+    </SlideRow>
   );
 }
 

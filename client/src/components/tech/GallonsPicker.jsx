@@ -5,6 +5,7 @@
 import React, { useId } from 'react';
 import { Input } from '../ui';
 import { Chip } from './FastCompleteParts';
+import SlideRow from './SlideRow';
 import { GALLON_CHOICES, gallonsOf } from '../../lib/lawn-weed-gallons';
 
 export default function GallonsPicker({ row, ask = 'How many gallons did you spray?', hint = null, locked, onChange, children = null }) {
@@ -16,12 +17,12 @@ export default function GallonsPicker({ row, ask = 'How many gallons did you spr
         <p id={askId} className="tech-product-editor-label tech-weed-ask">{ask}</p>
         {hint && <p className="tech-visit-muted">{hint}</p>}
       </div>
-      <div className="tech-visit-tile-grid tech-visit-tile-grid--4">
+      <SlideRow>
         {GALLON_CHOICES.map(([value, label]) => (
           <Chip key={value} label={label} disabled={locked} pressed={!gallonsOther && Number(sprayedGallons) === value} onClick={() => onChange({ sprayedGallons: value, gallonsOther: false })} />
         ))}
         <Chip label="Other" disabled={locked} pressed={gallonsOther} onClick={() => onChange({ gallonsOther: true, ...(gallonsOther ? {} : { sprayedGallons: '' }) })} />
-      </div>
+      </SlideRow>
       {gallonsOther && (
         <Input className="tech-visit-control" type="number" inputMode="decimal" min="0" max="40" step="any" aria-label="Gallons sprayed" placeholder="Gallons" disabled={locked} value={sprayedGallons ?? ''} onChange={(e) => onChange({ sprayedGallons: e.target.value })} />
       )}

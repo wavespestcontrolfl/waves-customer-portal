@@ -856,16 +856,9 @@
 .tech-speed-extras-open {
   margin-bottom: 12px;
 }
-.tech-quick-amounts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 6px;
-}
-.tech-quick-amounts .ui-action.tech-visit-action.tech-visit-product {
-  min-height: 44px;
-  min-width: 48px;
-}
+/* One line of choices that swipes (SlideRow). The padding keeps a focus ring from being cut off. */
+.tech-slide-row { display: flex; gap: 8px; margin: 5px -3px; padding: 3px; scroll-padding-inline: 16px; }
+.tech-slide-row > .ui-action.tech-visit-action.tech-visit-product { flex: 0 0 auto; min-width: 64px; min-height: 48px; white-space: nowrap; }
 .tech-handoff-strip {
   margin: 0 0 12px;
   padding: 10px 12px;

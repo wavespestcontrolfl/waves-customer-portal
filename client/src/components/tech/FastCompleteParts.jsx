@@ -20,6 +20,7 @@ import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
 import RATE_UNITS from '../../../../shared/rate-units.json';
 import DictationButton from './DictationButton';
+import SlideRow from './SlideRow';
 import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
@@ -491,7 +492,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
   if (!presets.length) return null;
   const labelUnit = unitLabel(unit);
   return (
-    <div className="tech-quick-amounts" role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
+    <SlideRow role="group" aria-label={`Quick amounts in ${labelUnit || 'units'}`}>
       {presets.map((preset) => {
         const text = String(preset);
         return (
@@ -504,7 +505,7 @@ function QuickAmountChips({ unit, value, disabled, onPick }) {
           />
         );
       })}
-    </div>
+    </SlideRow>
   );
 }
 
