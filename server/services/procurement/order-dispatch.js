@@ -2047,7 +2047,7 @@ async function macHandOffBlocker(trx, { request, m, now }) {
   return null;
 }
 
-async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = false } = {}) {
+async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff }) {
   const peek = await trx('product_restock_requests').where({ id: requestId }).first('product_id');
   if (!peek) return {};
   await require('./auto-reorder').lockProductPricing(trx, peek.product_id);
@@ -2060,7 +2060,7 @@ async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = fals
     // Any ledger row but a dry-run park = an order is out or parked with its own bell: never the office's.
     if (ledger && !isDryRunPark(ledger)) return {};
     // A cart line may sit unsent for days: the Mac's time starts at the tap, not when the line was added.
-    lastTouch = Math.max(...[request.created_at, m.cart?.at, ledger?.updated_at].map((at) => (at ? new Date(at).getTime() : 0)));
+    lastTouch = Math.max(...[request.created_at, m.cart?.at, ledger?.updated_at].filter(Boolean).map((at) => new Date(at).getTime()));
     if (!forceHandOff && now.getTime() - lastTouch < macStaleMs(env)) return {};
   }
   const blocker = await macHandOffBlocker(trx, { request, m, now });
