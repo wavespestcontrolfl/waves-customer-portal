@@ -18,7 +18,8 @@ const KEYS_PER_PUSH = 50; // 36-character keys: well inside the 4 KB payload
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 const SOURCE_IDS = 'ANY(p.source_ids)';
-// What still waits for someone, for one record `p`.
+// What still waits for someone, for one record `p`. A win card Today hides for now (its technician is driving, or off
+// the clock: tech-win-alerts.js filterWinCards) comes back, so it still counts as open.
 const OPEN_ROWS = {
   bell: () => db('notifications').whereRaw(`notifications.id = ${SOURCE_IDS}`).whereNull('read_at').whereNull('done_at'),
   card: () => require('./tech-notice-scope').scopeRouteNotices(

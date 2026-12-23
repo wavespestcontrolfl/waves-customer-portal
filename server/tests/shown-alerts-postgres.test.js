@@ -102,6 +102,15 @@ describeDb('handled alerts leave the iPhone screen', () => {
     expect(takenDown()).toEqual([one, both]);
   });
 
+  test('a win goes after the four days Today shows it', async () => {
+    const tech = await makePhone();
+    const card = await makeCard(tech, { type: 'scoreboard_win' });
+    const key = await send(tech, alertRef('card', card));
+    expect(await handledAlerts(tech, [key])).toEqual([]);
+    await db('tech_notifications').where({ id: card }).update({ created_at: new Date(Date.now() - 97 * 3600000) });
+    expect(await handledAlerts(tech, [key])).toEqual([key]);
+  });
+
   test('"Finish Tom S.?" goes when the visit is closed out', async () => {
     const tech = await makePhone();
     const [customer, visit] = [randomUUID(), randomUUID()];
