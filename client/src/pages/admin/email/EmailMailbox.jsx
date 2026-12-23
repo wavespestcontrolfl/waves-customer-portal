@@ -12,9 +12,9 @@ import { Select } from "../../../components/ui/Select";
 import { cn } from "../../../components/ui/cn";
 import { decodeHtmlEntities } from "../../../lib/decodeHtmlEntities";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
-import EmailBody from "./EmailBody";
 import EmailReply from "./EmailReply";
 import { autoActionNote } from "./emailAutoAction";
+import MessageBody from "./MessageBody";
 import { wentOut } from "./replyAddress";
 
 const CATEGORY_LABELS = {
@@ -208,7 +208,7 @@ function ThreadMessage({ message, onDownload, onForward }) {
     </div>
     {[["To", message.to_address], ["Cc", message.cc_address], ["Bcc", message.bcc_address]].map(([label, line]) => line
       && <p key={label} className="m-0 mb-1 break-words text-ui-caption text-ink-secondary last-of-type:mb-3">{label}: {line}</p>)}
-    <EmailBody html={message.body_html} text={message.body_text} />
+    <MessageBody message={message} />
     {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
       {message.attachments.map((attachment) => <button type="button" key={attachment.id} disabled={String(message.id).startsWith("sent:")}
         onClick={() => onDownload(message, attachment)}

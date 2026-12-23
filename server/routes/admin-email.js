@@ -337,6 +337,20 @@ router.get('/message/:id/attachment/:attachmentId', async (req, res) => {
   }
 });
 
+// GET /message/:id/pictures — the pictures inside an email, and the ones attached to it.
+router.get('/message/:id/pictures', async (req, res) => {
+  try {
+    if (!EMAIL_UUID_RE.test(req.params.id)) return res.status(404).json({ error: 'Email not found' });
+    const email = await db('emails').where('id', req.params.id).whereRaw(NOT_A_DRAFT_SQL).first('gmail_id');
+    if (!email) return res.status(404).json({ error: 'Email not found' });
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.json(await require('../services/email/email-pictures').loadPictures(email.gmail_id, gmailClient));
+  } catch (err) {
+    logger.error(`[email] Pictures not loaded (${String(err?.code || err?.name || 'Error').slice(0, 40)})`);
+    res.status(502).json({ error: 'Could not load the pictures.' });
+  }
+});
+
 // ============================================
 // Actions
 // ============================================

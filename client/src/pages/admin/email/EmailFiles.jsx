@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
 import { useRef } from "react";
-import { X } from "lucide-react";
+import { Plus, X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
+import BoxButton from "./BoxButton";
 import { fileSize } from "./fileUploads";
 
 export function AttachButton({ editor, replyId = null, disabled }) {
@@ -13,7 +14,7 @@ export function AttachButton({ editor, replyId = null, disabled }) {
     if (picked.length) editor.attachFiles(replyId, picked);
   };
   return <>
-    <Button disabled={disabled} onClick={() => inputRef.current.click()}>Attach</Button>
+    <BoxButton label="Attach" icon={Plus} disabled={disabled} onClick={() => inputRef.current.click()} />
     <input ref={inputRef} type="file" multiple hidden aria-label="Files to attach" onChange={attach} />
   </>;
 }

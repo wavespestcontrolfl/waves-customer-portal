@@ -138,6 +138,7 @@ it("warns on the reply screen when this device cannot save the draft", async () 
 // Unmounting the mic loses the words it is still writing down.
 it("keeps the mic when the phone turns sideways, until the reply is closed", async () => {
   const dialog = within(await openReply());
+  fireEvent.focus(dialog.getByRole("textbox", { name: "Reply" }));
   const mic = dialog.getByRole("button", { name: "Talk to text" });
   act(() => setDictationPending("fixture", true));
   turnTo(844);
@@ -151,6 +152,7 @@ it("keeps the mic when the phone turns sideways, until the reply is closed", asy
 
 it("keeps the mic when the phone turns upright, until the words land", async () => {
   await openEmail(844);
+  fireEvent.focus(screen.getByRole("textbox", { name: "Reply" }));
   const mic = screen.getByRole("button", { name: "Talk to text" });
   act(() => setDictationPending("fixture", true));
   turnTo(390);
@@ -184,4 +186,17 @@ it("puts the reply away for ten seconds, and Undo brings it back unsent", async 
     expect(screen.getByText("Reply sent.")).toBeInTheDocument();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   } finally { vi.useRealTimers(); }
+});
+
+it("shows the box's buttons inside it once it is tapped, with Send right under it", async () => {
+  const dialog = within(await openReply());
+  const box = dialog.getByRole("textbox", { name: "Reply" });
+  const names = ["AI draft", "Quick Links", "Attach", "Talk to text"];
+  for (const name of names) expect(dialog.queryByRole("button", { name })).not.toBeInTheDocument();
+  fireEvent.focus(box);
+  for (const name of names) expect(dialog.getByRole("button", { name }).closest(".ask-bar")).toContainElement(box);
+  const send = dialog.getByRole("button", { name: "Send" });
+  expect(send.closest(".ask-bar")).toBeNull();
+  expect(box.compareDocumentPosition(send) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(send.compareDocumentPosition(await dialog.findByTitle("Signature preview")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });

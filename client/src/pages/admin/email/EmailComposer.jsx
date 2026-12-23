@@ -9,7 +9,6 @@ import { X } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { Field } from "../../../components/ui/Field";
 import { Input } from "../../../components/ui/Input";
-import { Textarea } from "../../../components/ui/Textarea";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { useUiDensity } from "../../../components/ui/UiSurface";
 import { cn } from "../../../components/ui/cn";
@@ -26,8 +25,8 @@ import MessageEditor from "./MessageEditor";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
-// On a phone the action row moves under the title (CSS order): the screen's lowest
-// strip does not take taps, and the title's X already closes, so the row drops Close.
+// Send sits right under the box and scrolls with it (owner 2026-12-23): a phone screen's
+// lowest strip does not take taps, and the title's X already closes.
 export default function EmailComposer({ active, editor, onSent }) {
   const {
     composeForm, setComposeForm, showCompose, setShowCompose, composeSending,
@@ -116,11 +115,11 @@ export default function EmailComposer({ active, editor, onSent }) {
           paddingTop: "env(safe-area-inset-top, 0px)", paddingBottom: "env(safe-area-inset-bottom, 0px)",
           paddingLeft: "env(safe-area-inset-left, 0px)", paddingRight: "env(safe-area-inset-right, 0px)",
         } : undefined}>
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b-hairline border-zinc-200 px-4 py-3 max-md:order-first">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b-hairline border-zinc-200 px-4 py-3">
           <h2 id="email-compose-title" className="text-18 leading-[1.35] font-medium">New email</h2>
           <Button variant="ghost" onClick={close} disabled={composeLocked} aria-label="Close"><X size={20} aria-hidden /></Button>
         </div>
-        <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4">
+        <div className="min-h-0 space-y-4 overflow-y-auto overscroll-contain p-4 max-md:flex-1 max-md:pb-[140px]">
           <div ref={toFieldRef} className="relative">
             <Field id="email-compose-to" label="To" required>
               <Input type="email" value={composeForm.to} onChange={(event) => {
@@ -141,28 +140,26 @@ export default function EmailComposer({ active, editor, onSent }) {
           <Field id="email-compose-subject" label="Subject">
             <Input value={composeForm.subject} onChange={(event) => setComposeForm((form) => ({ ...form, subject: event.target.value }))} />
           </Field>
-          <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor}
-            setText={(body) => setComposeForm((form) => ({ ...form, body }))}
-            onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))}>
-            <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
-              <Textarea rows={8} value={composeForm.body} placeholder="Type your email, or tap the mic and talk" onChange={(event) => setComposeForm((form) => ({ ...form, body: event.target.value }))} />
-            </Field>
-          </MessageEditor>
+          <Field id="email-compose-body" label="Message" required={!composeForm.forward}>
+            <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor}
+              placeholder="Type your email…"
+              setText={(body) => setComposeForm((form) => ({ ...form, body }))}
+              onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))} />
+          </Field>
+          <div className="flex items-center gap-2">
+            <Button variant="ghost" disabled={composeLocked} onClick={() => { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }}>Discard</Button>
+            <div className="flex min-w-0 flex-1 gap-px">
+              <Button onClick={() => handleComposeSend(onSent)} loading={composeBusy} disabled={sendDisabled} className="min-w-0 flex-1">Send</Button>
+              {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled} opensDown={isMobile}
+                onSchedule={(sendAt) => editor.handleComposeSchedule(sendAt, editor.onScheduled)} />}
+            </div>
+          </div>
           <ForwardedOriginal forward={composeForm.forward} />
           {!composeSending && <EmailSendOutcome attempt={editor.sendAttempts.compose} onResolve={outcome => editor.reconcileSend("compose", outcome)} />}
           {editor.sendFeedback.compose && <ActionFeedback error={editor.sendFeedback.compose.error}>{editor.sendFeedback.compose.message}</ActionFeedback>}
           <ActionFeedback error={storageError}>{recoveryNotice}</ActionFeedback>
           <ScheduleUnconfirmed editor={editor} />
           <EmailSignature active={visible} />
-        </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t-hairline border-zinc-200 px-4 py-3 max-md:order-first max-md:border-t-0 max-md:border-b-hairline">
-          <Button variant="ghost" onClick={close} disabled={composeLocked} className="max-md:hidden">Close</Button>
-          <Button variant="ghost" disabled={composeLocked} onClick={() => { setComposeForm(() => EMPTY_COMPOSE); setShowCompose(false); }}>Discard</Button>
-          <div className="flex gap-px">
-            <Button onClick={() => handleComposeSend(onSent)} loading={composeBusy} disabled={sendDisabled}>Send</Button>
-            {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled} opensDown={isMobile}
-              onSchedule={(sendAt) => editor.handleComposeSchedule(sendAt, editor.onScheduled)} />}
-          </div>
         </div>
       </div>
     </div>, document.body,

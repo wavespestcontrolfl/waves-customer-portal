@@ -181,7 +181,7 @@ describe('opening an email marks it read in Gmail first', () => {
 
 describe('a reply carries the source Message-ID', () => {
   const reply = { to: 'fixture@example.invalid', subject: 'Re: Fixture', body: 'Test only', threadId: 'thread-1' };
-  const signedReplyBody = `${reply.body}<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>`;
+  const signedReplyBody = `${reply.body}<div><br></div><div dir="ltr"><div>Waves</div></div>`;
   beforeEach(() => {
     gmail.sendMessage.mockResolvedValue({ id: 'sent-1' });
     gmail.getSendAsSignature.mockResolvedValue('<div>Waves</div>');

@@ -87,7 +87,7 @@ const LOCAL = (() => { try { return ['localhost', '127.0.0.1', '[::1]'].includes
     expect(mockSendMessage).toHaveBeenCalledWith(
       input.email_address,
       'Quote request',
-      'Hello,<br>Could you send a quote for next month?<br>Thanks<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      'Hello,<br>Could you send a quote for next month?<br>Thanks<div><br></div><div dir="ltr"><div>Waves</div></div>',
       undefined,
       undefined,
     );

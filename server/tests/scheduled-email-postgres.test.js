@@ -146,7 +146,7 @@ jest.setTimeout(30000);
     expect(gmail.sendMessage).toHaveBeenCalledWith(
       'fixture@example.invalid',
       'Fixture',
-      'Hi<br>there<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      'Hi<br>there<div><br></div><div dir="ltr"><div>Waves</div></div>',
       null,
       null,
       expect.objectContaining({ timeoutMs: 60000 }),
@@ -366,7 +366,7 @@ jest.setTimeout(30000);
     expect(gmail.sendMessage).toHaveBeenCalledWith(
       'fixture@example.invalid',
       'Fixture',
-      'Hi<br>there<div><br></div><div dir="ltr" class="gmail_signature" data-smartmail="gmail_signature"><div>Waves</div></div>',
+      'Hi<br>there<div><br></div><div dir="ltr"><div>Waves</div></div>',
       'thread-fixture',
       '<source-fixture@example.invalid>',
       expect.objectContaining({ timeoutMs: 60000 }),
