@@ -264,7 +264,6 @@ describe('fix 2: the seasonal color line rule', () => {
   test('gate off: October, score up 24 -> the line prints (the defect)', () => {
     gateOff();
     const v2 = buildLawnReportV2({ lawnAssessment: baseAssessment() });
-    expect(v2.progressionNote).toMatch(/colors off in the cooler months/);
     expect(v2.trends.seasonalNote).toMatch(/cooler months/);
     expect(v2.snapshot.seasonalNote).toMatch(/transitional stretch/);
   });
@@ -272,7 +271,6 @@ describe('fix 2: the seasonal color line rule', () => {
   test('gate on: October, score up -> nothing prints in its place', () => {
     gateOn();
     const v2 = buildLawnReportV2({ lawnAssessment: baseAssessment() });
-    expect(v2.progressionNote).toBeNull();
     expect(v2.trends.seasonalNote).toBeUndefined();
     expect(v2.snapshot.seasonalNote).toBeNull();
   });
@@ -292,7 +290,6 @@ describe('fix 2: the seasonal color line rule', () => {
       },
     });
     const v2 = buildLawnReportV2({ lawnAssessment });
-    expect(v2.progressionNote).toMatch(/colors off in the cooler months/);
     expect(v2.trends.seasonalNote).toMatch(/cooler months/);
     expect(v2.snapshot.seasonalNote).toMatch(/transitional stretch/);
   });
@@ -313,7 +310,6 @@ describe('fix 2: the seasonal color line rule', () => {
       },
     });
     const v2 = buildLawnReportV2({ lawnAssessment });
-    expect(v2.progressionNote).toBeNull();
     expect(v2.trends.seasonalNote).toBeUndefined();
     // the peak-season hero note is not a cool-season line and is unchanged
     expect(v2.snapshot.seasonalNote).toMatch(/peak heat-and-pest season/);

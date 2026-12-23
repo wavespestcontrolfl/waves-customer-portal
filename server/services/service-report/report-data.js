@@ -2773,41 +2773,27 @@ async function lawnPhotoUrl(photo) {
   return signLawnPhotoS3Key(preferredPhotoS3Key(photo));
 }
 
-async function loadLawnProgressionFrames({ historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights }) {
-  if (!Array.isArray(historyRows) || historyRows.length < 2) return null;
-  const ids = [...new Set(historyRows.map((r) => r?.id).filter(Boolean))];
-  if (ids.length < 2) return null;
-  const allPhotos = await knex('lawn_assessment_photos')
-    .whereIn('assessment_id', ids)
-    .where({ customer_visible: true })
-    .orderBy('is_best_photo', 'desc')
-    .orderBy('quality_score', 'desc')
-    .orderBy('photo_order', 'asc')
-    .catch(() => []);
-  const photosByAssessment = new Map();
-  for (const p of allPhotos) {
-    const key = String(p.assessment_id);
-    if (!photosByAssessment.has(key)) photosByAssessment.set(key, []);
-    photosByAssessment.get(key).push(p);
+// `{ progressSlider }` for the top of the live lawn and tree & shrub reports (owner 2026-12-22), else `{}`. Read only
+// by the live /data render (opts.lawnLighting, as for the visit light): never the PDF or /ask.
+// A failed read leaves the slider off; the report still renders.
+async function loadProgressSlider({ service, serviceLine, opts, photos, lawnAssessment, reportV2, propertyHistoryEnabled, readVisitLights, knex }) {
+  const liveView = opts.lawnLighting === true && opts.mode === 'live';
+  if (!liveView || !['lawn', 'tree_shrub'].includes(serviceLine)) return {};
+  const { loadLawnSliderForReport, loadTreeShrubSlider, flagSliderPhoto } = require('../progress-slider');
+  try {
+    const progressSlider = serviceLine === 'tree_shrub'
+      ? await loadTreeShrubSlider({ service, knex, signUrl: signLawnPhotoS3Key })
+      : await loadLawnSliderForReport({
+        assessmentId: lawnAssessment?.assessmentId, customerId: service.customer_id, propertyHistoryEnabled, knex, readVisitLights,
+        signUrl: signLawnPhotoS3Key, lightMatchLive: lawnPhotoLightMatchLive(),
+      });
+    if (!progressSlider) return {};
+    flagSliderPhoto(progressSlider, [photos, lawnAssessment?.photos, reportV2?.photos, reportV2?.photoSet]);
+    return { progressSlider };
+  } catch (err) {
+    logger.warn(`[report-data] photo slider unavailable for ${service.id}: ${err?.code || err?.name || 'Error'}`);
+    return {};
   }
-  let lightsByAssessment = new Map();
-  if (readVisitLights) {
-    try {
-      lightsByAssessment = await readVisitLights(ids);
-    } catch { /* fail-soft: unknown light falls back to Visit 1 */ }
-  }
-  const { buildProgressionFrames } = require('../lawn-photo-progression');
-  const result = await buildProgressionFrames({
-    historyRows,
-    photosByAssessment,
-    lightsByAssessment,
-    currentAssessment: assessment,
-    scoreOf: (row) => calculateLawnOverallScore(row),
-    dateOf: (row) => (propertyHistoryEnabled ? (row.visit_date || row.service_date) : row.service_date),
-    signUrl: signLawnPhotoS3Key,
-    lightMatchLive: lawnPhotoLightMatchLive(),
-  });
-  return result?.frames?.length >= 2 ? { progression: result.frames } : {};
 }
 
 // Raised when a render pins an assessment that this report cannot legitimately
@@ -3450,7 +3436,7 @@ async function resolveLawnPhotoAssessmentIds(service, knex = db, options = {}) {
   return ids;
 }
 
-async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false, readVisitLights = null } = {}) {
+async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { pinnedAssessmentId = null, pinnedWeekPlanAvailableAt, propertyHistoryEnabled = featureGates.gateEnvValue('GATE_LAWN_PROPERTY_HISTORY'), lawnHistory, visitMemoryOut, readFailures, photoFindings = false, trendOut, preview = false } = {}) {
   if (serviceLine !== 'lawn') return null;
   const { assessment, historyRows } = await resolveLawnAssessmentAndHistory(service, knex, { pinnedAssessmentId, propertyHistoryEnabled, lawnHistory });
   if (!assessment) return null;
@@ -3595,7 +3581,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
   }
 
   let beforeAfter = null;
-  let progressionPart = {};
   if (historyRows.length >= 2) {
     // The before/after slider claims "the same lawn, then vs now" — pairing the
     // best photo of each visit regardless of WHERE it was taken produced a bed
@@ -3657,11 +3642,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
         overall: lawnScoreDelta(calculateLawnOverallScore(assessment), calculateLawnOverallScore(initialRow)),
       },
     };
-    progressionPart = await loadLawnProgressionFrames({
-      historyRows, assessment, propertyHistoryEnabled, knex, readVisitLights,
-    })
-      // read-failure-exempt: display-only photo progression slider frames
-      .catch(() => ({}));
   }
 
   const turfProfile = await knex('customer_turf_profiles')
@@ -3946,7 +3926,6 @@ async function buildLawnAssessmentReportData(service, serviceLine, knex = db, { 
     photos,
     ...(photoSet.length ? { photoSet } : {}),
     beforeAfter,
-    ...progressionPart,
     recommendations: parseJsonObject(assessment.recommendations),
     observations: singleVoiceObservation(assessment.observations),
     aiSummary: assessment.ai_summary || null,
@@ -5415,13 +5394,11 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       // undefined = unpinned (live snapshot); null = the signature saw none.
       pinnedWeekPlanAvailableAt: opts.pinnedWeekPlanAvailableAt,
       ...(visitMemoryLive ? { visitMemoryOut } : {}),
-      trendOut,
-      readFailures,
+      trendOut, readFailures,
       // Opt-in: only the renders that print the block read the run (never /ask).
       photoFindings: opts.lawnPhotoFindings === true,
       // Admin preview: the week-weather freeze is skipped (see `preview` above).
       preview,
-      readVisitLights,
     }),
     serviceLine === 'lawn'
       ? loadLawnMowingHeightContext(service, knex, { lawnEligibleVisitIds, readFailures })
@@ -7238,9 +7215,11 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
     }
   }
 
+  const progressPart = await loadProgressSlider({ service, serviceLine, opts, photos: photoPayload, lawnAssessment, reportV2, propertyHistoryEnabled, readVisitLights, knex });
   return attachBoraCareSummary(service, {
     reportVersion: 'service_report_v1',
     reportV2,
+    ...progressPart,
     token,
     serviceRecordId: service.id,
     serviceType: service.service_type,

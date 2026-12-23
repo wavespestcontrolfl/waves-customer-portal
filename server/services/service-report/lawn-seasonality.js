@@ -11,8 +11,8 @@
  *      slowdown. Weather-driven when a recent min temp is supplied; otherwise it
  *      EXACTLY matches the legacy month-bucket multipliers (backward compatible).
  *   2. dormancyLikely — is a low color reading seasonal rather than a problem?
- *   3. crossSeasonNote — when two compared visits span different seasons, say so, so
- *      a winter-vs-summer photo/score diff never reads as decline.
+ *   3. crossSeasonNoteFromSeasons — when compared visits span different seasons, say so, so
+ *      a winter-vs-summer diff never reads as decline.
  */
 
 const { ISSUE_ROWS } = require('../../config/lawn-expectations');
@@ -111,19 +111,8 @@ function seasonalColorLineAllowed({ month, currentScore, priorScore, baseScore }
   return true;
 }
 
-// When two compared visits fall in different seasons, surface that the difference is
-// largely seasonal so the before/after wipe + trend never imply decline from dormancy.
-function crossSeasonNote(dateA, dateB) {
-  const a = seasonOfDate(dateA);
-  const b = seasonOfDate(dateB);
-  if (!a || !b || a === b) return null;
-  if (isCoolSeason(a) || isCoolSeason(b)) {
-    return `Most of the color difference here is seasonal — St. Augustine slows and colors off in the cooler months${seasonalDipClaimApproved() ? ', and color often returns as nights warm' : ''}.`;
-  }
-  return 'These visits fall in different parts of the growing season, so some change is expected.';
-}
-
-// Same, from already-resolved season strings (trend rows carry `season`).
+// When the first and last compared visits fall in different seasons (trend rows carry `season`), say the difference is
+// largely seasonal so a trend never implies decline from dormancy.
 function crossSeasonNoteFromSeasons(seasonA, seasonB) {
   if (!seasonA || !seasonB || seasonA === seasonB) return null;
   if (isCoolSeason(seasonA) || isCoolSeason(seasonB)) {
@@ -142,6 +131,5 @@ module.exports = {
   seasonAwareAdjustment,
   visitSeasonAdjust,
   dormancyLikely,
-  crossSeasonNote,
   crossSeasonNoteFromSeasons,
 };
