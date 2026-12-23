@@ -94,9 +94,7 @@ export function CartBar({ cart, open, count, total, spent = 0, onOpen }) {
   if (!count && !spent) return null;
   return (
     <div className="order-cart-bar">
-      {count
-        ? <Button variant="primary" className="w-full" onClick={onOpen}>{titled(`Cart ${count}`, total)}</Button>
-        : <Button variant="secondary" className="w-full" onClick={onOpen}>{`Tech spending, ${usd(spent)}`}</Button>}
+      <Button variant="primary" className="w-full" onClick={onOpen}>{count ? titled(`Cart ${count}`, total) : `Tech spending, ${usd(spent)}`}</Button>
     </div>
   );
 }
