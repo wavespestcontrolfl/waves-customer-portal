@@ -1,0 +1,9 @@
+{
+  "serviceKeys": ["mosquito_monthly", "mosquito_seasonal", "mosquito_one_time"],
+  "sqftPerGallon": 1500,
+  "products": [
+    { "name": "Suspend Polyzone", "where": "Barrier spray", "flOzPerGallon": 1.1 },
+    { "name": "Tekko Pro IGR", "where": "Barrier spray", "flOzPerGallon": 1 },
+    { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
+  ]
+}
