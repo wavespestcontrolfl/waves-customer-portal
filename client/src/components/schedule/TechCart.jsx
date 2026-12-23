@@ -8,11 +8,11 @@ import { CartBar, CartLine, ReadFailed, StoreHead, byStore, useCart } from './Ca
 
 const STATE_WORD = { asked: 'Asked', approved: 'Ordering', ordered: 'Ordered' };
 
-function StoreLines({ lines, right, cart, stockOrders, children }) {
+function StoreLines({ lines, right, cart, stockOrders, locked, children }) {
   return (
     <section aria-label={`${lines[0].store?.name || 'No store set'} ${right}`.trim()} className="order-cart-store">
       <StoreHead store={lines[0].store} right={right} />
-      <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={cart.data.readAt} stockOrders={stockOrders} />)}</ul>
+      <ul className="m-0 list-none p-0">{lines.map((line) => <CartLine key={line.requestId} line={line} readAt={cart.data.readAt} stockOrders={stockOrders} locked={locked} />)}</ul>
       {children}
     </section>
   );
@@ -26,7 +26,10 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
   const [error, setError] = useState('');
   const { lines } = cart.data;
   const open = lines.filter((line) => !line.state);
+  // Order waits for an amount still being saved, and the amounts hold still while an order is sent: what goes is what is shown.
+  const saving = (group) => group.lines.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: cart.data.readAt }).busy);
   const send = async (group) => {
+    if (sending != null || saving(group)) return;
     setSending(group.key);
     setError('');
     try {
@@ -52,8 +55,8 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
           const { why } = group.lines[0];
           const word = why ? 'Ask' : 'Order';
           return (
-            <StoreLines key={group.key} lines={group.lines} right={WHY_ASK[why] || ''} cart={cart} stockOrders={stockOrders}>
-              <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null} aria-label={`${word} from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>{word}</Button>
+            <StoreLines key={group.key} lines={group.lines} right={WHY_ASK[why] || ''} cart={cart} stockOrders={stockOrders} locked={sending != null}>
+              <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null || saving(group)} aria-label={`${word} from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>{word}</Button>
             </StoreLines>
           );
         })}

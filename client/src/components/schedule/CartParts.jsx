@@ -62,7 +62,8 @@ export function CartRow({ photoUrl, name, url, note, error, children }) {
   );
 }
 
-export function CartLine({ line, readAt, stockOrders }) {
+// `locked`: the line is being sent, so its amount cannot change.
+export function CartLine({ line, readAt, stockOrders, locked = false }) {
   const item = { ...line, ordersReadAt: readAt };
   const { order, busy, error } = stockOrders.stateOf(item);
   const stepped = order?.request;
@@ -71,7 +72,7 @@ export function CartLine({ line, readAt, stockOrders }) {
   const note = line.costCents === undefined ? amount : `${amount}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`;
   return (
     <CartRow photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={note} error={error}>
-      {stepped && <CountButtons item={item} order={order} busy={busy} setCount={stockOrders.setCount} />}
+      {stepped && <CountButtons item={item} order={order} busy={busy || locked} setCount={stockOrders.setCount} />}
     </CartRow>
   );
 }
@@ -87,12 +88,15 @@ export function StoreHead({ store, right }) {
 }
 
 // A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself.
-export function CartBar({ cart, open, count, total, onOpen }) {
+// `spent`: with nothing in the office's cart, the same button still opens what the technicians spent this week.
+export function CartBar({ cart, open, count, total, spent = 0, onOpen }) {
   if (!open && !cart.data && cart.error) return <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
-  if (!count) return null;
+  if (!count && !spent) return null;
   return (
     <div className="order-cart-bar">
-      <Button variant="primary" className="w-full" onClick={onOpen}>{titled(`Cart ${count}`, total)}</Button>
+      {count
+        ? <Button variant="primary" className="w-full" onClick={onOpen}>{titled(`Cart ${count}`, total)}</Button>
+        : <Button variant="secondary" className="w-full" onClick={onOpen}>{`Tech spending, ${usd(spent)}`}</Button>}
     </div>
   );
 }

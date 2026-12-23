@@ -40,6 +40,25 @@ describe('the technician cart', () => {
     await waitFor(() => expect(posts()).toEqual([['/admin/inventory/tech-cart/order', { requestIds: ['r-a'] }]]));
   });
 
+  it('Order waits for an amount still saving, and amounts hold still while an order is sent', async () => {
+    tech([line('a', 'Synthetic spray')]);
+    mount(false);
+    fireEvent.click(await screen.findByRole('button', { name: 'Cart 1' }));
+    const finish = [];
+    const answer = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((path, init) => (init ? new Promise((resolve) => { finish.push(resolve); }) : answer(path, init)));
+    const button = (name) => screen.getByRole('button', { name });
+    fireEvent.click(button('One more Synthetic spray'));
+    expect(button('Order from North Supply').disabled).toBe(true);
+    finish[0]({ request: { id: 'r-a', status: 'open', source: 'tech_cart', unit: 'oz', requested_quantity: '20', updated_at: '2026-12-23T10:00:09Z' } });
+    await waitFor(() => expect(button('Order from North Supply').disabled).toBe(false));
+    fireEvent.click(button('Order from North Supply'));
+    expect(button('One more Synthetic spray').disabled).toBe(true);
+    expect(posts().map(([path]) => path.split('/').pop())).toEqual(['count', 'order']);
+    finish[1]({ success: true });
+    await waitFor(() => expect(button('One more Synthetic spray').disabled).toBe(false));
+  });
+
   it('says the store is over the limit, and the button turns to Ask', async () => {
     tech([line('a', 'Synthetic spray', { why: 'over_limit' })]);
     mount(false);
@@ -102,6 +121,15 @@ describe('the office sees what a technician asked', () => {
     expect(posts()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Decline' }));
     await waitFor(() => expect(posts().at(-1)).toEqual(['/admin/inventory/tech-cart/decide', { requestIds: ['r-a'], approve: false }]));
+  });
+});
+
+describe('what the technicians spent', () => {
+  it('can be opened with nothing in the office cart', async () => {
+    answers['order-cart'] = { readAt: '2026-12-23T10:00:00Z', lines: [], techs: { limitCents: 50000, asked: [], spent: [{ techId: 't1', name: 'Sam Example', cents: 18800 }] } };
+    mount(true);
+    fireEvent.click(await screen.findByRole('button', { name: 'Tech spending, $188.00' }));
+    expect(screen.getByText('$188.00 of $500.00')).toBeTruthy();
   });
 });
 
