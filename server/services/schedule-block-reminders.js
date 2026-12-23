@@ -285,6 +285,7 @@ async function deliverBlockReminder(block, deps = {}) {
   const link = '/admin/dispatch?tab=schedule';
   const tag = `schedule-block-reminder:${block.id}`;
 
+  const cardId = require('node:crypto').randomUUID();
   if (tech.role === 'admin') {
     const safeAction = breaksAlertRules(pushTitle) ? `Reminder at ${startLabel}` : cutAtWord(pushTitle, 48);
     const safeWhy = breaksAlertRules(pushBody) ? `Blocked ${startLabel} to ${endLabel} ET` : cutAtWord(pushBody, 110);
@@ -304,6 +305,7 @@ async function deliverBlockReminder(block, deps = {}) {
     });
   } else {
     await conn('tech_notifications').insert({
+      id: cardId,
       technician_id: tech.id,
       type: 'schedule_block_reminder',
       message: pushBody,
@@ -323,6 +325,7 @@ async function deliverBlockReminder(block, deps = {}) {
       body: pushBody,
       url: link,
       tag,
+      alertRef: require('./shown-alerts').alertRef('card', cardId),
     });
   } catch (pushErr) {
     logger.warn(`[schedule-block-reminders] push failed for block ${block.id} (${pushErr.code || pushErr.name})`);
