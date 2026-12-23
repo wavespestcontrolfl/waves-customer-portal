@@ -5314,7 +5314,7 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context, /termite-inspection/fast-context and /rodent-trapping/fast-context
+// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context, /termite-inspection/fast-context, /rodent-trapping/fast-context and /mosquito/fast-context
 // What these short forms load (services/termite-treatment-fast-context.js).
 // Same refusals as the lawn re-service context above: 409 when the visit is another type.
 async function sendShortFormContext(req, res, builder, otherType, line = 'termite') {
@@ -5345,6 +5345,9 @@ router.get('/:serviceId/termite-inspection/fast-context', async (req, res, next)
 });
 router.get('/:serviceId/rodent-trapping/fast-context', async (req, res, next) => {
   try { await sendShortFormContext(req, res, 'buildRodentTrappingFastContext', 'not_rodent_trapping', 'rodent'); } catch (err) { next(err); }
+});
+router.get('/:serviceId/mosquito/fast-context', async (req, res, next) => {
+  try { await sendShortFormContext(req, res, 'buildMosquitoFastContext', 'not_mosquito', 'mosquito'); } catch (err) { next(err); }
 });
 
 // GET /api/admin/dispatch/:reserviceAsksServiceId/reservice-asks

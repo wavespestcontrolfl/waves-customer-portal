@@ -67,6 +67,7 @@ import RoutedFastSheet from '../../components/tech/RoutedFastSheet';
 import FastCompleteTermiteTreatmentSheet from '../../components/tech/FastCompleteTermiteTreatmentSheet';
 import FastCompleteTermiteInspectionSheet from '../../components/tech/FastCompleteTermiteInspectionSheet';
 import FastCompleteRodentTrappingSheet from '../../components/tech/FastCompleteRodentTrappingSheet';
+import FastCompleteMosquitoSheet from '../../components/tech/FastCompleteMosquitoSheet';
 import FastCompleteLawnSheet from '../../components/tech/FastCompleteLawnSheet';
 import FastCompleteAssessmentSheet from '../../components/tech/FastCompleteAssessmentSheet';
 import { BackgroundHoldStrip, DriveOffGuardModal } from '../../components/tech/SameDrivewayParts';
@@ -492,9 +493,9 @@ function openStopMessagesSheet(openMessages, svc, isAdminRole) {
   });
 }
 
-const SHORT_FORMS = { termite_inspection: FastCompleteTermiteInspectionSheet, rodent_trapping: FastCompleteRodentTrappingSheet };
+const SHORT_FORMS = { termite_inspection: FastCompleteTermiteInspectionSheet, rodent_trapping: FastCompleteRodentTrappingSheet, mosquito: FastCompleteMosquitoSheet };
 const shortFormFor = (row) => SHORT_FORMS[shortFormKindOf(row)] || FastCompleteTermiteTreatmentSheet;
-// What the lawn re-service, termite and trapping sheets read from the schedule row.
+// What the lawn re-service, termite, trapping and mosquito sheets read from the schedule row.
 function routedSheetService(service, drivewayFields) {
   return {
     // What the Wrap-up reads: billing facts, the customer, the check-in time.
@@ -1160,7 +1161,7 @@ export default function TechHomePage({ section = 'today' }) {
   const openDispatchChoice = useCallback((service) => {
     const kind = fastCompleteSheetFor(service, { stationMapOff, stationSheetOn });
     const open = {
-      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, lawn: openLawnSheet, pest: setFastCompleteService,
+      lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService, lawn: openLawnSheet, pest: setFastCompleteService,
     }[kind];
     if (open) open(service);
     else openTypedCompletion(service, { sheet: kind === 'assessment', onTerminal: notifyTerminalVisit });
@@ -1209,7 +1210,7 @@ export default function TechHomePage({ section = 'today' }) {
     if (!tap) return;
     if (tap.kind) {
       const savedSheet = {
-        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet, termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService,
+        tree_shrub: setTreeShrubFastService, lawn_reservice: setLawnReserviceFastService, lawn_visit: openLawnSheet, termite_treatment: setShortFormService, termite_inspection: setShortFormService, rodent_trapping: setShortFormService, mosquito: setShortFormService,
         assessment: setAssessmentRecovery,
       }[tap.kind] || setFastCompleteService;
       savedSheet({ ...service, savedCompletionKind: tap.kind, fastCompletionRecoveryReportFlow: tap.kind === 'report' });

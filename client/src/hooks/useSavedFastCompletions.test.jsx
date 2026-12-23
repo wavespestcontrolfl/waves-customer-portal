@@ -23,3 +23,7 @@ it('scans again when the last listed sheet opens or closes', async () => {
 it.each(['termite_treatment', 'termite_inspection', 'rodent_trapping'])('reopens a saved %s in its own sheet', (type) => {
   expect(savedCompletionKind({ body: { structuredFindings: { type, values: {} } } }, null)).toBe(type);
 });
+
+it('reopens a saved mosquito plan visit, which has no typed findings, in its own sheet', () => {
+  expect(savedCompletionKind({ sheet: 'mosquito', body: { structuredObservations: [] } }, null)).toBe('mosquito');
+});

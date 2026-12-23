@@ -2,10 +2,14 @@
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/service-completion-profiles', () => ({ resolveCompletionProfileForScheduledService: jest.fn() }));
 
+jest.mock('../services/closeout-dosage-hints', () => ({ loadCloseoutDosageHints: jest.fn() }));
+
+const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
-const { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext } = require('../services/termite-treatment-fast-context');
+const { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext, buildMosquitoFastContext } = require('../services/termite-treatment-fast-context');
 const { serviceKeys } = require('../../shared/termite-short-form.json');
 const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
+const { serviceKeys: MOSQUITO_KEYS } = require('../../shared/mosquito-short-form.json');
 const { VISIT_FACTS_CONTRACT } = require('../config/visit-facts-contract');
 
 const PROFILE = { category: 'termite', serviceKey: 'termite_trenching', findingsType: 'termite_treatment', projectBacked: false, requiresProject: false, companions: [] };
@@ -100,4 +104,19 @@ test('rodent trapping: every trapping type but the ones with sealing or cleanup,
     else expect(ctx).toMatchObject({ ok: true, eligible: true, wrapUp: true, service: { serviceKey } });
   }
   expect(await trap('rodent_trapping', { status: 'completed' })).toMatchObject({ eligible: false, reason: 'terminal_status' });
+});
+
+test('mosquito: the plans and the one-time spray load the catalog and the yard; a misting system is another type', async () => {
+  const load = (profile, products = CATALOG) => {
+    resolveCompletionProfileForScheduledService.mockResolvedValue({ ...PROFILE, category: 'mosquito', findingsType: null, ...profile });
+    return buildMosquitoFastContext('visit-1', fakeKnex({ scheduled_services: VISIT, products_catalog: products }));
+  };
+  expect([...MOSQUITO_KEYS].sort()).toEqual([...VISIT_FACTS_CONTRACT.mosquito.catalogKeys, ...VISIT_FACTS_CONTRACT.mosquito_event.catalogKeys].sort());
+  loadCloseoutDosageHints.mockResolvedValue({ mosquitoAreaSqft: 6500 });
+  expect(await load({ serviceKey: 'mosquito_monthly' })).toMatchObject({ eligible: true, typed: false, yardSqft: 6500, products: [{ id: 'sc' }] });
+  expect(loadCloseoutDosageHints.mock.calls[0][1]).toMatchObject({ id: 'visit-1', customer_id: 'cust-1' });
+  loadCloseoutDosageHints.mockResolvedValue(null);
+  expect(await load({ serviceKey: 'mosquito_one_time', findingsType: 'mosquito_event' })).toMatchObject({ eligible: true, typed: true, yardSqft: null });
+  expect(await load({ serviceKey: 'mosquito_monthly' }, new Error('down'))).toMatchObject({ eligible: false, reason: 'catalog_unavailable' });
+  for (const profile of [{ serviceKey: 'mosquito_misting_service' }, { serviceKey: 'mosquito_monthly', findingsType: 'flea' }]) expect(await load(profile)).toEqual({ ok: false, reason: 'not_mosquito' });
 });
