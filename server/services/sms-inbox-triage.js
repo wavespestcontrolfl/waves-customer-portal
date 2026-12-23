@@ -121,7 +121,8 @@ async function resolvePeerInboundTargets(db, {
     ...explicitConvIds,
     ...rows.map((r) => r.conversation_id).filter(Boolean),
   ])];
-  return { messageIds, conversationIds: convIds };
+  // Every text of this person, read or not: a shared thread also holds other people's.
+  return { messageIds, conversationIds: convIds, peerMessageIds: rows.map((r) => r.id) };
 }
 
 async function resolvePinnedConversationIdsForPeer(db, peerKey, started, standaloneOnly = false) {

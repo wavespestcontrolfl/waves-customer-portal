@@ -2840,11 +2840,12 @@ async function officeTextWaiting(req, res, next) {
   try {
     const threads = (Array.isArray(req.body?.conversationIds) ? req.body.conversationIds : []).filter((id) => UUID_RE.test(String(id)));
     // Done follows the person across every thread they texted in, so ask the same reader Done itself uses.
-    const { conversationIds: reached } = await require('../services/sms-inbox-triage').resolvePeerInboundTargets(db, {
+    // With a phone that is only this person's texts: another contact's bill in a shared thread does not block them.
+    const { conversationIds: reached, peerMessageIds } = await require('../services/sms-inbox-triage').resolvePeerInboundTargets(db, {
       conversationIds: threads, phone: typeof req.body?.contactPhone === 'string' ? req.body.contactPhone : null, readBefore: new Date(),
     });
     const rows = threads.length ? await db('messages')
-      .whereIn('messages.conversation_id', reached)
+      .whereIn(...(peerMessageIds ? ['messages.id', peerMessageIds] : ['messages.conversation_id', reached]))
       .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
       .where((waiting) => waiting.where('messages.is_read', false).orWhereNull('messages.is_read')
         .orWhereRaw(`messages.created_at > COALESCE((SELECT max(o.created_at) FROM messages o

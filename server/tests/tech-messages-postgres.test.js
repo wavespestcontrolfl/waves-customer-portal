@@ -152,6 +152,16 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [plain.conv.id], contactPhone: shared, action: 'done' })).status).toBe(409);
     expect(await isRead(apart.rows[0])).toBe(false);
 
+    // Two people text in one thread: a bill from one does not hold the other's texts open.
+    const [payer, neighbor] = [phone(), phone()];
+    const both = await thread(null, payer, [['inbound', 'My credit card was charged twice'], ['inbound', 'The gate is open']], '+19413187612');
+    await db('messages').where({ id: both.rows[1].id }).update({ metadata: JSON.stringify({ sms_contact_phone: neighbor }) });
+    const theirs = { conversationIds: [both.conv.id], action: 'done', readBefore: new Date().toISOString() };
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: payer })).status).toBe(409);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', theirs)).status).toBe(409);
+    expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor })).status).toBe(200);
+    expect(await Promise.all(both.rows.map(isRead))).toEqual([false, true]);
+
     const read = await hit('on', 'POST', '/comms/messages/read', { conversationIds: [at.billThread.conv.id], readBefore: new Date().toISOString() });
     expect(read.status).toBe(200);
     expect(await Promise.all(at.billThread.rows.map(isRead))).toEqual([false, true]);
