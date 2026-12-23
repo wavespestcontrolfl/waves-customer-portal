@@ -189,14 +189,14 @@ describe('reopening a bifenthrin pre-slab estimate saved before the Crosscheck P
   });
 });
 
-// The trenching box reads "Label rate and trench depth confirmed": a check is for the rate and depth it was ticked for (pre-push audit 9).
+// The trenching box reads "Label rate and treatment depth confirmed": a check is for the rate and depth it was ticked for (pre-push audit 9).
 describe('the trenching label check', () => {
   const TRENCH = { svcTrenching: true, trenchingPerimeterLF: '240', trenchingProductKey: 'taurus_sc', trenchingLabelConfirmed: true, homeSqFt: '2400', lotSqFt: '9000', stories: '2' };
-  const labelCheck = () => screen.getByLabelText('Label rate and trench depth confirmed');
+  const labelCheck = () => screen.getByLabelText('Label rate and treatment depth confirmed');
 
   it.each([
     ['application rate', 'estimate-trenchingApplicationRate', 'high'],
-    ['trench depth', 'estimate-trenchingDepthFt', '1'],
+    ['treatment depth', 'estimate-trenchingDepthFt', '0.5'],
   ])('clears when the %s changes, and sends the quote unchecked', async (_name, id, value) => {
     reopen(TRENCH, HOUSE);
     await waitFor(() => expect(labelCheck()).toBeChecked());

@@ -3071,6 +3071,7 @@ describe('public estimate one-time breakdown', () => {
     const trenchRow = (productOz) => [{
       service: 'trenching', productKey: fresh.productKey, applicationRate: fresh.applicationRate, productOz,
       productSurcharge: fresh.productSurcharge + 120, price: fresh.price + 120,
+      trenchDepthFt: fresh.trenchDepthFt, trenchDepthPriceMultiplier: fresh.trenchDepthPriceMultiplier,
     }];
     const trenchLive = await total('trench-live', trench);
     expect(await total('trench-kept', trench, trenchRow(fresh.productOz))).toBeGreaterThan(trenchLive);
@@ -3083,6 +3084,7 @@ describe('public estimate one-time breakdown', () => {
     const highRow = [{
       service: 'trenching', productKey: 'talstar_p', applicationRate: 'high', productOz: highFresh.productOz,
       productSurcharge: highFresh.productSurcharge + 50, price: 1,
+      trenchDepthFt: highFresh.trenchDepthFt, trenchDepthPriceMultiplier: highFresh.trenchDepthPriceMultiplier,
     }];
     expect(await total('trench-high-kept', high, highRow)).toBeGreaterThan(await total('trench-high-live', high));
   });

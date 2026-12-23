@@ -3836,7 +3836,7 @@ export function calculateEstimate(inputs) {
       const productKey = normalizeTrenchingProductKey(trenchingProductKey);
       const product = TRENCHING_TERMITICIDE_PRODUCTS[productKey];
       const applicationRate = normalizeTrenchingRate(trenchingApplicationRate);
-      const depth = toPositiveNumber(trenchingDepthFt) || 0.5;
+      const depth = toPositiveNumber(trenchingDepthFt) || 1; // mirrors SPECIALTY.trenching.defaultTrenchDepthFt
       const concretePad = 0.20;
       const labeledDirtGallons = dl * 0.4 * depth;
       const labeledConcreteGallons = cl * 0.4 * depth * (1 + concretePad);
