@@ -18,7 +18,25 @@ function savedOrder(order, row) {
   return { ...order, onList: row.status === 'ordered' ? 'Bought' : 'On the list', request: changeable ? { id: row.id, quantity, count } : null };
 }
 
+// A technician's own cart (`order.cart`): added without telling the office, and stepped through their own route.
+async function changeTechCart(item, order, count) {
+  const { request } = order;
+  if (request) {
+    const data = await adminFetch(`/admin/inventory/tech-cart/${request.id}/count`, {
+      method: 'POST', body: JSON.stringify({ count, sizeKey: order.orderSize.key, expectedQuantity: request.quantity }),
+    });
+    return { order: count < 1 ? { ...order, onList: null, request: null } : savedOrder(order, data.request), at: data.request.updated_at };
+  }
+  const data = await adminFetch('/admin/inventory/tech-cart/lines', {
+    method: 'POST', body: JSON.stringify({ productId: item.productId, count, sizeKey: order.orderSize.key }),
+  });
+  const row = data.restockRequest;
+  if (!row || data.existing) return { order: { ...order, onList: row ? 'Asked' : 'On the list', request: null }, at: row?.createdAt };
+  return { order: savedOrder(order, { ...row, requested_quantity: row.requestedQuantity }), at: row.createdAt };
+}
+
 async function sendChange(item, order, count, isAdmin) {
+  if (order.cart) return changeTechCart(item, order, count);
   if (!order.request) {
     const data = await adminFetch('/admin/inventory/restock-requests', {
       method: 'POST', body: JSON.stringify({ productId: item.productId, count, sizeKey: order.orderSize.key }),
