@@ -32,7 +32,7 @@ test('shows the count and opens the first outstanding document', async () => {
   card();
   expect(await screen.findByText('Sign 2 documents to finish setup')).toBeInTheDocument();
   expect(request).toHaveBeenCalledWith('/onboarding', undefined, expect.anything());
-  expect(screen.getByRole('link', { name: 'Open Vehicle agreement' })).toHaveAttribute('href', '/admin/today/documents?document=doc-1&version=ver-1');
+  expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', '/admin/today/documents?document=doc-1&version=ver-1');
   expect(screen.getByTestId('onboarding-card')).toBeInTheDocument();
 });
 

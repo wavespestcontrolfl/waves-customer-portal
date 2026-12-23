@@ -135,6 +135,25 @@ function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replySt
   return gone.length === 0 && fresh.length === 0 && !refreshed ? prev : [...kept, ...fresh];
 }
 
+// The cards that wait for a tap. `collapsed`: the page shows its own line for them (FieldNotices) and none show here.
+// Storm and heat warnings are not among them, so they stay on screen.
+function pickVisitCards(ranked, replyStates, collapsed) {
+  // Only one milestone at a time, even when every pending notice is a win.
+  const limit = WIN_TYPES.has(ranked[0]?.type) ? 1 : MAX_VISIT_CARDS;
+  const shownVisits = collapsed ? [] : ranked.slice(0, limit);
+  // A text card with an open Reply stays on screen beside the capped cards:
+  // newer cards must not unmount its compose box and lose the draft or a
+  // send in flight (pre-push audit P1).
+  const replying = ranked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
+  return { shownVisits, replying, hiddenVisitCount: collapsed ? 0 : ranked.length - shownVisits.length - replying.length };
+}
+
+// How many cards wait for a tap, and how many of them are a visit with no arrival marked.
+function useNoticeCount(active, total, onCount) {
+  const late = active.filter((n) => n.type === 'follow_through_tracking' && n.payload?.stage === 2).length;
+  useEffect(() => { onCount?.({ total, late }); }, [total, late, onCount]);
+}
+
 function useTrackingNoticesSync({ active, dismiss, loaded, error, refresh, onChange }) {
   useEffect(() => {
     if (!onChange) return;
@@ -183,7 +202,7 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   return { feedLoaded, feedError, poll };
 }
 
-export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange }) {
+export default function TechNoticeFeed({ inlineScheduleChanges = false, placement = 'page', navigationBusy = false, techLine = null, request = adminFetch, onReplySending = null, onVisitMoved, onQuickMove, onEnRoute, onTrackingNoticesChange, collapsed, onCount }) {
   const elsewhere = placement === 'elsewhere';
   const [active, setActive] = useState([]);
   const seenIds = useRef(new Set());
@@ -232,7 +251,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   // Storm cards are capped so a burst of alerts can never bury the home
   // screen: one card per stop (newest wins when the sweep re-alerts), at
   // most MAX_STORM_CARDS on screen, the rest summarized in one line.
-  const { cards, hiddenStormCount, hiddenVisitCount, waitingCount } = useMemo(() => {
+  const { cards, hiddenStormCount, hiddenVisitCount, waitingCount, keptCount } = useMemo(() => {
     const stormByJob = new Map();
     const otherCards = [];
     const visitCards = [];
@@ -257,7 +276,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
       return {
         cards: [],
         hiddenStormCount: 0, hiddenVisitCount: 0,
-        waitingCount: visitCards.length + stormAlerts.length,
+        waitingCount: visitCards.length + stormAlerts.length, keptCount: 0,
       };
     }
     const shownStorms = stormAlerts.slice(0, MAX_STORM_CARDS);
@@ -269,22 +288,17 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
     const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : WIN_TYPES.has(n.type) ? -1 : 0);
     const visitsRanked = visitCards.sort((a, b) => trackingTier(b) - trackingTier(a)
       || new Date(b.created_at || 0) - new Date(a.created_at || 0));
-    // Only one milestone at a time, even when every pending notice is a win.
-    const shownVisits = visitsRanked.slice(0, WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS);
-    // A text card with an open Reply stays on screen beside the capped cards:
-    // newer cards must not unmount its compose box and lose the draft or a
-    // send in flight (pre-push audit P1).
-    const replying = visitsRanked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
+    const { shownVisits, replying, hiddenVisitCount } = pickVisitCards(visitsRanked, replyStates, collapsed);
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
     return {
       cards: [...otherCards, ...shownStorms, ...shownVisits, ...replying],
       hiddenStormCount: stormAlerts.length - shownStorms.length,
-      hiddenVisitCount: visitsRanked.length - shownVisits.length - replying.length,
-      waitingCount: 0,
+      hiddenVisitCount,
+      waitingCount: 0, keptCount: visitsRanked.length,
     };
-  }, [active, inlineScheduleChanges, elsewhere, replyStates]);
+  }, [active, inlineScheduleChanges, elsewhere, replyStates, collapsed]);
 
   // Superseded same-stop storm alerts are duplicates of information the tech
   // IS seeing (the newest card for that stop) — mark them read immediately so
@@ -347,6 +361,7 @@ export default function TechNoticeFeed({ inlineScheduleChanges = false, placemen
   }, []);
 
   useTrackingNoticesSync({ active, dismiss: dismissVisitCard, loaded: feedLoaded, error: feedError, refresh: poll, onChange: onTrackingNoticesChange });
+  useNoticeCount(active, keptCount, onCount);
 
   // Only types with a card render (and wait to be seen); the rest ride the timer above.
   const shownCards = cards.filter((n) => TIMED_RENDERED_TYPES.has(n.type) || KEPT_TYPES.has(n.type));

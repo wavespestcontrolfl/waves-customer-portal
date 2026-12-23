@@ -221,7 +221,7 @@ function PhotoNotice({ n, view, tools, busy, onDismiss }) {
     <NoticeCard {...view} onDismiss={onDismiss}>
       {open && visit && <CustomerPhotos visitId={visit.id} request={request} />}
       <NoticeButtons label={view.title || view.kind} busy={busy} actions={visit
-        ? [{ key: 'photos', label: open ? 'Hide photos' : 'See photos', run: () => setOpen(!open) }, a.message(visit), a.open(visit)] : []} />
+        ? [{ key: 'photos', label: open ? 'Hide' : 'Photos', run: () => setOpen(!open) }, a.message(visit), a.open(visit)] : []} />
     </NoticeCard>
   );
 }
@@ -310,7 +310,7 @@ function MissedTimeForm({ workDate, onSent, onCancel }) {
       <textarea className="tf-input" rows={2} maxLength={300} placeholder="What did you work on after your last stop? (e.g., fueled truck, supply run)" value={form.note} onChange={edit('note')} />
       {errMsg && <p role="alert" className="tf-alert tf-error">{errMsg}</p>}
       <div className="tf-notice-buttons">
-        <button type="submit" className="tf-button tf-primary" disabled={sending}>{sending ? 'Sending…' : 'Send to office'}</button>
+        <button type="submit" className="tf-button tf-primary" disabled={sending}>{sending ? 'Sending…' : 'Send'}</button>
         <button type="button" className="tf-button tf-ghost" disabled={sending} onClick={onCancel}>Cancel</button>
       </div>
     </form>
@@ -325,7 +325,7 @@ function ShiftClosedNotice({ n, view, busy, onDismiss }) {
       {step === 'open' && <MissedTimeForm workDate={workDate} onSent={() => setStep('sent')} onCancel={() => setStep('')} />}
       {step === 'sent' && <p role="status" data-testid="missed-time-sent">Missed time sent to the office for payroll review.</p>}
       {/* An undated card from before work_date was stored would report the wrong day. */}
-      <NoticeButtons label={view.kind} busy={busy} actions={[workDate && !step && { key: 'missed', label: 'Report missed time', run: () => setStep('open') }]} />
+      <NoticeButtons label={view.kind} busy={busy} actions={[workDate && !step && { key: 'missed', label: 'Report', run: () => setStep('open') }]} />
     </NoticeCard>
   );
 }

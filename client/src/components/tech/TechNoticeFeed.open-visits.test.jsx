@@ -75,7 +75,7 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(card).toHaveTextContent('you have been clocked in for 10 hours');
   });
 
-  it('hides Report missed time on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {
+  it('hides Report on legacy undated tech_auto_clock_out cards so wrong date is never submitted', async () => {
     stubFeed([{
       id: 'n-legacy-out',
       type: 'tech_auto_clock_out',
@@ -86,7 +86,7 @@ describe('TechNoticeFeed — open visits card', () => {
     render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
     expect(await screen.findByTestId('tech-open-visits')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Report missed time' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report' })).not.toBeInTheDocument();
   });
 
   it('lets a technician report missed time directly from a tech_auto_clock_out card', async () => {
@@ -100,10 +100,10 @@ describe('TechNoticeFeed — open visits card', () => {
     render(<TechNoticeFeed />, { wrapper: MemoryRouter });
     await act(async () => { await Promise.resolve(); });
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Report missed time' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Report' }));
     fireEvent.change(screen.getByPlaceholderText(/Extra minutes/i), { target: { value: '15' } });
     fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck on the way home' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send to office' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await act(async () => { await Promise.resolve(); });
 
     expect(await screen.findByTestId('missed-time-sent')).toHaveTextContent('Missed time sent to the office');

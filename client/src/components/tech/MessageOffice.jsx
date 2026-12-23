@@ -3,10 +3,11 @@ import { useState } from "react";
 import { Mic } from "lucide-react";
 import useModalFocus from "../../hooks/useModalFocus";
 import { adminFetch } from "../../utils/admin-fetch";
+import "./tech-field.css";
 import { StaffChatComposer, StaffChatPhotos, staffChatTime, useStaffChatRead, useVisiblePoll } from "../admin/StaffChat";
 
-// Message office on Scoreboard, Schedule and Today (GATE_OFFICE_CHAT, owner 2026-12-22): one button, which opens already listening. For now the
-// question goes to the owner only, and the answer shows here until the technician taps Got it.
+// Message office (GATE_OFFICE_CHAT, owner 2026-12-22): one floating Office button (owner 2026-12-23), which opens already listening. For now the
+// question goes to the owner only, and the answer shows here until the technician taps Done.
 
 const REFRESH_MS = 20 * 1000;
 // A question settled some other way (a call, in person) stops showing as sent after this.
@@ -31,7 +32,7 @@ function SentNote({ messages }) {
   return <p role="status" className="tf-ask-sent">Sent to the office at {staffChatTime(last.createdAt)}: {last.body || "Photo"}</p>;
 }
 
-// The answers still waiting for Got it, each under the question it is for. Answers in a row to one question name it once.
+// The answers still waiting for Done, each under the question it is for. Answers in a row to one question name it once.
 function openAnswers(messages) {
   const questions = new Map(messages.map((message) => [message.id, message]));
   const answers = messages.filter((message) => message.sender === "owner" && !message.gotItAt);
@@ -54,7 +55,7 @@ export function MessageOfficeStatus({ chat }) {
       await Promise.all(answers.map(({ answer }) => adminFetch(`/tech/office-chat/${answer.id}/got-it`, { method: "POST" })));
       await load();
     } catch {
-      setError("That did not save. Tap Got it again.");
+      setError("That did not save. Tap Done again.");
     } finally {
       setBusy(false);
     }
@@ -72,8 +73,8 @@ export function MessageOfficeStatus({ chat }) {
       ))}
       {error && <p role="alert" className="tf-alert tf-error">{error}</p>}
       <div className="tf-actions tf-actions-pair">
-        <button type="button" className="tf-button tf-primary" disabled={busy} onClick={gotIt}>Got it</button>
-        <button type="button" className="tf-button tf-btn-outline" onClick={openFrom}><Mic aria-hidden="true" />Talk back</button>
+        <button type="button" className="tf-button tf-primary" disabled={busy} onClick={gotIt}>Done</button>
+        <button type="button" className="tf-button tf-btn-outline" onClick={openFrom}><Mic aria-hidden="true" />Reply</button>
       </div>
     </section>
   </>;
@@ -82,9 +83,7 @@ export function MessageOfficeStatus({ chat }) {
 export function MessageOfficeButton({ chat }) {
   if (!chat.enabled) return null;
   return (
-    <div className="tf-ask-bar">
-      <button type="button" className="tf-button tf-primary" onClick={chat.openFrom}><Mic aria-hidden="true" />Message office</button>
-    </div>
+    <button type="button" className="tf-button tf-primary tf-office-float" onClick={chat.openFrom}><Mic aria-hidden="true" />Office</button>
   );
 }
 
@@ -95,7 +94,7 @@ export function MessageOfficeSheet({ chat, stopKey }) {
   const dialogRef = useModalFocus(chat.open, () => { if (!sending) close(); });
   if (!chat.open) return null;
   return (
-    <div ref={dialogRef} className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Message office">
+    <div ref={dialogRef} className="tf-drawer-backdrop" role="dialog" aria-modal="true" aria-label="Office">
       <div className="tf-drawer tf-ask-drawer">
         <div className="tf-drawer-head">
           <strong>Office</strong>
@@ -109,12 +108,15 @@ export function MessageOfficeSheet({ chat, stopKey }) {
   );
 }
 
-// All of it for a page outside the field shell, where no stop is open. Draws nothing while the gate is off.
-export function MessageOffice() {
+// All of it for the pages outside the field shell, where no stop is open. Draws nothing while the gate is off. An answer
+// waits on Schedule, a technician's home. Messages has a Send button of its own where this one floats.
+export default function MessageOffice({ pathname }) {
   const chat = useMessageOffice({ active: true });
-  return <>
-    <MessageOfficeButton chat={chat} />
-    <MessageOfficeStatus chat={chat} />
-    <MessageOfficeSheet chat={chat} stopKey={null} />
-  </>;
+  return (
+    <div className="tech-field tf-page">
+      {!pathname.startsWith("/admin/communications") && <MessageOfficeButton chat={chat} />}
+      {pathname.startsWith("/admin/dispatch") && <MessageOfficeStatus chat={chat} />}
+      <MessageOfficeSheet chat={chat} stopKey={null} />
+    </div>
+  );
 }

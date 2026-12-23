@@ -41,13 +41,13 @@ test("a login the server refuses sees no button", async () => {
   adminFetch.mockResolvedValue({ enabled: false });
   render(<Tech />);
   await waitFor(() => expect(adminFetch).toHaveBeenCalled());
-  expect(screen.queryByText("Message office")).toBeNull();
+  expect(screen.queryByText("Office")).toBeNull();
 });
 
 test("a failed send keeps the words, and Send again reuses the same id", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   adminFetch.mockRejectedValueOnce(new TypeError("Load failed"));
   fireEvent.click(screen.getByText("Send"));
@@ -65,7 +65,7 @@ test("a send holds the page until it settles, whatever else the page releases", 
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   const Page = () => { const lock = useTechNavigationLock(); return <button onClick={() => lock.setNavigationBusy(false)}>{lock.navigationBusy ? "Held" : "Free"}</button>; };
   render(<TechNavigationLock><Page /><Tech /></TechNavigationLock>);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   let fail;
   adminFetch.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
@@ -78,12 +78,12 @@ test("a send holds the page until it settles, whatever else the page releases", 
   expect(await screen.findByText("Free")).toBeTruthy();
 });
 
-test("an answer stays on Today until Got it", async () => {
+test("an answer stays on Today until Done", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer] });
   render(<Tech />);
   await screen.findByText("Ring the bell");
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, { ...answer, gotItAt: new Date().toISOString() }] });
-  fireEvent.click(screen.getByText("Got it"));
+  fireEvent.click(screen.getByText("Done"));
   await waitFor(() => expect(screen.queryByText("Ring the bell")).toBeNull());
   expect(posts()[0][0]).toBe("/tech/office-chat/a1/got-it");
 });
@@ -91,7 +91,7 @@ test("an answer stays on Today until Got it", async () => {
 test("an old question no longer shows as sent", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [{ ...question, createdAt: new Date(Date.now() - 13 * 60 * 60 * 1000).toISOString() }] });
   render(<Tech />);
-  await screen.findByText("Message office");
+  await screen.findByText("Office");
   expect(screen.queryByText(/Sent to the office at/)).toBeNull();
 });
 
@@ -145,7 +145,7 @@ test("Send waits until every chosen photo is ready", async () => {
   let finish;
   shrinkServicePhotoFile.mockImplementationOnce(async (file) => file).mockImplementationOnce((file) => new Promise((resolve) => { finish = () => resolve(file); }));
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   const files = ["a.jpg", "b.jpg"].map((name) => new File(["x"], name, { type: "image/jpeg" }));
   fireEvent.change(photoInput(), { target: { files } });
   await screen.findByText(/1 attached/);
@@ -225,7 +225,7 @@ test("each answer shows its own question once", async () => {
 test("the sheet cannot be closed during a send, and a failed send still has the words", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   let fail;
   adminFetch.mockReturnValueOnce(new Promise((_, reject) => { fail = reject; }));
@@ -253,7 +253,7 @@ test("photos cannot be added or removed during a send", async () => {
   URL.revokeObjectURL = vi.fn();
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(photoInput(), { target: { files: [new File(["x"], "gate.png", { type: "image/png" })] } });
   await waitFor(() => expect(screen.getByText("Send").disabled).toBe(false));
   let fail;
@@ -268,9 +268,9 @@ test("photos cannot be added or removed during a send", async () => {
 test("the sheet holds keyboard focus, closes on Escape and gives focus back to its button", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  const button = await screen.findByText("Message office");
+  const button = await screen.findByText("Office");
   fireEvent.click(button);
-  const sheet = screen.getByRole("dialog", { name: "Message office" });
+  const sheet = screen.getByRole("dialog", { name: "Office" });
   expect(sheet.contains(document.activeElement)).toBe(true);
   const first = screen.getByText("Cancel");
   first.focus();
@@ -285,7 +285,7 @@ test("the sheet holds keyboard focus, closes on Escape and gives focus back to i
 test("Send stays above the bottom 140px of an upright phone", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   expect(document.querySelector(".tf-ask-drawer > .tf-drawer-body").contains(screen.getByText("Send"))).toBe(true);
   expect(readFileSync("src/components/tech/tech-field.css", "utf8")).toContain("(orientation: portrait) { .tf-ask-drawer .tf-drawer-body { padding-bottom: 128px; } }");
 });
@@ -352,7 +352,7 @@ test("an edit after a failed send goes as a new message, so the server cannot an
   URL.revokeObjectURL = vi.fn();
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   const type = (value) => fireEvent.change(screen.getByLabelText("Message"), { target: { value } });
   const failSend = async () => {
     const before = posts().length;
@@ -399,7 +399,7 @@ test.each([["untouched", false, 1], ["used and stopped", true, 0]])("the sheet o
   let listening = false;
   useSpeechDictation.mockImplementation((...args) => ({ ...real(...args), supported: true, listening, toggle }));
   const view = render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   listening = used;
   view.rerender(<Tech />);
   listening = false;
@@ -454,17 +454,17 @@ test("the owner's thread names the question when a newer one sits above the answ
   expect(screen.getAllByText("Answer to: Side gate is locked")).toHaveLength(1);
 });
 
-test("Got it is sent for each answer on screen", async () => {
+test("Done is sent for each answer on screen", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [question, answer, { ...answer, id: "a2", body: "Or call them" }] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Got it"));
+  fireEvent.click(await screen.findByText("Done"));
   await waitFor(() => expect(posts().map(([path]) => path)).toEqual(["/tech/office-chat/a1/got-it", "/tech/office-chat/a2/got-it"]));
 });
 
 test("a sent question shows at once, even when the refresh after it fails", async () => {
   adminFetch.mockResolvedValue({ enabled: true, messages: [] });
   render(<Tech />);
-  fireEvent.click(await screen.findByText("Message office"));
+  fireEvent.click(await screen.findByText("Office"));
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Side gate is locked" } });
   adminFetch.mockImplementation(async (_path, options) => { if (options?.method === "POST") return { message: question }; throw new TypeError("Load failed"); });
   fireEvent.click(screen.getByText("Send"));
