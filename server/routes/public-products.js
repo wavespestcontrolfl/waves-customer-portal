@@ -58,7 +58,7 @@ router.get('/', async (req, res, next) => {
         }
         serviceGroupMap[st].products.push({
           name: p.name,
-          shortName: p.display_name || null,
+          shortName: p.display_name,
           commonName: p.common_name || null,
           category: p.category,
           categoryGroup: categoryGroup(p),

@@ -1850,6 +1850,8 @@ function UnitReviewTab({ showToast }) {
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
 const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", low_stock: "&stock=low" };
+const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
+  "inventoryOnHand", "inventoryUnit", "lowStockThreshold"];
 const NEW_PRODUCT = {
   name: "", category: "", activeIngredient: "", moaGroup: "", defaultUnit: "oz",
   inventoryOnHand: "", inventoryUnit: "", lowStockThreshold: "",
@@ -2005,19 +2007,7 @@ export function ProductsTab({
   };
   const startEdit = (p, e) => {
     e && e.stopPropagation();
-    const form = {
-      name: p.name || "",
-      displayName: p.displayName || "",
-      category: p.category || "",
-      activeIngredient: p.activeIngredient || "",
-      moaGroup: p.moaGroup || "",
-      containerSize: p.containerSize || "",
-      formulation: p.formulation || "",
-      sku: p.sku || "",
-      inventoryOnHand: p.inventoryOnHand ?? "",
-      inventoryUnit: p.inventoryUnit || "",
-      lowStockThreshold: p.lowStockThreshold ?? "",
-    };
+    const form = Object.fromEntries(EDIT_FIELDS.map((field) => [field, p[field] ?? ""]));
     editStart.current = form;
     setEditing(p.id);
     setEditForm(form);

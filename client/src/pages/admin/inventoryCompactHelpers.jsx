@@ -64,7 +64,7 @@ export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) 
       <h2 className="inv-detail-title">{title}</h2>
       <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
         <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
-        {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={set("displayName")} /></Field>}
+        {"displayName" in form && <Field label="Short name" className="col-span-2"><Input value={form.displayName} maxLength={80} onChange={(e) => setForm((f) => ({ ...f, displayName: e.target.value.trimStart() }))} /></Field>}
         {box("category", "Category")}
         {box("activeIngredient", "Active ingredient")}
         {box("moaGroup", "MOA/FRAC group")}

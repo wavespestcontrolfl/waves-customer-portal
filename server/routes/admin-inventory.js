@@ -705,12 +705,10 @@ function mapProduct(product, vendorPricing = []) {
     || null;
   return {
     id: product.id,
-    name: product.name,
-    // The short name staff read; `name` stays the identity that protocols and records match on.
-    displayName: product.display_name || null,
+    // displayName is what staff read; name is the identity that protocols and records match on.
+    name: product.name, displayName: product.display_name,
     active: product.active !== false,
-    category: product.category,
-    categoryGroup: categoryGroup(product),
+    category: product.category, categoryGroup: categoryGroup(product),
     subcategory: product.subcategory || null,
     activeIngredient: product.active_ingredient,
     moaGroup: product.moa_group,
@@ -4169,7 +4167,7 @@ router.put('/:id', async (req, res, next) => {
     if (!product) return res.status(404).json({ error: 'Product not found' });
 
     const allowed = {
-      name: 'name', category: 'category', subcategory: 'subcategory',
+      name: 'name', displayName: 'display_name', category: 'category', subcategory: 'subcategory',
       activeIngredient: 'active_ingredient', moaGroup: 'moa_group',
       containerSize: 'container_size', formulation: 'formulation',
       defaultUnit: 'default_unit', defaultRate: 'default_rate', sku: 'sku',
@@ -4204,11 +4202,6 @@ router.put('/:id', async (req, res, next) => {
       req.technician?.name || req.technicianId || null,
     );
     if (wateringPatch.error) return res.status(400).json({ error: wateringPatch.error });
-    if (req.body.displayName !== undefined) {
-      const shortName = String(req.body.displayName || '').trim();
-      if (shortName.length > 80) return res.status(400).json({ error: 'Keep the short name to 80 characters' });
-      upd.display_name = shortName || null;
-    }
     if (!wateringPatch.skip) upd.post_application_watering = wateringPatch.value;
     const mowHoldPatch = mowHoldDaysPatch(req.body);
     if (mowHoldPatch.error) return res.status(400).json({ error: mowHoldPatch.error });
