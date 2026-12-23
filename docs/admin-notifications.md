@@ -786,8 +786,9 @@ accepted it; otherwise the text goes out as before. The owner can turn the type 
 
 "Finish Dana P.?" (owner 2026-12-23; no gate): `server/services/truck-left-stop.js` runs on each truck position the
 Bouncie receiver handles. When the truck is over 400 m from a visit still marked On site, and was within 250 m of it since
-the arrival, that visit's technician (the owner included) gets one Today card (`truck_left_stop`) and one push whose tap
-opens the visit's closeout. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
+the arrival, a 5-minute wait starts (owner 2026-12-23), counted from when the truck was last at the stop. If the visit is
+still On site then and the truck has not come back, that visit's technician (the owner included) gets one Today card
+(`truck_left_stop`) and one push whose tap opens the visit's closeout; the every-minute push sweep sends it. One per arrival (`dedupe_key`); none while a closeout waits out its 60-second undo. The card
 goes by itself once the visit is no longer On site. It sends nothing to a customer.
 
 Stuck-booking alert (owner 2026-11-05, "1, 2 and 3": the estimate page audit's fix 3 and fix 1's second step; no gate):
