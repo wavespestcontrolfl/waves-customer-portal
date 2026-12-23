@@ -130,7 +130,7 @@ function NoteBar({ draft, editing, state, edit, photos, mic, children }) {
           aria-label="About this home"
         />
         <AskBarTools shown hasText={editing || Boolean(draft.trim())} busy={busy || over} sendLabel="Save" onSend={edit.save} attaching={photos.busy} addAttachments={photos.list ? photos.add : null}>
-          <DictationButton key={mic.key} onAppend={edit.onAppend} onDone={edit.onSpoken} onPendingChange={edit.setMicPending} title="Tap to talk" size={38} uploadServiceId={mic.serviceId} dictationContext={mic.context} resendWanted={TAKES_WORDS} />
+          <DictationButton key={mic.key} onAppend={edit.onAppend} onDone={edit.onSpoken} onPendingChange={edit.setMicPending} onActiveChange={edit.setMicOn} title="Tap to talk" size={38} uploadServiceId={mic.serviceId} dictationContext={mic.context} resendWanted={TAKES_WORDS} />
         </AskBarTools>
       </div>
       {editing && (
@@ -250,6 +250,7 @@ function useLoadedNote(request, route, fed, picked) {
 function useNoteEditing({ request, services, route, stopKey, memberId, note: { load, setLoad }, draft, onSaved }) {
   const { text, setText, pin, pinRef, setPin, state, setState, drop } = draft;
   const [micPending, setMicPending] = useState(false);
+  const [micOn, setMicOn] = useState(false);
   const body = bodyToSave(pin, text);
   const over = Boolean(pin) && body.length > MAX;
   const nothingToSave = !pin || (!pin.editing && !text.trim());
@@ -260,8 +261,8 @@ function useNoteEditing({ request, services, route, stopKey, memberId, note: { l
   const type = (next) => { if (!pin) start(false); setText(next); };
   const showNewer = () => { if (state.conflict) setLoad({ ...load, note: state.conflict.note }); };
   // The home is pinned while the mic runs. New words that came to nothing let the pin go, so the next ones start from the note as it is then.
-  useEffect(() => { if (micPending && !pinRef.current) start(false); }, [micPending]);
-  const abandoned = Boolean(pin) && !pin.editing && !text && !micPending;
+  useEffect(() => { if (micOn && !pinRef.current) start(false); }, [micOn]);
+  const abandoned = Boolean(pin) && !pin.editing && !text && !micOn;
   useEffect(() => { if (abandoned) { showNewer(); setPin(null); setState(IDLE); } }, [abandoned]);
   async function save() {
     if (state.busy || micPending || over || nothingToSave) return;
@@ -284,6 +285,7 @@ function useNoteEditing({ request, services, route, stopKey, memberId, note: { l
     type,
     onAppend: (spoken) => { if (!pin) start(false); setText((prev) => joinWords(prev, spoken)); },
     setMicPending,
+    setMicOn,
     save,
     onSpoken: useSendWhenSpoken(save, state.busy),
     edit: () => { drop(); start(true); setText(underNote(load.note?.body, text)); },

@@ -67,6 +67,24 @@ describe('HomeNoteSection with the browser\'s own speech recognition', () => {
     expect(JSON.parse(puts()[0][1].body).body).toBe('Side gate sticks.\nTwo friendly labs in the yard.');
   });
 
+  it('keeps recording when a refreshed Visit Brief comes back without the note', async () => {
+    const request = vi.fn(async () => ({ note: { ...NOTE, revision: 3 }, editable: true, customerId: 'cust-1' }));
+    const view = (brief) => <HomeNoteSection request={request} stopKey="stop-1" services={[{ id: 'svc-1', customer_id: 'cust-1' }]} byService={{ 'svc-1': { brief } }} />;
+    const { rerender } = render(view({ homeNote: { note: NOTE, customerId: 'cust-1' } }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tap to talk' }));
+    const rec = FakeSpeechRecognition.instances[0];
+    act(() => { rec.onstart?.(); });
+    rerender(view({}));
+    fireEvent.click(screen.getByRole('button', { name: /stop dictation|done|finish/i }));
+    act(() => {
+      fireFinalResult(rec, 'Two friendly labs in the yard.');
+      rec.onend();
+    });
+    await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
+    expect(request.mock.calls[0][0]).toBe(PATH);
+    expect(JSON.parse(request.mock.calls[0][1].body).body).toBe('Side gate sticks.\nTwo friendly labs in the yard.');
+  });
+
   it('a cancelled recording adds nothing', async () => {
     const { rec, puts } = await setup();
     fireEvent.click(screen.getByRole('button', { name: /cancel/i }));

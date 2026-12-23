@@ -235,6 +235,7 @@ export default function DictationButton({
   dictationContext,
   clipHandler,
   onPendingChange,
+  onActiveChange,
   resendWanted,
 }) {
   const spacerRef = useRef(null);
@@ -247,6 +248,9 @@ export default function DictationButton({
   const finishedRef = useDone(onDone, landed, setLanded, phase);
   const start = (event) => { finishedRef.current = false; dict.toggle(event); };
   const finish = (event) => { finishedRef.current = true; dict.toggle(event); };
+  // Running in either mode; `onPendingChange` covers uploaded recordings only.
+  const active = Boolean(phase);
+  useEffect(() => { onActiveChange?.(active); return () => onActiveChange?.(false); }, [active, onActiveChange]);
   useDictationPendingSync(Boolean(dict.mode === "upload" && phase), onPendingChange);
   useEffect(() => { if (disabled && dict.listening) dict.cancel(); }, [disabled, dict.listening, dict.cancel]);
 
