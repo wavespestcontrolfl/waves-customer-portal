@@ -16,6 +16,9 @@
  * never stamped, so one from any screen counts. Reopen sets
  * voicemail_reopened_at: only a later return counts again.
  *
+ * A missed call takes the same Done and the same returns, so Messages can list
+ * every call still waiting in one place (?waiting=1, owner 2026-12-23).
+ *
  * This module never sends a text, email or call.
  */
 
@@ -34,9 +37,23 @@ function whereVoicemail(qb, t = '') {
   qb.where((q) => q.where(`${t}answered_by`, 'voicemail').orWhere(`${t}call_outcome`, 'voicemail'));
 }
 
-// GET /ai/admin/calls?voicemail=1 (call_log as cl): the Voicemail tab's own list, apart from the Calls search and page.
+// Nobody answered and nothing was said, as the screens' isReallyMissed reads it (client callClassification.js).
+function whereMissed(qb) {
+  qb.where((q) => q.whereNull('answered_by').orWhere('answered_by', 'missed'))
+    .whereRaw("COALESCE(call_outcome, '') NOT IN ('voicemail', 'ai_handled', 'ai_transferred')")
+    .whereRaw("COALESCE(duration_seconds, 0) <= 5 AND COALESCE(transcription, '') = ''")
+    .whereNull('recording_sid').whereNull('recording_url')
+    // Still ringing is not missed yet; a row whose end never arrived counts once the grace is over.
+    .whereRaw(`(COALESCE(status, '') NOT IN ('queued', 'initiated', 'ringing', 'in-progress')
+      OR created_at < now() - interval '${DEAD_AIR_GRACE_MINUTES} minutes')`)
+    .whereRaw("COALESCE(metadata->>'preconnect_screen', '') <> 'gated'");
+}
+
+// GET /ai/admin/calls (call_log as cl), apart from the Calls search and page:
+// ?voicemail=1 is the Voicemail tab's own list, ?waiting=1 every call somebody still has to return.
 function whereVoicemailList(qb, query) {
   if (query?.voicemail === '1') whereVoicemail(qb, 'cl.');
+  if (query?.waiting === '1') qb.whereIn('cl.id', waitingCalls());
 }
 
 // Every test is null-safe: under NOT, one NULL would hide a real voicemail.
@@ -88,6 +105,30 @@ function whereNotReturned(q) {
   RETURNS.forEach(([, query]) => q.whereNotExists(query().select(db.raw('1'))));
 }
 
+// A call somebody could still have to return: a voicemail with words in it, or a missed call.
+function whereAsksForUs(qb) {
+  qb.where('direction', 'inbound')
+    .where((either) => either
+      .where((left) => left.modify(whereVoicemail).modify(whereNotDeadAir))
+      .orWhere((missed) => missed.modify(whereMissed)));
+}
+
+// Every call still waiting. A caller who tried again is one wait, not two: the later try stands for the earlier
+// missed one, so Done on it settles both.
+function waitingCalls() {
+  return db('call_log').select('call_log.id')
+    .modify((q) => whereNotSandboxCall(q, 'source'))
+    .modify(whereAsksForUs)
+    .whereNull('voicemail_done_at')
+    .modify(whereNotReturned)
+    .where((q) => q.modify(whereVoicemail).orWhereNotExists(db('call_log as again')
+      .select(db.raw('1'))
+      .modify((later) => whereNotSandboxCall(later, 'again.source'))
+      .modify(whereAsksForUs)
+      .whereRaw('again.created_at > call_log.created_at')
+      .whereRaw(`length(${digits('call_log.from_phone')}) = 10 AND ${digits('again.from_phone')} = ${digits('call_log.from_phone')}`)));
+}
+
 async function summary() {
   const row = await db('call_log')
     .where('direction', 'inbound')
@@ -120,12 +161,12 @@ async function returned(ids) {
   }).filter(Boolean);
 }
 
-// done=true stamps the voicemail Done; done=false reopens it, so an earlier
-// return no longer counts. Returns null when the id is not a voicemail call.
+// done=true stamps the voicemail or missed call Done; done=false reopens it, so an earlier
+// return no longer counts. Returns null for any other call.
 async function setDone(callId, done, { technicianId }) {
   const [row] = await db('call_log')
     .where('id', callId)
-    .modify(whereVoicemail)
+    .where((q) => q.modify(whereVoicemail).orWhere((missed) => missed.where('direction', 'inbound').modify(whereMissed)))
     .update(done
       ? { voicemail_done_at: db.fn.now(), voicemail_done_by: technicianId || null }
       : { voicemail_done_at: null, voicemail_done_by: null, voicemail_reopened_at: db.fn.now() })
