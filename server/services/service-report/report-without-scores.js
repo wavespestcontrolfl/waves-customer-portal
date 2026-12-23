@@ -30,7 +30,7 @@ const PLAIN_QUANTITY = new RegExp([
 ].join('|'), 'gi');
 
 // A score said without a number: a letter grade, stars, "four out of five", top marks (Ask Waves answers).
-const GRADE_TALK = /(?<!-)\bgrad(?:e|es|ed)\b|\bstars?\b|\b(?:top|high|full|good|low|passing) marks\b|\bout of (?:five|ten|a hundred|one hundred|5|10)\b|\b\d{1,3}\s?\/\s?(?:5|10)\b/i;
+const GRADE_TALK = /(?<!-)\bgrad(?:e|es|ed)\b|\b(?:\d|one|two|three|four|five|half|gold)(?:-|\s)stars?\b|\bstar rat(?:ed|ings?)\b|\b(?:top|high|full|good|low|passing) marks\b|\bout of (?:five|ten|a hundred|one hundred|5|10)\b|\b\d{1,3}\s?\/\s?(?:5|10)\b/i;
 const LETTER_GRADE = /\b(?:[Aa]n?|gets?|got|earn(?:s|ed)?|deserves?|is|at) (?:solid |strong |clear )?[ABCDF](?:[+-]|[- ](?:plus|minus))?(?![\w'’-])|\b[ABCDF](?:\+|[- ](?:plus|minus)\b)/;
 const statesARating = (text) => SCORE_TALK.test(text) || GRADE_TALK.test(text) || LETTER_GRADE.test(text);
 

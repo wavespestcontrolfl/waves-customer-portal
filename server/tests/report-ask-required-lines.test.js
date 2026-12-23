@@ -2877,6 +2877,18 @@ describe('no rating or grade of a lawn or plants, with or without a number (owne
     expect(screen(answer)).not.toBeNull();
   });
 
+  test('a plant name with "star" in it is not a rating', () => {
+    const data = { ...lawn, serviceLine: 'tree_shrub', reportV2: { techParagraph: 'We inspected the star jasmine by the driveway.' } };
+    expect(screen('We inspected the star jasmine by the driveway.', data)).toBeNull();
+    expect(screen('The star jasmine gets five stars.', data)).not.toBeNull();
+  });
+
+  test('a negated health line on the report does not ground the opposite claim', () => {
+    const withSummary = (summary) => ({ ...lawn, lawnAssessment: { ...lawn.lawnAssessment, snapshot: { summary }, customerSummary: null } });
+    expect(screen('Your lawn is healthy.', withSummary('Your lawn is not healthy.'))).toBe('health_claim');
+    expect(screen('Your lawn is healthy.', withSummary('Your lawn is healthy.'))).toBeNull();
+  });
+
   test('tree & shrub reports too; a pest report keeps its own words', () => {
     const answer = 'It gets an A.';
     expect(screen(answer, { ...lawn, serviceLine: 'tree_shrub' })).toBe('states_a_rating');

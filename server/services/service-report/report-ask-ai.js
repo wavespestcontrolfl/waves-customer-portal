@@ -1925,8 +1925,9 @@ const HEALTH_GOOD = ['healthy', 'good', 'great', 'excellent', 'thriving', 'lush'
 function contradictsHealth(text, facts) {
   const sheet = JSON.stringify([facts?.lawn_assessment, facts?.lawn_report, facts?.tree_shrub_report, facts?.findings, facts?.report_sections, facts?.waves_summary, facts?.visit_summary]).toLowerCase();
   // A sheet word grounds only the same dimension: "Color is poor" does not
-  // ground "Overall lawn health is poor" (Codex P1 #5964 r43).
-  const sheetClauses = sheet.split(/[.;!?"]+|\\n/).filter(Boolean);
+  // ground "Overall lawn health is poor" (Codex P1 #5964 r43). Nor does a negated
+  // one: "your lawn is not healthy" is no ground for "your lawn is healthy".
+  const sheetClauses = sheet.split(/[.;!?"]+|\\n/).filter((part) => part && !NEGATION_RE.test(part));
   return clausesOf(text).some((clause) => {
     const lower = clause.toLowerCase();
     if (!HEALTH_SUBJECT.test(lower) || UNCERTAIN_RE.test(lower)) return false;
