@@ -272,7 +272,8 @@ const INSPECTED_AREAS = [
 // was found and what the tech recommends are quoted, word for word, into the fields
 // the report does show. Dictation often runs them together: "tubes on the wall
 // recommend treating it" is split where the advice starts.
-const ADVICE_START = /(?=\b(?:(?:and|so|then|i|we)(?:['’]d)?\s+)*(?:recommend|suggest|advise)(?:ing)?\b)/i;
+// Never after a "not", which would turn "don't recommend" around.
+const ADVICE_START = /(?<!\b(?:not|never|no|cannot|\w+n['’]?t)\s+(?:\w+\s+)?)(?=\b(?:recommend|suggest|advise)(?:ing)?\b)/i;
 const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
 const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|galler(?:y|ies))\b/i;
 // Never quoted: what people said, how to get in, and claims the server refuses on a report.
@@ -282,7 +283,7 @@ const QUOTE_LIMIT = 600;
 const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
 function reportLines(note) {
   const parts = sentencesOf(note).flatMap((sentence) => sentence.split(ADVICE_START))
-    .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:and|so|then|i|we)?$/gi, '').trim())
+    .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:(?:and|so|then|i|we)(?:['’]d|\s+would)?\s*)*$/gi, '').trim())
     .filter((part) => part && !NOT_FOR_REPORT.test(part));
   const quote = (matches) => [...new Set(parts.filter(matches).map(asSentence))];
   return { found: quote((part) => SEEN.test(part) && !ADVICE.test(part)), advice: quote((part) => ADVICE.test(part)) };

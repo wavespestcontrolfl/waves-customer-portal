@@ -178,7 +178,10 @@ describe('termite inspection note and record', () => {
   test('what was found and what is recommended are quoted for the report, run together or not', () => {
     const lines = { found: ['Live tubes on the back garage wall.'], advice: ['Recommend a liquid treatment.'] };
     expect(readInspectionNote('Checked the garage. Live tubes on the back garage wall. Recommend a liquid treatment.')).toMatchObject(lines);
-    expect(readInspectionNote('live tubes on the back garage wall and I recommend a liquid treatment')).toMatchObject({ ...lines, advice: ['I recommend a liquid treatment.'] });
+    expect(readInspectionNote('live tubes on the back garage wall and I recommend a liquid treatment')).toMatchObject(lines);
+    expect(readInspectionNote('Live tubes on the back garage wall and we’d recommend a liquid treatment')).toMatchObject(lines);
+    // A "not" stays with its verb.
+    for (const no of ['I don’t recommend treating the attic', 'We do not really recommend treating the attic', 'Would not recommend treating the attic']) expect(readInspectionNote(`${no}.`).advice).toEqual([`${no}.`]);
     expect(readInspectionNote('Annual inspections recommended. Mulch should be pulled back.').advice).toEqual(['Annual inspections recommended.', 'Mulch should be pulled back.']);
     expect(readInspectionNote('Live tubes on the wall. Recommend treating.', new Set(['Recommend treating.']))).toMatchObject({ found: ['Live tubes on the wall.'], advice: [] });
     const record = (result) => inspectionFindings({ result, termite: 'Drywood', checkedAll: 'Yes', notChecked: '', notice: 'Yes', heard: { areas: [], ...lines } });
