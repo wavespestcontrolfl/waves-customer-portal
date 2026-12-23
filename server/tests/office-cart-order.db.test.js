@@ -251,6 +251,18 @@ const SKIP = !process.env.DATABASE_URL;
       expect((await row(id)).source).toBe('admin_order_screen');
     });
 
+    test('a picked branch is never dropped: refused when the choice is gone, kept when the store is bought by hand', async () => {
+      const [office, tech] = [await put(), await put(100, { source: 'tech_cart' })];
+      const ask = () => techCart.orderCart({ requestIds: [tech], techId: admin, techName: 'Sam Example', branchId: '9' });
+      delete process.env.SITEONE_BRANCHES;
+      await expect(techCart.orderOfficeCart({ requestIds: [office], shownCents: 20000, adminId: admin, branchId: '9' })).rejects.toMatchObject({ code: 'branch_unknown' });
+      await expect(ask()).rejects.toMatchObject({ code: 'branch_unknown' });
+      process.env.SITEONE_BRANCHES = branched.SITEONE_BRANCHES;
+      delete process.env.GATE_AUTO_ORDER_SITEONE;
+      await ask();
+      expect((await row(tech)).metadata.branchStoreId).toBe('9');
+    });
+
     test("a technician starts on their own branch, and the office's Approve keeps what they picked", async () => {
       await mockTrx('technicians').where({ id: admin }).update({ supply_store: 'SiteOne Sarasota' });
       const id = await put(600, { source: 'tech_cart' });

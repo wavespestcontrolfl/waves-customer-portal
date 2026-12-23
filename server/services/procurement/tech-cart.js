@@ -87,12 +87,12 @@ async function readPickup(storeIds, { supplyStore = null } = {}) {
   const vendor = (await db('vendors').whereIn('id', storeIds).select('id', 'name', 'code')).find((row) => adapterKeyFor(row) === 'siteone');
   return vendor ? { storeId: String(vendor.id), branches, usual: usualBranch(supplyStore) } : null;
 }
-// The branch that was tapped, or null for a store without a choice. A branch that is gone, or a page opened before there
-// was a choice, is refused: an order never goes to a branch nobody picked.
+// The branch that was tapped, or null for a store without a choice. A branch or a choice that is gone, or a page opened
+// before there was a choice, is refused: an order never goes to a branch nobody picked.
 async function pickedBranch(lines, branchId) {
   const pickup = await readPickup([lines[0].store?.id].filter(Boolean));
-  if (!pickup) return null;
-  if (!pickup.branches.some((branch) => branch.id === branchId)) throw refuse('Pick a branch and try again.', 'branch_unknown');
+  if (!pickup && !branchId) return null;
+  if (!pickup?.branches.some((branch) => branch.id === branchId)) throw refuse('Pick a branch and try again.', 'branch_unknown');
   return branchId;
 }
 
@@ -163,7 +163,7 @@ async function orderCart({ requestIds, techId, techName, branchId = null, now = 
   const scope = (query) => notAsked(inCart(query)).where('prr.created_by', techId);
   const lines = await priceShown({ ids: [...new Set(requestIds)], scope, now });
   const storeOrders = await portalOrders(lines);
-  const branch = storeOrders ? await pickedBranch(lines, branchId) : null;
+  const branch = storeOrders || branchId ? await pickedBranch(lines, branchId) : null;
   return db.transaction(async (trx) => {
     // One technician's orders are judged one at a time, so two taps never both see the same money left.
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`tech-cart:${techId}`]);
