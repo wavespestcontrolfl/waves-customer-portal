@@ -31,7 +31,7 @@ const {
   hideFrozenFindingsInScores, loadFrozenTechFindingsByRecord,
 } = require('./service-report/tree-shrub-tech-findings');
 const tsLighting = require('./tree-shrub-lighting');
-const { withoutScoreText, statesARating } = require('./service-report/report-without-scores');
+const { withoutScoreText, ratesAnything } = require('./service-report/report-without-scores');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const {
   validMonth: validWatchMonth, normalizeWatchSignals, watchListPromptBlock,
@@ -778,7 +778,11 @@ function mergePhotoComposites(composites = []) {
   for (const f of LEAF_SIGN_FIELDS.filter((field) => list.some((c) => c[field] != null))) {
     merged[f] = SEVERITY_REVERSE[Math.max(...list.map((c) => SEVERITY_INDEX[normalizeSeverity(c[f])]))];
   }
-  merged.observations = (list.map((c) => (c.observations || '').trim()).find(Boolean)) || '';
+  // The signs above are the worst of any photo, so a visit's paragraph comes from the photo that shows the most: a
+  // clean overview's "full and even" must not sit beside "bare stems". Photo ID keeps the first.
+  const shown = (c) => [...SEVERITY_SCORE_FIELDS, ...LEAF_SIGN_FIELDS].reduce((sum, f) => sum + SEVERITY_INDEX[normalizeSeverity(c[f])], 0);
+  const told = merged.thin_foliage ? [...list].sort((a, b) => shown(b) - shown(a)) : list;
+  merged.observations = (told.map((c) => (c.observations || '').trim()).find(Boolean)) || '';
   // GATE_TS_LIGHTING: `light` (the visit's) and `photo_lights` (each scored photo's,
   // in order). Absent while the gate is off or when no photo carried a read.
   Object.assign(merged, tsLighting.lightFromComposites(list));
@@ -925,7 +929,7 @@ function applyReviewDecisions(scores = {}, decisions = []) {
 }
 
 // The read's paragraph prints on the report, so it is kept only when it passes the customer copy screen and rates nothing.
-const printableObservations = (text) => (customerCopyViolations(text).length || statesARating(String(text || '')) ? '' : text || '');
+const printableObservations = (text) => (customerCopyViolations(text).length || ratesAnything(text || '') ? '' : text || '');
 
 // What a visit's row keeps of its read: the signs in words and the tech's decisions.
 // GATE_TS_LIGHTING: `light` carries the visit's light and each photo's (the signed preview's
@@ -1050,7 +1054,7 @@ async function previewTreeShrubAssessment({
   // photo (a vision call failed) and fall back to a server re-read of the full set.
   return {
     signs,
-    observations: mergedRaw.observations || '',
+    observations: printableObservations(mergedRaw.observations),
     scoredCount: composites.length,
     photoCount: photos.length,
     // GATE_TS_LIGHTING: each scored photo's light read; the route signs it, the

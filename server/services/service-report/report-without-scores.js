@@ -21,7 +21,7 @@ const SCORE_TALK = new RegExp([
 ].join('|'), 'i');
 // A sentence about one of the things we scored may keep a number only when it is a plain quantity: a time, a size, a
 // temperature, a date, a share of shade, a fertilizer grade. Any other number there reads as a score, so it goes.
-const SCORED_THING = /\b(?:density|weed (?:suppression|control)|colou?r|fungus control|thatch|stress|(?:turf|lawn|plant) health|condition|overall)\b/i;
+const SCORED_THING = /\b(?:density|fullness|vigor|weed (?:suppression|control)|colou?r|fungus control|thatch|stress|(?:turf|lawn|plant) health|condition|overall)\b/i;
 const NUMBER = '\\d+(?:[.,/]\\d+)?';
 const PLAIN_QUANTITY = new RegExp([
   '\\b\\d{1,2}-\\d{1,2}-\\d{1,2}\\b',
@@ -72,4 +72,7 @@ function dropLawnScores(lawnAssessment) {
   delete lawnAssessment.trend;
 }
 
-module.exports = { statesARating, withoutScoreSentences, withoutScoreText, dropLawnScores };
+// For a photo read's paragraph, which prints whole or not at all: a rating said either way, with a number or without.
+const ratesAnything = (text) => statesARating(text) || String(text).split(SENTENCE_BREAK).some(quotesAScore);
+
+module.exports = { ratesAnything, statesARating, withoutScoreSentences, withoutScoreText, dropLawnScores };
