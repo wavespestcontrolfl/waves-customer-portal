@@ -4,9 +4,7 @@ import { visitProductRates } from "../../lib/visit-product-rates";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { gallonsText, pickedFeetByStop, pickerFeet, shownFeetByStop, tankFills } from "../../lib/pest-tanks";
 import { IfSeenRow, Line, MUTED, RED, Row, Section, SoldRow, TankPicker, colorsFrom } from "./TreeShrubMixSheet";
-
 // A general pest stop as orders, like the tree & shrub one. The full product cards (`children`) stay one tap below.
-
 const SPOT_TANKS = [1, 4];
 
 function fillText(gallons) {

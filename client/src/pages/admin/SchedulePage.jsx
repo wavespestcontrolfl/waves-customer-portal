@@ -100,6 +100,7 @@ import VisitPhotoReview from "../../components/tech/VisitPhotoReview";
 import LawnPlanTab from "../../components/schedule/LawnPlanTab";
 import VisitProtocol from "../../components/admin/VisitProtocol";
 import { visitProductRates, visitProtocolForAsk } from "../../lib/visit-product-rates";
+import { shownFeetByStop } from "../../lib/pest-tanks";
 import JobCardLawnGrass from "../../components/schedule/JobCardLawnGrass";
 import TreeShrubMixSheet from "../../components/admin/TreeShrubMixSheet";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
@@ -14099,7 +14100,7 @@ export function CompletionPanel({
       return;
     }
     pestDefaultMixSeededRef.current = true;
-    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products), taurusYearly)
+    const rows = applyTaurusYearlyLimit(pestDefaultMixSelections(products, shownFeetByStop.get(service.id)), taurusYearly)
       .filter(({ product }) => !protocolCompletionDefaultsRemovedIds.includes(String(product.id)))
       .map(({ product, totalAmount }) => ({
       // A regular pest visit's seeded rows start on their area (owner

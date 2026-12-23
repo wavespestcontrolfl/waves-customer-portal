@@ -1,7 +1,5 @@
-// A general pest stop sprays outside from two tanks, one after the other (protocol approved 2026-12-02): Taurus SC on the
-// foundation, then, after a rinse or in a second tank, LESCO Crosscheck Plus on the 6 ft band. Each tank's gallons come from
-// the distance around the home at that label's own spray volume, rounded down to a quarter gallon. The Job tab, Waves AI and
-// the close-out all read these numbers.
+// A general pest stop sprays outside from two tanks (protocol approved 2026-12-02): Taurus SC on the foundation, then LESCO
+// Crosscheck Plus on the 6 ft band. The Job tab, Waves AI and the close-out all read these numbers.
 
 const TAURUS_FT_PER_GAL = 320; // label: 2 qt per 160 ft of foundation, 1 ft up and 1 ft out
 const BAND_FT = 6;
@@ -9,8 +7,7 @@ const BAND_GAL_PER_SQFT = 1.5 / 1000; // at 0.625 fl oz per gal this is 0.94 fl 
 const FULL_TANK = 4; // the FlowZone holds 4 gal: a bigger job is a second fill, never a double dose in one tank
 
 export const PER_GALLON = { taurus: 0.4, crosscheck: 0.625, surfactant: 0.0625 };
-// A home with no size on file. client/src/lib/pest-default-mix.js states the amounts it gives.
-export const DEFAULT_HOME_FEET = 240;
+export const DEFAULT_HOME_FEET = 240; // no size on file; pest-default-mix.js states the amounts it gives
 const PICKER_FEET = [150, 200, DEFAULT_HOME_FEET, 300, 400];
 
 const quarterDown = (gallons) => Math.max(0.25, Math.floor(gallons * 4 + 1e-9) / 4);

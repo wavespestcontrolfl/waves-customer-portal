@@ -3,7 +3,7 @@
  *
  * The close-out prefills each general-pest visit with three products at fixed
  * totals. That mix lives in client/src/lib/pest-default-mix.js (owner rulings
- * 2026-09-26, 2026-11-18, 2026-11-19, 2026-11-25, 2026-12-23) and the Vite bundle cannot
+ * 2026-09-26, 2026-11-18, 2026-11-19, 2026-11-25) and the Vite bundle cannot
  * import from the server, so this is a server copy of the same amounts and the
  * same identity rules. server/tests/pest-house-mix-drift.test.js reads the
  * client file and fails when the two differ; change both together.

@@ -275,7 +275,7 @@ const PEST_HOUSE_RATE_DEFAULT = 4;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
   const entry = PEST_DEFAULT_MIX.find((e) => e.pattern.test(name));
-  return entry ? entry.totalAmount : PEST_HOUSE_RATE_DEFAULT;
+  return product?.houseAmount ?? entry?.totalAmount ?? PEST_HOUSE_RATE_DEFAULT;
 }
 
 // The rate-prefill decision. Returns everything the caller needs to build

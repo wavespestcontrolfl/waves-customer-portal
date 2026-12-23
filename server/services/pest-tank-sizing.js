@@ -1,8 +1,4 @@
-/**
- * What sizes a pest stop's tank on the visit card: the home's square feet and perimeter, read by the close-out's own
- * loader so the Job tab and the close-out pick the same tank, and whether Taurus still fits its yearly label limit.
- * The card's page turns it into gallons and amounts (client/src/lib/pest-tank-plan.js).
- */
+// The home's size, read by the close-out's own loader so the Job tab and the close-out agree, and the Taurus yearly count.
 const db = require('../models/db');
 const logger = require('./logger');
 const { loadCloseoutDosageHints } = require('./closeout-dosage-hints');

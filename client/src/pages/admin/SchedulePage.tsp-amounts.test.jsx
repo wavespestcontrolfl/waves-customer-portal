@@ -8,6 +8,7 @@
 // row never snaps the pick back to fl oz. A rate is recorded only with a unit.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { shownFeetByStop } from '../../lib/pest-tanks';
 import { CompletionPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({
@@ -182,6 +183,17 @@ describe('tsp on the pest house seed', () => {
     expect(byId.surfactant).toMatchObject({ totalAmount: 0.125, amountUnit: 'fl_oz' });
     expect(byId.taurus).toMatchObject({ totalAmount: '4', amountUnit: 'oz' });
     expect(byId.crosscheck).toMatchObject({ totalAmount: 1.25, amountUnit: 'oz' });
+  });
+});
+
+describe('the pest house seed after the Job tab', () => {
+  it('opens on the size the Job tab showed for this stop', async () => {
+    shownFeetByStop.set(PEST_VISIT.id, 400);
+    try {
+      await mount(PEST_VISIT, HOUSE_MIX);
+      await waitFor(() => expect(document.querySelectorAll('input[placeholder="Total"]')).toHaveLength(3));
+      expect(HOUSE_MIX.map((product) => row(product.name).total.value)).toEqual(['0.5', '2.15', '0.208']);
+    } finally { shownFeetByStop.clear(); }
   });
 });
 

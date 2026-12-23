@@ -814,6 +814,16 @@ describe("default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29)
     ]);
   });
 
+  it("takes the amounts of the home the Job tab showed, with the starting rate on the same number", () => {
+    const selections = pestDefaultMixSelections(CATALOG, 400);
+    expect(selections.map((s) => [s.product.name, s.totalAmount])).toEqual([
+      ["Taurus SC", 0.5],
+      ["LESCO Crosscheck Plus", 2.15],
+      ["LESCO 90/10 Nonionic Surfactant", 0.208],
+    ]);
+    expect(resolveRatePrefill(selections[1].product, { applicationMethod: "perimeter_spray", serviceLine: "pest" }).rate).toBe(2.15);
+  });
+
   it("skips a missing entry instead of substituting another product", () => {
     expect(
       pestDefaultMixSelections(CATALOG.filter((p) => p.name !== "Taurus SC"))
