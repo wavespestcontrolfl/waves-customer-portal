@@ -15,7 +15,7 @@ describe('the record', () => {
   test('a trench job: ounces, strength, EPA number and feet are worked out', () => {
     const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '64' })], feet: '160', notice: 'Yes', heard: NOTHING };
     expect(termiteProducts(visit)).toEqual([{
-      productId: 'sc', applicationMethod: 'perimeter_spray', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal',
+      productId: 'sc', applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal',
       applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft',
     }]);
     expect(termiteFindings(visit)).toEqual({
@@ -26,7 +26,7 @@ describe('the record', () => {
 
   test('two products each keep their own numbers, and foam in a trench job is recorded as foam', () => {
     const visit = { work: 'trench', rows: [row(TERMIDOR, { gallons: '10' }), row(FOAM, { totalAmount: '20' })], feet: '25', notice: 'Yes', heard: NOTHING };
-    expect(termiteProducts(visit).map((p) => [p.applicationMethod, p.totalAmount, p.areaValue])).toEqual([['perimeter_spray', 8, 25], ['foam', 20, undefined]]);
+    expect(termiteProducts(visit).map((p) => [p.applicationMethod, p.totalAmount, p.areaValue])).toEqual([['soil_drench', 8, 25], ['foam', 20, undefined]]);
     expect(termiteFindings(visit)).toMatchObject({
       percent_solution: '0.06% (Termidor SC); 0.005% (Termidor Foam)', epa_registration: '7969-210 (Termidor SC); 499-563 (Termidor Foam)',
       gallons_or_amount: '10 gal; 20 fl oz Termidor Foam',

@@ -16,9 +16,10 @@ export const TERMITE_FINDINGS_TYPE = 'termite_treatment';
 export const isTermiteShortFormKey = (key) => Object.hasOwn(shortForm.serviceKeys, String(key || ''));
 
 // The work, as the tech taps it. `method` is the typed form's treatment_method,
-// `application` the way a product with no way of its own went down.
+// `application` the way a product with no way of its own went down
+// (trench and rod is a soil treatment, as the termite protocol records it).
 export const WORK_CHOICES = [
-  { value: 'trench', label: 'Trench or rod', method: 'Trenching', application: 'perimeter_spray' },
+  { value: 'trench', label: 'Trench or rod', method: 'Trenching', application: 'soil_drench' },
   { value: 'foam', label: 'Foam or drill', method: 'Foam / void injection', application: 'foam' },
   { value: 'spot', label: 'Spot treatment', method: 'Spot treatment', application: 'spot_treatment' },
   { value: 'wood', label: 'Wood treatment', method: 'Wood treatment', application: 'wood_spray' },
@@ -113,7 +114,7 @@ export function termiteProducts({ work, rows, feet, heard }) {
       ...(row.info.kind === 'mix' ? { rate: row.info.ozPerGal, rateUnit: 'fl_oz/gal' } : {}),
       applicationArea: heard.areas.join(', '),
       targets: known ? [heard.termite] : [],
-      ...(applicationMethod === 'perimeter_spray' ? { areaValue: Number(feet), areaUnit: 'linear_ft' } : {}),
+      ...(applicationMethod === 'soil_drench' ? { areaValue: Number(feet), areaUnit: 'linear_ft' } : {}),
     };
   });
 }

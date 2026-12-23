@@ -99,10 +99,10 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
-const complete = (f, values) => require('../services/complete-scheduled-service').completeScheduledService({
+const complete = (f, values, products = []) => require('../services/complete-scheduled-service').completeScheduledService({
   serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
   body: {
-    visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products: [], completionPhotos: [], customerInteraction: 'not_home', techTips: [],
+    visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products, completionPhotos: [], customerInteraction: 'not_home', techTips: [],
     structuredFindings: { type: 'termite_treatment', values }, sendCompletionSms: false, requestReview: false,
   },
 });
@@ -134,7 +134,13 @@ postgres('the termite treatment short form, through the real completion', () => 
       expect((await complete(f, trench)).status).toBe(422);
       expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft', posted_notice: 'No' })).status).toBe(400);
       expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
-      expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft' })).status).toBe(200);
+      const product = await mockPg('products_catalog').where({ name: 'Termidor SC' }).first('id');
+      const row = { productId: product.id, applicationMethod: 'soil_drench', totalAmount: 51.2, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal', applicationArea: '', targets: [], areaValue: 160, areaUnit: 'linear_ft' };
+      expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft' }, [row])).status).toBe(200);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first('id');
+      const [stored] = await mockPg('service_products').where({ service_record_id: record.id });
+      expect(stored).toMatchObject({ application_method: 'soil_drench', area_unit: 'linear_ft' });
+      expect([Number(stored.total_amount), Number(stored.area_value ?? stored.linear_ft)]).toEqual([51.2, 160]);
     } finally { await cleanup(f); }
   });
 });
