@@ -2164,34 +2164,16 @@ export default function DispatchPageV2({
         onCompleted={finishRoutedSheet}
         {...routedSheetProps}
       />
-      {lawnFastService && (
-        <FastCompleteLawnSheet
-          key={lawnFastService.id}
-          service={lawnSheetService(lawnFastService)}
-          request={adminFetch}
-          operatorId={fastCompleteOperatorId}
-          onClose={closeFastSheet(setLawnFastService)}
-          onCompleted={(response) => {
-            // Same bookkeeping a CompletionPanel completion runs: flip the
-            // row to completed, invalidate the mobile week cache, stage the
-            // payment handoff for an unpaid invoice, refetch.
-            const service = lawnFastService;
-            setLawnFastService(null);
-            applyCompletionResult(service.id, response, null, service);
-            void fetchSchedule(date, { silent: true });
-          }}
-          onFullForm={() => {
-            const service = lawnFastService;
-            setLawnFastService(null);
-            handleComplete(service, { fullForm: true });
-          }}
-          // Details opens the appointment details sheet over this visit; the fast
-          // sheet stays mounted (suspended) so its entries survive, and comes back
-          // when Details closes (owner 2026-10-09).
-          onViewDetails={() => setDetailService(lawnFastService)}
-          suspended={!!detailService}
-        />
-      )}
+      <RoutedFastSheet
+        {...routedSheetProps}
+        sheet={FastCompleteLawnSheet}
+        sheetService={lawnSheetService}
+        row={lawnFastService}
+        setRow={setLawnFastService}
+        onClose={closeFastSheet(setLawnFastService)}
+        onViewDetails={() => setDetailService(lawnFastService)}
+        onCompleted={finishRoutedSheet}
+      />
       {assessmentFastService && (
         <FastCompleteAssessmentSheet
           key={assessmentFastService.id}
