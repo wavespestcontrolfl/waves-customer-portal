@@ -2496,9 +2496,8 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     ...addons.map((addon) => ({ name: addon.name, serviceKey: addon.serviceKey, isAddon: true, procedure: addon.procedure, lines: lines.filter((l) => l.source === addon.name) })),
   ];
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);
-  applyPestBand(procedureEntries, pestSizing);
   // One entry per catalog product: a host's line and an add-on's line of the same product are two cards, one spray check.
-  const products = mergeSprayCheckProducts([...new Map(lines.map((l) => [l.product.id, l.product])).values()], procedureEntries, catalog);
+  const products = mergeSprayCheckProducts([...new Map(lines.map((l) => [l.product.id, l.product])).values()], withTestedPestBand(procedureEntries, pestSizing), catalog);
   // Limits are judged from the appointment start (now once the window has
   // begun): a 3 pm stop opened at 8 am is checked against the 3 pm hours.
   const labelSources = await checkReviewedWeatherSources(products);
@@ -3268,8 +3267,9 @@ function attachMixCalibrationWarnings(entries, tank, rig, systems = []) {
 }
 
 // A pest visit's band rows at the sprayer's tested output. No size on the card (another service) changes nothing.
-function applyPestBand(entries, { pestSizing } = {}) {
+function withTestedPestBand(entries, { pestSizing } = {}) {
   for (const entry of entries) mapProcedureMixRates(entry, (row) => bandMixRow(row, pestSizing?.pestBand));
+  return entries;
 }
 
 function mergeSprayCheckProducts(lineProducts, entries, catalog) {
