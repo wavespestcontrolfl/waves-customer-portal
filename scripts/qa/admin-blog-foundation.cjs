@@ -404,31 +404,13 @@ async function main() {
         "post-17",
         `editor bookmark at ${width}`,
       );
-      const statusDot = page.locator('[data-qa="blog-status-dot"]').first();
-      await statusDot.waitFor();
-      const statusDotStyle = await statusDot.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
-        return {
-          width: box.width,
-          height: box.height,
-          radius: style.borderRadius,
-        };
-      });
       assert.equal(
-        statusDotStyle.width,
-        5,
-        `status dot width in editor at ${width}`,
+        await page.locator('[data-qa="blog-status"]').innerText(),
+        "Draft",
+        `status in editor at ${width}`,
       );
-      assert.equal(
-        statusDotStyle.height,
-        5,
-        `status dot height in editor at ${width}`,
-      );
-      assert.ok(
-        statusDotStyle.radius === "50%" || statusDotStyle.radius === "999px",
-        `status dot shape in editor at ${width}`,
-      );
+      for (const label of ["Title", "Keyword", "City", "Tag", "Meta description", "Post content"])
+        assert.equal(await page.getByLabel(label, { exact: true }).count(), 1, `${label} at ${width}`);
       await capture("editor");
       await titleInput.fill("Edited synthetic guide");
       await Promise.all([

@@ -112,6 +112,35 @@ describe("Blog editor keeps unsaved edits (BLOG-06)", () => {
   });
 });
 
+describe("Blog editor fields", () => {
+  it("saves each edited detail and flags a meta description that is too short", async () => {
+    let saved;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      saved = JSON.parse(options.body);
+      return json({ post: { ...basePost, ...saved } });
+    };
+    await openEditor(basePost);
+    const edits = {
+      Title: "New title", Keyword: "new keyword", Tag: "Ants",
+      "Meta description": "Too short", "Post content": "New body text",
+    };
+    for (const [label, value] of Object.entries(edits)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    expect(screen.getByLabelText("City")).toHaveAttribute("readonly");
+    expect(screen.getByText(/^9 characters/)).toHaveClass("text-alert-fg");
+    expect(screen.getByText("3 words")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved).toMatchObject({
+        title: "New title", keyword: "new keyword", tag: "Ants",
+        meta_description: "Too short", content: "New body text",
+      }),
+    );
+  });
+});
+
 describe("Blog editor failures are visible (BLOG-11)", () => {
   it("a failed status refresh says so", async () => {
     routes["POST /api/admin/content/blog/post-17/refresh-astro"] = () =>
