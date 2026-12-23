@@ -1616,7 +1616,7 @@ const TRIGGER_REGISTRY = {
       };
     },
   },
-  // The owner's 7 PM open-visit nudge as a phone banner (owner 2026-11-04 "banner"): the same words
+  // The owner's evening open-visit nudge as a phone banner (owner 2026-11-04 "banner"): the same words
   // the text carries, a tap opens the tech close-out page. services/tech-open-visit-nudge.js sends it pushOnly to the owner's
   // own admin user, so it writes no bell row (rule: fyi) and the owner can switch it off in Push Settings. p = { headline,
   // lines: [visit line], day }; the nudge module builds the words (customer first name + last initial only).

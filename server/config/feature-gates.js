@@ -3984,15 +3984,11 @@ const gates = {
   // GATE_TAP_SAVE_CARD: dark by default (owner ruling 2026-11-02). Gates POST /api/stripe/terminal/save-card-handoff only; a minted token finishes even if the gate is turned off mid-flow.
   tapSaveCard: process.env.GATE_TAP_SAVE_CARD === 'true',
 
-  // Tech open-visit nudge (owner ask 2026-09-28: "just do an afternoon
-  // nudge, at 7 pm" — ~1/3 of visits a week sit open past their day because
-  // nothing reminds the tech to tap Complete). ON: one 7 PM ET text
-  // (services/tech-open-visit-nudge.js, scheduler.js daily cron) to each
-  // assignable technician who still has a pending/confirmed/en_route/on_site
-  // visit scheduled for today, at most once per technician per ET day. OFF
-  // unless exactly 'true', dev AND prod; unset is the kill switch. The
-  // service reads process.env directly (strict '==='), so a flip needs no
-  // redeploy; this entry is for logGateStatus.
+  // Tech open-visit nudge (owner 2026-09-28; owner 2026-12-23, "more precision"): one evening reminder per technician
+  // about visits still open, sent once the truck is parked and no stop is left (services/tech-open-visit-nudge.js,
+  // evening-nudge-timing.js). The free card, push and owner banner are always on. ON: the owner also gets one paid
+  // text when no phone took the banner. OFF unless exactly 'true', dev AND prod; the service reads process.env
+  // directly, so a flip needs no redeploy; this entry is for logGateStatus.
   techOpenVisitNudge: process.env.GATE_TECH_OPEN_VISIT_NUDGE === 'true',
 
   opsDigestsInApp: gateEnvValue('GATE_OPS_DIGESTS_IN_APP'),
