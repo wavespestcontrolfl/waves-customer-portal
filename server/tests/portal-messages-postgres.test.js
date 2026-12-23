@@ -101,7 +101,9 @@ maybeDescribe('portal messages (live Postgres)', () => {
   let PushService;
   let portalAskPush;
 
-  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  // No number twice in a run: a "corrected" phone that repeats the customer's own is no correction, and the text goes.
+  let nextPhone = 1000 + Math.floor(Math.random() * 1000);
+  const phone = () => `+1941555${nextPhone++}`;
   const actor = { technicianId: null, role: 'admin' };
 
   async function customer(first = 'Pat') {
