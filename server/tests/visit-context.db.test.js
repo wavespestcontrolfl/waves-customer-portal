@@ -5,7 +5,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('crypto');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 
-const suite = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const suite = SKIP ? describe.skip : describe;
 const daysAgo = (n) => new Date(Date.now() - n * 86400000);
 
 suite('visitContextFacts on the real schema', () => {
@@ -18,7 +19,12 @@ suite('visitContextFacts on the real schema', () => {
     db = require('../models/db');
     logger = require('../services/logger');
     ({ visitContextFacts } = require('../services/visit-context'));
-  });
+    // The service loads these on first use. Loaded here, a cold start does not count against the first test's time.
+    for (const name of ['context-aggregator', 'tech-visit-texts', 'visit-customer-asked', 'visit-loops-facts', 'call-commitments',
+      'sms-operational-actions', 'reservice-office-only', 'reservice-property-scope', 'service-report/visit-property-scope']) {
+      require(`../services/${name}`);
+    }
+  }, 60000);
   beforeEach(() => logger.warn.mockClear());
   afterEach(() => expect(logger.warn).not.toHaveBeenCalled());
   afterAll(async () => {
