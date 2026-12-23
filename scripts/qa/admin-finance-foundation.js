@@ -74,6 +74,7 @@ const pnl = {
     ],
     total: 100,
   },
+  deductions: { mileage: 0, depreciation: 0, total: 0 },
   netIncome: 4800,
   netMargin: 0.96,
   vehicleDeductionMethod: null,

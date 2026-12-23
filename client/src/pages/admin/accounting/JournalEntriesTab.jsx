@@ -376,8 +376,7 @@ export default function JournalEntriesTab({ onChanged }) {
 
   useEffect(() => {
     // Only new typing goes back to page one: on opening, this undid a quick tap on Next page.
-    if (search.trim() === term) return undefined;
-    const timer = setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
+    const timer = search.trim() !== term && setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
     return () => clearTimeout(timer);
   }, [search, term]);
 
