@@ -272,8 +272,14 @@ const INSPECTED_AREAS = [
 // was found and what the tech recommends are quoted, word for word, into the fields
 // the report does show. Dictation often runs them together: "tubes on the wall
 // recommend treating it" is split where the advice starts.
-// Never after a "not", which would turn "don't recommend" around.
-const ADVICE_START = /(?<!\b(?:not|never|no|cannot|\w+n['’]?t)\s+(?:\w+\s+)?)(?=\b(?:recommend|suggest|advise)(?:ing)?\b)/i;
+// A sentence with any "not" or "if" before the verb stays whole, and so does "to recommend":
+// cutting its opening could turn the advice around.
+const ADVICE_START = /(?=\b(?:recommend|suggest|advise)(?:ing)?\b)/i;
+const QUALIFIED = /n['’]?t\b|\b(?:nothing|nobody|neither|nor|hardly|rarely|unless|until|when|before|after|stop\w*|declin\w*|refus\w*|instead|to\s*$)/i;
+function splitAdvice(sentence) {
+  const [before, ...advice] = sentence.split(ADVICE_START);
+  return DENIED_BEFORE.test(before) || QUALIFIED.test(before) ? [sentence] : [before, advice.join('')];
+}
 const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
 const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|infestations?|galler(?:y|ies))\b/i;
 // Words the server's customer-copy screen (customerCopyViolations) refuses on a report. A
@@ -285,7 +291,7 @@ const QUOTE_LIMIT = 600;
 
 const asSentence = (text) => `${text[0].toUpperCase()}${text.slice(1)}.`;
 function reportLines(note) {
-  const parts = sentencesOf(note).flatMap((sentence) => sentence.split(ADVICE_START))
+  const parts = sentencesOf(note).flatMap(splitAdvice)
     .map((part) => part.trim().replace(/^(?:(?:and|so|then)\s+)+|[\s,]+(?:(?:and|so|then|i|we)(?:['’]d|\s+would)?\s*)*$/gi, '').trim())
     .filter((part) => part && !NOT_FOR_REPORT.test(part));
   const quote = (matches) => [...new Set(parts.filter((part) => matches(part) && !REFUSED_WORDS.test(part)).map(asSentence))];
