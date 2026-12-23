@@ -8391,8 +8391,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
         {activeSection === "job_card" && jobCardEnabled ? (
           <JobCardTab
             card={jobCard} customerId={service.customerId}
-            loading={jobCardLoading}
-            error={jobCardError}
+            loading={jobCardLoading} error={jobCardError}
             D={D} onInfoChanged={rereadCard} pestSize={pestSize}
             grassBox={{ customerId: service.customerId, turf: lawnContext.turf, onSaved: onLawnGrassSaved }}
             lawn={isLawn ? {
