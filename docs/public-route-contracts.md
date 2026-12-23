@@ -4870,15 +4870,9 @@ Every code path that reads the visit assessment gate for this rule
    pass no `lawnLighting` opt-in, read nothing and treat both lights as unknown;
    an unreadable run is unknown light (fewer sentences, never a claim).
 4. `server/services/service-report/report-copy-context.js` (the report WRITER's
-   grounding): while the lawn writer is
-   generating a report's text, the "LAWN ASSESSMENT" score line's color health
-   change against the prior visit ("+N vs <date>") is given to the model only when
-   both visits' stored light is compatible AND the move is 8 points or more;
-   otherwise the writer sees today's color score alone. The other categories keep
-   their changes. This changes only the INPUT of newly generated report text (new
-   visits, and regenerations); text already generated and frozen on a visit is
-   untouched, and the public route serves stored text as before. It adds one run
-   read and one photo read to generation, not to any public route.
+   grounding): RETIRED 2026-12-23. The writer is given no lawn score or score change
+   (owner 2026-12-22: no lawn or tree scores), so this step reads nothing. Text
+   already generated and frozen on a visit is untouched.
 5. `server/services/service-report/report-data.js` (the trend): the report's
    "Color & Vigor" trend, `reportV2.trends.color` (rendered by `LawnTrends` in
    `client/src/components/report/lawnV2/LawnReportV2.jsx`, "Latest reading /
