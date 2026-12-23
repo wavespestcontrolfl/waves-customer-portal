@@ -108,6 +108,7 @@ function bodyFor(url, method) {
     return { post };
   if (url.pathname === "/api/admin/content/blog/post-17" && method === "GET")
     return { post };
+  if (url.pathname === "/api/admin/content/blog/missing") return {};
   if (url.pathname === "/api/admin/usage/track") return { ok: true };
   return null;
 }
@@ -132,7 +133,7 @@ function visibleTypography() {
 function tokenViolations() {
   const visible = (node) =>
     node.getClientRects().length > 0 && !node.closest("[hidden], [inert]");
-  const scope = document.querySelector(".admin-blog-token-scope");
+  const scope = document.querySelector("#root");
   const variables = getComputedStyle(scope);
   const probe = document.createElement("span");
   scope.append(probe);
@@ -151,7 +152,7 @@ function tokenViolations() {
     return palette.has(value) || (rgb && Math.max(...rgb) - Math.min(...rgb) <= 12);
   };
   const failures = [];
-  for (const node of document.querySelectorAll(".admin-blog-token-scope *")) {
+  for (const node of scope.querySelectorAll("*")) {
     if (!visible(node)) continue;
     const style = getComputedStyle(node);
     for (const property of [
@@ -226,7 +227,7 @@ function buttonContrastViolations() {
     return (light + 0.05) / (dark + 0.05);
   };
 
-  return [...document.querySelectorAll(".admin-blog-token-scope button")]
+  return [...document.querySelectorAll("#root button")]
     .filter((node) => node.getClientRects().length > 0)
     .map((node) => {
       const style = getComputedStyle(node);
@@ -332,7 +333,11 @@ async function main() {
         await waitForFonts(page);
         await page.evaluate(() =>
           Promise.allSettled(
-            document.getAnimations().map((animation) => animation.finished),
+            // A scroll-linked fade (the phone tab strip) never finishes.
+            document
+              .getAnimations()
+              .filter((animation) => animation.timeline === document.timeline)
+              .map((animation) => animation.finished),
           ),
         );
         assert.ok(
@@ -400,30 +405,27 @@ async function main() {
         "post-17",
         `editor bookmark at ${width}`,
       );
-      const statusDot = page.locator('[data-qa="blog-status-dot"]').first();
-      await statusDot.waitFor();
-      const statusDotStyle = await statusDot.evaluate((node) => {
-        const box = node.getBoundingClientRect();
-        const style = getComputedStyle(node);
-        return {
-          width: box.width,
-          height: box.height,
-          radius: style.borderRadius,
-        };
-      });
       assert.equal(
-        statusDotStyle.width,
-        5,
-        `status dot width in editor at ${width}`,
+        await page.locator('[data-qa="blog-status"]').innerText(),
+        "Draft",
+        `status in editor at ${width}`,
       );
-      assert.equal(
-        statusDotStyle.height,
-        5,
-        `status dot height in editor at ${width}`,
-      );
-      assert.ok(
-        statusDotStyle.radius === "50%" || statusDotStyle.radius === "999px",
-        `status dot shape in editor at ${width}`,
+      for (const label of [
+        "Title", "Keyword", "City", "Tag", "Meta description", "Post content",
+        "Author", "Technical reviewer", "Technical review date", "Fact-check date",
+        "Category", "Post type", "Hero image alt text",
+      ])
+        assert.equal(await page.getByLabel(label, { exact: true }).count(), 1, `${label} at ${width}`);
+      assert.deepEqual(
+        await page.locator(".ui-card").evaluateAll((cards) =>
+          cards.flatMap((card) =>
+            [...card.querySelectorAll("input,select,textarea,button")]
+              .filter((node) => node.getBoundingClientRect().right > card.getBoundingClientRect().right)
+              .map((node) => node.outerHTML.slice(0, 80)),
+          ),
+        ),
+        [],
+        `field past its card in editor at ${width}`,
       );
       await capture("editor");
       await titleInput.fill("Edited synthetic guide");
@@ -442,6 +444,25 @@ async function main() {
         0,
         `Generate tab still shown at ${width}`,
       );
+
+      const draft = { ...post };
+      const site = { astro_pr_number: 42, astro_branch_name: "content/blog-synthetic-termite-guide", astro_preview_url: "https://preview.invalid/p", astro_live_url: "https://live.invalid/p", optimization_suggestions: {
+        suggested_title: "Synthetic better title", suggested_meta: "Synthetic better description of a termite guide.", suggested_keyword: "synthetic termite signs",
+        seo_improvements: ["Add a synthetic comparison table", "Answer one more synthetic question"],
+        missing_internal_links: [{ anchor_text: "synthetic termite help", url: "wavespestcontrol.com/termite-control-venice-fl/" }], estimated_new_score: 88,
+      } };
+      for (const [status, button] of [["pr_open", "Approve & Go Live"], ["live", "Unpublish"], ["publish_failed", "Retry"]]) {
+        Object.assign(post, site, { astro_status: status, astro_publish_error: status === "publish_failed" ? "Synthetic build error" : null });
+        await page.goto(`${server.baseUrl}/qa-blog?post=post-17`, { waitUntil: "domcontentloaded" });
+        await page.getByRole("button", { name: button, exact: true }).waitFor();
+        await capture(`publish-${status}`);
+      }
+      for (const key of Object.keys(post)) delete post[key];
+      Object.assign(post, draft);
+      await page.goto(`${server.baseUrl}/qa-blog?post=missing`, { waitUntil: "domcontentloaded" });
+      await page.getByRole("alert").waitFor();
+      await capture("load-error");
+      await page.goto(`${server.baseUrl}/qa-blog?tab=posts`, { waitUntil: "domcontentloaded" });
 
       // Audit remains available by deep link only.
       assert.equal(await blogNav.getByRole("button", { name: "Audit" }).count(), 0);

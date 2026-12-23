@@ -271,6 +271,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/schedule` | admin-schedule |
 | POST | `/api/admin/schedule/:id/access-flags/:questionId` | admin-schedule |
 | GET | `/api/admin/schedule/:id/card-request` | admin-schedule |
+| GET | `/api/admin/schedule/:id/checkout-services` | admin-schedule |
 | GET | `/api/admin/schedule/:id/estimate-source` | admin-schedule |
 | POST | `/api/admin/schedule/:id/hold` | admin-schedule |
 | GET | `/api/admin/schedule/:id/home-note` | admin-schedule |
@@ -282,6 +283,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/schedule/:id/prepay-switch` | admin-schedule |
 | GET | `/api/admin/schedule/:id/prepay-switch/status` | admin-schedule |
 | POST | `/api/admin/schedule/:id/prepay-switch/undo` | admin-schedule |
+| PUT | `/api/admin/schedule/:id/price` | admin-schedule |
 | GET | `/api/admin/schedule/:id/series-summary` | admin-schedule |
 | PUT | `/api/admin/schedule/:id/status` | admin-schedule |
 | GET | `/api/admin/schedule/:id/visit-brief` | admin-schedule |
@@ -361,6 +363,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/knowledge/query` | tech-knowledge |
 | GET | `/api/tech/knowledge/reference` | tech-knowledge |
 | GET | `/api/tech/knowledge/species-photos/:id` | tech-knowledge |
+| GET | `/api/tech/knowledge/species/:slug` | tech-knowledge |
 | POST | `/api/tech/lawn-diagnostic` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/lead` | tech-lawn-diagnostic |
 | POST | `/api/tech/lawn-diagnostic/:id/send` | tech-lawn-diagnostic |
@@ -486,6 +489,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/communications/call` | admin-communications |
 | POST | `/api/admin/communications/conversations/triage` | admin-communications |
 | GET | `/api/admin/leads/followup-queue` | admin-leads |
+| POST | `/api/admin/leads/followup-queue/dismiss` | admin-leads |
 | PUT | `/api/admin/notifications/:id/done` | admin-notifications |
 | GET | `/api/admin/portal-inbox` | admin-portal-inbox |
 | GET | `/api/admin/portal-inbox/messages/:id` | admin-portal-inbox |

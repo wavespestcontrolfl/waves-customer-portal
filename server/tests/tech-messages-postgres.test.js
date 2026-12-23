@@ -1,7 +1,7 @@
 /**
  * A technician's Messages against live Postgres, through the real routes: with "Can use office messages" off, only
  * their own route and no calls; with it on, every customer, unknown numbers, calls, voicemail, Portal, Queue and
- * promises, while texts and portal items about bills, job applicants and admin-only actions stay closed. Every row
+ * promises, while texts and portal items with card details, job applicants and admin-only actions stay closed. Every row
  * is synthetic and removed afterwards. It refuses any database but a private QA one or CI's.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'tech-messages-postgres-only';
@@ -29,7 +29,7 @@ jest.mock('../services/call-bridge', () => ({ ...jest.requireActual('../services
 afterAll(async () => { if (!SKIP) await require('../models/db').destroy(); });
 
 maybeDescribe('a technician in Messages (live Postgres)', () => {
-  // Letters only: a tag of eight digits reads as a card number, and every text it is on is hidden as billing.
+  // Letters only: a tag of eight digits reads as a card number, and every text it is on is hidden.
   const RUN = randomUUID().slice(0, 8).replace(/\d/g, (digit) => 'ghijklmnop'[digit]);
   const made = []; // [table, id], removed newest first
   const at = {};
@@ -78,7 +78,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     at.unknownThread = await thread(null, at.unknownPhone, [['inbound', 'Do you treat for roaches?']]);
     at.billPhone = phone();
     at.bill = await add('customers', { first_name: 'Bill', last_name: RUN, phone: at.billPhone });
-    at.billThread = await thread(at.bill.id, at.billPhone, [['inbound', 'My credit card was charged twice'], ['inbound', 'Also wasps by the door']]);
+    at.billThread = await thread(at.bill.id, at.billPhone, [['inbound', 'My card is 4242 4242 4242 4242'], ['inbound', 'Also wasps by the door'], ['outbound', 'Your invoice for $187.25 is ready', 'invoice']]);
     at.applicantPhone = phone();
     await add('job_applications', { status: 'new', contact_snapshot: JSON.stringify({ phone: at.applicantPhone }) });
     at.otherCall = await call({ customer_id: at.other.id, from_phone: at.other.phone, metadata: JSON.stringify({
@@ -87,7 +87,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     at.applicantCall = await call({ from_phone: at.applicantPhone });
     at.promise = await add('call_commitments', { call_log_id: at.otherCall.id, commitment_key: `k-${RUN}`, party: 'waves', kind: 'callback', description: `Call back ${RUN}`, evidence: JSON.stringify([{ quote: 'please call me' }]) });
     at.request = await add('service_requests', { customer_id: at.other.id, category: 'general', subject: `Wasps ${RUN}`, description: 'By the door', status: 'new' });
-    at.billRequest = await add('service_requests', { customer_id: at.bill.id, category: 'billing', subject: `Refund ${RUN}`, description: 'My payment was charged twice', status: 'new' });
+    at.billRequest = await add('service_requests', { customer_id: at.bill.id, category: 'billing', subject: `Refund ${RUN}`, description: 'My card is 4242 4242 4242 4242', status: 'new' });
 
     const express = require('express');
     const app = express();
@@ -115,7 +115,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
 
   const bodies = (res) => (res.body.messages || []).map((m) => m.body).filter((b) => b?.includes(RUN)).join('|');
 
-  test('texts: own route with the switch off, everyone with it on, never a billing text', async () => {
+  test('texts: own route with the switch off, everyone with it on, never card details', async () => {
     const off = bodies(await hit('off', 'GET', '/comms/log?limit=200'));
     expect(off).toContain('Ants are back');
     expect(off).not.toMatch(/gate code|roaches|wasps/);
@@ -124,10 +124,17 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(bodies(on)).toMatch(/gate code/);
     expect(bodies(on)).toMatch(/roaches/);
     expect(bodies(on)).toMatch(/wasps/);
-    expect(bodies(on)).not.toMatch(/charged twice/);
+    expect(bodies(on)).not.toMatch(/4242/);
+    expect(bodies(on)).toMatch(/Your invoice for \$187\.25/);
     const closed = (id) => on.body.messages.find((m) => m.customerId === id)?.profileClosed;
     expect([closed(at.mine.id), closed(at.other.id)]).toEqual([false, true]);
-    expect(bodies(await hit('admin', 'GET', '/comms/log?limit=200'))).toMatch(/charged twice/);
+    expect(bodies(await hit('admin', 'GET', '/comms/log?limit=200'))).toMatch(/4242/);
+    // The Needs you tab asks when each wait began; the ordinary list does not carry it.
+    const waiting = async (extra) => (await hit('on', 'GET', `/comms/log?needsResponse=true&excludeHandled=true&limit=200${extra}`)).body.messages.filter((m) => m.responseNeedsResponse);
+    const timed = await waiting('&waits=true');
+    expect(timed.length).toBeGreaterThan(0);
+    for (const m of timed) expect(new Date(m.waitingSince) <= new Date(m.createdAt)).toBe(true);
+    expect((await waiting('')).every((m) => m.waitingSince === undefined)).toBe(true);
   });
 
   test('the recipient search finds every customer only with the switch on, and never lists the whole base', async () => {
@@ -138,37 +145,37 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(await names('on', `search=${RUN}&limit=100`)).toEqual([at.mine.id]);
   });
 
-  test('Done is refused while a billing text waits, reading leaves that text unread, and another thread closes', async () => {
+  test('Done is refused while a text with card details waits, reading leaves that text unread, and another thread closes', async () => {
     const ids = { conversationIds: [at.billThread.conv.id], contactPhone: at.billPhone, action: 'done' };
     expect((await hit('off', 'POST', '/comms/conversations/triage', ids)).status).toBe(403);
     expect((await hit('on', 'POST', '/comms/conversations/triage', ids)).status).toBe(409);
-    // The billing text can also sit on another line of the same phone.
+    // The hidden text can also sit on another line of the same phone.
     const second = await thread(at.bill.id, at.billPhone, [['inbound', 'Thanks']], '+19413187612');
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...ids, conversationIds: [second.conv.id] })).status).toBe(409);
 
     // Or in a thread kept under another number, where only the text itself names this phone.
     const shared = phone();
     const plain = await thread(null, shared, [['inbound', 'See you then']]);
-    const apart = await thread(null, phone(), [['inbound', 'My credit card was charged twice']], '+19413187612');
+    const apart = await thread(null, phone(), [['inbound', 'My card is 4242 4242 4242 4242']], '+19413187612');
     await db('messages').where({ id: apart.rows[0].id }).update({ metadata: JSON.stringify({ sms_contact_phone: shared }) });
     expect((await hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [plain.conv.id], contactPhone: shared, action: 'done' })).status).toBe(409);
     expect(await isRead(apart.rows[0])).toBe(false);
 
-    // Two people text in one thread: a bill from one does not hold the other's texts open.
+    // Two people text in one thread: card details from one do not hold the other's texts open.
     const [payer, neighbor] = [phone(), phone()];
-    const both = await thread(null, payer, [['inbound', 'My credit card was charged twice'], ['inbound', 'The gate is open']], '+19413187612');
+    const both = await thread(null, payer, [['inbound', 'My card is 4242 4242 4242 4242'], ['inbound', 'The gate is open']], '+19413187612');
     await db('messages').where({ id: both.rows[1].id }).update({ metadata: JSON.stringify({ sms_contact_phone: neighbor }) });
     const theirs = { conversationIds: [both.conv.id], action: 'done', readBefore: new Date().toISOString() };
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: payer })).status).toBe(409);
     expect((await hit('on', 'POST', '/comms/conversations/triage', theirs)).status).toBe(409);
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[0].id] })).status).toBe(409);
     expect((await hit('on', 'POST', '/comms/conversations/triage', { ...theirs, contactPhone: neighbor, messageIds: [both.rows[1].id] })).status).toBe(200);
-    expect(await Promise.all(both.rows.map(isRead))).toEqual([false, true]);
+    expect(await Promise.all(both.rows.slice(0, 2).map(isRead))).toEqual([false, true]);
 
-    // The office read a bill and has not answered it. A reminder is no answer; a person's reply is, and so is Done.
+    // The office read the text and has not answered it. A reminder is no answer; a person's reply is, and so is Done.
     const owed = async () => {
       const from = phone();
-      const { conv, rows } = await thread(null, from, [['inbound', 'My credit card was charged twice'], ['outbound', 'See you tomorrow', 'appointment_reminder']]);
+      const { conv, rows } = await thread(null, from, [['inbound', 'My card is 4242 4242 4242 4242'], ['outbound', 'See you tomorrow', 'appointment_reminder']]);
       await db('messages').where({ id: rows[0].id }).update({ is_read: true });
       await db('messages').where({ id: rows[1].id }).update({ delivery_status: 'delivered' });
       return { conv, done: () => hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [conv.id], contactPhone: from, action: 'done' }) };
@@ -183,7 +190,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
 
     const read = await hit('on', 'POST', '/comms/messages/read', { conversationIds: [at.billThread.conv.id], readBefore: new Date().toISOString() });
     expect(read.status).toBe(200);
-    expect(await Promise.all(at.billThread.rows.map(isRead))).toEqual([false, true]);
+    expect(await Promise.all(at.billThread.rows.slice(0, 2).map(isRead))).toEqual([false, true]);
 
     const done = await hit('on', 'POST', '/comms/conversations/triage', { conversationIds: [at.otherThread.conv.id], contactPhone: at.other.phone, action: 'done', readBefore: new Date().toISOString() });
     expect(done.status).toBe(200);
@@ -244,7 +251,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(mockRing).toHaveBeenCalledTimes(3);
   });
 
-  test('a reply reads and unpins the thread as an admin\'s does, but never past a billing text', async () => {
+  test('a reply reads and unpins the thread as an admin\'s does, but never past card details', async () => {
     const { maybeClearInboxAfterRouteSend } = require('../services/sms-inbox-triage');
     const reply = (as, to) => maybeClearInboxAfterRouteSend({
       body: {}, technicianId: at.tech.id, techRole: 'technician', technician: { can_use_office_messages: as === 'on' },
@@ -253,7 +260,7 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const pin = (id) => db('conversations').where({ id }).update({ inbox_pinned_at: new Date(Date.now() - 1000) });
     const [plainPhone, billPhone] = [phone(), phone()];
     const plain = await thread(null, plainPhone, [['inbound', 'Wasps are back']]);
-    const bill = await thread(null, billPhone, [['inbound', 'I was charged twice'], ['inbound', 'Wasps are back']]);
+    const bill = await thread(null, billPhone, [['inbound', 'My card is 4242 4242 4242 4242'], ['inbound', 'Wasps are back']]);
     for (const t of [plain, bill]) await pin(t.conv.id);
     await reply('off', plainPhone);
     expect([await pinned(plain.conv.id), await isRead(plain.rows[0])]).toEqual([true, false]);
@@ -285,12 +292,41 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     const queue = await hit('on', 'GET', '/leads/followup-queue');
     expect(Object.keys(queue.body).sort()).toEqual(['hotClicks', 'quietCallers', 'staleDrafts']);
     expect((await hit('on', 'GET', '/leads')).status).toBe(403);
+    const lead = await add('leads', { first_name: 'Lead', last_name: RUN, phone: phone() });
+    const dismiss = (as, bucket) => hit(as, 'POST', '/leads/followup-queue/dismiss', { leadId: lead.id, bucket });
+    expect([(await dismiss('off', 'quiet_caller')).status, (await dismiss('on', 'winback')).status, (await dismiss('on', 'quiet_caller')).status]).toEqual([403, 400, 200]);
+    const { followUpsForLogin } = require('../services/tech-messages');
+    const leads = [at.mine, at.other].map((customer) => ({ customerId: customer.id, email: 'x', quotedAmount: 9 }));
+    const shown = await followUpsForLogin({ technicianId: at.tech.id, techRole: 'technician', technician: { can_use_office_messages: true } }, { hotClicks: leads });
+    expect(shown.hotClicks).toEqual([{ customerId: at.mine.id }, { customerId: at.other.id, profileClosed: true }]);
+    expect(await db('lead_followup_dismissals').where({ lead_id: lead.id }).pluck('bucket')).toEqual(['quiet_caller']);
+    await db('lead_followup_dismissals').where({ lead_id: lead.id }).del();
+    const waiting = (await hit('on', 'GET', '/ai/admin/calls?waiting=1&limit=500')).body.calls.map((c) => c.id);
+    expect(waiting).not.toContain(at.applicantCall.id);
     const promises = async (as) => (await hit(as, 'GET', '/recordings/commitments/open')).body.commitments.find((c) => c.id === at.promise.id);
     expect(await promises('off')).toBeUndefined();
     expect(await promises('on')).toMatchObject({ profile_closed: true, evidence: [{ quote: 'please call me' }] });
   });
 
-  test('Portal: listed without billing, and a billing item named by id is unknown', async () => {
+  test('a lead marked Done makes room for an older one still waiting', async () => {
+    const { getFollowUpQueue } = require('../services/lead-followup-queue');
+    const ago = (days) => new Date(Date.now() - days * 86400000);
+    const lead = (days) => ({ first_name: 'Lead', last_name: RUN, phone: phone(), status: 'new', created_at: ago(days) });
+    const rows = await db('leads').insert([...Array.from({ length: 500 }, () => lead(5)), lead(6)]).returning('id');
+    const ids = rows.map((row) => row.id);
+    const oldest = ids.at(-1);
+    try {
+      const shown = async () => (await getFollowUpQueue({ includeWinback: false })).quietCallers.map((row) => row.leadId);
+      expect(await shown()).not.toContain(oldest);
+      await db('lead_followup_dismissals').insert(ids.slice(0, -1).map((lead_id) => ({ lead_id, bucket: 'quiet_caller', dismissed_by: 'test', reason: 'handled' })));
+      expect(await shown()).toContain(oldest);
+    } finally {
+      await db('lead_followup_dismissals').whereIn('lead_id', ids).del();
+      await db('leads').whereIn('id', ids).del();
+    }
+  });
+
+  test('Portal: listed without card details, and such an item named by id is unknown', async () => {
     expect((await hit('off', 'GET', '/portal')).status).toBe(403);
     const list = await hit('on', 'GET', '/portal');
     const ids = list.body.items.map((i) => i.id);
@@ -308,12 +344,12 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await db('service_requests').where({ id: at.request.id }).first('status')).status).toBe('resolved');
   });
 
-  test('Portal: a billing item stays closed once it is handled, and an id from outside the portal is unknown', async () => {
+  test('Portal: an item with card details stays closed once it is handled, and an id from outside the portal is unknown', async () => {
     const chat = async (channel, message, status) => {
       const session = await add('agent_sessions', { channel, status: 'active' });
       return add('ai_escalations', { conversation_id: session.id, customer_id: at.bill.id, customer_message: `${message} ${RUN}`, reason: 'other', status });
     };
-    const bill = await chat('portal_chat', 'My payment was charged twice', 'claimed');
+    const bill = await chat('portal_chat', 'My card is 4242 4242 4242 4242', 'claimed');
     const elsewhere = await chat('sms', 'Wasps by the door', 'pending');
     const wasps = await chat('portal_chat', 'Wasps by the door', 'pending');
     const put = (row) => hit('on', 'PUT', `/ai/admin/escalations/${row.id}`, { status: 'resolved', resolution_notes: 'Handled' });
@@ -324,23 +360,23 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect(await put(wasps)).toEqual({ status: 200, body: { escalation: { id: wasps.id, status: 'resolved' } } });
 
     const request = (fields) => add('service_requests', { customer_id: at.bill.id, category: 'general', subject: `Ask ${RUN}`, ...fields });
-    const handledBill = await request({ description: 'My payment was charged twice', status: 'resolved' });
+    const handledBill = await request({ description: 'My card is 4242 4242 4242 4242', status: 'resolved' });
     const staffEntered = await request({ description: 'By the door', status: 'new', source: 'admin' });
     for (const row of [handledBill, staffEntered]) {
       expect((await hit('on', 'PATCH', `/requests/${row.id}`, { status: 'resolved', quiet: true })).status).toBe(404);
     }
   });
 
-  test('Portal: a billing message in a thread shows neither its words nor its photos', async () => {
+  test('Portal: a message with card details in a thread shows neither its words nor its photos', async () => {
     const photos = jest.spyOn(require('../services/photos'), 'getViewUrl').mockResolvedValue('https://example.invalid/photo');
     process.env.GATE_PORTAL_MESSAGES = 'true';
     try {
       const conv = await add('conversations', { channel: 'portal', customer_id: at.other.id, contact_phone: at.other.phone, our_endpoint_id: 'portal', last_message_at: new Date(), last_inbound_at: new Date() });
       const media = JSON.stringify([{ type: 'photo', key: 'k' }]);
-      for (const [i, body] of ['My payment was charged twice, see photo', 'Wasps by the door'].entries()) {
+      for (const [i, body] of ['My card is 4242 4242 4242 4242, see photo', 'Wasps by the door'].entries()) {
         await add('messages', { conversation_id: conv.id, channel: 'portal', direction: 'inbound', author_type: 'customer', body, media, created_at: new Date(Date.now() - (2 - i) * 60000) });
       }
-      const read = async (as) => (await hit(as, 'GET', `/portal/messages/${conv.id}`)).body.messages.map((m) => [/charged twice/.test(m.body), m.photos.length]);
+      const read = async (as) => (await hit(as, 'GET', `/portal/messages/${conv.id}`)).body.messages.map((m) => [/4242/.test(m.body), m.photos.length]);
       expect(await read('on')).toEqual([[false, 0], [false, 1]]);
       expect(await read('admin')).toEqual([[true, 1], [false, 1]]);
     } finally {
@@ -349,13 +385,13 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     }
   });
 
-  test('Portal: billing items never hide the ones behind them, and the totals count past one page', async () => {
+  test('Portal: hidden items never hide the ones behind them, and the totals count past one page', async () => {
     const subject = `Many ${RUN}`;
     const rows = (n, description, daysAgo) => Array.from({ length: n }, () => ({
       customer_id: at.other.id, category: 'general', subject, description, status: 'new', created_at: new Date(Date.now() - daysAgo * 86400000),
     }));
     try {
-      await db('service_requests').insert([...rows(201, 'My payment was charged twice', 1), ...rows(1, 'Wasps behind the shed', 2), ...rows(205, 'Ants', 20)]);
+      await db('service_requests').insert([...rows(201, 'My card is 4242 4242 4242 4242', 1), ...rows(1, 'Wasps behind the shed', 2), ...rows(205, 'Ants', 20)]);
       const { body } = await hit('on', 'GET', '/portal');
       expect(body.items.some((i) => i.description === 'Wasps behind the shed')).toBe(true);
       expect(body.olderItems.filter((i) => i.kind === 'request')).toHaveLength(200);

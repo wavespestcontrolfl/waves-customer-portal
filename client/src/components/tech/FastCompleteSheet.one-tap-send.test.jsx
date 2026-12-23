@@ -384,6 +384,17 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     expect(inferredRows[0].methodInput).toBeUndefined();
   });
 
+  test('Undo brings back the gallons sent, and none where none were sent', () => {
+    const restored = (sent) => hydrateProductRowsFromUndo(
+      [{ productId: 'taurus', active: true, totalAmount: '0.3', amountUnit: 'fl_oz', sprayedGallons: 0.75 }],
+      { autoGenerateReport: true, products: [{ productId: 'taurus', totalAmount: 1, amountUnit: 'fl_oz', ...sent }],
+        autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput: '0.8' }] } },
+    )[0];
+    expect(restored({ sprayedGallons: 1.5 })).toMatchObject({ sprayedGallons: 1.5, gallonsOther: false, mixRate: '0.8' });
+    expect(restored({ sprayedGallons: 1.25 })).toMatchObject({ sprayedGallons: 1.25, gallonsOther: true });
+    expect(restored({})).toMatchObject({ sprayedGallons: '', gallonsOther: false });
+  });
+
   test('buildVisitFooterConfig blocks one-tap Send and finish when voiceHolds has pending product confirms or checks', () => {
     const baseCfg = {
       ctx: { undoSend: { oneTapSend: true, directAllowed: true }, houseMix: true, traceOnReport: true },

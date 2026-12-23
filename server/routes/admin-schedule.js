@@ -8161,7 +8161,8 @@ router.get('/', async (req, res, next) => {
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
       // GATE_VISIT_HOLD: both apps show the hold action only when this is true.
-      visitHold: visitHoldService.visitHoldLive(),
+      // GATE_TECH_PRICE_CHANGES: a technician's Edit opens the visit's price only when this is true.
+      visitHold: visitHoldService.visitHoldLive(), techPriceChanges: require('../config/feature-gates').techPriceChangesLive(),
       // GATE_RAINOUT_BATCH_MOVER: Dispatch shows 1-tap Post-Rain Route Mover to admins only when true.
       rainoutBatchMover: rainoutBatchMoverEnabledFor(req.techRole),
       techSummary: Object.values(byTech),
@@ -15439,6 +15440,18 @@ async function maybeBroadcastOnSiteContactOnly({ changed, alreadyBroadcast, jobI
 }
 
 router.put('/:id/update-details', requireAdmin, scheduleUpdateDetailsHandler);
+// GATE_TECH_PRICE_CHANGES: a technician's own visit, its price alone, with a reason (services/tech-price-changes.js).
+router.put('/:id/price', async (req, res, next) => {
+  try {
+    const { status, json } = await require('../services/tech-price-changes').changeVisitPrice(req, updateVisitDetails);
+    res.status(status).json(json);
+  } catch (err) { next(err); }
+});
+router.get('/:id/checkout-services', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-price-changes').checkoutServices(req));
+  } catch (err) { next(err); }
+});
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
     // First statement, before any read: see negativePricePosted.
@@ -20786,10 +20799,7 @@ router.delete('/:id/prepaid', requireAdmin, async (req, res, next) => {
 });
 
 // Validate extra checkout lines (including admin discount clamping) before minting.
-async function buildValidatedCheckoutExtraLines(extras, baseAmount, req = null) {
-  if (extras.length > 0 && req && isTechnicianRequest(req)) {
-    throw httpError(403, 'Only admins can add extra items or discounts during checkout.');
-  }
+async function buildValidatedCheckoutExtraLines(extras, baseAmount) {
   const extraLines = extras
     .map((e) => {
       const quantity = Number(e?.quantity) || 1;
@@ -20863,11 +20873,10 @@ router.post('/:id/invoice', async (req, res, next) => {
       .first();
     if (!svc) return res.status(404).json({ error: 'Scheduled service not found' });
     const extras = Array.isArray(req.body?.extraLineItems) ? req.body.extraLineItems : [];
-    // P0-6: Technicians may collect at the server-calculated visit total only —
-    // reject custom items/discounts before payer/prepay/existing-invoice paths.
-    if (extras.length > 0 && isTechnicianRequest(req)) {
-      return res.status(403).json({ error: 'Only admins can add extra items or discounts during checkout.' });
-    }
+    // P0-6: a technician adds items or discounts only with GATE_TECH_PRICE_CHANGES on and a reason. Refused here,
+    // before the payer/prepay/existing-invoice paths.
+    const techPrices = require('../services/tech-price-changes');
+    const extrasReason = extras.length > 0 ? techPrices.checkoutExtrasReason(req) : null;
 
     // Third-party Bill-To: this endpoint mints a collectible invoice and returns
     // its token to the tech checkout sheet for in-person card/ACH collection. A
@@ -21164,9 +21173,7 @@ router.post('/:id/invoice', async (req, res, next) => {
     // caller of this endpoint, and any client older than this slice) skips
     // the check entirely — byte-identical to before.
     const expectedDiscountStacking = req.body?.expected_discount_stacking;
-    // Technicians may collect at the server-calculated visit total only —
-    // never add custom services, negative lines, or discounts during checkout.
-    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount, req);
+    const invoiceExtraLines = await buildValidatedCheckoutExtraLines(extras, amount);
 
     const extrasTotal = invoiceExtraLines.reduce((s, e) => s + e.amount, 0);
     if (!(amount > 0) && extrasTotal <= 0) {
@@ -21255,6 +21262,7 @@ router.post('/:id/invoice', async (req, res, next) => {
       logger.info(`[schedule] Pre-completion invoice ${invoice.invoice_number} reused for service ${svc.id} (concurrent mint replay): $${invoice.total}`);
     } else {
       logger.info(`[schedule] Pre-completion invoice ${invoice.invoice_number} minted for service ${svc.id}: $${invoice.total}`);
+      await techPrices.recordCheckoutExtras(req, svc, { lines: invoiceExtraLines, reason: extrasReason, invoiceId: invoice.id });
     }
     // Mirrors the reuse branch: settled or zero-due (credit-covered) means
     // nothing to collect — never hand the parent a $0 tender flow.

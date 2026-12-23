@@ -93,7 +93,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { gateEnvValue, fullAutoInventoryLive, techCartOrdersLive } = require('../../config/feature-gates');
+const { gateEnvValue, fullAutoInventoryLive, techCartOrdersLive, officeCartOrdersLive } = require('../../config/feature-gates');
 const { startOfETMonth, addETDays, etDateString } = require('../../utils/datetime-et');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { auditVendorOrder } = require('../audit-log');
@@ -124,7 +124,7 @@ const {
 
 const GATE = 'GATE_AUTO_ORDER';
 const SOURCE_AUTO_INVENTORY = 'auto_inventory';
-// A technician's cart, inside the weekly limit or approved by the office (tech-cart.js).
+// A cart line: a technician's, inside the weekly limit or approved by the office, or the office's own (tech-cart.js).
 const SOURCE_CART_ORDER = 'cart_order';
 const { exceptDrafts } = require('./live-restock-request');
 const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY, SOURCE_CART_ORDER];
@@ -1029,9 +1029,17 @@ function macRunnerSkip(adapter, m) {
   return null;
 }
 
-function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
-  // Switched off with a line still waiting: the office gets the "order manually" bell.
-  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) ? null : 'vendor_gated';
+// Switched off with a line still waiting, or a tap older than CART_APPROVAL_MS (dry runs re-claim a line every morning, so
+// an old test tap would buy for real the day dry run ends): the office gets the "order manually" bell.
+const CART_APPROVAL_MS = 36 * 3600 * 1000;
+function cartOrderSkip(request, now, env) {
+  const cart = meta(request.metadata).cart || {};
+  if (!(cart.office ? officeCartOrdersLive(env) : techCartOrdersLive(env))) return 'vendor_gated';
+  return now.getTime() - new Date(cart.at).getTime() <= CART_APPROVAL_MS ? null : 'approval_expired';
+}
+
+function autoInventoryVendorSkip({ request, adapterKey, registry, env, now }) {
+  if (request.source === SOURCE_CART_ORDER) return cartOrderSkip(request, now, env);
   if (request.source !== SOURCE_AUTO_INVENTORY) return adapterKey === 'siteone' && fullAutoInventoryLive(env) ? 'siteone_full_auto_only' : null;
   if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
   if (adapterKey !== 'siteone' || !siteoneRunsOnMac(env) || !registry[adapterKey] || registry[adapterKey].remoteRunner) return 'auto_inventory_mac_only';
@@ -1043,10 +1051,15 @@ function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
 const heldForBlackout = (request, product, now) => request.source !== SOURCE_CART_ORDER
   && require('./fertilizer-blackout').fertilizerBlackoutHold(product, now);
 
-function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env }) {
+// The Mac's run (onlyAdapters) takes one SiteOne branch at a time (siteone-branches.js).
+const forOtherBranch = ({ request, onlyAdapters, env }) => Boolean(onlyAdapters)
+  && require('./siteone-branches').isOtherBranch(meta(request.metadata).branchStoreId, env);
+
+function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env, now }) {
   if (onlyAdapters && !onlyAdapters.includes(adapterKey)) return 'out_of_scope';
-  const autoSkip = autoInventoryVendorSkip({ request, adapterKey, registry, env });
+  const autoSkip = autoInventoryVendorSkip({ request, adapterKey, registry, env, now });
   if (autoSkip) return autoSkip;
+  if (forOtherBranch({ request, onlyAdapters, env })) return 'out_of_scope';
   if (!vendor || vendor.active === false || !adapterKey || !registry[adapterKey]) return 'no_adapter';
   if (!gateEnvValue(VENDOR_GATE[adapterKey])) return 'vendor_gated';
   if (request.source === SOURCE_CART_ORDER && !capsAtCheckout(registry[adapterKey])) return 'vendor_gated'; // the office orders it
@@ -1055,7 +1068,7 @@ function claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, 
 }
 
 // The request's vendor must be active, have an adapter, and be gated on.
-async function resolveClaimVendor(trx, { request, registry, deadAdapters = null, login = null, onlyAdapters, env = process.env }) {
+async function resolveClaimVendor(trx, { request, registry, deadAdapters = null, login = null, onlyAdapters, env = process.env, now = new Date() }) {
   const m = meta(request.metadata);
   if (!m.vendorId) return { skipped: 'no_vendor' };
   // Locked: a vendor edit (password rotation, account change) between the
@@ -1063,7 +1076,7 @@ async function resolveClaimVendor(trx, { request, registry, deadAdapters = null,
   // below sees the prefetch's row (Codex #3853 r15 P1).
   const vendor = await trx('vendors').where({ id: m.vendorId }).forUpdate().first('id', 'name', 'code', 'active', 'updated_at');
   const adapterKey = adapterKeyFor(vendor);
-  const skip = claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env });
+  const skip = claimVendorSkip({ request, vendor, adapterKey, registry, deadAdapters, onlyAdapters, env, now });
   if (skip) return { skipped: skip };
   const macSkip = macRunnerSkip(registry[adapterKey], m);
   if (macSkip) return { skipped: macSkip };
@@ -1256,7 +1269,7 @@ async function claimRequest(trx, { requestId, registry, deadAdapters = null, log
   if (request.status !== 'open' || !DISPATCHABLE_SOURCES.includes(request.source)) return { skipped: 'not_open_auto_request' };
   const autoSkip = autoInventoryClaimSkip(request, now, env);
   if (autoSkip) return { skipped: autoSkip };
-  const resolved = await resolveClaimVendor(trx, { request, registry, deadAdapters, login, onlyAdapters, env });
+  const resolved = await resolveClaimVendor(trx, { request, registry, deadAdapters, login, onlyAdapters, env, now });
   if (resolved.skipped) return resolved;
   const { vendor, adapterKey, m, credentials = null } = resolved;
   const { FERTILIZER_COLUMNS } = require('./fertilizer-blackout');
@@ -1961,7 +1974,7 @@ const withAdapterDown = (result, err) => (err.adapterDown ? { ...result, adapter
 // staff must never be told to buy a closed need (Codex r26 P2).
 const HANDOFF_SOURCES = ['auto_reorder', SOURCE_CART_ORDER];
 const handsOff = (request) => request?.status === 'open' && HANDOFF_SOURCES.includes(request.source);
-const HANDOFF_SKIPS = new Set(['no_adapter', 'vendor_gated', 'adapter_unconfigured']);
+const HANDOFF_SKIPS = new Set(['no_adapter', 'vendor_gated', 'adapter_unconfigured', 'approval_expired']);
 async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   const request = await conn('product_restock_requests').where({ id: requestId }).first();
   if (!handsOff(request)) return { requestClosed: true };
@@ -1975,6 +1988,10 @@ async function bellUndispatchable(conn, requestId, notify, now = new Date()) {
   if (!product) return { bellLost: true };
   // June 1 - Sept 30: no "order manually" hand-off for N/P fertilizer (owner 2026-11-24).
   if (heldForBlackout(request, product, now)) return { held: 'fertilizer_blackout' };
+  // Once the office is told to buy a cart line by hand, no later run may buy it too (a gate switched back on).
+  if (request.source === SOURCE_CART_ORDER) {
+    await conn('product_restock_requests').where({ id: requestId, status: 'open' }).update({ metadata: conn.raw("jsonb_build_object('macHandedOffAt', ?::text) || metadata", [now.toISOString()]) });
+  }
   // notifyAdmin resolves null when it could not persist the row: a null
   // hand-off is NOT a delivered bell (Codex r17 P2).
   const rung = await require('./auto-reorder').ringRestockBell({ notify, product, request });
@@ -2035,7 +2052,7 @@ async function macHandOffBlocker(trx, { request, m, now }) {
   return null;
 }
 
-async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = false } = {}) {
+async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff }) {
   const peek = await trx('product_restock_requests').where({ id: requestId }).first('product_id');
   if (!peek) return {};
   await require('./auto-reorder').lockProductPricing(trx, peek.product_id);
@@ -2047,7 +2064,8 @@ async function macWatchdogLocked(trx, requestId, now, env, { forceHandOff = fals
   if (!m.macHandedOffAt) {
     // Any ledger row but a dry-run park = an order is out or parked with its own bell: never the office's.
     if (ledger && !isDryRunPark(ledger)) return {};
-    lastTouch = Math.max(new Date(request.created_at).getTime(), ledger ? new Date(ledger.updated_at).getTime() : 0);
+    // A cart line may sit unsent for days: the Mac's time starts at the tap, not when the line was added.
+    lastTouch = Math.max(...[request.created_at, m.cart?.at, ledger?.updated_at].filter(Boolean).map((at) => new Date(at).getTime()));
     if (!forceHandOff && now.getTime() - lastTouch < macStaleMs(env)) return {};
   }
   const blocker = await macHandOffBlocker(trx, { request, m, now });

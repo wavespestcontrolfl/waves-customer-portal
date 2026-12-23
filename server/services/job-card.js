@@ -30,8 +30,10 @@ const {
 } = require('../config/lawn-fungicide-equivalents');
 const RESCHEDULE_RULES = require('../config/reschedule-rules');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
+const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
+const { stopReference } = require('./stop-reference');
 const { getHourlyRainOutlook } = require('./weather-forecast');
 const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
@@ -70,6 +72,7 @@ const { ACTIVE_SPRAYER_PRESETS } = require('./product-use-rates');
 const { loadLawnGrass } = require('./job-card-lawn-grass');
 const spreaderSettings = require('./spreader-settings');
 const { lawnDoseForCard } = require('./lawn-dose-plan');
+const { attachProductFacts } = require('./product-card-facts');
 const { loadPrefsForVisit } = require('./call-notes-by-house');
 
 // Office fallback when a property has no coordinates — the same point the
@@ -1572,7 +1575,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
       notes: structured.operatingSentence ? [structured.operatingSentence] : [],
     } : null;
     return {
-      visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure,
+      visit: gate.month ? { month: gate.month, visit: gate.visit || null } : null, lines, blocks, procedure, structured,
       lawnGrass: await loadLawnGrass({ customerId: facts.customerId, serviceKey: facts.serviceKey, lawnSqft: gate.profileLawnSqft }, dbh),
       carrierGalPer1000: planProtocolDefaultCarrier(plan),
       mixingOrder: plan.mixingOrder || [], bermudaMixingOrder: plan.bermudaMixingOrder || [],
@@ -1718,8 +1721,8 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
     title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
-    steps: procedureLines(visit.primary),
-    conditional: procedureLines(visit.secondary),
+    steps: procedureLines(visit.primary).map(asInstruction),
+    conditional: procedureLines(visit.secondary).map(asInstruction),
     notes: procedureLines((program.notes || []).join('\n')),
   } };
 }
@@ -2485,7 +2488,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     forecastAt({ coords: facts.coords, scheduledDate: facts.scheduledDate, now, deps }),
     require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);
-  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
+  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
     { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, lines: lines.filter((l) => !l.source) },
@@ -2493,8 +2496,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   ];
   attachMixCalibrationWarnings(procedureEntries, tank, facts.rig, systems);
   // One entry per catalog product: a host's line and an add-on's line of the same product are two cards, one spray check.
-  const lineProducts = [...new Map(lines.map((l) => [l.product.id, l.product])).values()];
-  const products = mergeSprayCheckProducts(lineProducts, procedureEntries, catalog);
+  const products = mergeSprayCheckProducts([...new Map(lines.map((l) => [l.product.id, l.product])).values()], procedureEntries, catalog);
   // Limits are judged from the appointment start (now once the window has
   // begun): a 3 pm stop opened at 8 am is checked against the 3 pm hours.
   const labelSources = await checkReviewedWeatherSources(products);
@@ -2524,15 +2526,16 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     // the never-fatal read live in truck-kit.js).
     return require('./truck-kit').addReadinessToolIssue(readiness, facts, dbh);
   }
-  const [awayWatch, packSizes] = await Promise.all([
+  const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
+    stopReference(facts, procedure, dbh),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
-  const cards = await require('./area-addon-limits').attachLimitUse(
+  const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
     await buildProductCards({ facts, lines: cardLines, verdicts: sprayCheck.verdicts, packSizes, blocked: blocks.length > 0, tankReason: tank.calibrated ? null : tank.reason, includePricing, dbh }),
     { serviceId: facts.serviceId, visitDay: facts.scheduledDate, dbh },
-  );
+  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh });
 
   // A month reference keeps its scaled mixing amounts whatever the label and weather checks say (owner 2026-11-26:
   // "EVERYTHING SHOULD ONLY BE WARNED, NEVER BLOCKED FROM USING, FOR NOW"). Each check that used to withhold the
@@ -2570,7 +2573,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     planBlocks: blocks,
     // A lawn visit at the primary home: the grass type and size box at the top of the Job tab.
     lawnGrass,
-    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }),
+    ...visitProtocolSummary(facts.serviceKey, { visit, note, addons, procedure }), ...reference,
   };
 }
 

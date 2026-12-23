@@ -302,6 +302,7 @@ const OFFICE_MESSAGES_ALLOW_LIST = [
   { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
   // The Queue's lead follow-ups.
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/leads\/followup-queue\/dismiss$/ },
 ];
 
 function technicianMayReach(method, fullPath, { officeMessages = false } = {}) {

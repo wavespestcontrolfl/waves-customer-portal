@@ -50,10 +50,11 @@ export function spotMixes(products) {
 }
 
 // The same facts for Waves AI, which answers from the open card.
-export function lawnDoseForAsk({ lawnDose: dose, planned }) {
+export function lawnDoseForAsk({ lawnDose: dose, planned, yearUse }) {
   if (!dose) return {};
   return {
     for: dose.reason,
+    year_use: yearUse ? [yearUse.text, yearUse.alert, ...yearUse.details].filter(Boolean) : undefined,
     lawn_sqft: planned ? dose.sqft : undefined,
     water_gal: planned ? dose.waterGal : undefined,
     spot_rate: planned ? undefined : [1, 4].map((gallons) => spotText(dose, gallons)).filter((text, i, all) => all.indexOf(text) === i),

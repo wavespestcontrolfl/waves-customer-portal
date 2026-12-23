@@ -35,6 +35,7 @@ import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
 import EstimateProvenanceCard from './EstimateProvenanceCard';
 import DidYouMean, { isApproximateRow } from '../admin/DidYouMean';
+import { TierMark } from '../admin/TierShield';
 import OnSiteContactFields, { onSiteContactPayload, optionalOnSiteField, savedServiceContactsOf } from './OnSiteContactFields';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -65,7 +66,7 @@ import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
 import { askedTimeCreateFields, reminderAnswerFor } from './dayOnlyPromise';
-import { openEstimateLinkNotice, recentOpenEstimates } from './openEstimateLink';
+import { openEstimateLinkNotice } from './openEstimateLink';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -254,9 +255,6 @@ function useNearbyPropertyVisits({
   }, [key]);
   return key && state?.key === key ? state.visits : [];
 }
-
-// Tier chips stay on the file's zinc palette — the label carries the tier, not a metal colour.
-const TIER_COLORS = { Platinum: D.text, Gold: D.text, Silver: D.text, Bronze: D.text, 'One-Time': D.text };
 
 // Search length for the time box while no service line is on the form yet.
 export const PRE_SERVICE_SEARCH_MINUTES = 30;
@@ -558,17 +556,20 @@ export const MANUAL_SERVICE_ENTRY_LABEL = 'No estimate - choose services manuall
 export function pickAutoScheduleEstimate({
   customerId,
   estimates = [],
+  openQuoteId,
   isLoading = false,
   error = '',
   linkedEstimate = null,
   serviceCount = 0,
-  appliedKey = null,
+  appliedKey,
 } = {}) {
   if (!customerId || isLoading || error || linkedEstimate || serviceCount > 0) return null;
-  // Only auto-apply a formally ACCEPTED quote. Open quotes (sent/viewed) are
-  // surfaced in the picker but must be picked deliberately — auto-applying one
-  // would let an unrelated booking silently mark it accepted on submit.
-  const candidates = estimates.filter((estimate) => estimate.status === 'accepted' && !estimate.linkedAppointment);
+  // A formally ACCEPTED quote first. With none, the customer's ONE open quote (owner 2026-12-23: booking from the
+  // form left it at "sent"); openEstimateLinkNotice decides which that is. It fills its services on screen, so it needs
+  // some, and removing them unlinks it (removeServiceAt): an unrelated booking never marks it accepted.
+  const accepted = estimates.filter((estimate) => estimate.status === 'accepted' && !estimate.linkedAppointment);
+  const candidates = accepted.length ? accepted
+    : estimates.filter((estimate) => estimate.id === openQuoteId && estimate.lines?.length > 0);
   if (candidates.length !== 1) return null;
   const estimate = candidates[0];
   const key = `${customerId}:${estimate.id}`;
@@ -2224,6 +2225,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useState(null);
   const autoAppliedScheduleEstimateRef = useRef(null);
+  const autoLinkedOpenQuoteRef = useRef(null);
 
   // Debounced Service Library search (picker mode drops hidden-description noise and ranks title matches first).
   useEffect(() => {
@@ -2504,6 +2506,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       : filterScheduleEstimatesForProperty(scheduleEstimates, propertyPickerActive ? selectedPropertyId : '')),
     [scheduleEstimates, propertyPickerActive, selectedPropertyId, bookingPropertyState],
   );
+
+  // The customer's one open quote for the address being booked, once the address has settled.
+  const openQuoteForAddress = () => openEstimateLinkNotice({
+    estimates: visibleScheduleEstimates, customerId: selectedCustomer?.id, bookingPropertyState, bookingProperties, selectedPropertyId,
+  });
 
   // Date/Time/Tech state — default to today + next clean hour in America/New_York (P2)
   const { defaultDate: _defaultDate, hhmm: _hhmm } = defaultAppointmentClockET();
@@ -2862,6 +2869,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   };
   const removeServiceAt = (idx) => {
     if (partialCommitLocked) return;
+    // An open quote the form linked by itself goes with its last service: a visit for
+    // something else must never mark it accepted.
+    const quoteId = String(linkedEstimate?.id ?? '');
+    if (quoteId && autoLinkedOpenQuoteRef.current === quoteId
+      && !services.some((line, i) => i !== idx && String(line.sourceEstimateId ?? '') === quoteId)) setLinkedEstimate(null);
     setServices((arr) => arr.filter((_, i) => i !== idx));
     setLineDiscountOpenIdx((current) => (current === idx ? null : current));
     // The booster menu is keyed by stable lineId, but manual lines fall back
@@ -2982,6 +2994,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       customerId,
       // Property-filtered: a quote for another property must never auto-fill.
       estimates: visibleScheduleEstimates,
+      // A form opened from a quote books that one.
+      openQuoteId: defaultEstimateId ? null : openQuoteForAddress()?.estimateId,
       isLoading: scheduleEstimatesLoading,
       error: scheduleEstimateError,
       linkedEstimate,
@@ -2990,9 +3004,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     });
     if (!auto) return;
     autoAppliedScheduleEstimateRef.current = auto.key;
+    if (auto.estimate.status !== 'accepted') autoLinkedOpenQuoteRef.current = String(auto.estimate.id);
     applyScheduleEstimate(auto.estimate.id);
     // Deliberately keyed on the schedule-estimate pipeline state only.
-  }, [visibleScheduleEstimates, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
+  }, [visibleScheduleEstimates, bookingPropertyState, bookingProperties, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
 
   const defaultEstimateAppliedRef = useRef(false);
   useEffect(() => {
@@ -6079,7 +6094,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                               {customerPropertyCountLabel(c.propertyCount)}
                             </span>
                           )}
-                          {c.tier && <span style={{ fontSize: 14, padding: '2px 6px', borderRadius: 6, background: 'var(--surface-active)', color: TIER_COLORS[c.tier] || D.teal }}>{c.tier}</span>}
+                          <TierMark tier={c.tier} />
                         </div>
                       </button>
                       </Fragment>
@@ -6238,7 +6253,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                 <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>{selectedCustomer.address || `${selectedCustomer.city || ''}`}</div>
                 {selectedCustomer.phone && <div style={{ fontSize: 14, color: D.muted }}>{selectedCustomer.phone}</div>}
               </div>
-              {selectedCustomer.tier && <span style={{ fontSize: 14, padding: '3px 8px', borderRadius: 6, background: 'var(--surface-active)', color: TIER_COLORS[selectedCustomer.tier] || D.teal, fontWeight: 500 }}>{selectedCustomer.tier}</span>}
+              <TierMark tier={selectedCustomer.tier} />
               <button
                 type="button"
                 aria-label="Clear selected customer"
@@ -6528,50 +6543,28 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     </div>
                   )}
                   {(() => {
-                    // Booking-win tracking: an open estimate this booking would
-                    // otherwise leave at "sent". Recomputed from the offered list
-                    // on every render (customer, address and property changes all
-                    // move it); nothing is linked until staff tap the button, which
-                    // is the same pick as choosing it in the picker above. A pick replaces the
-                    // service list, so the notice shows only while the booking has no lines.
-                    const settled = bookingPropertyState === 'ready' || bookingPropertyState === 'hidden';
-                    if (linkedEstimate || saving || partialCommitLocked || !settled || services.length > 0) return null;
-                    // Only a quote for the address the booking will use: with one active
-                    // property the picker is hidden and the list holds every property's
-                    // quotes, so keep a quote for that property or an address-free one.
-                    const activeId = propertyPickerActive ? String(selectedPropertyId || '')
-                      : (bookingProperties.length === 1 ? String(bookingProperties[0].id) : '');
-                    // A quote tied to a property counts only for that property; one tied to
-                    // none counts only when it carries no street of its own (it may be for
-                    // another address). Anything else gets no notice.
-                    const forThisAddress = visibleScheduleEstimates.filter((e) => (e.propertyId
-                      ? String(e.propertyId) === activeId
-                      : !e.hasQuotedAddress));
-                    // Fail closed: an open quote with no property and a street of its own may
-                    // be the one the customer said yes to, so with one present no quote is
-                    // singled out (it would make an address-free quote look like the only one).
-                    const unplacedStreetQuote = recentOpenEstimates(visibleScheduleEstimates, selectedCustomer?.id)
-                      .some((e) => !e.propertyId && e.hasQuotedAddress);
-                    const notice = unplacedStreetQuote ? null : openEstimateLinkNotice({ estimates: forThisAddress, customerId: selectedCustomer?.id });
-                    if (!notice) return null;
+                    // The way back to the customer's one open estimate after staff took it off
+                    // (it links by itself when the form opens). The button is the same pick as
+                    // choosing it in the picker above. A pick replaces the service list, so the
+                    // notice shows only while the booking has no lines.
+                    const notice = openQuoteForAddress();
+                    if (!notice || linkedEstimate || saving || partialCommitLocked || services.length > 0) return null;
                     return (
                       <div data-testid="open-estimate-link-notice" style={{ marginTop: 8, display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', fontSize: 14, color: D.text }}>
                         <span style={{ minWidth: 0 }}>{notice.text}</span>
-                        {notice.estimateId != null && (
-                          <button
-                            type="button"
-                            onClick={() => applyScheduleEstimate(notice.estimateId)}
-                            style={{
-                              border: `1px solid ${D.border}`, borderRadius: 6,
-                              background: 'transparent', color: D.text, cursor: 'pointer',
-                              fontSize: isMobile ? 14 : 12, fontWeight: 500, whiteSpace: 'nowrap',
-                              padding: isMobile ? '10px 14px' : '6px 10px',
-                              minHeight: isMobile ? 40 : undefined,
-                            }}
-                          >
-                            Link it
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => applyScheduleEstimate(notice.estimateId)}
+                          style={{
+                            border: `1px solid ${D.border}`, borderRadius: 6,
+                            background: 'transparent', color: D.text, cursor: 'pointer',
+                            fontSize: isMobile ? 14 : 12, fontWeight: 500, whiteSpace: 'nowrap',
+                            padding: isMobile ? '10px 14px' : '6px 10px',
+                            minHeight: isMobile ? 40 : undefined,
+                          }}
+                        >
+                          Link it
+                        </button>
                       </div>
                     );
                   })()}

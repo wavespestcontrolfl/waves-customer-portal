@@ -170,7 +170,7 @@ function buildCustomerLookupSql(includeCustomer, customerPeer) {
   };
 }
 
-function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonicalFallback, inboundContactPhone, inboundEndpoint, inboundNullSidMatch }) {
+function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonicalFallback, inboundContactPhone, inboundEndpoint, inboundNullSidMatch, everyTextOf }) {
   return `canonical_inbound_raw AS MATERIALIZED (
       SELECT m.id, m.conversation_id, m.direction,
              m.created_at, m.twilio_sid, m.message_type AS canonical_message_type,
@@ -237,15 +237,15 @@ function buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonica
     ), inbound_events AS (
       SELECT * FROM canonical_inbound_linked WHERE NOT is_excluded UNION ALL SELECT * FROM legacy_only_inbound
     ), latest_inbound AS MATERIALIZED (
-      SELECT DISTINCT ON (s.peer, s.endpoint)
+      SELECT DISTINCT ON (s.peer, s.endpoint${everyTextOf ? ', s.id' : ''})
         s.id, s.is_canonical, s.legacy_id, s.peer, s.endpoint, s.customer_id,
         s.message_type, s.created_at, s.twilio_sid${inbox.latest}
       FROM inbound_events s
-      WHERE s.peer <> '' AND s.endpoint <> ''
+      WHERE s.peer <> '' AND s.endpoint <> ''${everyTextOf ? ' AND s.peer = ANY(CAST(:everyTextOf AS text[]))' : ''}
         AND s.message_type <> ALL(CAST(:ignoredInboundTypes AS text[]))
         AND s.message_type NOT LIKE 'job\\_%'
         AND NOT EXISTS (SELECT 1 FROM blocked_numbers b WHERE ${blockedPeer} = s.peer AND b.block_type IS DISTINCT FROM 'silent_voicemail')
-      ORDER BY s.peer, s.endpoint, s.created_at DESC, s.is_canonical DESC, s.id DESC
+      ORDER BY s.peer, s.endpoint, ${everyTextOf ? 's.id, ' : ''}s.created_at DESC, s.is_canonical DESC, s.id DESC
     )`;
 }
 
@@ -532,7 +532,7 @@ function buildStopCtesSql({ bounds, stopNullSidMatch, stopPeer, legacyStopPeer, 
 // unanswered-text watcher. The watcher opts into legacy-only rows so a failed
 // canonical write cannot erase historical work; badge IDs remain canonical.
 function buildPendingSmsQuery({
-  customerId, includeLegacyOnly, includeInboxState, includeCustomer, cutoff, since, includeExpired,
+  customerId, includeLegacyOnly, includeInboxState, includeCustomer, cutoff, since, includeExpired, everyTextOf,
 }) {
   const inboundContactPhone = "COALESCE(NULLIF(legacy_sid.from_phone, ''), NULLIF(legacy_null.from_phone, ''), s.contact_phone)";
   const inboundEndpoint = "COALESCE(NULLIF(legacy_sid.to_phone, ''), NULLIF(legacy_null.to_phone, ''), s.our_endpoint_id)";
@@ -569,7 +569,7 @@ function buildPendingSmsQuery({
   const legacyOnlyFilter = includeLegacyOnly ? '' : '\n      AND li.is_canonical';
 
   return `
-    WITH ${buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonicalFallback, inboundContactPhone, inboundEndpoint, inboundNullSidMatch })},
+    WITH ${buildInboundCtesSql({ bounds, inbox, legacyInbox, blockedPeer, canonicalFallback, inboundContactPhone, inboundEndpoint, inboundNullSidMatch, everyTextOf })},
     ${buildOutboundRawCtesSql({ bounds, canonicalFallback, outboundContactPhone, outboundEndpoint, outboundNullSidMatch })},
     ${buildResolutionCtesSql({ draftId, draftReplyToMessageId, callPeer, callEndedAt })},
     ${buildStopCtesSql({ bounds, stopNullSidMatch, stopPeer, legacyStopPeer, receiptStopPeer })}${customerSql.cte}
@@ -618,10 +618,11 @@ function normalizePendingOptions({
   since = null,
   includeExpired = true,
   limit = null,
+  everyTextOf = null, // these peers' every unanswered text, not only the newest on each line
   dbh = db,
 } = {}) {
   return {
-    excludePhones, customerId, includeLegacyOnly, includeInboxState, includeCustomer, cutoff, since, includeExpired, limit, dbh,
+    excludePhones, customerId, includeLegacyOnly, includeInboxState, includeCustomer, cutoff, since, includeExpired, limit, everyTextOf, dbh,
   };
 }
 
@@ -633,6 +634,7 @@ async function loadPendingSmsConversations(options = {}) {
     excludePhones: opts.excludePhones,
     cutoff: opts.cutoff || null,
     since: opts.since || null,
+    ...(opts.everyTextOf ? { everyTextOf: opts.everyTextOf } : {}),
     includeExpired: Boolean(opts.includeExpired),
     ignoredInboundTypes: NON_ACTIONABLE_INBOUND_TYPES,
     humanReplyTypes: HUMAN_REPLY_TYPES,
@@ -649,6 +651,19 @@ async function loadPendingSmsConversations(options = {}) {
   const totalCount = actionable.length;
   const capped = Number.isInteger(opts.limit) && opts.limit >= 0 ? actionable.slice(0, opts.limit) : actionable;
   return capped.map((row) => ({ ...row, total_count: String(totalCount) }));
+}
+
+// When each waiting line began to wait: its oldest text nobody has answered, by the same rules as the list itself.
+// `pending` = the open rows. Returns { [message id]: { waitingSince } }.
+async function waitsFor(pending, options) {
+  if (!pending.length) return {};
+  const line = (row) => `${row.peer}|${row.endpoint}`;
+  const texts = await loadPendingSmsConversations({
+    ...options, everyTextOf: [...new Set(pending.map((row) => row.peer))], includeInboxState: true, includeCustomer: false,
+  });
+  const since = new Map();
+  for (const text of openInboxRows(texts, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS })) since.set(line(text), text.created_at); // newest first
+  return Object.fromEntries(pending.map((row) => [row.id, { waitingSince: since.get(line(row)) || row.created_at }]));
 }
 
 // The Messages badge counts a needs-a-reply text only while nobody has read it
@@ -705,6 +720,7 @@ async function countPendingSmsConversations(options = {}) {
 module.exports = {
   isAfterDone,
   openInboxRows,
+  waitsFor,
   loadPendingSmsConversations,
   countPendingSmsConversations,
   callEndedAtSql,

@@ -57,7 +57,7 @@ export function SmsThreadSectionHeader({ waiting, index, staffWaiting = 0 }) {
 // The piles of the text list. The Log of single texts is for the desktop.
 const SMS_PILES = [["all", "All"], ["unanswered", "Unanswered"], ["unread", "Unread"], ["unknown", "Unknown"], ["spam", "Spam"], ["log", "Log"]];
 
-export function SmsListControls({ view, filter, onPile, search, refreshing, onRefresh, loadError, markAllRead, shown }) {
+export function SmsListControls({ view, filter, onPile, search, refreshing, onRefresh, loadError, markAllRead }) {
   const phone = useIsMobile();
   // The Log is a desktop view: a window that narrows to a phone while it is open goes back to All.
   useEffect(() => { if (phone && view === "log") onPile("all"); }, [phone, view, onPile]);
@@ -75,7 +75,6 @@ export function SmsListControls({ view, filter, onPile, search, refreshing, onRe
         {(phone ? SMS_PILES.slice(0, -1) : SMS_PILES).map(([key, label]) => <Tab key={key} value={key} className="min-w-11">{label}</Tab>)}
       </TabList>
     </Tabs>
-    {view !== "log" && <p className="mb-2 text-14 text-ink-secondary u-nums">{shown} shown</p>}
     {error}
     {markAllRead.offered && view !== "log" && <div className="mb-3">
       <Button className="w-full md:w-auto" disabled={markAllRead.busy} onClick={markAllRead.run}>Mark all read</Button>
@@ -89,7 +88,7 @@ export function NewTextButton({ slot, forced, open, onToggle }) {
   if (forced) return null;
   const button = (
     <Button variant={open ? "ghost" : "primary"} className="md:hidden staff-inbox-new-text" aria-expanded={open} aria-controls="sms-compose-v2" onClick={onToggle}>
-      {open ? "Close new text" : "New text"}
+      {open ? "Close" : "Text"}
     </Button>
   );
   return slot ? createPortal(button, slot) : button;

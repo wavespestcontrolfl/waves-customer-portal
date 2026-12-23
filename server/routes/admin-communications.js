@@ -13,7 +13,8 @@ const {
   ownRouteOnly, readsAllMessages, officeMessagesAccess, mayMessageCustomer, closedProfiles, anyStillWaiting,
 } = require('../services/tech-messages');
 const { technicianLinkStep, technicianTextLinkRefusal, ownRouteCustomerIds, productLabelLinks } = require('../services/tech-quick-links');
-const { TECH_HIDDEN_BILLING_TYPE_RE, isTechnicianHiddenBillingMessage, isBillingDraft } = require('../services/tech-visit-texts');
+const { isTechnicianHiddenText, draftHasCardDetails } = require('../services/tech-visit-texts');
+const { hidePayerHoldsFromNonAdmin } = require('../services/payer-invoice-sms');
 const { hideRecruitingThreadsFromNonAdmin, isRecruitingPhone, isRecruitingMessageType } = require('../utils/recruiting-thread-scope');
 const { resolveLocation } = require('../config/locations');
 const { applyListSearch } = require('../services/list-search-sql');
@@ -32,7 +33,7 @@ const {
   canonicalSmsAddressProjectionSql,
 } = require('../services/sms-response-policy');
 const {
-  loadPendingSmsConversations, openInboxRows, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
+  loadPendingSmsConversations, openInboxRows, waitsFor, NEEDS_REPLY_SINCE, OFFICE_NEEDS_REPLY_READ_MAX_DAYS,
 } = require('../services/sms-pending-conversations');
 const { loadComposerThreadSupplement } = require('../services/communications-thread-context');
 const { logPage } = require('../services/inbox-preview');
@@ -94,23 +95,6 @@ async function technicianTextGuard(req, res, customerId, text) {
   const error = await technicianTextLinkRefusal(req, text);
   if (error) res.status(403).json({ error, code: 'TECHNICIAN_SCOPE' });
   return !error;
-}
-
-// Technician billing-SMS privacy filter (owner 2026-11-29): technicians never
-// read billing, invoice, payment, autopay, dunning, or card-credential SMS in
-// Communications -> Log. SQL filters before pagination/search; JS provides
-// defense-in-depth for PANs/card credentials, financial checks, and billing phrasing
-// without hiding operational requests ("check the bait station", "sent a photo").
-const TECH_HIDDEN_BILLING_BODY_RE = '(\\y(bills?|billed|billing|invoices?|invoiced|charges?|charged|charging|cards?|payments?|pay|pays|paying|paid|payable|refunds?|refunded|prices?|priced|pricing|costs?|balance|balances|owe|owes|owed|owing|autopay|auto-pay|receipts?|deposits?|cash|venmo|zelle|fees?|dues|ach|e-?check|overdue|delinquent|collections?|stripe)\\y|past\\s+due|\\$\\s?[0-9]|\\y[0-9][0-9,]*(\\.[0-9]{1,2})?\\s*(dollars?|bucks)\\y)';
-
-function applyTechnicianBillingSmsFilter(query, req) {
-  if (!isTechnicianRequest(req)) return query;
-  const { hidePayerHoldsFromNonAdmin } = require('../services/payer-invoice-sms');
-  return hidePayerHoldsFromNonAdmin(query, req, 'messages.message_type')
-    .whereRaw("COALESCE(messages.message_type, '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
-    .whereRaw("COALESCE(messages.metadata->>'original_message_type', '') !~* ?", [TECH_HIDDEN_BILLING_TYPE_RE])
-    .whereRaw("COALESCE(messages.metadata->>'billingDeliveryCategory', '') = ''")
-    .whereRaw("COALESCE(messages.body, '') !~* ?", [TECH_HIDDEN_BILLING_BODY_RE]);
 }
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -2442,13 +2426,11 @@ router.post('/call', officeMessagesAccess, applicantCallGuard, onSiteCallMiddlew
 // The phone Needs reply list must drop Done peers and read threads older than 14 days before search or paging.
 async function inboxPendingRows(req, customerId) {
   const excludeHandled = !ownRouteOnly(req) && !customerId && req.query.excludeHandled === 'true';
-  const rows = await loadPendingSmsConversations({
-    excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE, includeInboxState: excludeHandled,
-  });
-  return {
-    pending: excludeHandled ? openInboxRows(rows, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }) : rows,
-    excludeHandled,
-  };
+  const options = { excludePhones: ADMIN_PHONES, customerId, since: NEEDS_REPLY_SINCE };
+  const rows = await loadPendingSmsConversations({ ...options, includeInboxState: excludeHandled });
+  const pending = excludeHandled ? openInboxRows(rows, { maxReadAgeDays: OFFICE_NEEDS_REPLY_READ_MAX_DAYS }) : rows;
+  // The Needs you tab orders by wait, so it asks when each began.
+  return { pending, excludeHandled, waits: excludeHandled && req.query.waits === 'true' ? await waitsFor(pending, options) : {} };
 }
 
 function replyPaging(enabled, pendingIds, next) {
@@ -2483,7 +2465,7 @@ router.get('/log', async (req, res, next) => {
     });
     let phoneReplies = false;
     let pendingIds = [];
-    let pendingPeers = [];
+    let [pendingPeers, waitingSince] = [[], {}];
 
     let query = db('messages')
       .leftJoin('conversations', 'messages.conversation_id', 'conversations.id')
@@ -2530,9 +2512,9 @@ router.get('/log', async (req, res, next) => {
     // owner-only — see utils/recruiting-thread-scope.js.
     query = hideRecruitingThreadsFromNonAdmin(query, req);
     // A technician's inbox is their own customers' threads only, unless they may
-    // use office messages; billing/money SMS are office work either way.
+    // use office messages; texts to a third party who pays are office work either way.
     if (ownRouteOnly(req)) query = query.whereIn('conversations.customer_id', technicianCustomerIdsSubquery(req, db));
-    query = applyTechnicianBillingSmsFilter(query, req);
+    query = hidePayerHoldsFromNonAdmin(query, req, 'messages.message_type');
 
     // Exclude internal admin phone messages from either side of the conversation,
     // including resolved addresses from sms_log / message metadata when
@@ -2582,8 +2564,8 @@ router.get('/log', async (req, res, next) => {
     if (direction) query = query.where('messages.direction', direction);
     if (messageType) query = query.where('messages.message_type', messageType);
     if (needsResponse === 'true') {
-      const { pending, excludeHandled } = await inboxPendingRows(req, customerId);
-      phoneReplies = excludeHandled;
+      const { pending, excludeHandled, waits } = await inboxPendingRows(req, customerId);
+      [phoneReplies, waitingSince] = [excludeHandled, waits];
       pendingIds = pending.filter((row) => row.source === 'canonical').map((row) => row.id);
       pendingPeers = [...new Set(pending.map((row) => row.peer).filter(Boolean))];
       // Shared-reader peers are derived from immutable event evidence. The
@@ -2641,7 +2623,7 @@ router.get('/log', async (req, res, next) => {
       ? await filtered.clone().where('messages.twilio_sid', anchorSid).first()
       : null;
     const rawRows = await require('../services/sms-inbox-triage').appendPage1NeedsReplyRows({ filtered, pageRows, anchorRow, requestedPage, filters: { searchTerm, needsResponse, contactFilter, direction, messageType, customerId }, isTechnician: ownRouteOnly(req), excludePhones: ADMIN_PHONES, logger });
-    const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenBillingMessage(r)) : rawRows;
+    const rows = isTechnicianRequest(req) ? rawRows.filter((r) => !isTechnicianHiddenText(r)) : rawRows;
     const priorOutboundBodies = await loadPriorOutboundBodies(db, rows, { customerScoped: !!customerId });
     for (const row of rows) {
       if (priorOutboundBodies.has(String(row.id))) {
@@ -2683,7 +2665,7 @@ router.get('/log', async (req, res, next) => {
         body: m.body, status: m.status, messageType: m.message_type,
         responseMessageType, responseStatus, responseIsAnswer,
         ...(needsResponse === 'true'
-          ? { responseNeedsResponse: pendingIdSet.has(String(m.id)) }
+          ? { responseNeedsResponse: pendingIdSet.has(String(m.id)), ...waitingSince[m.id] }
           : {}),
         responseReplyToMessageId: m.response_reply_to_message_id || null,
         responseCreatedAt: m.response_created_at || m.created_at,
@@ -2718,13 +2700,13 @@ router.get('/log', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// The composer's suggestions without a reply about money, or the translation of a text about it.
+// The composer's suggestions without a reply that carries card details, or the translation of a text that does.
 function suggestionsForLogin(req, answer) {
   if (!isTechnicianRequest(req)) return answer;
   return {
     ...answer,
-    draft: isBillingDraft(answer.draft, answer.draft?.detectedIntent) ? null : answer.draft,
-    translation: isBillingDraft(answer.translation) ? null : answer.translation,
+    draft: draftHasCardDetails(answer.draft) ? null : answer.draft,
+    translation: draftHasCardDetails(answer.translation) ? null : answer.translation,
   };
 }
 
@@ -2807,13 +2789,13 @@ router.get('/agent-draft', async (req, res, next) => {
 // The sms_log rows a reply draft may read.
 function draftHistory(req, rows) {
   if (!isTechnicianRequest(req)) return rows;
-  return rows.filter((s) => !isTechnicianHiddenBillingMessage({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
+  return rows.filter((s) => !isTechnicianHiddenText({ message_type: s.message_type, body: s.message_body, metadata: s.metadata }));
 }
 
-// A technician who may use office messages reads the texts their inbox shows. A text about a bill or an applicant in the
+// A technician who may use office messages reads the texts their inbox shows. A text with card details or to an applicant in the
 // same thread stays unread, so the office still sees it waiting.
 async function readShownTexts(req, { ids, conversationIds, readBefore }) {
-  const rows = await applyTechnicianBillingSmsFilter(hideRecruitingThreadsFromNonAdmin(db('messages'), req), req)
+  const rows = await hidePayerHoldsFromNonAdmin(hideRecruitingThreadsFromNonAdmin(db('messages'), req), req, 'messages.message_type')
     .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
     .where((named) => {
       named.whereIn('messages.id', ids);
@@ -2821,7 +2803,7 @@ async function readShownTexts(req, { ids, conversationIds, readBefore }) {
     })
     .select('messages.id', 'messages.body', 'messages.message_type', 'messages.metadata');
   return require('../services/inbound-sms-read').markInboundSmsRead({
-    messageIds: rows.filter((row) => !isTechnicianHiddenBillingMessage(row)).map((row) => row.id),
+    messageIds: rows.filter((row) => !isTechnicianHiddenText(row)).map((row) => row.id),
     adminUserId: req.technicianId || null, role: 'admin',
   });
 }
@@ -2844,7 +2826,7 @@ async function officeTextWaiting(req, res, next) {
         .orWhereIn('messages.conversation_id', peerMessageIds ? [] : reached))
       .where({ 'messages.channel': 'sms', 'messages.direction': 'inbound' })
       .select('messages.id', 'messages.is_read', 'messages.created_at', 'messages.body', 'messages.message_type', 'messages.metadata') : [];
-    const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenBillingMessage(row));
+    const hidden = rows.filter((row) => isRecruitingMessageType(row.message_type) || isTechnicianHiddenText(row));
     if (await anyStillWaiting(hidden)) {
       return res.status(409).json({ error: 'The office has a text to answer in this thread, so it stays open.' });
     }
@@ -2929,11 +2911,11 @@ router.post('/messages/read-all', async (req, res, next) => {
 
 // The unread texts among these that a technician who may use office messages is shown.
 async function shownUnreadIds(req, ids) {
-  const rows = await applyTechnicianBillingSmsFilter(hideRecruitingThreadsFromNonAdmin(db('messages'), req), req)
+  const rows = await hidePayerHoldsFromNonAdmin(hideRecruitingThreadsFromNonAdmin(db('messages'), req), req, 'messages.message_type')
     .whereIn('messages.id', ids)
     .where((unread) => unread.where('messages.is_read', false).orWhereNull('messages.is_read'))
     .select('messages.id', 'messages.body', 'messages.message_type', 'messages.metadata');
-  return rows.filter((row) => !isTechnicianHiddenBillingMessage(row)).map((row) => row.id);
+  return rows.filter((row) => !isTechnicianHiddenText(row)).map((row) => row.id);
 }
 
 // A technician's Messages badge: the same unread needs-a-reply count, over the texts its inbox shows: threads whose
@@ -4590,7 +4572,7 @@ router.get('/scheduled', requireAdmin, async (req, res, next) => {
     const scheduled = await db('sms_log')
       .where({ status: 'scheduled' })
       .modify((q) => hideRecruitingThreadsFromNonAdmin(q, req, 'sms_log.message_type'))
-      .modify((q) => require('../services/payer-invoice-sms').hidePayerHoldsFromNonAdmin(q, req, 'sms_log.message_type'))
+      .modify((q) => hidePayerHoldsFromNonAdmin(q, req, 'sms_log.message_type'))
       .leftJoin('customers', 'sms_log.customer_id', 'customers.id')
       .select('sms_log.*', 'customers.first_name', 'customers.last_name')
       .orderBy('scheduled_for', 'asc');
@@ -5307,6 +5289,5 @@ router._technicianAllowedFromNumber = technicianAllowedFromNumber;
 router._pickedSender = pickedSender;
 // Test seam for the like's send verdict.
 router._officeLikeSendVerdict = officeLikeSendVerdict;
-router._techBillingPrivacy = { applyTechnicianBillingSmsFilter, isTechnicianHiddenBillingMessage };
 module.exports.soonestUpcomingVisit = soonestUpcomingVisit;
 module.exports.customerIdsForAccount = customerIdsForAccount;

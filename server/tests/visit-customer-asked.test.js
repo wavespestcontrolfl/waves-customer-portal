@@ -398,7 +398,6 @@ describe('customerAskedFacts: portal messages', () => {
   });
 
   test.each([
-    ['a money word', 'How much will it cost?'],
     ['a price sign', 'Is it $50 for the extra spot'],
     ['a refund', 'I want a refund'],
     ['a link', 'see www.example.com please'],
@@ -407,6 +406,10 @@ describe('customerAskedFacts: portal messages', () => {
     ['an office-only complaint', 'Nobody came today and your tech was rude'],
   ])('a message with %s is left out', async (_name, body) => {
     expect(await customerAskedFacts(VISIT, fakeDbh({ messages: [message(body)] }))).toBeNull();
+  });
+
+  test('a question about cost stays (owner 2026-12-23); an amount does not', async () => {
+    expect((await customerAskedFacts(VISIT, fakeDbh({ messages: [message('How much will it cost?')] }))).items[0].text).toBe('How much will it cost?');
   });
 
   test('a message with two digits and no money word stays; an empty body does not', async () => {
@@ -447,8 +450,8 @@ describe('customerAskedFacts: no prices on a technician screen', () => {
   const stamped = (description) => formRow({ subject: 'Lawn plan', description, metadata: { propertyId: 'prop-1' } });
 
   test('a pricing-flow row never shows its generated description: its subject only, and only if the subject passes the screen', async () => {
-    // The generic subject names pricing, so the body screen holds it: nothing shows.
-    expect(await customerAskedFacts(SVC, fakeDbh({ rows: [flow()] }))).toBeNull();
+    expect((await customerAskedFacts(SVC, fakeDbh({ rows: [flow()] }))).items.map((i) => i.text)).toEqual(['Service pricing review requested']);
+    expect(await customerAskedFacts(SVC, fakeDbh({ rows: [flow({ subject: 'Lawn care at $149 per visit' })] }))).toBeNull();
     const facts = await customerAskedFacts(SVC, fakeDbh({ rows: [flow({ subject: 'Lawn care review requested' })] }));
     expect(facts.items.map((i) => i.text)).toEqual(['Lawn care review requested']);
     expect(JSON.stringify(facts)).not.toMatch(/149|WAVES AI/);
@@ -463,7 +466,7 @@ describe('customerAskedFacts: no prices on a technician screen', () => {
 
   test('an older row with only the stamp shows its description only if it passes the whole screen', async () => {
     expect((await customerAskedFacts(SVC, fakeDbh({ rows: [stamped('Brown patch by the gate')] }))).items[0].text).toBe('Lawn plan: Brown patch by the gate');
-    for (const generated of ['Customer asked WAVES AI: "price". It is $149 per visit.', 'Quote for lawn care came to 1,200 a year', 'We were told the price would be lower', 'Total was 49.95']) {
+    for (const generated of ['Customer asked WAVES AI: "price". It is $149 per visit.', 'Quote for lawn care came to 1,200 a year', 'Total was 49.95']) {
       // An older stamp-only row's subject is not an independent label: a held description shows nothing.
       expect(await customerAskedFacts(SVC, fakeDbh({ rows: [stamped(generated)] }))).toBeNull();
     }

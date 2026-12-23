@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // What the office's cart and the technician's cart share: reading a cart, its lines by store, and the button that opens it.
 import { useCallback, useEffect, useState } from 'react';
-import { ActionFeedback, Button } from '../ui';
+import { ActionFeedback, Button, Field, Select } from '../ui';
 import { BrandLogo } from '../admin/BrandLogo';
 import ProductPhoto from '../ProductPhoto';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -62,6 +62,8 @@ export function CartRow({ photoUrl, name, url, note, error, children }) {
   );
 }
 
+export const atBranch = (note, line) => (line.branch ? `${note}, ${line.branch}` : note);
+
 // `locked`: the line is being sent, so its amount cannot change.
 export function CartLine({ line, readAt, stockOrders, locked = false }) {
   const item = { ...line, ordersReadAt: readAt };
@@ -69,7 +71,9 @@ export function CartLine({ line, readAt, stockOrders, locked = false }) {
   const stepped = order?.request;
   const amount = stepped ? order.orderSize.label : line.amountText || 'No amount';
   // A technician's line comes without a cost at all; the office's says when there is none on file.
-  const note = line.costCents === undefined ? amount : `${amount}, ${line.costCents == null ? 'no price' : usd(line.costCents)}`;
+  // The cost is for the whole line, so more than one container says how many.
+  const several = line.order?.request?.count > 1 ? ` for ${line.order.request.count}` : '';
+  const note = line.costCents === undefined ? atBranch(amount, line) : `${amount}, ${line.costCents == null ? 'no price' : `${usd(line.costCents)}${several}`}`;
   return (
     <CartRow photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={note} error={error}>
       {stepped && <CountButtons item={item} order={order} busy={busy || locked} setCount={stockOrders.setCount} />}
@@ -87,14 +91,28 @@ export function StoreHead({ store, right }) {
   );
 }
 
+// Where to pick up, for the one store with a choice of branches. `pickup.usual` until someone picks.
+export const branchFor = (pickup, store, picked) => (pickup && pickup.storeId === store?.id ? picked || pickup.usual : undefined);
+export function BranchPick({ pickup, branchId, disabled, onPick }) {
+  if (!branchId) return null;
+  return (
+    <Field label="Pick up at" className="mb-2">
+      <Select value={branchId} disabled={disabled} onChange={(event) => onPick(event.target.value)}>
+        {pickup.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
 // A cart that never loaded says so here, because there is no button to open it with. An open cart says it itself.
-// `spent`: with nothing in the office's cart, the same button still opens what the technicians spent this week.
-export function CartBar({ cart, open, count, total, spent = 0, onOpen }) {
+// `sent` and `spent`: with nothing to buy, the same button still opens what is on order and what the technicians spent.
+export function CartBar({ cart, open, count, total, sent = 0, spent = 0, onOpen }) {
   if (!open && !cart.data && cart.error) return <ReadFailed error="The cart did not load." onRetry={cart.reload} />;
-  if (!count && !spent) return null;
+  if (!count && !sent && !spent) return null;
+  const label = count ? titled(`Cart ${count}`, total) : sent ? `Orders ${sent}` : `Tech spending, ${usd(spent)}`;
   return (
     <div className="order-cart-bar">
-      <Button variant="primary" className="w-full" onClick={onOpen}>{count ? titled(`Cart ${count}`, total) : `Tech spending, ${usd(spent)}`}</Button>
+      <Button variant="primary" className="w-full" onClick={onOpen}>{label}</Button>
     </div>
   );
 }

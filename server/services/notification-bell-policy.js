@@ -50,7 +50,7 @@ const TRIGGER_BELL_ALLOWLIST = new Set([
   // alert list". The morning summary is the one non-customer phone banner the owner asked for. It is pushOnly, so it
   // never writes a bell row, but the policy still gates the push once per event.
   'waiting_summary',
-  // Owner 2026-11-04, "banner": the owner's 7 PM open-visit nudge arrives as a phone banner instead of a text. pushOnly
+  // Owner 2026-11-04, "banner": the owner's evening open-visit nudge arrives as a phone banner instead of a text. pushOnly
   // like the morning banner, so no bell row, but the policy still gates the push once per event.
   'open_visits_nudge',
   // Owner 2026-11-19 (plan page "Lead to Customer Plan", phase 1): the 9 AM "Call today" estimate banner, pushOnly like the

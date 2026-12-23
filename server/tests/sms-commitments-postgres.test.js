@@ -3962,7 +3962,7 @@ postgres('SMS commitments on PostgreSQL', () => {
         from_phone: message.to_phone, to_phone: message.from_phone, message_body: 'queued words' });
       const deliveredAt = at(6 * 3600000);
       await mockPg('sms_log').insert({ id: randomUUID(), customer_id: message.customer_id, direction: 'outbound', message_type: 'manual',
-        admin_user_id: STAFF, status: 'sent', from_phone: message.to_phone, to_phone: message.from_phone, message_body: 'Adam will come and will call you about the invoice',
+        admin_user_id: STAFF, status: 'sent', from_phone: message.to_phone, to_phone: message.from_phone, message_body: 'Adam will come and will call you about the account number',
         created_at: deliveredAt, metadata: JSON.stringify({ scheduled_sms_log_id: message.id }) });
       const promiseContext = { basis: 'promise', property_id: null, property_ambiguous: true, customer_id: message.customer_id, source_at: message.created_at };
       const a = await addCommitment({ kind: 'other', description: 'will come', sms_context: promiseContext });
