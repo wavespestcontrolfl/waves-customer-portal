@@ -304,7 +304,7 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
         <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <Button variant="ghost" onClick={() => setWeekStart(lastMonday)}>Last week</Button>
           <Button variant="ghost" onClick={() => setWeekStart(addDays(lastMonday, 7))}>This week</Button>
-          <Button onClick={exportCsv}>Export CSV</Button>
+          <Button onClick={exportCsv}>Export</Button>
         </div>
       </div>
       {totalOT > 0 && (

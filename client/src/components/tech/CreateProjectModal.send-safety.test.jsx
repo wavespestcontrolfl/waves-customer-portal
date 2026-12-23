@@ -116,7 +116,7 @@ async function saveWithAPhotoThatFails(props) {
   const pickers = document.querySelectorAll('input[type="file"]:not([capture])');
   fireEvent.change(pickers[pickers.length - 1], { target: { files: [new File(['photo'], 'evidence.jpg', { type: 'image/jpeg' })] } });
   await screen.findByText('evidence.jpg');
-  fireEvent.click(screen.getByRole('button', { name: /^Save (Report|Draft)$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^Save( Report)?$/ }));
   await screen.findByText(/some photos did not upload/);
 }
 
@@ -297,7 +297,7 @@ it('report fields that did not load can be asked for again', async () => {
   const opened = openForm();
   expect((await screen.findByRole('alert')).textContent).toMatch(/Could not load the report fields/);
   server.types = () => reply({ types: PROJECT_TYPES });
-  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   await opened;
   expect(screen.queryByRole('alert')).toBeNull();
 });

@@ -189,7 +189,7 @@ it('changing the Taxable box or the building use updates the warning; the saved 
   expect(warnings()).toEqual([]);
   fireEvent.click(screen.getByRole('switch', { name: 'Taxable line' }));
   expect(warnings()).toEqual([WITH_TAX]);
-  fireEvent.click(screen.getByRole('button', { name: 'Save proposal' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   await waitFor(() => expect(puts).toHaveLength(1));
   const saved = puts[0].proposal;
   expect(saved.buildingUse).toBe('nonresidential');

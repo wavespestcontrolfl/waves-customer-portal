@@ -36,7 +36,7 @@ function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
     || editor.uploadsOf(email.id).length > 0 || !(editor.drafts.replies[email.id] || "").trim() || Boolean(editor.scheduling);
   return <div className="flex min-w-0 gap-px">
     <Button onClick={() => editor.handleReply(email, mailbox.loadThread)} loading={busy} disabled={blocked || editor.scheduleUnconfirmed(email.id)} className="min-w-0 flex-1">
-      Send reply
+      Send
     </Button>
     {editor.scheduleEnabled && <ScheduleSendMenu label="Schedule reply options" opensDown={opensDown} disabled={busy || blocked}
       onSchedule={(sendAt) => editor.handleReplySchedule(email, sendAt, editor.onScheduled)} />}
@@ -61,7 +61,7 @@ function ReplyCopies({ email, mailbox, editor, busy }) {
 
 function DiscardReply({ email, editor, disabled }) {
   if (!editor.drafts.replies[email.id]) return null;
-  return <Button variant="ghost" onClick={() => editor.setReplyDraft(email.id, "", null)} disabled={disabled}>Discard reply</Button>;
+  return <Button variant="ghost" onClick={() => editor.setReplyDraft(email.id, "", null)} disabled={disabled}>Discard</Button>;
 }
 
 // The whole phone screen is the reply. Send sits at the top, clear of the

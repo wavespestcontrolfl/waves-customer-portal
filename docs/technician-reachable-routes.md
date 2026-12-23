@@ -466,6 +466,23 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | DELETE | `/api/visual-moments/:momentId` | visual-service-moments |
 | PATCH | `/api/visual-moments/:momentId` | visual-service-moments |
 
+## Reachable only with "Can use office messages" on
+
+A Team tab switch for each technician, off by default (owner 2026-12-22). It also widens the texts and promises in the first table from the technician's own route to every customer.
+
+| Method | Path | Router |
+|---|---|---|
+| GET | `/api/admin/call-recordings/audio/:id` | admin-call-recordings |
+| GET | `/api/admin/call-recordings/calls/:id/intelligence` | admin-call-recordings |
+| POST | `/api/admin/communications/call` | admin-communications |
+| POST | `/api/admin/communications/conversations/triage` | admin-communications |
+| GET | `/api/admin/leads/followup-queue` | admin-leads |
+| DELETE | `/api/admin/voicemail/:id/done` | admin-voicemail |
+| POST | `/api/admin/voicemail/:id/done` | admin-voicemail |
+| GET | `/api/admin/voicemail/returned` | admin-voicemail |
+| GET | `/api/admin/voicemail/summary` | admin-voicemail |
+| GET | `/api/ai/admin/calls` | ai-assistant |
+
 ## Open today, closed at the flip
 
 | Method | Path | Router |
@@ -483,6 +500,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | DELETE | `/api/admin/email/blocked/:id` | admin-email |
 | GET | `/api/admin/email/daily-digest` | admin-email |
 | POST | `/api/admin/email/files` | admin-email |
+| POST | `/api/admin/email/files/video` | admin-email |
 | GET | `/api/admin/email/inbox` | admin-email |
 | GET | `/api/admin/email/message/:id` | admin-email |
 | POST | `/api/admin/email/message/:id/ai-draft` | admin-email |

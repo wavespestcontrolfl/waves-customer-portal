@@ -94,7 +94,7 @@
    stay content-sized. ActionSlider sizes its rows from the longest label. */
 /* Quiet (ghost, border-0) exits keep their own width, as in ActionSlider. */
 .u-action-row > :is(button, a):not(.border-0) {
-  min-width: 120px;
+  min-width: 88px;
   justify-content: center;
 }
 

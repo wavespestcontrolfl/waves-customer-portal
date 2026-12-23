@@ -98,7 +98,7 @@ export default function InvoiceAddressDialog({ invoice, onClose, onSaved }) {
             Cancel
           </Button>
           <Button className="w-full" onClick={save} disabled={loading || saving || !complete}>
-            {saving ? "Saving…" : "Save address"}
+            {saving ? "Saving…" : "Save"}
           </Button>
         </div>
       </DialogBody>

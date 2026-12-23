@@ -146,7 +146,7 @@ function ComposeForm({ ids, draft, onSent }) {
             </Button>
           )}
           <Button type="button" variant="primary" className={`${GOLD_BTN} flex-1`} disabled={locked || !middle.trim()} onClick={send}>
-            {busy ? 'Sending…' : 'Send text'}
+            {busy ? 'Sending…' : 'Send'}
           </Button>
         </div>
       )}

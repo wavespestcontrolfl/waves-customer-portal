@@ -58,6 +58,28 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 
 .route-focus-actions { display: flex; align-items: stretch; gap: 8px; min-width: 0; }
 
+/* The phone's one main button, with the quiet row under it. */
+.route-focus-phone-actions { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+html.admin-app .route-focus .route-focus-step { min-height: 56px; font-size: 18px; border-radius: 10px; }
+html.admin-app .route-focus .route-focus-quiet { color: #ffffff; background: transparent; font-size: 15px; font-weight: 600; justify-content: center; }
+html.admin-app .route-focus .route-focus-quiet:is(:hover, :active) { background: rgba(255, 255, 255, 0.14); color: #ffffff; }
+html.admin-app .route-focus .phone-drive-line { margin-top: 4px; padding: 0; border: 0; justify-content: flex-start; text-align: left; background: transparent; }
+html.admin-app .route-focus .phone-drive-line { color: #ffffff; }
+html.admin-app .route-focus .phone-drive-late { margin-top: 8px; padding: 8px 12px; border-radius: 10px; background: var(--surface-primary); color: var(--text-primary); }
+
+/* The dark theme's tints are see-through: they need the page's own surface under them, not the blue. */
+html.admin-app .route-focus .waves-tint-alert { background: linear-gradient(var(--waves-tint-alert-bg), var(--waves-tint-alert-bg)), var(--surface-primary); }
+html.admin-app .route-focus .waves-tint-success { background: linear-gradient(var(--waves-tint-success-bg), var(--waves-tint-success-bg)), var(--surface-primary); }
+
+.route-focus-team { display: flex; flex-direction: column; gap: 8px; }
+.route-focus-team-row {
+  display: flex; flex-direction: column; gap: 2px; width: 100%; min-height: 48px; box-sizing: border-box; padding: 9px 12px; text-align: left;
+  border: 1px solid rgba(186, 230, 253, 0.24); border-radius: 10px; background: rgba(4, 57, 94, 0.72); color: #ffffff;
+  font: inherit; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere;
+}
+button.route-focus-team-row { cursor: pointer; }
+.route-focus-team-head { display: flex; justify-content: space-between; gap: 8px; font-size: 15px; }
+
 .route-focus-multi-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .route-focus-multi-chip {
   display: inline-flex; align-items: center; gap: 6px; background: rgba(4, 57, 94, 0.72);
@@ -102,3 +124,16 @@ html.admin-app .route-focus [data-testid="schedule-access-line"].bg-zinc-50 .tex
 .route-shortcuts span, .route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .route-focus-access .visit-notes { flex: 1 1 260px; margin-top: 0; }
+
+.route-focus-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+html.admin-app .route-focus .route-focus-tags .ui-tag { color: #ffffff; }
+
+.route-focus-tags:empty {
+  display: none;
+}

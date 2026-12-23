@@ -290,7 +290,7 @@ function LoadFailed({ onRetry }) {
   return (
     <div role="alert" className="text-ink-secondary" style={{ fontSize: 14, marginTop: 6 }}>
       Could not load this stop's accepted codes.{' '}
-      <button type="button" className="underline bg-transparent border-0 p-0 text-zinc-900" onClick={onRetry}>Try again</button>
+      <button type="button" className="underline bg-transparent border-0 p-0 text-zinc-900" onClick={onRetry}>Retry</button>
     </div>
   );
 }

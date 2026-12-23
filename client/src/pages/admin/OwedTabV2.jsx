@@ -210,7 +210,7 @@ function AutoClosedList({ hidden, rows, canReopen, busyId, onReopen, hasMore, lo
           </li>
         ))}
       </ul>
-      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>}
+      {hasMore && <Button className="w-full md:w-auto" onClick={onLoadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>}
     </section>
   );
 }
@@ -276,7 +276,7 @@ function NothingOwed({ ready, count, query, onClear }) {
   return (
     <div className="flex flex-col items-start gap-2 text-ink-secondary">
       No open promise matches this search.
-      <Button variant="ghost" size="sm" onClick={onClear}>Clear search</Button>
+      <Button variant="ghost" size="sm" onClick={onClear}>Clear</Button>
     </div>
   );
 }
@@ -475,11 +475,11 @@ export default function OwedTabV2({ navigation }) {
               {hint && (
                 <div className="text-ink-secondary">
                   Possibly kept: {humanize(hint.kind)}{hint.matched_at ? ` on ${fmtWhen(hint.matched_at)}` : ""}
-                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Mark done</span>
+                  <span className="text-ink-tertiary"> · {humanize(hint.basis)} — confirm with Done</span>
                 </div>
               )}
               <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
-                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>}
+                {state.enabled && <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Done</Button>}
                 {canOpenCall && <Button onClick={() => openCall(row)}>Open call</Button>}
                 {state.enabled && <Button variant="ghost" disabled={busyId === row.id} onClick={() => dismiss(row)}>Dismiss</Button>}
               </div>
@@ -488,7 +488,7 @@ export default function OwedTabV2({ navigation }) {
         })}
       </ul>
       {state.status === "ready" && state.hasMore && (
-        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load more"}</Button>
+        <Button className="w-full md:w-auto" onClick={loadMore} disabled={loadingMore}>{loadingMore ? "Loading…" : "Load"}</Button>
       )}
       <AutoClosedList hidden={anySet(party === "customer", query)} rows={closed.rows} canReopen={state.enabled} busyId={busyId} onReopen={(row) => act(row, "reopen")}
         hasMore={Boolean(closed.next)} loadingMore={closed.loadingMore} onLoadMore={closed.loadMore} />

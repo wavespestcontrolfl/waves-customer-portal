@@ -104,7 +104,7 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
             <span className="text-ink-secondary">{source === "sms" ? (row.channel === "email" ? "Email" : "SMS") : "Call"} {fmtWhen(row.sms_started_at || row.call_started_at)}</span>
             {enabled && (
               <div className="grid grid-cols-2 gap-2">
-                <Button className="w-full" variant="primary" disabled={!!busyId || loading} onClick={() => act(row, "fulfill")}>Mark done</Button>
+                <Button className="w-full" variant="primary" disabled={!!busyId || loading} onClick={() => act(row, "fulfill")}>Done</Button>
                 <Button className="w-full" variant="ghost" disabled={!!busyId || loading} onClick={() => act(row, "dismiss")}>Dismiss</Button>
               </div>
             )}
@@ -113,7 +113,7 @@ export default function OwedCommitmentsSummary({ customerId, source = "call" }) 
       ))}
       {nextOffset !== null && (
         <Button className="w-full sm:w-auto" variant="primary" disabled={loading || !!busyId} onClick={() => load(nextOffset)}>
-          {loading ? "Loading…" : "Show more"}
+          {loading ? "Loading…" : "Load"}
         </Button>
       )}
     </div>

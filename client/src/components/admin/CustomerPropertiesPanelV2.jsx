@@ -497,7 +497,7 @@ export default function CustomerPropertiesPanelV2({
                 Cancel
               </Button>
               <Button type="submit" variant="primary" className="w-full" disabled={writeBusy}>
-                {saving ? "Saving…" : "Save address"}
+                {saving ? "Saving…" : "Save"}
               </Button>
             </div>
           </form>

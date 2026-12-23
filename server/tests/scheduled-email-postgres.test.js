@@ -272,6 +272,44 @@ jest.setTimeout(30000);
       expect(await send([ids.stuck])).toMatchObject({ status: 400, body: { error: expect.stringContaining('attach it again') } });
     });
 
+    // The portal's image installs ffmpeg; a machine without it skips this one.
+    const { spawnSync } = require('child_process');
+    const ffmpeg = (...args) => spawnSync('ffmpeg', ['-v', 'error', ...args], { maxBuffer: 64e6 });
+    (ffmpeg('-version').error ? test.skip : test)('a video uploaded in parts comes back as one smaller MP4', async () => {
+      const clip = `${require('os').tmpdir()}/${randomUUID()}.mov`;
+      ffmpeg('-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=30:d=4', '-f', 'lavfi', '-i', 'sine=d=4', '-c:v', 'libx264', '-preset', 'ultrafast', '-qp', '10', '-metadata', 'location=+27.3-082.5/', clip);
+      const video = require('fs').readFileSync(clip);
+      require('fs').unlinkSync(clip);
+      const upload = async (bytes) => {
+        const half = Math.ceil(bytes.length / 2);
+        return [(await attach('clip.mov', bytes.subarray(0, half), 'video/quicktime')).body.file.id, (await attach('clip.mov', bytes.subarray(half), 'video/quicktime')).body.file.id];
+      };
+      const { body: { file } } = await call('POST', '/files/video', { parts: await upload(video), name: 'clip.mov', room: 1e6 });
+      expect(file.name).toBe('clip.mp4');
+      expect(file.size).toBeLessThan(1e6);
+      const made = mockStored.get(`email-files/${file.id}`);
+      expect(made.length).toBe(file.size);
+      expect(made.subarray(4, 8).toString()).toBe('ftyp');
+      expect(made.includes('+27.3')).toBe(false);
+      // The parts are gone.
+      expect(await database('email_files').select('id')).toEqual([{ id: file.id }]);
+
+      // Not a video after all: it goes as it is if it fits, and is refused if it does not.
+      const text = Buffer.from('#EXTM3U\nfile:///etc/passwd');
+      expect((await call('POST', '/files/video', { parts: await upload(text), name: 'list.mov', room: 1e6 })).body.file).toMatchObject({ name: 'list.mov', size: text.length });
+      expect((await call('POST', '/files/video', { parts: await upload(text), name: 'list.mov', room: 5 })).body).toEqual({ error: 'This video could not be made small enough. Trim it and attach it again.' });
+      expect((await call('POST', '/files/video', { parts: ['../x'], name: 'a.mov', room: 5 })).status).toBe(400);
+    });
+
+    test('a video too long to stay clear is refused with a length that fits', () => {
+      const { planVideo } = require('../services/email/email-video');
+      expect(planVideo(30, 18e6)).toEqual({ kbps: 2500, edge: 1280 });
+      expect(planVideo(240, 18e6)).toEqual({ kbps: 476, edge: 854 });
+      expect(() => planVideo(900, 18e6)).toThrow('Trim it to 5 minutes');
+      expect(() => planVideo(900, 3e6)).toThrow('Trim it to 50 seconds');
+      expect(() => planVideo(30, 1e5)).toThrow('no room left');
+    });
+
     test('a file chosen for an email while the cleanup runs is kept, or refused if it has just gone', async () => {
       const first = (await attach('first.pdf')).body.file.id, second = (await attach('second.pdf')).body.file.id;
       await database('email_files').update({ created_at: database.raw("now() - interval '31 days'") });

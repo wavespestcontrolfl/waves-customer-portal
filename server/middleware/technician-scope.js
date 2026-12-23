@@ -280,9 +280,22 @@ function normalizePath(req) {
   return trimmed || '/';
 }
 
-function technicianMayReach(method, fullPath) {
+// Added for a technician whose Can use office messages switch is on (services/tech-messages.js, owner 2026-12-22).
+// Each route checks the switch itself too (officeMessagesAccess).
+const OFFICE_MESSAGES_ALLOW_LIST = [
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(call|conversations\/triage)$/ },
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/ai\/admin\/calls$/ },
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/call-recordings\/(audio\/[^/]+|calls\/[^/]+\/intelligence)$/ },
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/voicemail\/(summary|returned)$/ },
+  { bucket: 'office-messages', methods: ['POST', 'DELETE'], pattern: /^\/api\/admin\/voicemail\/[^/]+\/done$/ },
+  // The Queue's lead follow-ups.
+  { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
+];
+
+function technicianMayReach(method, fullPath, { officeMessages = false } = {}) {
   const m = String(method || '').toUpperCase();
-  return TECHNICIAN_ALLOW_LIST.some((e) => e.methods.includes(m) && e.pattern.test(fullPath));
+  const listed = (list) => list.some((e) => e.methods.includes(m) && e.pattern.test(fullPath));
+  return listed(TECHNICIAN_ALLOW_LIST) || (officeMessages && listed(OFFICE_MESSAGES_ALLOW_LIST));
 }
 
 function staffDefaultDenyEnabled() {
@@ -333,7 +346,7 @@ function enforceTechnicianScope(req, res) {
   if (req.techRole === 'admin') return false;
   const method = String(req.method || 'GET').toUpperCase();
   const fullPath = normalizePath(req);
-  if (technicianMayReach(method, fullPath)) return false;
+  if (technicianMayReach(method, fullPath, { officeMessages: req.technician?.can_use_office_messages === true })) return false;
   if (!staffDefaultDenyEnabled()) {
     // Keyed on the matched route template once the response is done; a
     // request reaching here through several staff routers logs once.
@@ -349,6 +362,7 @@ function enforceTechnicianScope(req, res) {
 
 module.exports = {
   TECHNICIAN_ALLOW_LIST,
+  OFFICE_MESSAGES_ALLOW_LIST,
   technicianMayReach,
   enforceTechnicianScope,
   normalizePath,

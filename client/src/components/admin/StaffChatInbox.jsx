@@ -221,7 +221,7 @@ function ThreadComposer({ base, addressee, technician, active, sending, onSendin
   return <>
     <AddresseeNote addressee={addressee} canMessage={canMessage} disabled={sending} />
     <StaffChatComposer
-      path={`${base}/${question ? "reply" : "message"}`} fields={{ replyToId: question?.id }} active={active} paragraphBreak sendLabel={question || waiting ? kind : "Send"}
+      path={`${base}/${question ? "reply" : "message"}`} fields={{ replyToId: question?.id }} active={active} sendLabel={question || waiting ? kind : "Send"}
       onDraft={addressee.onDraft} onSending={onSending} onSent={(message) => { addressee.onSent(); onSent(message); }}
     />
   </>;

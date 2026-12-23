@@ -1,4 +1,4 @@
-// Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or Done. Mark done and
+// Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or Done. Done and
 // Reopen (/admin/voicemail/:id/done) send nothing to a customer; a call back, text back or answered call
 // counts as done too (/admin/voicemail/returned). Each write re-reads the list (loadState, CallLogTabV2
 // useVoicemailList), which re-reads the tab count (/admin/voicemail/summary).
@@ -34,7 +34,7 @@ function useReturned(voicemails, refreshKey) {
   return { returned, failed };
 }
 
-// A row's newest Mark done or Reopen, as ms.
+// A row's newest Done or Reopen, as ms.
 const writtenAt = (r) => Math.max(Date.parse(r?.voicemail_done_at) || 0, Date.parse(r?.voicemail_reopened_at) || 0);
 
 function useVoicemailDone(returned, reload) {
@@ -79,7 +79,7 @@ export default function VoicemailQueue({
   const done = voicemails.filter((c) => doneAt(c));
   const shown = showDone ? done : open;
   const doneAction = (c) => ({ key: "done", disabled: savingId === c.id, onClick: () => setDone(c, !doneAt(c), displayName(c)),
-    label: savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Mark done" });
+    label: savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Done" });
   if (!loadState.loaded) return loadState.error ? <ActionFeedback error onRetry={loadState.reload}>Could not load voicemail.</ActionFeedback>
     : <div className="p-10 text-center text-ink-tertiary text-14">Loading voicemail…</div>;
   return (

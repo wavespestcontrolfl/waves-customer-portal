@@ -178,6 +178,7 @@ const { fieldFindingPhotoDocBlock } = require('../services/field-finding-publica
 const { photoAssessmentDocBlock } = require('../services/estimate-photo-assessment');
 const { noVisitLinePageBlock } = require('../services/estimate-no-visit-line');
 const { isMistingSystemIdentity, isMistingSelection, mistingCustomerFacts } = require('../utils/mosquito-misting-system');
+const { estimatePageServiceKey: recurringServiceKey } = require('../services/estimates/recurring-service-key');
 
 function lawnCalendarBlock(services) {
   if (!featureGates.isEnabled('estimateLawnCalendar')) return {};
@@ -4248,54 +4249,6 @@ function sameDayVisitTotalForPricingFrequency(frequency = {}, opts = {}) {
   const fallback = Number(frequency?.sameDayTreatmentTotal);
   if (Number.isFinite(fallback) && fallback > 0) return Math.round(fallback * 100) / 100;
   return null;
-}
-
-function recurringServiceKey(svc = {}) {
-  const raw = String(svc.service || svc.key || svc.name || svc.label || svc.displayName || '').toLowerCase();
-  const words = raw.replace(/[_-]+/g, ' ');
-  if (
-    raw.includes('palm_injection')
-    || raw.includes('palm_treatment')
-    || /\bpalm injection\b|\bpalm tree\b|\bpalms?\b/.test(words)
-  ) return 'palm_injection';
-  // NOT commercial — commercial_rodent_bait must reach the commercial block below
-  // and keep its distinct (non-WaveGuard-discountable) key.
-  if (
-    !raw.includes('commercial') && (
-      raw.includes('rodent_bait')
-      || raw.includes('rodent_monitoring')
-      || (raw.includes('rodent') && /bait|station|monitor/.test(raw))
-    )
-  ) return 'rodent_bait';
-  if (!raw.includes('commercial') && /\brodent\b|\brat\b|\bmouse\b|\bmice\b/.test(words)) return 'rodent';
-  // The mosquito MISTING system plan (GATE_MOSQUITO_MISTING) is its own service, never the barrier mosquito program: the
-  // converter's key function (estimate-converter.js) resolves it the same way and with the same shared predicate, so what the
-  // customer sees here is what acceptance creates. It runs before the commercial and residential mosquito checks.
-  if (isMistingSystemIdentity(raw)) return 'mosquito_misting';
-  // Commercial auto-priced lines must keep a DISTINCT key — otherwise the
-  // residential lawn/tree special-cases below normalize them to lawn_care /
-  // tree_shrub, which are WaveGuard-qualifying, and an existing commercial
-  // customer's flat commercial price gets discounted on accept (money bug).
-  if (raw.includes('commercial')) {
-    if (raw.includes('lawn') || raw.includes('turf')) return 'commercial_lawn';
-    if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'commercial_tree_shrub';
-    if (raw.includes('mosquito')) return 'commercial_mosquito';
-    // Only the recurring BAIT/monitoring/station programs get the bait key —
-    // commercial termite trenching/WDO or rodent trapping/exclusion are one-time
-    // specialty work, not the recurring line, and must not inherit its
-    // discount/tax/scheduling behavior (mirrors the residential rodent_bait gate).
-    if (raw.includes('termite') && /bait|station|monitor/.test(raw)) return 'commercial_termite_bait';
-    if (raw.includes('rodent') && /bait|station|monitor/.test(raw)) return 'commercial_rodent_bait';
-    if (raw.includes('pest')) return 'commercial_pest';
-  }
-  if (raw.includes('pest')) return 'pest_control';
-  if (raw.includes('lawn')) return 'lawn_care';
-  if (raw.includes('tree') || raw.includes('shrub') || raw.includes('ornamental')) return 'tree_shrub';
-  if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('termite') && raw.includes('bait')) return 'termite_bait';
-  if (raw.includes('pre_slab') || raw.includes('pre-slab') || raw.includes('preslab') || raw.includes('slab_pretreat') || /\bpre\s+slab\b|\bslab\s+pre\s?treat\b/.test(words)) return 'pre_slab_termiticide';
-  if (raw.includes('termite') && /(trench|trenching|liquid|barrier|termidor|treatment)/.test(raw)) return 'termite_trenching';
-  return raw.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
 }
 
 // Service-level policy comes from the canonical discount-engine predicates;

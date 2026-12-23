@@ -100,7 +100,7 @@ describe('FieldAiScoreboardTab', () => {
     });
     render(<FieldAiScoreboardTab token="tok-admin" />);
     expect(await screen.findByText("Couldn't load Field AI: HTTP 503")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Unavailable')).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load Field AI/)).not.toBeInTheDocument();
   });

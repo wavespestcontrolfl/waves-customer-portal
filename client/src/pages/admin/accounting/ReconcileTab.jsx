@@ -175,7 +175,7 @@ function StatementHeader({ workspace, busy, onBack }) {
             {rec.status === "in_progress" ? "" : ", reconciled"}
           </p>
         </div>
-        <Button variant="ghost" className="shrink-0 whitespace-nowrap" disabled={busy} onClick={onBack}>Back to list</Button>
+        <Button variant="ghost" className="shrink-0 whitespace-nowrap" disabled={busy} onClick={onBack}>Back</Button>
       </CardHeader>
       <dl className="m-0 grid grid-cols-2 gap-x-4 gap-y-2 px-4 py-3 text-14 sm:grid-cols-4">
         <Figure label="Opening balance" cents={rec.opening_balance_cents} />
@@ -450,7 +450,7 @@ export default function ReconcileTab({ onChanged }) {
                 <label className="block text-14 font-medium text-[var(--text-secondary)] mb-1" htmlFor="rec-edit-end">Statement ending balance ($)</label>
                 <Input id="rec-edit-end" required value={editEndingBalance} onChange={(e) => setEditEndingBalance(e.target.value)} />
               </div>
-              <Button variant="primary" type="submit" loading={busy}>Save statement</Button>
+              <Button variant="primary" type="submit" loading={busy}>Save</Button>
               <Button variant="ghost" type="button" onClick={() => setEditingStmt(false)}>Cancel</Button>
             </form>
           ) : null}

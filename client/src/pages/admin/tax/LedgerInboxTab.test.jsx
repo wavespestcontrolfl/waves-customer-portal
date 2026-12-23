@@ -273,16 +273,16 @@ it('a page load and a decision never overlap: Load more disables the rows, a row
   render(<LedgerInboxTab />);
   await screen.findByText('ACME HARDWARE 123');
   const personal = (id) => within(screen.getByTestId(`ledger-row-${id}`)).getByRole('button', { name: 'Personal' });
-  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Load' }));
   await waitFor(() => expect(personal('row-1')).toBeDisabled()); // the page is in flight: no decision can shift it
   await act(async () => { resolvePage(); });
   await screen.findByText('OTHER SHOP 55');
   expect(personal('row-1')).not.toBeDisabled();
   fireEvent.click(personal('row-2'));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled()); // a decision is in flight: no page can be read past a moving list
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Load' })).toBeDisabled()); // a decision is in flight: no page can be read past a moving list
   await act(async () => { resolveDecide(); });
   await waitFor(() => expect(screen.queryByText('OTHER SHOP 55')).not.toBeInTheDocument());
-  expect(screen.getByRole('button', { name: 'Load more' })).not.toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Load' })).not.toBeDisabled();
 });
 
 it('a full reload after an Always decision never brings back a row decided while the reload was in flight', async () => {

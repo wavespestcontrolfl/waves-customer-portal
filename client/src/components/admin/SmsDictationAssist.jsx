@@ -7,8 +7,12 @@ import { readToken } from "../../hooks/useServerDictationMode";
 import { useDictationOutcome } from "../../lib/dictationOutcome";
 import { dictationButtonLabel, MicGlyph } from "../tech/DictationButton";
 import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
+import useBoxInUse from "../../hooks/useBoxInUse";
+import { WavesFace } from "../WavesIcons";
+import AskBarTools from "./AskBarTools";
 
-function spliceComposerWithCaret(base, start, end, snippet) {
+/** Pure cursor-aware text splice preserving surrounding spaces and blank lines. */
+export function spliceComposerText(base, start, end, snippet) {
   const text = String(base || "");
   const insStart = typeof start === "number" && start <= text.length ? start : text.length;
   const insEnd = typeof end === "number" && end <= text.length ? end : insStart;
@@ -16,26 +20,7 @@ function spliceComposerWithCaret(base, start, end, snippet) {
   const after = text.slice(insEnd);
   const lead = before.length > 0 && !/[\s\n]$/.test(before) && !snippet.startsWith("\n") ? " " : "";
   const trail = after.length > 0 && !/^[\s\n.,!?;:]/.test(after) && !snippet.endsWith("\n") ? " " : "";
-  return {
-    text: `${before}${lead}${snippet}${trail}${after}`,
-    caret: insStart + lead.length + snippet.length,
-  };
-}
-
-/** Pure cursor-aware text splice preserving surrounding spaces and blank lines. */
-export function spliceComposerText(base, start, end, snippet) {
-  return spliceComposerWithCaret(base, start, end, snippet).text;
-}
-
-function restoreCaret(el, nextCaret) {
-  if (!el) return;
-  el.focus();
-  const raf = typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
-    ? window.requestAnimationFrame
-    : (fn) => setTimeout(fn, 0);
-  raf(() => {
-    if (nextCaret != null && typeof el.setSelectionRange === "function") el.setSelectionRange(nextCaret, nextCaret);
-  });
+  return `${before}${lead}${snippet}${trail}${after}`;
 }
 
 export function mergeMoneyWarnings(prev, incoming) {
@@ -128,7 +113,7 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
       const res = await tidyDictationText(targetUndo.snippet, { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, readToken(), controller.signal);
       if (reqIdRef.current !== reqId || !res?.text || msgBodyRef.current !== targetUndo.afterBody) return;
       if (res.text === targetUndo.snippet) { setUndo({ ...targetUndo, tidied: true }); return; }
-      const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
+      const nextBody = spliceComposerText(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
       msgBodyRef.current = nextBody;
       const metaSnap = onTidied(nextBody, res, targetUndo);
       setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.rawBody || targetUndo.afterBody, snippet: res.text, tidied: true, ...metaSnap });
@@ -214,8 +199,8 @@ function useTrackExternalAutomation(outcome, threadKey, msgBody) {
   };
 }
 
-/** Encapsulates SMS dictation, cursor/draft-revision locking, inline retry, paragraph breaks, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
-export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
+/** Encapsulates SMS dictation, cursor/draft-revision locking, inline retry, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
+export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody }) {
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -231,7 +216,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const el = smsComposerRef.current;
     const { start, end } = computeInsertRange(el, opts);
     const base = el ? el.value : msgBodyRef.current;
-    const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
+    const nextBody = spliceComposerText(base, start, end, snippet);
     msgBodyRef.current = nextBody; autoTrack.syncBody(nextBody);
     if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length, opts.pilotClipId);
     else outcome.onMachineWrite(base, nextBody, "machine");
@@ -240,7 +225,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const baseSuggestions = untouched === base ? suggestionsRef.current : suggestionsRef.current.filter((s) => untouched.includes(s.found));
     if (untouched !== base) { setMoney(baseMoney); setSuggestions(baseSuggestions); }
     setUndo(buildInsertUndo(opts, { base, nextBody, snippet, start, end, baseMoney, baseSuggestions, prevMoney: moneyRef.current, prevSuggestions: suggestionsRef.current }));
-    setMsgBody(nextBody); if (opts.moveCaret) restoreCaret(el, caret);
+    setMsgBody(nextBody);
   }, [autoTrack, outcome, setMsgBody, smsComposerRef]);
   const applyDictationPayload = useCallback((text, meta, snap) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end, pilotClipId: meta?.pilotClipId });
@@ -248,7 +233,6 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, [insertAtCursor]);
   const lock = useSmsDraftLock({ threadKey, msgBodyRef, smsComposerRef, onInsert: applyDictationPayload });
-  const insertParagraphBreak = useCallback(() => { if (!disabled) { lock.markEdited(); insertAtCursor("\n\n", { moveCaret: true }); } }, [disabled, insertAtCursor, lock]);
   const clearTransient = useCallback(() => { autoTrack.markHumanEdit(); lock.markEdited(); setUndo(null); }, [autoTrack, lock]);
   useEffect(() => { setUndo(null); setMoney(null); setSuggestions([]); }, [threadKey]);
   useEffect(() => {
@@ -285,7 +269,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   };
   return {
     dictation, finishBtnRef, undo, tidying, busy, hearing: Boolean(dictation.listening || dictation.starting || busy), pendingInsert: lock.pendingInsert, money, suggestions,
-    insertParagraphBreak, breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
+    clearTransient, tidyLast,
     applyPendingInsert: lock.applyPendingInsert, discardPendingInsert: lock.discardPendingInsert,
     markSubmitted: outcome.markSubmitted, markDiscarded: outcome.markDiscarded, recordMachineWrite: (b, a) => { autoTrack.syncBody(a); outcome.onMachineWrite(b, a, "machine"); },
     dismissMoney: () => setMoney(null),
@@ -402,7 +386,8 @@ export function SmsMicButton({ dictation, listening, disabled, onClick }) {
       aria-label={label}
       title={label}
       aria-pressed={listening}
-      className="sms-writing-tool ui-mic u-focus-ring"
+      className="ui-mic u-focus-ring"
+      style={{ "--mic-size": "38px" }}
     >
       <MicGlyph />
     </button>
@@ -415,15 +400,34 @@ function activeSmsCancel(dictation) {
   return useCancel && typeof dictation.cancel === "function" ? dictation.cancel : dictation.abandon;
 }
 
-/** Bordered SMS message box with the yellow mic bottom-right and talk bar overlay while dictating. */
-export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, onToggle, children }) {
+// The box grows with its words up to here, then scrolls.
+export const MESSAGE_BOX_MAX_HEIGHT = 240;
+
+// A dialog opened from the box (Quick Links, Analyze photos) belongs to it. A
+// dialog the box itself sits in, such as a customer record, does not.
+function inOwnDialog(box, target) {
+  const dialog = target.closest?.('[role="dialog"]');
+  return Boolean(dialog && !dialog.contains(box));
+}
+
+/**
+ * The message box, the same as Waves AI and the search bar: only the Waves face
+ * at rest; the gray words and the round yellow buttons inside it once tapped,
+ * and for as long as it holds words or one of them is working (`busy`).
+ * `children(inUse)` draws the text area. `extra` goes before the plus and mic.
+ */
+export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, busy = false, attaching, addAttachments, extra, onToggle, children }) {
+  const boxRef = useRef(null);
+  const { open, stayOpen, onBlur } = useBoxInUse(boxRef, (target) => inOwnDialog(boxRef.current, target));
   const hearing = Boolean(dict?.hearing);
-  const docked = hearing && hasDraft;
+  const inUse = open || hasDraft || hearing || busy;
   return (
-    <div className="ui-field">
-      <label className="ui-label" htmlFor="sms-composer-message">Message</label>
-      <div className={`ui-talk-composer${docked ? " ui-talk-composer--docked" : ""}`}>
-        {children}
+    <div ref={boxRef} className={`ask-bar ui-talk-composer${inUse ? " ask-bar--active" : ""}${hearing ? " ui-talk-composer--hearing" : ""}`} onFocus={stayOpen} onBlur={onBlur}>
+      <div className="ask-bar__line">
+        <WavesFace className="ask-bar__face" />
+        {children(inUse)}
+      </div>
+      <AskBarTools shown={inUse} attaching={attaching} addAttachments={addAttachments} extra={extra}>
         {dictationSupported && !hearing && (
           <SmsMicButton
             dictation={dict.dictation}
@@ -432,8 +436,8 @@ export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = f
             onClick={onToggle}
           />
         )}
-        <SmsTalkBarOverlay dict={dict} hasDraft={hasDraft} onFinish={onToggle} />
-      </div>
+      </AskBarTools>
+      <SmsTalkBarOverlay dict={dict} hasDraft={hasDraft} onFinish={onToggle} />
     </div>
   );
 }
@@ -481,7 +485,7 @@ export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId
       <div className={failedClip.retryable ? "grid grid-cols-2 gap-2 sm:flex sm:items-center" : "flex items-center justify-end"}>
         {failedClip.retryable && (
           <Button type="button" size="sm" variant="primary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
-            Try again
+            Retry
           </Button>
         )}
         <Button type="button" size="sm" variant="ghost" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>

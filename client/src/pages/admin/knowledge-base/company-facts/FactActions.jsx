@@ -120,7 +120,7 @@ export function DraftActions({ fact, ownerActions, onDone, onStale, onEditing })
           <ActionSlider
             label="Discard this draft"
             actions={[
-              { key: "discard", label: "Discard draft", loading: busy, onClick: () => {
+              { key: "discard", label: "Discard", loading: busy, onClick: () => {
                 const mine = discardDialog.current;
                 run(() => send(`/${fact.id}`, "DELETE", discardBase), "Draft discarded.", undefined, () => {
                   if (discardDialog.current === mine) setMode((now) => (now === "discard" ? "view" : now));

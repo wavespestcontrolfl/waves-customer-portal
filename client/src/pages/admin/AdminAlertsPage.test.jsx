@@ -282,7 +282,7 @@ describe("AdminAlertsPage", () => {
 
     renderAlerts("/admin/alerts?tab=feed");
     expect(await screen.findByText("First page notification")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Load more" }));
+    fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(await screen.findByText("Second page notification")).toBeInTheDocument();
     const expectedParams = new URLSearchParams({ limit: "30", page: "2", before: cursor });
     expect(adminFetch).toHaveBeenCalledWith(`/admin/notifications?${expectedParams.toString()}`);
@@ -626,7 +626,7 @@ describe("AdminAlertsPage", () => {
     expect(screen.queryByText(/0 overdue visits/i)).not.toBeInTheDocument();
     const staleMsg = screen.getByText("Overdue visits could not be loaded.");
     expect(staleMsg).toBeInTheDocument();
-    fireEvent.click(within(staleMsg.closest('[role="alert"]') || staleMsg.parentElement).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(staleMsg.closest('[role="alert"]') || staleMsg.parentElement).getByRole("button", { name: "Retry" }));
     expect(onRetry).toHaveBeenCalledTimes(1);
   });
 });

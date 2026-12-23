@@ -80,7 +80,7 @@ it('lists an open lead that has no customer record, and picking it fills the con
   expect(document.getElementById('estimate-customerEmail')).toHaveValue('dana.sample@example.com');
   expect(screen.getByRole('textbox', { name: 'Service address' })).toHaveValue('100 Test Palm Way, Parrish, FL 34219');
   expect(screen.getByText(/Linked to lead:/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Remove link' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   expect(screen.queryByText(/Linked to lead:/)).not.toBeInTheDocument();
 });
 
@@ -182,7 +182,7 @@ it('select, remove the link, select another lead: the first lead\'s contact does
   mount();
   fireEvent.change(input(), { target: { value: 'Avery' } });
   fireEvent.click(await screen.findByRole('button', { name: /Avery Sample.*Lead/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Remove link' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   expect(document.getElementById('estimate-customerEmail')).toHaveValue('avery.sample@example.com');
   fireEvent.change(input(), { target: { value: 'Blake' } });
   fireEvent.click(await screen.findByRole('button', { name: /Blake Sample.*Lead/ }));
@@ -196,7 +196,7 @@ it('lead, remove the link, then a customer with no email: the lead\'s email does
   mount();
   fireEvent.change(input(), { target: { value: 'Dana' } });
   fireEvent.click(await screen.findByRole('button', { name: /Dana Sample.*Lead/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'Remove link' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
   expect(document.getElementById('estimate-customerEmail')).toHaveValue('dana.sample@example.com');
   fireEvent.change(input(), { target: { value: 'Jamie' } });
   fireEvent.click(await screen.findByRole('button', { name: /Jamie Fixture/ }));

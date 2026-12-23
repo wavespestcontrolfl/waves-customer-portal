@@ -9416,7 +9416,15 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "9cP6w2x0SjAKYdB5w6pY9sEvtSn7mmSdyE5EmhhZtNQ",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "SMvaqLNoVnsTAkRvR4ecGf7I0kad5A31mqrjPMBEdwY",
+      "evidence": [
+        "client/src/pages/admin/DispatchPageV2.route-focus.test.jsx"
+      ],
+      "exception": {
+        "review": "One-button stop card (owner 2026-12-22): the same En route PUT /admin/schedule/:id/status, now sent with keepalive so it finishes when Go leaves for Maps. Its open-stop and offline checks still run first.",
+        "reason": "A person's own tap marks the visit En route. Intelligence Bar parity remains unsupported and unverified."
+      }
     },
     {
       "id": "365706fe9c566e524dc13b81",

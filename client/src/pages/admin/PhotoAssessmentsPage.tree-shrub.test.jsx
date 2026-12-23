@@ -104,8 +104,8 @@ it("tree & shrub detail: scores + observations, and no Get link / Send report", 
   expect(screen.getByText("50/100 · Needs attention")).toBeInTheDocument();
   expect(screen.getByText(/consistent with fungal leaf spot/)).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Get link" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Copy link" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Copy" })).not.toBeInTheDocument();
   // Linking still works for this type.
   expect(screen.getByRole("button", { name: "Link…" })).toBeInTheDocument();
 
@@ -139,7 +139,7 @@ it("pest detail still offers Get link + Send report when the server says it can 
     },
   });
   render(<PhotoAssessmentDetailSheet open type="pest" id={PEST_ID} onClose={() => {}} onChanged={() => {}} />);
-  expect(await screen.findByRole("button", { name: "Send report" })).toBeInTheDocument();
+  expect(await screen.findByRole("button", { name: "Send" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Get link" })).toBeInTheDocument();
   // The Report tab is the customer's own report page, in staff preview mode.
   expect(screen.getByTitle("Customer report preview")).toHaveAttribute("src", `/pest-report/${PEST_ID}?adminPreview=1`);
@@ -164,7 +164,7 @@ it("hides Get link + Send report when the server says the row cannot be released
   render(<PhotoAssessmentDetailSheet open type="lawn" id={LAWN_ID} onClose={() => {}} onChanged={() => {}} />);
   // A row that cannot be released yet is still reviewable.
   expect(await screen.findByTitle("Customer report preview")).toHaveAttribute("src", `/lawn-report/${LAWN_ID}?adminPreview=1`);
-  expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Send" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Get link" })).not.toBeInTheDocument();
 });
 

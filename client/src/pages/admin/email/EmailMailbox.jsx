@@ -263,7 +263,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
   const sender = email.from_name || email.from_address;
   return <section ref={sectionRef} id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 scroll-mt-20 rounded-md border-hairline border-zinc-200 bg-white max-md:min-h-screen">
     <div className="space-y-3 p-4">
-      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back to inbox</Button>
+      <Button variant="ghost" onClick={onBack} className="-ml-4 xl:hidden">Back</Button>
       <EmailActions active={active} email={email} mailbox={mailbox} />
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
       <EmailDetails email={email} />
@@ -275,7 +275,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
 
 function LinkedEmailError({ mailbox, onBack }) {
   return <div className="min-h-48 space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-6">
-    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back to inbox</Button>}
+    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back</Button>}
     <ActionFeedback error onRetry={mailbox.retrySelection}>The linked email is unavailable.</ActionFeedback>
   </div>;
 }

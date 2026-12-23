@@ -476,7 +476,7 @@ async function main() {
           .getByLabel("Category", { exact: true })
           .fill("Fixture category");
         await page
-          .getByRole("button", { name: "Save product", exact: true })
+          .getByRole("button", { name: "Save", exact: true })
           .click();
         await page.getByText("Product added", { exact: true }).waitFor();
       }

@@ -249,7 +249,7 @@ describe('CustomerMovingCardV2', () => {
   it('Copy link falls back to a selectable box when the clipboard is blocked', async () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: vi.fn(async () => { throw new Error('blocked'); }) } });
     render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
     expect(await screen.findByLabelText('Moving link')).toHaveValue('https://wvs.example/m/abc');
     expect(adminFetch).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}/moving-link`, { method: 'POST', body: '{}' });
   });
@@ -266,7 +266,7 @@ describe('CustomerMovingCardV2', () => {
       return origImpl(url, opts);
     });
     const { unmount } = render(<CustomerMovingCardV2 customerId={CUSTOMER} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy' }));
     unmount();
     resolveLink({ ok: true, status: 200, json: async () => ({ url: 'https://wvs.example/m/late' }) });
     await Promise.resolve();

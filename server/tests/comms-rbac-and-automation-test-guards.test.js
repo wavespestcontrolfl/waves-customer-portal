@@ -32,7 +32,6 @@ describe('C2-01 Part C: office-only comms routes enforce requireAdmin directly',
   test('admin-communications office-only routes carry requireAdmin', () => {
     const router = require('../routes/admin-communications');
     const expected = [
-      ['post', '/call'],
       ['get', '/scheduled'],
       ['delete', '/scheduled/:id'],
       ['get', '/compliance-export'],
@@ -45,6 +44,25 @@ describe('C2-01 Part C: office-only comms routes enforce requireAdmin directly',
       expect(layer).toBeDefined();
       expect(layer.route.stack.some((s) => s.handle === requireAdmin)).toBe(true);
     }
+  });
+
+  test('calling and Done open only through the office-messages switch', () => {
+    const { officeMessagesAccess } = require('../services/tech-messages');
+    const router = require('../routes/admin-communications');
+    for (const routePath of ['/call', '/conversations/triage']) {
+      const layer = router.stack.find((l) => l.route?.path === routePath && l.route.methods.post);
+      expect(layer.route.stack.some((s) => s.handle === officeMessagesAccess)).toBe(true);
+    }
+    const answer = (req) => {
+      const res = { status: jest.fn(() => res), json: jest.fn(() => res) };
+      const next = jest.fn();
+      officeMessagesAccess(req, res, next);
+      return next.mock.calls.length ? 'open' : res.status.mock.calls[0][0];
+    };
+    expect(answer({ techRole: 'admin' })).toBe('open');
+    expect(answer({ techRole: 'technician', technician: { can_use_office_messages: false } })).toBe(403);
+    expect(answer({ techRole: 'technician', technician: { can_use_office_messages: true } })).toBe('open');
+    expect(answer({})).toBe(403);
   });
 
   test('ai-assistant /admin/* Portal Inbox routes carry requireAdmin', () => {

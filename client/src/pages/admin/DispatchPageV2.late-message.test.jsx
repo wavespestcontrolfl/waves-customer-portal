@@ -3,7 +3,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import DispatchPageV2 from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -116,4 +116,13 @@ it('never replaces another customer opened while the late text was still loading
   await act(async () => { await new Promise((resolve) => { setTimeout(resolve, 50); }); });
   expect(screen.getByRole('textbox', { name: 'Message to Blake Sample' })).toBeInTheDocument();
   expect(screen.queryByRole('textbox', { name: 'Message to Avery Sample' })).toBeNull();
+});
+
+it('works the same from the current-stop card, which then has no second Message button', async () => {
+  day = { ...LATE, technicianId: 'tech-1' };
+  await tapLate();
+  const card = screen.getByTestId('route-focus');
+  expect(within(card).getAllByRole('button', { name: /^Message/ })).toHaveLength(1);
+  expect(within(card).getByRole('button', { name: 'Message customer about running late' })).toBeInTheDocument();
+  expect((await screen.findByRole('textbox', { name: 'Message to Avery Sample' })).value).toContain('about 4 hours 10 minutes behind');
 });

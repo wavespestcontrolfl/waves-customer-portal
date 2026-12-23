@@ -476,7 +476,7 @@ describe('codex #5568 r17', () => {
     const { census, render, renderAdminOnly } = require('../../scripts/staff-route-census');
     const rows = census();
     const doc = render(rows);
-    const adminOnly = rows.filter((r) => !r.today);
+    const adminOnly = rows.filter((r) => !r.today && !r.officeMessages);
     expect(adminOnly.length).toBeGreaterThan(0);
     expect(doc).not.toContain('Admin-only already');
     expect(doc).not.toMatch(/\b(reaches|The) \d+ routes\b/);

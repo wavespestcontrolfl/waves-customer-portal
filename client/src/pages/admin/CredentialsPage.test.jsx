@@ -79,7 +79,7 @@ describe('CredentialsPage', () => {
     render(<CredentialsPage />);
     expect(await screen.findByText("Couldn't load credentials: Database is restarting")).toBeInTheDocument();
     expect(screen.queryByText('No credentials yet')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     expect(await screen.findByText('Sample pest license')).toBeInTheDocument();
     expect(screen.queryByText(/Couldn't load credentials/)).not.toBeInTheDocument();
   });
@@ -122,7 +122,7 @@ describe('CredentialsPage', () => {
     expect(within(dialog).getByText('sample_pest_license')).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/Display name/), { target: { value: 'Renamed license' } });
     fireEvent.change(within(dialog).getByLabelText(/Sort order/), { target: { value: '0' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Save changes' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(calls.some((c) => c.key.startsWith('PATCH'))).toBe(true));
     const body = calls.find((c) => c.key.startsWith('PATCH')).body;
     expect(body).toMatchObject({ displayName: 'Renamed license', sortOrder: 0 });

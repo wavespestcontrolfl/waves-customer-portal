@@ -51,7 +51,7 @@ describe('AI draft', () => {
     const handler = src.slice(src.indexOf("router.post('/ai-draft'"));
     const guard = handler.slice(0, handler.indexOf("db('sms_log')"));
     expect(guard).toMatch(/const sharing = await db\('customers'\)\s*\.whereRaw\(`\(\$\{slotMatch\}\)`, KNOWN_CALLER_PHONE_COLS\.map\(\(\) => cleanPhone\)\)\s*\.select\('id'\);/);
-    expect(guard).toMatch(/for \(const row of sharing\) \{\s*if \(!\(await technicianServicesCustomer\(req, row\.id\)\)\) return res\.status\(404\)/);
+    expect(guard).toMatch(/for \(const row of sharing\) \{\s*if \(!\(await mayMessageCustomer\(req, row\.id\)\)\) return res\.status\(404\)/);
   });
 });
 
@@ -79,7 +79,7 @@ describe('codex #5568 r13', () => {
   test('a technician rewrite needs a resolved, authorized customer before the model chain', () => {
     const src = read('routes/admin-communications.js');
     const handler = src.slice(src.indexOf("router.post('/rewrite-sms'"));
-    const guardAt = handler.indexOf("if (isTechnicianRequest(req) && !customer) {");
+    const guardAt = handler.indexOf("if (ownRouteOnly(req) && !customer) {");
     expect(guardAt).toBeGreaterThan(-1);
     expect(guardAt).toBeLessThan(handler.indexOf('buildSmsRewritePrompt('));
   });

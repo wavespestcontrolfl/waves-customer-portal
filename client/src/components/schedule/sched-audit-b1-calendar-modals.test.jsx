@@ -288,7 +288,7 @@ describe('Schedule & Dispatch audit Batch 1 — Calendar, Detail & Modal UI', ()
     expect(await screen.findByText(/Couldn’t load video preview/i)).toBeInTheDocument();
     expect(fileCalls).toBe(1);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry preview' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(fileCalls).toBe(2));
 
     fireEvent.click(screen.getByRole('button', { name: /Approve & send/i }));

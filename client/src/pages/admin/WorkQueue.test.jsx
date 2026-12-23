@@ -219,7 +219,7 @@ describe("WorkQueue", () => {
 
     // Retry only the failed calls feed.
     callsFail = false;
-    fireEvent.click(within(alert).getByRole("button", { name: "Try again" }));
+    fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("No missed calls in recent activity.")).toBeInTheDocument();
 
     // Refresh while attempt #1 SMS is still pending: abort + discard stale response.
@@ -232,7 +232,7 @@ describe("WorkQueue", () => {
     vi.stubGlobal("fetch", vi.fn(async () => json({})));
     mountQueue();
     await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(3));
-    expect(screen.getAllByRole("button", {name: "Try again"})).toHaveLength(3);
+    expect(screen.getAllByRole("button", {name: "Retry"})).toHaveLength(3);
     expect(screen.queryByText("No unresolved texts right now.")).toBeNull();
   });
 

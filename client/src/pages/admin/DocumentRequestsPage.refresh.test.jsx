@@ -89,7 +89,7 @@ it("offers an in-page retry after a list refresh fails", async () => {
 
   mount();
   expect(await screen.findByRole("alert")).toHaveTextContent("Temporary outage");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   await screen.findByText("Recovered agreement");
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Email", exact: true }));
