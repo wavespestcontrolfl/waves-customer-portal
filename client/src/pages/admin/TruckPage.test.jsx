@@ -55,6 +55,19 @@ describe('TruckPage', () => {
     expect(adminFetch.mock.calls.every(([, options]) => !options?.method)).toBe(true);
   });
 
+  it('a corrected phone number reaches Text on the next refresh, without starting the checks over', async () => {
+    mount('admin', '/admin/truck?tech=t1');
+    const text = await screen.findByRole('link', { name: 'Text Sample Customer' });
+    expect(decodeURIComponent(text.getAttribute('href'))).toContain('2025550100');
+    await screen.findByRole('button', { name: 'Add Product A' });
+    const checks = fetch.mock.calls.length;
+    const day = `/admin/schedule?date=${etDateString()}`;
+    answers[day] = { services: answers[day].services.map((row) => ({ ...row, customerPhone: '+12025550199' })) };
+    window.dispatchEvent(new Event('online')); // refreshes the page only; focus also re-reads the checks
+    await waitFor(() => expect(decodeURIComponent(screen.getByRole('link', { name: 'Text Sample Customer' }).getAttribute('href'))).toContain('2025550199'));
+    expect(fetch.mock.calls.length).toBe(checks);
+  });
+
   it('a technician sees their own truck: Ask, no list of trucks, no office reads', async () => {
     answers[`/admin/schedule?date=${etDateString()}`].services.pop();
     answers['/tech/truck-day'].trucks.pop();

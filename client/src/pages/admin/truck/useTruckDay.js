@@ -22,7 +22,7 @@ function useSettledChecks(visits) {
 
 /** Today's visits, their checks and the truck read, as one row per technician. */
 export default function useTruckDay() {
-  const [state, setState] = useState({ date: null, services: null, truckDay: null, error: '' });
+  const [state, setState] = useState({ date: null, services: null, checked: null, truckDay: null, error: '' });
   const [rechecks, recheck] = useReducer((n) => n + 1, 0);
   const asked = useRef(0);
 
@@ -34,8 +34,8 @@ export default function useTruckDay() {
       const [day, truckDay] = await Promise.all([adminFetch(`/admin/schedule?date=${date}`), adminFetch('/tech/truck-day')]);
       if (request !== asked.current) return;
       const services = day.services || [];
-      // The same visits keep the same list, so their checks are not started over.
-      setState((had) => ({ date, truckDay, error: '', services: had.date === date && had.services && dayKey(had.services) === dayKey(services) ? had.services : services }));
+      // The page shows the newest details. The checks keep the list they had while the visits are the same, so they are not started over.
+      setState((had) => ({ date, truckDay, error: '', services, checked: had.date === date && had.checked && dayKey(had.checked) === dayKey(services) ? had.checked : services }));
     } catch (err) {
       if (request === asked.current) setState((had) => ({ ...had, error: err.message || 'Not loaded. Try again.' }));
     }
@@ -43,7 +43,7 @@ export default function useTruckDay() {
   useEffect(() => { void load(); }, [load]);
   useVisiblePageRefresh(load, { intervalMs: REFRESH_MS });
 
-  const visits = useSettledChecks(useDispatchReadiness({ services: state.services, date: state.date, active: Boolean(state.services), refreshKey: rechecks }));
+  const visits = useSettledChecks(useDispatchReadiness({ services: state.checked, date: state.date, active: Boolean(state.checked), refreshKey: rechecks }));
   const rows = useMemo(() => (state.services ? buildTruckRows({ services: state.services, visits, truckDay: state.truckDay }) : null), [state.services, state.truckDay, visits]);
   return { rows, error: state.error, reload: load, recheck };
 }
