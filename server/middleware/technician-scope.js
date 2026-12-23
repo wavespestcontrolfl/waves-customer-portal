@@ -202,7 +202,7 @@ const TECHNICIAN_ALLOW_LIST = [
   // GATE_TECH_QUICK_LINK_TEXTS is on (services/tech-quick-links.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(customer|reschedule|reservice|moving)-link$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
-  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|attach|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.

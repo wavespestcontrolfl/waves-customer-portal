@@ -343,7 +343,7 @@ const visitRowOf = (stops, id) => (Array.isArray(stops) ? stops : []).flatMap((s
   .find((row) => String(row?.id) === String(id)) || { id };
 
 export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawHandleEnRoute, openServiceReport, clearActiveSheets, fetchSchedule }) {
-  const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out, for its review code
+  const [sentVisit, setSentVisit] = useState(null); // the last held visit that really went out
   const { holdsById, holds, trackHold, clearHold } = useBackgroundStagedHolds({
     request, stops, operatorId, onCommitted: (id) => { fetchSchedule({ background: true }); setSentVisit(visitRowOf(stops, id)); },
   });
@@ -397,7 +397,7 @@ export function useDrivewaySheetBridge({ stops, operatorId = null, request, rawH
   }, [stops, holdsById, trackHold, clearHold, clearActiveSheets, openServiceReport, fetchSchedule]);
 
   return {
-    sentVisit, clearSentVisit: () => setSentVisit(null),
+    sentVisit,
     holds, holdsById, clearHold, cancelHold: operatorId ? cancelHold : null, cancellingId, fieldsFor, handleEnRoute,
     reopenHeldService: useCallback((row) => { if (!row?.id) return; openServiceReport(row); }, [openServiceReport]),
     guardProps: {

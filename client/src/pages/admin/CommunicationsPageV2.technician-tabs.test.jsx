@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
-import CommunicationsPageV2, { customerLinkRows } from "./CommunicationsPageV2";
+import CommunicationsPageV2 from "./CommunicationsPageV2";
+import { customerLinkRows } from "../../lib/customerComposerLinks";
 import { codeTitle } from "../../lib/quickLinkCodes";
 
 const line = "+19415550199";

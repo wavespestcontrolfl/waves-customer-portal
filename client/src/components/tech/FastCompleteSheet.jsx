@@ -838,7 +838,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   // tech marked shows there.
   if (submission.done && (!reportFlow || submission.restored)) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
           <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
@@ -2462,7 +2462,7 @@ function ReportFlowForm({
       description: visitPromises.promises.find((promise) => promise.id === mark.id)?.description || '',
     }));
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
         <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
       </SavedView>
@@ -2647,7 +2647,7 @@ function ReportStep({
         {stationBaitCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
-        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} plain={keepsClassicCompleteSheet(service)} /></fieldset>}
+        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
         {fullFormLink}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
@@ -2831,7 +2831,7 @@ function VisitStep({
             locked={locked}
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]} promises={openPromisesOf(visitPromises)} marks={form.promiseMarks} plain={keepsClassicCompleteSheet(service)}>
+          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost, openPromisesOf(visitPromises).length]}>
             <VisitPromisesSlot visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
             <VisitTipAndBlogSection
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
@@ -2862,16 +2862,13 @@ function queuedLabel(channel) {
 }
 
 function CustomerTextResult({ outcome }) {
-  if (!outcome) return null;
-  const { sent, queued, unverified, body, reason, channel } = outcome;
-  // The recorded channel decides the words: a text is not an app message.
-  const app = channel === 'push';
+  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
+  const { queued, unverified, body, reason, channel } = outcome;
   return (
     <div data-testid="fast-complete-text-result">
-      {sent && <p className="tech-visit-muted">{app ? 'Sent to the customer\'s app:' : 'Text sent to the customer:'}</p>}
-      {!sent && queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
-      {!sent && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
-      {!sent && !queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
+      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
+      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
+      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
       {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
     </div>
   );
