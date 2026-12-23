@@ -432,11 +432,8 @@ function ReviewAutoReplyPanel({
           actions={[
             { key: "use", label: "Use Draft", onClick: onUseDraft },
             showAutoActions && {
-              key: "post",
-              label: postNowLabel,
-              onClick: onRequestPostNow,
-              disabled: postNowDisabled,
-              title: postNowTitle,
+              key: "post", label: postNowLabel, title: postNowTitle,
+              onClick: onRequestPostNow, disabled: postNowDisabled,
             },
             showAutoActions && {
               key: "skip",
@@ -470,11 +467,8 @@ function ReviewAutoReplyPanel({
         className="mt-[8px]"
         actions={[
           {
-            key: "post",
-            label: postNowLabel,
-            onClick: onRequestPostNow,
-            disabled: postNowDisabled,
-            title: postNowTitle,
+            key: "post", label: postNowLabel, title: postNowTitle,
+            onClick: onRequestPostNow, disabled: postNowDisabled,
           },
           {
             key: "skip",
@@ -1671,8 +1665,7 @@ function ReviewIncentivesPanel() {
         </div>
         <div className="flex gap-[8px] items-center flex-wrap">
           <ReviewSelect
-            label="Time window"
-            value={days}
+            label="Time window" value={days}
             onChange={setDays}
             options={[
               {

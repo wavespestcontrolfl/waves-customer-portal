@@ -1046,7 +1046,6 @@ export default function ReviewVelocityEngine() {
           {tabs.map((t) => (
             <Button
               key={t.key}
-              className="shrink-0 whitespace-nowrap"
               onClick={() => setPage(t.key)} aria-pressed={page === t.key}
             >
               {t.label}
@@ -1733,7 +1732,6 @@ function Pipeline({
           {filters.map((f) => (
             <Button
               key={f.key}
-              className="shrink-0 whitespace-nowrap"
               onClick={() => setCurrentFilter(f.key)} aria-pressed={currentFilter === f.key}
             >
               {f.label}
@@ -2372,8 +2370,7 @@ function CustomerDrawer({
                 <Button variant="ghost" disabled>
                   In cadence ({c.seqStep}/{c.seqTotal})
                 </Button>
-              ) : null}{" "}
-              {!c.sequence && sequencesEnabled ? (
+              ) : sequencesEnabled ? (
                 <Button
                   onClick={startSequence}
                   disabled={seqStarting || !c.cadenceable}

@@ -422,7 +422,6 @@ export default function GBPManagement() {
           return (
             <Button
               key={g.key}
-              className="shrink-0 whitespace-nowrap"
               onClick={() => setSubTab(g.tabs[0])} aria-pressed={isActive}
             >
               {g.label}
@@ -439,7 +438,6 @@ export default function GBPManagement() {
             return (
               <Button
                 key={k}
-                className="shrink-0 whitespace-nowrap"
                 onClick={() => setSubTab(k)} aria-pressed={isActive}
               >
                 {t.label}
@@ -1304,8 +1302,7 @@ function UpdateQueueTab({
   const runBulkReject = async () => {
     if (bulkRejectingRef.current || selectedIds.size === 0) return;
     const count = selectedIds.size;
-    if (!(await ask(`Reject ${count} pending update${count === 1 ? "" : "s"}?`, { confirmLabel: "Reject updates" }))) return;
-    if (bulkRejectingRef.current) return;
+    if (!(await ask(`Reject ${count} pending update${count === 1 ? "" : "s"}?`, { confirmLabel: "Reject updates" })) || bulkRejectingRef.current) return;
     bulkRejectingRef.current = true;
     setBulkRejecting(true);
     try {
@@ -1322,18 +1319,12 @@ function UpdateQueueTab({
   return (
     <div>
       {dialog}
-      {" "}
       <div className="flex justify-between items-center mb-[16px]">
-        {" "}
         <div className="text-ui-body font-medium text-zinc-900">
           Pending Updates{updates ? ` (${updates.length})` : ""}
         </div>
         {selectedIds.size > 0 && (
-          <Button
-            onClick={runBulkReject}
-            disabled={bulkRejecting}
-            variant="ghost"
-          >
+          <Button variant="ghost" onClick={runBulkReject} disabled={bulkRejecting}>
             {bulkRejecting
               ? "Rejecting..."
               : `Reject Selected (${selectedIds.size})`}
@@ -1479,8 +1470,7 @@ function ChangeHistoryTab({
         <div className="u-mobile-slider flex flex-wrap gap-[4px]">
           {["all", "pending", "approved", "rejected"].map((f) => (
             <Button
-              key={f}
-              className="shrink-0 whitespace-nowrap capitalize"
+              key={f} className="capitalize"
               onClick={() => {
                 setFilter(f === "all" ? "" : f);
               }} aria-pressed={(filter || "") === (f === "all" ? "" : f)}
