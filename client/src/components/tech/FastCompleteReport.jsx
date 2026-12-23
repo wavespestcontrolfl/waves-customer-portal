@@ -987,10 +987,10 @@ export function ReportCard({
         <span className="tech-visit-muted">{edited ? 'Edited by you' : 'Written for you'}</span>
       </div>
       {draft.deterministic && (
-        <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Write again to try the writer.</p>
+        <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Tap Rewrite to try the writer.</p>
       )}
       {stale && (
-        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Write it again so it matches{edited ? "; that replaces your edits" : ""}.</p>
+        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this report was written. Tap Rewrite so it matches{edited ? "; that replaces your edits" : ""}.</p>
       )}
       {editing ? (
         <Field label="Edit the report" className="tech-visit-field">
@@ -1010,7 +1010,7 @@ export function ReportCard({
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
       <div className="tech-visit-tile-grid">
         <Chip disabled={locked} label={editing ? 'Done editing' : 'Edit'} onClick={editing ? onDoneEditing : onEdit} />
-        <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
+        <Chip disabled={locked} label="Rewrite" onClick={onWriteAgain} />
       </div>
     </section>
   );
@@ -1020,7 +1020,7 @@ export function ReportCard({
 // customer, or the tidied note broke a report rule (change the note).
 const NOTE_STEP_DOWN = new Set(['timeout', 'writer_unavailable', 'screen_unavailable']);
 export function fixedNoteLine(reason) {
-  if (NOTE_STEP_DOWN.has(reason)) return 'Your note could not be read just now, so the report shows the standard sentence. Write again to try once more.';
+  if (NOTE_STEP_DOWN.has(reason)) return 'Your note could not be read just now, so the report shows the standard sentence. Tap Rewrite to try once more.';
   if (reason === 'no_note') return 'You left no note, so the report shows the standard sentence. Say what you did on the visit and write again to use your words.';
   if (reason === 'note_too_long') return 'Your note is too long for the report, so the report shows the standard sentence. Shorten the note and write again.';
   if (reason === 'nothing_for_customer') return 'Your note had nothing for the customer, so the report shows the standard sentence.';
@@ -1039,13 +1039,13 @@ function ReportNoteCard({ draft, textId, stale, locked, extra, blogPost, onWrite
       </div>
       {fixed && <p className="tech-visit-muted">{fixedNoteLine(draft.noteReason)}</p>}
       {stale && (
-        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this was written. Write it again so it matches.</p>
+        <p className="tech-visit-muted tech-visit-status--warn" role="status">You changed the visit after this was written. Tap Rewrite so it matches.</p>
       )}
       <p className="tech-report-part-text">{draft.text}</p>
       {extra && <p className="tech-visit-muted">{extra}</p>}
       {blogPost && <p className="tech-visit-muted">At the bottom, from the Waves blog: {blogPost.title}</p>}
       <div className="tech-visit-tile-grid">
-        <Chip disabled={locked} label="Write again" onClick={onWriteAgain} />
+        <Chip disabled={locked} label="Rewrite" onClick={onWriteAgain} />
       </div>
     </section>
   );

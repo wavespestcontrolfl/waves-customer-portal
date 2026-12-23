@@ -647,7 +647,7 @@ describe('the Full form stays reachable on a station visit', () => {
 });
 
 describe('a read that is refreshed or whose roster went stale', () => {
-  test('"Write it again" whose station read fails on a note already read stands on that read: the report is written again and the visit completes', async () => {
+  test('"Rewrite" whose station read fails on a note already read stands on that read: the report is written again and the visit completes', async () => {
     let calls = 0;
     const request = makeRequest({ typedFacts: () => { calls += 1; return calls === 1 ? TERMITE_READ : { ...TERMITE_READ, stationRead: 'failed', stationExceptions: [] }; } });
     await openSheet(request);
