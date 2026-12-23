@@ -20,6 +20,7 @@ const {
   PROJECT_TYPES,
   isValidProjectType,
   TERMITE_LIQUID_DILUTION_METHODS,
+  TERMITE_NO_LENGTH_METHODS,
   TERMITE_PERIMETER_METHODS,
 } = require('../project-types');
 
@@ -753,11 +754,12 @@ const REQUIRED_FINDINGS_FIELDS = {
     'termite_type', 'activity_status',
     'areas_not_inspected', 'inspection_notice_affixed',
   ],
+  // Owner 2026-12-23: the termite type is not required (a tech who does not know
+  // it says nothing; the short form reminds, never blocks), and feet are required
+  // only for work with a length (linear_feet_or_stations, in validateTypedFindings).
   termite_treatment: [
-    'target_termite',
     'treatment_method',
     'products_used',
-    'linear_feet_or_stations',
     'gallons_or_amount',
     // FAC 5E-14 / FS 482.2265 (Codex P1): every product has an EPA reg.
     // no., and posted_notice carries its own 'Not applicable' option, so
@@ -785,6 +787,10 @@ const REQUIRED_FINDINGS_FIELDS = {
   german_roach_knockdown: ['activity_level', 'treatment_completed', 'followup_required'],
   palmetto_roach_knockdown: ['activity_level', 'treatment_completed', 'followup_needed'],
 };
+
+// Types whose tech-set 0-5 activity score may be left out: a termite treatment
+// visit is not a rating of activity (owner 2026-12-23). A score still sent is kept.
+const ACTIVITY_SCORE_OPTIONAL_TYPES = Object.freeze(['termite_treatment']);
 
 // The "Next steps" chip picker (per-type chip map, required-type set,
 // chip-to-sentence dictionary) was retired (owner ruling 2026-09-27) —
@@ -1478,6 +1484,10 @@ function validateTypedFindings({ type, values, expectedType, enforceRequired = f
     if (enforceRequired && TERMITE_LIQUID_DILUTION_METHODS.includes(method)
       && String(values.percent_solution ?? '').trim() === '') {
       missing.push('percent_solution');
+    }
+    if (enforceRequired && method && !TERMITE_NO_LENGTH_METHODS.includes(method)
+      && String(values.linear_feet_or_stations ?? '').trim() === '') {
+      missing.push('linear_feet_or_stations');
     }
     // FS 482.2265: perimeter/exterior applications carry the posted-notice
     // duty, so 'Not applicable'/'No' beside a perimeter method is a
@@ -4511,6 +4521,7 @@ function findBannedCustomerCopy(text) {
 }
 
 module.exports = {
+  ACTIVITY_SCORE_OPTIONAL_TYPES,
   TYPED_TREATMENT_OPTIONS,
   typedTreatmentEvidence,
   typedTreatmentEvidenceForRecord,

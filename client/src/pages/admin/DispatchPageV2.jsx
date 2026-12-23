@@ -207,6 +207,10 @@ const FastCompleteLawnReserviceSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteLawnReserviceSheet"),
   { dialog: "Complete lawn reservice" },
 );
+const FastCompleteTermiteTreatmentSheet = lazyPanel(
+  () => import("../../components/tech/FastCompleteTermiteTreatmentSheet"),
+  { dialog: "Complete termite treatment" },
+);
 const FastCompleteSheet = lazyPanel(
   () => import("../../components/tech/FastCompleteSheet"),
   { dialog: "Complete visit" },
@@ -353,7 +357,7 @@ const NO_SCHEDULE_ACTIONS = new URLSearchParams();
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
 // profile AdminLayout verified, the stored copy only as a fallback (a failed
 // cache write can leave it missing; GitHub Codex P2 on #6001).
-// What the lawn re-service sheet reads from the schedule row: its labels, and
+// What the lawn re-service and termite treatment sheets read from the schedule row: its labels, and
 // the visit the user opened, checked against the live context (the same fields
 // TechHomePage routes the sheet with).
 function onSiteAtOf(row) {
@@ -735,6 +739,7 @@ export default function DispatchPageV2({
   const [assessmentFastService, setAssessmentFastService] = useState(null);
   // The lawn re-service's own sheet (owner 2026-10-08), as the technician home opens it.
   const [lawnReserviceFastService, setLawnReserviceFastService] = useState(null);
+  const [termiteFastService, setTermiteFastService] = useState(null);
   // Pest Fast Complete (GATE_FAST_COMPLETE_REPORT, owner 2026-10-05): the
   // one-screen report-flow sheet a regular pest visit opens here, as it does
   // on the technician home page.
@@ -895,6 +900,7 @@ export default function DispatchPageV2({
     lawnFastService,
     assessmentFastService,
     lawnReserviceFastService,
+    termiteFastService,
     pestFastService,
     checkoutService,
     paymentData,
@@ -978,7 +984,7 @@ export default function DispatchPageV2({
   };
   const [auditContext, setAuditContext] = useState(null);
   const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
-  const ibSelectedService = detailService || selectedScheduleService || editingService || rescheduleService || completingService || treeShrubFastService || lawnReserviceFastService || lawnFastService || pestFastService || continueProjectService;
+  const ibSelectedService = detailService || selectedScheduleService || editingService || rescheduleService || completingService || treeShrubFastService || lawnReserviceFastService || termiteFastService || lawnFastService || pestFastService || continueProjectService;
   usePublishIntelligenceBarPageData({
     viewed_date: date,
     appointment_id: ibSelectedService?.id,
@@ -1320,11 +1326,12 @@ export default function DispatchPageV2({
   // visit or leaves for another screen (move, cancel, billing, edit, checkout,
   // treatment plan, book next) closes it too, so it never completes a stale row.
   const fastSheetBehindDetails = !!(detailService && (pestFastService || treeShrubFastService
-    || lawnReserviceFastService || lawnFastService || assessmentFastService));
+    || lawnReserviceFastService || termiteFastService || lawnFastService || assessmentFastService));
   const closeFastSheetsBehindDetails = () => {
     setPestFastService(null);
     setTreeShrubFastService(null);
     setLawnReserviceFastService(null);
+    setTermiteFastService(null);
     setLawnFastService(null);
     setAssessmentFastService(null);
   };
@@ -1411,6 +1418,7 @@ export default function DispatchPageV2({
     const openSheet = fullForm ? null : {
       lawn_reservice: setLawnReserviceFastService,
       tree_shrub: setTreeShrubFastService,
+      termite_treatment: setTermiteFastService,
       lawn: setLawnFastService,
       assessment: setAssessmentFastService,
       pest: setPestFastService,
@@ -2148,6 +2156,29 @@ export default function DispatchPageV2({
           // sheet stays mounted (suspended) so its entries survive, and comes back
           // when Details closes (owner 2026-10-09).
           onViewDetails={() => setDetailService(lawnReserviceFastService)}
+          suspended={!!detailService}
+        />
+      )}
+      {/* The termite treatment short form: the same hand-offs as the lawn re-service sheet above. */}
+      {termiteFastService && (
+        <FastCompleteTermiteTreatmentSheet
+          key={termiteFastService.id}
+          service={lawnReserviceSheetService(termiteFastService)}
+          request={adminFetch}
+          operatorId={fastCompleteOperatorId}
+          onClose={closeFastSheet(setTermiteFastService)}
+          onCompleted={(response) => {
+            const service = termiteFastService;
+            setTermiteFastService(null);
+            applyCompletionResult(service.id, invoicedSheetResponse(service, response), null, service);
+            void fetchSchedule(date, { silent: true });
+          }}
+          onFullForm={() => {
+            const service = termiteFastService;
+            setTermiteFastService(null);
+            handleComplete(service, { fullForm: true });
+          }}
+          onViewDetails={() => setDetailService(termiteFastService)}
           suspended={!!detailService}
         />
       )}

@@ -46,6 +46,7 @@ export function savedCompletionKind(attempt, service) {
   if (Object.hasOwn(body, 'reportDraftBase')) return 'report';
   if (body.structuredFindings?.type === 'tree_shrub') return 'tree_shrub';
   if (body.structuredFindings?.type === 'one_time_lawn_treatment') return 'lawn_reservice';
+  if (body.structuredFindings?.type === 'termite_treatment') return 'termite_treatment';
   if (isUntaggedAssessment(attempt, service)) return 'assessment';
   return 'pest';
 }

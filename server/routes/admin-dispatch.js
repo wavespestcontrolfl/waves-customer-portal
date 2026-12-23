@@ -5344,6 +5344,31 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
+// GET /api/admin/dispatch/:serviceId/termite-treatment/fast-context
+// What the termite treatment short form loads (services/termite-treatment-fast-context.js).
+// Same refusals as the lawn re-service context above: 409 when the visit is another type.
+router.get('/:serviceId/termite-treatment/fast-context', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const ctx = await require('../services/termite-treatment-fast-context').buildTermiteTreatmentFastContext(req.params.serviceId);
+    if (!ctx.ok) {
+      const status = ctx.reason === 'not_termite_treatment' ? 409 : recapStatusForReason(ctx.reason);
+      return res.status(status).json({ error: ctx.reason, code: ctx.reason });
+    }
+    const { ok, ...body } = ctx;
+    const handoff = require('../services/closeout-handoff');
+    res.json({
+      enabled: true,
+      ...body,
+      ...handoff.phase1ContextField(),
+      ...await stripRecentCommsIfReassigned(req, body, await handoff
+        .handoffContextField(db, body, 'termite', { includeRecentComms: true, techRole: req.techRole })),
+      ...await handoff.treatmentAddonsContextField(db, req.params.serviceId),
+      ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'termite'),
+    });
+  } catch (err) { next(err); }
+});
+
 // GET /api/admin/dispatch/:reserviceAsksServiceId/reservice-asks
 // Every message in which the customer described the problem behind a pest or
 // lawn re-service: the booking words, texts, calls and emails

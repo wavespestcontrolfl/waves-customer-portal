@@ -1,0 +1,140 @@
+/**
+ * The termite treatment short form's body through the real completeScheduledService transaction: a foam visit
+ * with no termite type, no feet and no activity score completes, writes no activity point, and keeps its typed
+ * findings; a trench visit still needs its feet and the posted notice. Runs against a migrated, private Postgres.
+ *
+ * Wiring copied from complete-scheduled-service-invoiced-visit-postgres.test.js.
+ */
+jest.mock('../models/marker-db', () => () => require('../models/db'));
+jest.mock('../models/db', () => {
+  const db = (table, ...args) => mockPg(table, ...args);
+  for (const name of ['raw', 'transaction', 'queryBuilder', 'ref']) db[name] = (...args) => mockPg[name](...args);
+  for (const name of ['schema', 'fn']) Object.defineProperty(db, name, { get: () => mockPg[name] });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/weather-forecast', () => ({
+  ...jest.requireActual('../services/weather-forecast'), getDailyRainOutlookBounded: jest.fn(async () => null),
+}));
+jest.mock('../sockets', () => ({ getIo: jest.fn(() => null) }));
+jest.mock('../services/service-report/application-conditions', () => ({ fetchApplicationConditions: jest.fn(async () => null) }));
+jest.mock('../services/recap-visit-context', () => ({ buildRecapVisitContext: jest.fn(async () => '') }));
+jest.mock('../services/messaging/send-customer-message', () => ({
+  sendCustomerMessage: jest.fn(async () => ({ sent: true, channel: 'sms', providerMessageId: 'SM-fixture', sid: 'SM-fixture' })),
+}));
+jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
+  savedCardChargeSuppressesAlternateCollection: jest.fn(() => false),
+  assertNoInvoiceChargeReconciliationPending: jest.fn(async () => {}),
+  retrievePaymentIntent: jest.fn(async () => null),
+  cancelPaymentIntent: jest.fn(async () => null),
+}));
+jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
+jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
+jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
+jest.mock('../services/admin-unread', () => ({ getUnreadCountForAdmin: jest.fn(async () => ({ count: 0, at: Date.now() })) }));
+jest.mock('../services/customer-card', () => ({ ensureCardForCompletion: jest.fn(async () => {}) }));
+jest.mock('../services/tree-shrub-assessment', () => ({
+  ...jest.requireActual('../services/tree-shrub-assessment'),
+  scoreAndStoreTreeShrubAssessment: jest.fn(async () => null),
+}));
+jest.mock('../services/referral-engine', () => ({ creditReferralOnFirstService: jest.fn(async () => {}) }));
+jest.mock('../services/new-recurring-welcome-sms', () => ({
+  isNewRecurringSignupCandidate: jest.fn(async () => false), sendNewRecurringWelcome: jest.fn(async () => {}),
+}));
+jest.mock('../services/account-membership-email', () => ({ sendMembershipStarted: jest.fn(async () => {}), sendMembershipRenewalReminder: jest.fn(async () => {}) }));
+jest.mock('../services/tech-visit-notifications', () => ({ notifyTechVisitChange: jest.fn(async () => {}) }));
+jest.mock('../services/email-template-library', () => ({
+  sendTemplate: jest.fn(), loadTemplateByKey: jest.fn(async () => null), activeSuppressionFor: jest.fn(async () => null),
+}));
+jest.mock('../services/review-request', () => ({ firstAskLockVisit: jest.fn(async () => null), reportTextAnchorForRecord: jest.fn(async () => null), reportTextAnchorForVisit: jest.fn(async () => null), enrollPostService: jest.fn(async () => ({ started: true })), completionReviewDelay: jest.fn(() => undefined) }));
+
+
+const knex = require('knex');
+const { randomUUID } = require('crypto');
+const { etDateString } = require('../utils/datetime-et');
+
+// Verified private clone only, never a shared or production URL. The literal
+// `const SKIP = !process.env.DATABASE_URL` line is the marker the CI "DB-gated suites" step greps.
+const SKIP = !process.env.DATABASE_URL;
+const connection = process.env.DATABASE_URL;
+if (connection) {
+  const url = new URL(connection);
+  const local = ['localhost', '127.0.0.1'].includes(url.hostname);
+  if (!(local && (url.pathname === '/waves_termite_short_test' || (process.env.CI === 'true' && url.pathname === '/waves_test')))) {
+    throw new Error("Termite short form Postgres tests require their own waves_termite_short_test or CI's waves_test.");
+  }
+}
+const postgres = SKIP ? describe.skip : describe;
+let mockPg;
+jest.setTimeout(90000);
+
+const FOAM = {
+  products_used: 'Fixture foam', epa_registration: '499-563', gallons_or_amount: '20 fl oz Fixture foam',
+  treatment_method: 'Foam / void injection', percent_solution: '0.005%', posted_notice: 'Not applicable',
+};
+
+async function seedVisit(serviceKey) {
+  const f = { customerId: randomUUID(), techId: randomUUID(), serviceId: randomUUID() };
+  const catalog = await mockPg('services').where({ service_key: serviceKey }).first('id', 'name');
+  await mockPg('customers').insert({ id: f.customerId, first_name: 'Fixture', last_name: 'Termite', phone: `+1305555${Math.floor(Math.random() * 9000 + 1000)}`,
+    email: `${f.customerId}@example.invalid`, property_type: 'residential', autopay_enabled: false });
+  const [property] = await mockPg('customer_properties').insert({ customer_id: f.customerId, address_line1: '100 Fixture Street', city: 'Fixture City', zip: '34201', is_primary: true }).returning('*');
+  await mockPg('technicians').insert({ id: f.techId, name: 'Fixture Technician', role: 'technician', active: true });
+  await mockPg('scheduled_services').insert({ id: f.serviceId, customer_id: f.customerId, property_id: property.id, technician_id: f.techId, service_id: catalog.id,
+    service_type: catalog.name, scheduled_date: etDateString(new Date()), window_start: '09:00', window_end: '10:00', status: 'confirmed', estimated_duration_minutes: 60 });
+  return f;
+}
+
+async function cleanup(f) {
+  const records = await mockPg('service_records').where({ customer_id: f.customerId }).pluck('id');
+  await mockPg('notifications').whereRaw("metadata->>'customerId' = ?", [f.customerId]).del().catch(() => {});
+  await mockPg('service_products').whereIn('service_record_id', records).del().catch(() => {});
+  await mockPg('service_activity_scores').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('service_completion_attempts').where('service_id', f.serviceId).del().catch(() => {});
+  await mockPg('service_records').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('audit_log').where({ resource_type: 'scheduled_services', resource_id: f.serviceId }).del().catch(() => {});
+  await mockPg('scheduled_services').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('customer_properties').where({ customer_id: f.customerId }).del().catch(() => {});
+  await mockPg('technicians').where({ id: f.techId }).del().catch(() => {});
+  await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
+}
+
+const complete = (f, values) => require('../services/complete-scheduled-service').completeScheduledService({
+  serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
+  body: {
+    visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products: [], completionPhotos: [], customerInteraction: 'not_home', techTips: [],
+    structuredFindings: { type: 'termite_treatment', values }, sendCompletionSms: false, requestReview: false,
+  },
+});
+
+postgres('the termite treatment short form, through the real completion', () => {
+  beforeAll(() => {
+    process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
+    mockPg = knex({ client: 'pg', connection, pool: { min: 0, max: 4 } });
+  });
+  afterAll(async () => { if (mockPg) await mockPg.destroy(); });
+
+  test('a foam visit completes with no type, feet or activity score, and adds no activity point', async () => {
+    const f = await seedVisit('foam_drill');
+    try {
+      const out = await complete(f, FOAM);
+      expect(out.body).not.toHaveProperty('code');
+      expect(out.status).toBe(200);
+      expect((await mockPg('scheduled_services').where({ id: f.serviceId }).first('status')).status).toBe('completed');
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      expect(JSON.stringify(record)).toContain('Foam / void injection');
+      expect(await mockPg('service_activity_scores').where({ customer_id: f.customerId })).toEqual([]);
+    } finally { await cleanup(f); }
+  });
+
+  test('a trench visit is refused without its feet, and without the posted notice', async () => {
+    const f = await seedVisit('termite_trenching');
+    const trench = { ...FOAM, treatment_method: 'Trenching', posted_notice: 'Yes' };
+    try {
+      expect((await complete(f, trench)).status).toBe(422);
+      expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft', posted_notice: 'No' })).status).toBe(400);
+      expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
+      expect((await complete(f, { ...trench, linear_feet_or_stations: '160 ft' })).status).toBe(200);
+    } finally { await cleanup(f); }
+  });
+});
