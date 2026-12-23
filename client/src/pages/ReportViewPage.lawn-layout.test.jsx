@@ -183,24 +183,19 @@ describe('gate on: the phone order (the story order)', () => {
     expect(screen.getByTestId('lawn-layout-score')).toHaveTextContent('Score details');
   });
 
-  it('shows the before/after progression slider in the photos section outside collapsed Score details when 2+ frames exist', async () => {
-    const { container } = renderReport(clone(spotOn));
+  it('the photo slider sits right under the greeting, above the status card, and its photo is not repeated in the strip', async () => {
+    const payload = clone(spotOn);
+    const [front] = payload.reportV2.photoSet || payload.reportV2.photos;
+    Object.assign(front, { url: 'https://img.test/dec.jpg', inSlider: true });
+    const frame = (label, date, url) => ({ label, date, url, originalUrl: url, isDefaultBaseline: false });
+    payload.progressSlider = { subject: 'lawn', note: null, frames: [frame('Oct 28', '2026-10-28', 'https://img.test/oct.jpg'), frame('Dec 9', '2026-12-09', front.url)] };
+    const { container } = renderReport(payload);
     await waitForReport();
-    const photosSection = container.querySelector('#lawn-section-photos');
-    const scoreDetails = container.querySelector('#lawn-section-score details.lawn-layout-score');
-    const slider = screen.getByRole('slider', { name: /photo comparison divider/i });
-    expect(photosSection).toContainElement(slider);
-    expect(scoreDetails).not.toContainElement(slider);
-    expect(scoreDetails.open).toBe(false);
-
-    cleanup();
-    const firstVisit = clone(spotOn);
-    firstVisit.reportV2.progression = [];
-    firstVisit.reportV2.beforeAfter = null;
-    renderReport(firstVisit);
-    await waitForReport();
-    expect(screen.queryByRole('slider', { name: /photo comparison divider/i })).toBeNull();
-    expect(screen.getByTestId('lawn-baseline-photo-note')).toHaveTextContent('These photos are your starting point. Your before-and-after starts next visit.');
+    const hero = container.querySelector('#service-status');
+    expect([...hero.children].map((el) => el.dataset.testid || el.className)).toEqual([
+      expect.stringContaining('report-header'), 'progress-slider', 'service-status-card',
+    ]);
+    expect([...container.querySelectorAll('img')].filter((img) => img.getAttribute('src') === front.url)).toHaveLength(1);
   });
 
   it('segments engagement CTAs across front (review), middle (cross-sell), and last (referral), and tags nested boxes with lawn-glass-inner', async () => {

@@ -6,6 +6,7 @@ import { canSaveNative, isNativeApp, saveUrlNative } from '../native/nativeFile'
 import { AccountHomeLink, signedInSafe } from '../components/brand/BackToAccount';
 import MarkedPhotoCard from '../components/report/MarkedPhotoCard';
 import LiveServicePhotosCard, { BottomFieldPhotosCard } from '../components/report/LiveServicePhotosCard';
+import ProgressSliderCard from '../components/lawn/ProgressSliderCard';
 import ReportRelevanceSection from '../components/report/ReportRelevanceCards';
 import PoisonControlCopy, { applicatorIdLine } from '../components/report/PoisonControlCopy';
 import { PrintContext as LawnPrintContext } from '../components/report/lawnV2/lawnPrintContext';
@@ -2487,9 +2488,7 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
   const nextAppointmentLabel = nextVisitShownInPlanCard(data, mode, data.nextAppointment)
     ? null
     : formatNextAppointmentLabel(data.nextAppointment);
-
   const showLawnScore = compact && Number.isFinite(data.reportV2?.snapshot?.overallScore);
-
   return (
     <section className="service-report-hero" id="service-status">
       {/* Owner ruling 2026-12-20: lawn web reports show customer name, email, phone, and service
@@ -2501,10 +2500,10 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
         eyebrow={`Service report${serviceLabel ? ` \u00B7 ${serviceLabel}` : ''}`}
         title={`Hi ${firstName}, ${headline}`}
         customerName={data.customerName}
-        customerEmail={data.customerEmail}
-        customerPhone={data.customerPhone}
+        customerEmail={data.customerEmail} customerPhone={data.customerPhone}
         address={data.serviceAddress}
       />
+      <ProgressSliderCard slider={data.progressSlider} />
       <div data-glass="card" className="service-status-card">
         <div className={showLawnScore ? 'lawn-hero-header' : undefined}>
           <div className="service-status-main">
