@@ -255,6 +255,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/admin/protocols/truck-cards` | admin-protocols |
 | GET | `/api/admin/protocols/visit-sop/:serviceId` | admin-protocols |
 | POST | `/api/admin/protocols/visit-sop/:serviceId/reports` | admin-protocols |
+| POST | `/api/admin/push/handled-alerts` | admin-push |
 | POST | `/api/admin/push/native-subscribe` | admin-push |
 | POST | `/api/admin/push/native-unsubscribe` | admin-push |
 | GET | `/api/admin/push/preferences` | admin-push |
