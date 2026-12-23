@@ -25,8 +25,10 @@ export function useMessageOffice({ active }) {
     const timer = setTimeout(() => setJustSent(false), SENT_FLASH_MS);
     return () => clearTimeout(timer);
   }, [justSent]);
-  const { data, failed, load, addSent } = useStaffChatRead(active ? "/tech/office-chat" : null);
-  useVisiblePoll(load, REFRESH_MS, active && data?.enabled !== false);
+  // An open sheet keeps reading wherever the page goes, so Done and a reply still land.
+  const reading = active || open;
+  const { data, failed, load, addSent } = useStaffChatRead(reading ? "/tech/office-chat" : null);
+  useVisiblePoll(load, REFRESH_MS, reading && data?.enabled !== false);
   // The button takes focus before the sheet opens, so closing returns there: Safari does not focus a tapped button.
   const openFrom = (event) => { event.currentTarget.focus({ preventScroll: true }); setOpen(true); };
   const known = !active || Boolean(data) || failed;
@@ -139,12 +141,12 @@ export function MessageOfficeSheet({ chat, stopKey }) {
 }
 
 // All of it for the pages outside the field shell, where no stop is open. Draws nothing while the gate is off. Messages has
-// a Send button of its own where this one floats.
+// a Send button of its own where this one floats, so nothing is read there either.
 export default function MessageOffice({ pathname }) {
-  const chat = useMessageOffice({ active: true });
+  const chat = useMessageOffice({ active: !pathname.startsWith("/admin/communications") });
   return (
     <div className="tech-field tf-page">
-      {!pathname.startsWith("/admin/communications") && <MessageOfficeButton chat={chat} />}
+      <MessageOfficeButton chat={chat} />
       <MessageOfficeSheet chat={chat} stopKey={null} />
     </div>
   );
