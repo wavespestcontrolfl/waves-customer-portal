@@ -86,13 +86,14 @@ function callMetadata(raw) {
   };
 }
 
-// The call list without what only an admin works: the routing review, the lead record, and the provider's call id
-// that Process and Reprocess need. Profiles this login cannot open are marked.
+// The call list without what only an admin works: the routing review, the lead record, the bills of the visits it led
+// to, and the provider's call id that Process and Reprocess need. Profiles this login cannot open are marked.
 async function callsForLogin(req, calls) {
   if (!isTechnicianRequest(req)) return calls;
   const closed = await closedProfiles(req, calls.map((call) => call.customer_id));
   return calls.map(({ twilio_call_sid, related_lead, ...call }) => ({
     ...call, metadata: callMetadata(call.metadata), routeDecision: null, routeFeedback: null,
+    ...(call.related_visits ? { related_visits: call.related_visits.map((visit) => ({ ...visit, invoices: [] })) } : {}),
     ...(closed.has(String(call.customer_id)) ? { profile_closed: true } : {}),
   }));
 }

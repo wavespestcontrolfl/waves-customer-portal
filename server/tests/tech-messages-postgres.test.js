@@ -189,6 +189,12 @@ maybeDescribe('a technician in Messages (live Postgres)', () => {
     expect((await hit('admin', 'GET', '/ai/admin/calls?limit=200')).body.calls.map((c) => c.id)).toContain(at.applicantCall.id);
     expect((await hit('on', 'GET', `/recordings/calls/${at.applicantCall.id}/intelligence`)).status).toBe(404);
     expect((await hit('on', 'GET', `/recordings/audio/${at.applicantCall.id}`)).status).toBe(404);
+    // The visit a call led to comes through; what was billed for it does not.
+    const visit = await add('scheduled_services', { customer_id: at.other.id, source_call_log_id: at.otherCall.id, scheduled_date: new Date().toISOString().slice(0, 10), service_type: 'Pest Control' });
+    await add('invoices', { customer_id: at.other.id, scheduled_service_id: visit.id, token: `t-${RUN}`, invoice_number: `I-${RUN}` });
+    const visitsOf = async (as) => (await hit(as, 'GET', `/ai/admin/calls?id=${at.otherCall.id}&include_outcomes=1`)).body.calls[0].related_visits;
+    expect((await visitsOf('admin'))[0].invoices).toHaveLength(1);
+    expect(await visitsOf('on')).toEqual([expect.objectContaining({ id: visit.id, invoices: [] })]);
     const details = await hit('on', 'GET', `/recordings/calls/${at.otherCall.id}/intelligence`);
     expect(details.status).toBe(200);
     expect(details.body.features.admin).toBe(false);
