@@ -227,3 +227,13 @@ it('links a stop procedure directly to its Protocols glance card on Today and Sc
   const link = screen.getByRole('link', { name: 'Open protocol card' });
   expect(link).toHaveAttribute('href', '/admin/dispatch?tab=protocols&program=pest&card=3');
 });
+
+it('keeps the mix size picker for a per-gallon product left on the tab', () => {
+  const product = reference.products.dipel;
+  expect(product.mix).toBeUndefined();
+  const guide = { ...reference, month: 'Mar', title: 'Visit', routine: [], conditional: [{ key: 'dipel', where: 'Young caterpillars' }], dont: [], palmChart: [], mixRates: [mixRow(product.name, null, { sprayers: ['bg', 'flowzone'] })] };
+  render(<VisitProtocol card={{ ...card, products: [], protocol: { procedure: { ...procedure, fieldGuide: guide }, addons: [] } }} D={D} />);
+  expect(screen.getByText('1.6 fl oz')).toBeVisible();
+  fireEvent.change(screen.getByLabelText('Mix size'), { target: { value: 'rig' } });
+  expect(screen.getByText('44 fl oz')).toBeVisible();
+});

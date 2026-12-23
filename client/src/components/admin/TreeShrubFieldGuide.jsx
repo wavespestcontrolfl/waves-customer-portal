@@ -7,15 +7,16 @@ import { formatGenericTag } from '../../lib/approved-product-generics';
 import { shortRate } from '../../lib/visit-product-rates';
 
 const TANKS = [{ id: 'bg', gallons: 1 }, { id: 'flowzone', gallons: 4 }, { id: 'rig', gallons: 110 }];
+const heading = 'text-14 font-medium text-ink-tertiary';
+const LABEL = { tech: 'text-14 font-medium text-ink-secondary', admin: heading };
 const TEXT = { tech: 'text-16 [&_button]:[font:inherit]', admin: 'text-14' };
 const SECTIONS = [['routine', 'Routine when due'], ['conditional', 'If you find']];
-const heading = 'text-14 font-medium text-ink-tertiary';
 
 function ProductDetails({ product, equipment, mode, tank, onTankChange }) {
   const [localChosen, setLocalChosen] = useState(product.equipment?.[0] || '');
   const chosen = product.mix ? tank : localChosen;
   const options = (product.equipment || []).filter(key => equipment[key]);
-  const labelClass = mode === 'tech' ? 'text-14 font-medium text-ink-secondary' : heading;
+  const labelClass = LABEL[mode];
   return <div className="space-y-4 border-t border-hairline border-b-0 border-x-0 border-solid border-zinc-200 bg-zinc-50 p-4 text-14 leading-relaxed">
     {product.pending && <p className="text-ink-primary">{product.pending}</p>}
     {options.length > 0 && <div>
@@ -132,16 +133,24 @@ function PalmTypes({ palmTypes, labelClass }) {
   </section>;
 }
 
+// A stop's own mix rows for one listed product.
+const techRows = (guide, product, title) => (guide.mixRates || []).filter(rate => rate.product === product.name && (!rate.condition || rate.condition.startsWith(title)));
+const givenOnJobTab = rows => rows.length > 0 && rows.every(row => row.onJobTab);
+// Whether an amount still shown on a stop is worked out for the picked tank.
+const hasTankAmount = guide => SECTIONS.some(([section, title]) => guide[section].some(({ key }) => {
+  const product = guide.products[key];
+  const rows = techRows(guide, product, title);
+  return !givenOnJobTab(rows) && (product.mix || rows.some(row => row.perGallon));
+}));
+
 // A mix row marked `onJobTab`: on a stop, a product the Job tab already gives shows here by name, place and warnings only.
 export default function TreeShrubFieldGuide({ guide, mode = 'admin', safetyRules = [], products }) {
   const [open, setOpen] = useState(null);
   const [tank, setTank] = useState('flowzone');
   const instance = useId();
   const tech = mode === 'tech';
-  const labelClass = tech ? 'text-14 font-medium text-ink-secondary' : heading;
-  const techRows = (product, title) => (tech ? (guide.mixRates || []).filter(rate => rate.product === product.name && (!rate.condition || rate.condition.startsWith(title))) : []);
-  const givenOnJobTab = rows => rows.length > 0 && rows.every(row => row.onJobTab);
-  const hasMix = SECTIONS.some(([section, title]) => guide[section].some(row => guide.products[row.key].mix && !givenOnJobTab(techRows(guide.products[row.key], title))));
+  const labelClass = LABEL[mode];
+  const hasMix = tech ? hasTankAmount(guide) : Object.values(guide.products).some(p => p.mix);
   const showDesktopMixGrid = !tech && !(Array.isArray(guide.mixRates) && guide.mixRates.length > 0);
   return <div className={`bg-white text-ink-primary ${TEXT[mode]} leading-relaxed [&_*]:box-border [&_p]:m-0 [&_h2]:mt-0 [&_h3]:mt-0 [&_h4]:m-0 [&_dl]:mb-0 [&_dd]:ml-0 [&_ul]:my-0`} data-testid="tree-shrub-field-guide">
     <header className="border-b border-hairline border-t-0 border-x-0 border-solid border-zinc-200 pb-4 mb-5">
@@ -167,7 +176,7 @@ export default function TreeShrubFieldGuide({ guide, mode = 'admin', safetyRules
       </div>}
       {guide[section].map((row, i) => {
         const product = guide.products[row.key];
-        const rows = techRows(product, title);
+        const rows = tech ? techRows(guide, product, title) : [];
         const gallons = TANKS.find(t => t.id === tank).gallons;
         const key = `${section}-${row.key}-${i}`;
         const panelId = `${instance}-${key}`;
