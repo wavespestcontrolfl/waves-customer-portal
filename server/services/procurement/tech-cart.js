@@ -71,9 +71,11 @@ async function lockShown(trx, { lines, scope }) {
   return { lines, rowOf };
 }
 
-// Products someone else already asked for or ordered: a second order is the office's call.
-async function comingFrom(conn, lines) {
+// Products someone else already asked for or ordered: a second order is the office's call. `decidedOnly`: leaves out what
+// still waits for the office, so one approval is not held up by another question about the same product.
+async function comingFrom(conn, lines, { decidedOnly = false } = {}) {
   const query = conn('product_restock_requests').whereIn('product_id', lines.map((line) => line.productId)).whereIn('status', LIVE_RESTOCK_STATUSES);
+  if (decidedOnly) query.whereRaw('source IS DISTINCT FROM ?', [SOURCE_TECH_CART]);
   return new Set((await exceptDrafts(query).whereNotIn('id', lines.map((line) => line.requestId)).pluck('product_id')).map(String));
 }
 // Two people sending the same product are judged one at a time.
@@ -118,6 +120,20 @@ async function orderCart({ requestIds, techId, techName, now = new Date() }) {
   });
 }
 
+// One alert covers everything a technician sent at once: it closes with the last of its lines. The alerts are locked first,
+// so two decisions at the same time never each leave it to the other.
+async function closeDecidedAlerts(trx, ids, resolution) {
+  const alerts = await trx('notifications').where({ recipient_type: 'admin' })
+    .whereRaw("starts_with(metadata->>'dedupeKey', 'tech-cart:')")
+    .whereRaw("jsonb_exists_any(metadata->'restockRequestIds', ?::text[])", [ids])
+    .orderBy('id').forUpdate().select('id', 'metadata');
+  const linesOf = (alert) => restockMeta(alert.metadata).restockRequestIds;
+  const others = alerts.flatMap(linesOf).filter((id) => !ids.includes(id));
+  const waiting = new Set(await asked(inCart(requests(trx))).whereIn('prr.id', others).pluck('prr.id'));
+  const done = alerts.filter((alert) => !linesOf(alert).some((id) => waiting.has(id))).map((alert) => alert.id);
+  await require('../admin-alert-episodes').closeAdminAlertIds(trx, done, 'restock_request_closed', { resolution });
+}
+
 /** The office's Approve or Decline for what a technician asked. */
 async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
   const ids = [...new Set(requestIds)];
@@ -126,12 +142,12 @@ async function decideCart({ requestIds, approve, adminId, now = new Date() }) {
   return db.transaction(async (trx) => {
     await lockProducts(trx, lines);
     const shown = await lockShown(trx, { lines, scope });
-    await require('../admin-alert-episodes').closeAdminAlertKeys(trx, ids.map((id) => `tech-cart:${id}`), 'restock_request_closed', { resolution: approve ? 'Approved' : 'Declined' });
+    await closeDecidedAlerts(trx, ids, approve ? 'Approved' : 'Declined');
     if (!approve) {
       await trx('product_restock_requests').whereIn('id', ids).update({ status: 'cancelled', closed_by: adminId, closed_at: now, updated_at: now });
       return { state: 'declined' };
     }
-    const byPortal = shown.lines.every(isBuyable) && !(await comingFrom(trx, shown.lines)).size
+    const byPortal = shown.lines.every(isBuyable) && !(await comingFrom(trx, shown.lines, { decidedOnly: true })).size
       && await canAutoOrder({ conn: trx, vendorId: shown.lines[0].store.id, adapters: cartAdapters() });
     await save(trx, shown, (line) => approvedCart(line, adminId), byPortal ? SOURCE_CART_ORDER : 'tech_order_ask');
     return { state: 'approved', byPortal };
@@ -185,12 +201,15 @@ async function readOfficeApprovals({ now = new Date() } = {}) {
 
 /** A technician's minus and plus on a line still in their own cart. Zero takes it off. */
 async function changeTechLine({ requestId, techId, count, sizeKey, expectedQuantity }) {
-  const own = await notAsked(inCart(requests(db))).where({ 'prr.id': requestId, 'prr.created_by': techId }).first('prr.id');
-  if (!own) throw refuse('The cart changed. Check it and try again.', 'cart_changed');
+  // Checked on the locked row: a change that crosses their own Order never touches what the office was asked.
+  const assertRequest = (row) => {
+    const own = row.status === 'open' && row.source === SOURCE_TECH_CART && String(row.created_by) === String(techId) && !restockMeta(row.metadata).cart?.state;
+    if (!own) throw refuse('The cart changed. Check it and try again.', 'cart_changed');
+  };
   const operations = require('../inventory-operations');
   const { request } = count === 0
-    ? await operations.updateRestockRequest(requestId, { action: 'cancel', expectedQuantity }, { actorId: techId })
-    : await operations.changeRestockCount(requestId, { count, sizeKey, expectedQuantity }, { actorId: techId, isAdmin: false });
+    ? await operations.updateRestockRequest(requestId, { action: 'cancel', expectedQuantity }, { actorId: techId, assertRequest })
+    : await operations.changeRestockCount(requestId, { count, sizeKey, expectedQuantity }, { actorId: techId, isAdmin: false, assertRequest });
   const { id, status, source, unit, requested_quantity: quantity, updated_at: updatedAt } = request;
   return { request: { id, status, source, unit, requested_quantity: quantity, updated_at: updatedAt } };
 }

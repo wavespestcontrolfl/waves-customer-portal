@@ -138,8 +138,25 @@ const SKIP = !process.env.DATABASE_URL;
     await expect(change({ techId: other, count: 2 })).rejects.toMatchObject({ code: 'cart_changed' });
     await change({ count: 2 });
     expect(Number((await row(id)).requested_quantity)).toBe(20);
-    await change({ count: 0, expectedQuantity: 20 });
-    expect((await row(id)).status).toBe('cancelled');
+    await order(await put(500)); // the limit is used up, so the next one waits for the office
+    await order(id);
+    await expect(change({ count: 3, expectedQuantity: 20 })).rejects.toMatchObject({ code: 'cart_changed' });
+    await expect(change({ count: 0, expectedQuantity: 20 })).rejects.toMatchObject({ code: 'cart_changed' });
+    const taken = await put(50);
+    await change({ requestId: taken, count: 0 });
+    expect((await row(taken)).status).toBe('cancelled');
+  });
+
+  test('one alert for several products stays until the last is decided', async () => {
+    const ids = [await put(600), await put(700)];
+    await order(...ids);
+    const alert = randomUUID();
+    await mockTrx('notifications').insert({ id: alert, recipient_type: 'admin', category: 'alert', title: 'Synthetic', body: 'Synthetic', metadata: JSON.stringify({ dedupeKey: `tech-cart:${[...ids].sort()[0]}`, restockRequestIds: ids }) });
+    const closed = async () => (await mockTrx('notifications').where({ id: alert }).first('metadata')).metadata.autoCleared === true;
+    await techCart.decideCart({ requestIds: [[...ids].sort()[0]], approve: true, adminId: other });
+    expect(await closed()).toBe(false);
+    await techCart.decideCart({ requestIds: [[...ids].sort()[1]], approve: false, adminId: other });
+    expect(await closed()).toBe(true);
   });
 
   // The real dispatcher with a stand-in store: how the order is placed once the lines left the cart.
@@ -148,21 +165,23 @@ const SKIP = !process.env.DATABASE_URL;
     const gates = ['GATE_AUTO_ORDER', 'GATE_AUTO_ORDER_SITEONE'];
     beforeEach(() => gates.forEach((gate) => { process.env[gate] = 'true'; }));
     afterEach(() => gates.forEach((gate) => { delete process.env[gate]; }));
-    const checkout = async (totalCents) => {
+    const checkout = async (totalCents, { before = async () => {}, using = env, adapter = {}, now } = {}) => {
       const { dispatchRestockOrder, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
       const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
       mockStores.add(siteOne.id);
       const id = await put(100, { store: siteOne.id, containers: 2 });
       await mockTrx('vendor_pricing').where({ vendor_id: siteOne.id, product_id: (await row(id)).product_id }).update({ vendor_sku: 'SKU1' });
       await order(id);
+      await before(id);
+      const notify = jest.fn(async () => ({ id: randomUUID() }));
       const place = jest.fn(async ({ quantity, beforeSubmit }) => {
         const verdict = await beforeSubmit(totalCents);
         if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason });
         return { externalOrderNumber: 'TEST-1', amountCents: totalCents, evidence: { quantity } };
       });
-      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
-      const result = await dispatchRestockOrder(id, { conn: mockTrx, adapters, env, notify: jest.fn(async () => ({ id: randomUUID() })) });
-      return { id, place, result, ledger: await mockTrx('vendor_orders').where({ restock_request_id: id }).first() };
+      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place, ...adapter } };
+      const result = await dispatchRestockOrder(id, { conn: mockTrx, adapters, env: using, notify, ...(now ? { now } : {}) });
+      return { id, place, notify, result, ledger: await mockTrx('vendor_orders').where({ restock_request_id: id }).first() };
     };
 
     test('two containers are ordered once, and the store total counts toward the week', async () => {
@@ -187,6 +206,31 @@ const SKIP = !process.env.DATABASE_URL;
       expect(place).not.toHaveBeenCalled();
       expect(adapters.siteone.bindingQuote).not.toHaveBeenCalled();
       expect(await mockTrx('vendor_orders').where({ restock_request_id: id })).toEqual([]);
+    });
+
+    test('another technician asking for the same product does not stop it, even once the office approves that too', async () => {
+      const second = async (id) => {
+        const theirs = randomUUID();
+        await mockTrx('product_restock_requests').insert({ id: theirs, product_id: (await row(id)).product_id, status: 'open', source: 'tech_cart', requested_quantity: 10, unit: 'fl_oz', created_by: other, created_by_name: 'Jo Example' });
+        expect(await techCart.orderCart({ requestIds: [theirs], techId: other, techName: 'Jo Example' })).toEqual({ state: 'asked', why: 'on_order' });
+        return theirs;
+      };
+      expect((await checkout(21400, { before: second })).result.status).toBe('placed');
+      const both = async (id) => techCart.decideCart({ requestIds: [await second(id)], approve: true, adminId: other });
+      const { result, place } = await checkout(21400, { before: both });
+      expect(result.status).toBe('placed');
+      expect(place).toHaveBeenCalledTimes(1);
+    });
+
+    test('switched off, or the Mac not running for 30 hours: the office is told to order it', async () => {
+      const off = await checkout(21400, { using: { ...env, GATE_TECH_CART_ORDERS: 'false' } });
+      expect(off.result).toMatchObject({ skipped: 'vendor_gated', belled: true });
+      const mac = await checkout(21400, { adapter: { remoteRunner: true }, now: new Date(Date.now() + 31 * 3600 * 1000) });
+      expect(mac.result).toMatchObject({ skipped: 'remote_runner', macHandedOff: true, belled: true });
+      for (const { place, notify } of [off, mac]) {
+        expect(place).not.toHaveBeenCalled();
+        expect(notify).toHaveBeenCalledTimes(1);
+      }
     });
 
     test('checkout above what was approved places nothing and goes to the office', async () => {
