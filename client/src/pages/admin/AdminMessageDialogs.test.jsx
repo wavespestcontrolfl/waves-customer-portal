@@ -78,7 +78,7 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     let rerender;
     await act(async () => { ({ rerender } = render(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>)); });
     await act(async () => {
-      fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
+      fireEvent.click(screen.getByRole("button", { name: "Sort by source, ascending" }));
     });
     // The Voicemail tab reads its own list (?voicemail=1) once it opens.
     if (view === "voicemail") await act(async () => { rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>); });

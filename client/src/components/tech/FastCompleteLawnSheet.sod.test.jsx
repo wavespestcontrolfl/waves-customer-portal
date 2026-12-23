@@ -677,7 +677,7 @@ describe('a sod record that could not be read', () => {
 // Codex on #6240: a guide card that names a held product says so before its action.
 describe('a treatment-guide card for a product the new sod holds', () => {
   const CARD = {
-    kind: 'weeds', title: 'Weed spots', finding: 'Photos show weeds on about 18% of the lawn.', check: null, detail: 'Test Celsius', note: null,
+    kind: 'weeds', title: 'Weed spots', finding: 'Your note names dollarweed.', check: null, detail: 'Test Celsius', note: null,
     productIds: [P_CELSIUS], items: [addOn(P_CELSIUS, 'Test Celsius')], actionLabel: 'Add weed spots', dismissLabel: null,
   };
   const card = () => screen.getByRole('group', { name: 'Weed spots suggestion' });

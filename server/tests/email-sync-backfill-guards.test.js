@@ -476,6 +476,27 @@ describe('classifyEmail staleness guard and hourly spend circuit breaker', () =>
     expect(tables.emails[2].classification).toBe('other');
   });
 
+  test('an email whose first sorting failed is tried again, up to three times, then the office is told once', async () => {
+    emailClassifier._resetHourlyClassifyCapForTests();
+    const alert = jest.spyOn(require('../services/admin-alert-compose'), 'raiseAdminAlert').mockResolvedValueOnce(null).mockResolvedValue({ id: 1 });
+    installDb({ emails: [
+      { id: 'e-new', from_address: 'c@example.invalid', subject: 'Quote', body_text: 'x', received_at: NOW, auto_action: null, is_archived: false, classification: null, updated_at: NOW },
+      { id: 'e-sorted', from_address: 'd@example.invalid', subject: 'Quote', body_text: 'x', received_at: NOW, auto_action: null, is_archived: false, classification: 'other', updated_at: NOW },
+    ], system_settings: [] });
+    dispatchWithFallback.mockResolvedValueOnce({ ok: true, text: 'not json' }).mockRejectedValue(new Error('provider 529'));
+    await emailClassifier.classifyEmail({ ...tables.emails[0] }, { now: NOW });
+    await emailClassifier.classifyEmail({ ...tables.emails[1] }, { now: NOW });
+    expect(tables.emails.map((row) => row.auto_action)).toEqual([`${emailClassifier.CLASSIFY_CAP_DEFERRED}:1`, null]);
+    for (const minutes of [11, 22]) await emailClassifier.sweepDeferredClassifications({ now: new Date(NOW.getTime() + minutes * 60 * 1000) });
+    // The alert could not be saved, so the email is not given up on: it is tried again, and then the office is told.
+    expect(tables.emails[0].auto_action).not.toBe(emailClassifier.CLASSIFY_CAP_FAILED);
+    await emailClassifier.sweepDeferredClassifications({ now: new Date(NOW.getTime() + 33 * 60 * 1000) });
+    expect(tables.emails[0].auto_action).toBe(emailClassifier.CLASSIFY_CAP_FAILED);
+    expect(alert).toHaveBeenCalledTimes(2);
+    expect(require('../services/admin-alert-compose').composeAdminAlert(alert.mock.calls[0][1])).toBeTruthy();
+    alert.mockRestore();
+  });
+
   test('deferred sweep skips archived/already-classified mail, never resets a newer hour bucket, and parks after 3 failures', async () => {
     process.env.EMAIL_CLASSIFY_HOURLY_CAP = '10';
     emailClassifier._resetHourlyClassifyCapForTests();

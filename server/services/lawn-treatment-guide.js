@@ -5,7 +5,7 @@
  * The rules are the fixed table below: no model call, no new AI read. The technician taps every
  * product; nothing is added by itself.
  *
- *   weeds         weed coverage 10% or more AND the Weed spots entry (lawn-weed-mix.js) is offerable
+ *   weeds         the technician named weeds in the visit note AND the Weed spots entry (lawn-weed-mix.js) is offerable
  *   fungus        worst fungal activity minor or worse AND the month's add-ons hold a fungicide row;
  *                 for take-all (mapped areas) the card is the check only, until a trouble area is on file
  *   chinch        insect damage moderate or severe, April through September; one look at the
@@ -26,11 +26,11 @@ const logger = require('./logger');
 const { worstSeverity } = require('./lawn-photo-merge');
 const { chinchCardCheck, chinchRecheckClause } = require('../config/lawn-chinch-count');
 const { isLimitedProduct } = require('./waveguard-approval-engine');
+const { weedLabels } = require('../../shared/lawn-named-weeds.cjs');
 
 const KINDS = Object.freeze(['weeds', 'fungus', 'chinch', 'caterpillars', 'dry_spots']);
 const SEVERITY_RANK = Object.freeze({ none: 0, minor: 1, moderate: 2, severe: 3 });
 
-const WEED_MIN_PERCENT = 10;
 const CHINCH_FIRST_MONTH = 4;
 const CHINCH_LAST_MONTH = 9;
 
@@ -88,21 +88,17 @@ function parseJson(value) {
   try { return JSON.parse(value); } catch { return null; }
 }
 const levelOf = (value) => (typeof value === 'string' && Object.hasOwn(SEVERITY_RANK, value) ? value : null);
-const numberOrNull = (value) => (value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null);
 const atLeast = (level, minimum) => level !== null && SEVERITY_RANK[level] >= SEVERITY_RANK[minimum];
 
 /**
- * The finding signals of a confirmed assessment: `{ weedCoverage, fungus, insect, drought }`
- * (a percent, then none | minor | moderate | severe, each null when unknown). Two stores hold them:
+ * The finding signals of a confirmed assessment: `{ fungus, insect, drought }`
+ * (none | minor | moderate | severe, each null when unknown). Two stores hold them:
  *   - a run-backed assessment (GATE_LAWN_VISIT_ASSESSMENT): the run's `severities` (one read over
- *     every photo) and its raw weed score;
+ *     every photo);
  *   - a legacy assessment: the per-photo model reads kept in claude_raw / gemini_raw, of which the
  *     WORST level across photos counts, the same worst-stressor rule the photo merge uses for
  *     worst_fungal_activity (a trouble-spot photo must survive).
- * Weed coverage is the confirmed score column (the technician may have edited it): 100 minus the
- * stored weed suppression, else the run's raw coverage. A score-scale-2 row (GATE_LAWN_SCORE_SCALE_V2,
- * owner 2026-10-24) has no coverage: its weed score is a 0-100 rating, so it carries `weedControl`
- * (the confirmed rating) and `weedCoverage` is null. Drought stress is the composite's own
+ * Weeds are not here: no score is kept (owner 2026-12-22), the technician's note names them. Drought stress is the composite's own
  * field, else the same severities. A level the model could not determine ('unknown') is no signal.
  * `assessment` is the lawn_assessments row, `run` its lawn_assessment_runs row or null. Pure.
  */
@@ -111,19 +107,10 @@ function signalsFromAssessment(assessment, run = null) {
   const severities = parseJson(run?.severities);
   const worstRead = worstReader(assessment);
   return {
-    ...(Number(assessment?.score_scale) === 2
-      ? { weedCoverage: null, weedControl: numberOrNull(assessment?.weed_suppression) ?? numberOrNull(composite?.weed_suppression) }
-      : { weedCoverage: weedCoverageOf(assessment, composite, parseJson(run?.scores_raw)) }),
     fungus: levelOf(severities?.fungal_activity?.level) ?? worstRead('fungal_activity'),
     insect: levelOf(severities?.insect_damage?.level) ?? worstRead('insect_damage'),
     drought: levelOf(composite?.drought_stress) ?? levelOf(severities?.drought_stress?.level) ?? worstRead('drought_stress'),
   };
-}
-
-// The weed score the technician confirmed: 100 minus the stored suppression, else the run's raw coverage.
-function weedCoverageOf(assessment, composite, rawScores) {
-  const suppression = numberOrNull(assessment?.weed_suppression) ?? numberOrNull(composite?.weed_suppression);
-  return suppression !== null ? Math.max(0, Math.min(100, 100 - suppression)) : numberOrNull(rawScores?.weed_coverage);
 }
 
 // A legacy assessment's worst level of one field across every per-photo model read.
@@ -602,18 +589,19 @@ const limitNoteOf = (limitWarning, before = null) => (limitWarning ? { note: [be
 /**
  * The cards for a confirmed assessment, in screen order. `offers` is `{ fungus, caterpillars,
  * dry_spots, chinch }` (each `{ item }` / `{ item, note }` or null: what the month can offer and
- * what is not blocked), `weeds` the weedOffer. Pure: the rule table is this function and nothing
+ * what is not blocked), `weeds` the weedOffer, `namedWeeds` the weed keys the technician's note names
+ * (shared/lawn-named-weeds.cjs). Pure: the rule table is this function and nothing
  * else. `month` is the visit month, 1 to 12.
  */
-function buildCards({ signals, month, offers = {}, weeds = null, troubleAreas = [] }) {
-  const input = { s: signals || {}, month, offers, weeds, troubleAreas };
+function buildCards({ signals, month, offers = {}, weeds = null, namedWeeds = [], troubleAreas = [] }) {
+  const input = { s: signals || {}, month, offers, weeds, namedWeeds, troubleAreas };
   return [weedsCard, fungusCard, chinchCard, caterpillarsCard, dryCard].map((rule) => rule(input)).filter(Boolean);
 }
 
-// One rule per card kind: the input is { s: signals, month, offers, weeds, troubleAreas }; the answer
+// One rule per card kind: the input is { s: signals, month, offers, weeds, namedWeeds, troubleAreas }; the answer
 // is the card or null.
-function weedsCard({ s, weeds }) {
-  const finding = weedFinding(s);
+function weedsCard({ weeds, namedWeeds }) {
+  const finding = weedFinding(namedWeeds);
   if (!weeds || !finding) return null;
   return cardFor('weeds', {
     title: 'Weed spots',
@@ -628,15 +616,12 @@ function weedsCard({ s, weeds }) {
   });
 }
 
-// The weed card's finding, or null when weeds are below the card's line. Scale 1: the weed share
-// of the lawn, from WEED_MIN_PERCENT. Scale 2 (`weedControl`, a 0-100 rating where 90 is "a few
-// scattered weeds"): the same line, 100 minus WEED_MIN_PERCENT or lower, named as the rating.
-function weedFinding(s) {
-  if (s.weedControl !== null && s.weedControl !== undefined) {
-    return s.weedControl <= 100 - WEED_MIN_PERCENT ? `Weed control scored ${Math.round(s.weedControl)} today.` : null;
-  }
-  if (s.weedCoverage === null || s.weedCoverage === undefined || s.weedCoverage < WEED_MIN_PERCENT) return null;
-  return `Photos show weeds on about ${Math.round(s.weedCoverage)}% of the lawn.`;
+// The weed card's finding: what the technician named in the note, or null.
+function weedFinding(namedWeeds) {
+  const labels = weedLabels(namedWeeds);
+  if (!labels.length) return null;
+  const list = labels.length > 1 ? `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}` : labels[0];
+  return `Your note names ${list}.`;
 }
 
 function fungusCard({ s, offers, troubleAreas }) {
@@ -811,7 +796,6 @@ async function verifyGuideFind({ kind, productIds, signals, knex }) {
 
 module.exports = {
   KINDS,
-  WEED_MIN_PERCENT,
   CHECKS,
   CHINCH_TRIGGERS,
   signalsFromAssessment,

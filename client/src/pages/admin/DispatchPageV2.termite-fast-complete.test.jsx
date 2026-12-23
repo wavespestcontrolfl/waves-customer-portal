@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The termite treatment short form on admin Dispatch: an eligible visit opens it,
+// The termite short forms on admin Dispatch: an eligible visit opens it,
 // Full form opens CompletionPanel, and an unpaid invoice opens the payment step
 // (Codex P2 on #10582).
 import React from 'react';
@@ -25,6 +25,15 @@ vi.mock('../../components/tech/FastCompleteTermiteTreatmentSheet', () => ({
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Sheet completed unpaid</button>
       <button type="button" onClick={() => onCompleted({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoiceStatus: 'paid' })}>Sheet completed paid</button>
       <button type="button" onClick={onFullForm}>Sheet full form</button>
+    </div>
+  ),
+}));
+vi.mock('../../components/tech/FastCompleteTermiteInspectionSheet', () => ({
+  default: ({ service, onCompleted, onFullForm }) => (
+    <div>
+      Inspection sheet for {service.id}{service.inspectionCredit ? ' with credit' : ''}
+      <button type="button" onClick={() => onCompleted?.({ invoiceId: 'inv-fixture', invoiceToken: 'tok-fixture', invoiceTotal: 85, invoicePaymentActionRequired: true })}>Inspection completed unpaid</button>
+      <button type="button" onClick={onFullForm}>Inspection full form</button>
     </div>
   ),
 }));
@@ -103,5 +112,29 @@ describe('Dispatch completion routing for termite treatments', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sheet completed unpaid' }));
     await waitFor(() => expect(screen.queryByText(/Termite sheet/)).not.toBeInTheDocument());
     expect(screen.queryByText(/Payment sheet/)).not.toBeInTheDocument();
+  });
+});
+
+describe('Dispatch completion routing for termite inspections', () => {
+  const inspection = (id, overrides = {}) => visit(id, {
+    serviceType: 'Termite Inspection Service', completionProfile: { category: 'inspection', serviceKey: 'termite_inspection', findingsType: 'termite_inspection' }, ...overrides,
+  });
+  const openVisit = async (row) => { mount([row]); fireEvent.click(await screen.findByRole('button', { name: `Open mobile ${row.id}` })); };
+
+  it('opens the inspection sheet, with the credit only where the full form offers it, and its Full form', async () => {
+    await openVisit(inspection('svc-insp', { inspectionCreditAvailable: true }));
+    expect(await screen.findByText('Inspection sheet for svc-insp with credit')).toBeInTheDocument();
+    expect(screen.queryByText(/Termite sheet/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Inspection full form' }));
+    expect(await screen.findByText('Completion panel for svc-insp')).toBeInTheDocument();
+    cleanup();
+    await openVisit(inspection('svc-plain'));
+    expect(await screen.findByText('Inspection sheet for svc-plain')).toBeInTheDocument();
+  });
+
+  it('hands an unpaid invoice to the payment sheet', async () => {
+    await openVisit(inspection('svc-insp-unpaid'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Inspection completed unpaid' }));
+    expect(await screen.findByText('Payment sheet for inv-fixture (svc-insp-unpaid)')).toBeInTheDocument();
   });
 });

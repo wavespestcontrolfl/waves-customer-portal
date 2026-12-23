@@ -46,6 +46,25 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
+describe("WorkQueue for a technician who may use office messages", () => {
+  it("opens a lead as a text thread and has no quotes or leads link", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (url) => json(String(url).includes("/followup-queue")
+      ? { hotClicks: [{ bucket: "hot_click", hotClickId: "h1", leadId: "lead-1", name: "Synthetic Lead", phone: "+15557654321" }], staleDrafts: [], quietCallers: [] }
+      : String(url).includes("/calls") ? { calls: [] } : { messages: [] })));
+    render(
+      <MemoryRouter>
+        <Routes>
+          <Route element={<Outlet context={{ user: { id: "t1", role: "technician", canUseOfficeMessages: true } }} />}>
+            <Route path="/" element={<WorkQueue />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("link", { name: /Synthetic Lead/ })).toHaveAttribute("href", "/admin/communications?phone=%2B15557654321#tab=sms");
+    expect(screen.queryByRole("link", { name: /Quotes awaiting approval|View leads/ })).not.toBeInTheDocument();
+  });
+});
+
 describe("callClassification.isReallyMissed", () => {
   it("excludes screened, recorded, transcribed, and multi-second calls", () => {
     expect(isReallyMissed({ direction: "inbound", answered_by: "missed", duration_seconds: 0 })).toBe(true);
@@ -103,7 +122,7 @@ describe("CommunicationsPageV2 Queue tab gating and lazy load", () => {
     expect(screen.getByRole("link", { name: "Quotes awaiting approval" }))
       .toHaveAttribute("href", "/admin/pipeline?tab=estimates&filter=awaiting_approval");
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/admin/leads/followup-queue"))).toBe(true);
-    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/ai/admin/calls?days=7&limit=50&include_month=0"))).toBe(true);
+    expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/ai/admin/calls?days=7&limit=50"))).toBe(true);
   });
 });
 

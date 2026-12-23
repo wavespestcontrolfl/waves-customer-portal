@@ -5,7 +5,7 @@ import { getAdminUser } from "../lib/adminAuth";
 // TechFieldShell (`techRole`) via Outlet context — never trusting a spoofed
 // localStorage role when the shell has verified the session. Falls back to the
 // cached user ONLY when rendered outside the shell (e.g. isolated unit tests).
-function useStaffContext() {
+export function useStaffContext() {
   let context = null;
   try {
     if (typeof RouterDom.useOutletContext === "function") {
@@ -17,6 +17,17 @@ function useStaffContext() {
   return context;
 }
 
+// The verified profile either shell hands down: AdminLayoutV2 as `user`, TechFieldShell as `staffProfile`. Null
+// outside both shells, where the saved copy counts.
+export function staffProfileFrom(context) {
+  const verified = [context?.user, context?.staffProfile].find((profile) => profile?.role);
+  return verified || (context?.techRole ? { role: context.techRole } : null);
+}
+
+// An admin, or a technician whose "Can use office messages" switch is on (owner 2026-12-22). The server sends
+// canUseOfficeMessages only then, and checks every request itself (server/services/tech-messages.js).
+export const usesOfficeMessages = (user) => user?.role === "admin" || user?.canUseOfficeMessages === true;
+
 export function useStaffRole() {
   const context = useStaffContext();
   const verified = context?.user?.role || context?.techRole || null;
@@ -27,10 +38,7 @@ export function useStaffRole() {
 // An admin, or a technician whose "Can handle billing" switch is on (the server
 // sends canManageBilling only then, and checks every billing request itself).
 export function useCanHandleBilling() {
-  const context = useStaffContext();
-  // AdminLayoutV2 hands down `user`, TechFieldShell `staffProfile`; the saved copy counts only outside both shells.
-  const verified = [context?.user, context?.staffProfile].find((profile) => profile?.role);
-  const user = verified || (context?.techRole ? { role: context.techRole } : getAdminUser());
+  const user = staffProfileFrom(useStaffContext()) || getAdminUser();
   return user?.role === "admin" || user?.canManageBilling === true;
 }
 

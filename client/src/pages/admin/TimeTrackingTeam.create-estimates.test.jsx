@@ -81,6 +81,21 @@ describe('TeamTab Can create estimates', () => {
     expect(puts[0].canRaiseEstimatePrices).toBe(true);
   });
 
+  it('sends Can use office messages only when it changed, so a stale form never hands it back', async () => {
+    const puts = setup({ ...BASE_TECH, can_use_office_messages: false });
+    const save = async (toggle, n) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+      const box = screen.getByRole('checkbox', { name: 'Can use office messages' });
+      expect(box).not.toBeChecked();
+      if (toggle) fireEvent.click(box);
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(puts).toHaveLength(n));
+      return puts[n - 1];
+    };
+    expect(await save(false, 1)).not.toHaveProperty('canUseOfficeMessages');
+    expect((await save(true, 2)).canUseOfficeMessages).toBe(true);
+  });
+
   it('shows Can handle billing on Edit and sends it on toggle', async () => {
     const puts = setup({ ...BASE_TECH, can_manage_billing: false });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
