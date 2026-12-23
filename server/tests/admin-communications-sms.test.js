@@ -453,6 +453,30 @@ describe('admin communications SMS route', () => {
     }
   });
 
+  // Owner 2026-12-23: the on-site contact's text box has Rewrite for a technician too.
+  test.each([
+    ['of a visit in their scope', { target: 'onsite', to: '+15551234567' }, 200],
+    ['of a visit that is not theirs', { status: 403, error: 'Not assigned to this visit' }, 404],
+  ])('a technician rewrites a text to the on-site contact %s', async (_label, target, status) => {
+    const visitTarget = jest.spyOn(require('../services/tech-line-texts'), 'visitTarget').mockResolvedValue(target);
+    const dispatchSpy = jest.spyOn(require('../services/llm/call'), 'dispatchWithFallback').mockResolvedValue({ ok: true, text: 'We are on our way.' });
+    try {
+      await withServer(async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/admin/communications/rewrite-sms`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ body: 'omw', onSiteVisitId: 'visit-1' }),
+        });
+        expect(res.status).toBe(status);
+      });
+      expect(visitTarget).toHaveBeenCalledWith(expect.objectContaining({ techRole: 'technician' }), 'visit-1', 'onsite');
+      expect(dispatchSpy).toHaveBeenCalledTimes(status === 200 ? 1 : 0);
+    } finally {
+      visitTarget.mockRestore();
+      dispatchSpy.mockRestore();
+    }
+  });
+
   // Use Reply on the translation card (GATE_SMS_ANY_LANGUAGE_INBOX): the reply is re-checked and claimed
   // under the thread lock, and refused rather than sent stale or twice.
   test.each([
