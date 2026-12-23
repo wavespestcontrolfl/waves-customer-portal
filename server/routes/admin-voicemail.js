@@ -1,5 +1,6 @@
 /**
- * Communications -> Voicemail tab (owner 2026-12-21). Owner-only, like Calls.
+ * Communications -> Voicemail tab (owner 2026-12-21). For the office, and for a
+ * technician who may use office messages (services/tech-messages.js), like Calls.
  *
  * GET    /api/admin/voicemail/summary   -> { count }  open voicemails (services/voicemail-inbox.js)
  * GET    /api/admin/voicemail/returned?ids=…  -> which ones a call back, text back or answered call returned
@@ -10,12 +11,13 @@
 
 const express = require('express');
 const router = express.Router();
-const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const { adminAuthenticate } = require('../middleware/admin-auth');
+const { officeMessagesAccess } = require('../services/tech-messages');
 const voicemailInbox = require('../services/voicemail-inbox');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-router.use(adminAuthenticate, requireAdmin);
+router.use(adminAuthenticate, officeMessagesAccess);
 
 router.get('/summary', async (req, res, next) => {
   try {

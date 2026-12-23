@@ -1,0 +1,107 @@
+/**
+ * Messages for a technician (owner 2026-12-22: "Even the communications need to be mirrored by the admin
+ * section. Obviously, some areas would be gated, but not many. We want to give him full autonomy.").
+ *
+ * A technician whose Team tab switch "Can use office messages" is on (technicians.can_use_office_messages, off for
+ * everyone) works Messages the way the office does: texts with every customer and unknown number, calls and their
+ * recordings, calling back from the Waves line, voicemail, the Portal tab, the Queue and every call promise. With the
+ * switch off nothing here changes what a technician gets: texts with customers on their own route, and no calls.
+ *
+ * Closed to every technician, switch on or off: texts about bills and payments, job applicants, company email,
+ * templates, automations, call routing, blocking a number, exports. Those routes keep requireAdmin or their filter.
+ */
+const db = require('../models/db');
+const { isTechnicianRequest, technicianServicesCustomer, technicianCustomerIdsSubquery } = require('./technician-visit-scope');
+const { OPEN_APPLICATION_STATUSES } = require('../utils/recruiting-thread-scope');
+
+const readsAllMessages = (req) => isTechnicianRequest(req) && req.technician?.can_use_office_messages === true;
+// A technician held to the customers on their own route.
+const ownRouteOnly = (req) => isTechnicianRequest(req) && !readsAllMessages(req);
+
+// Route guard in place of requireAdmin: an admin, or a technician with the switch on.
+function officeMessagesAccess(req, res, next) {
+  if (readsAllMessages(req)) return next();
+  return require('../middleware/admin-auth').requireAdmin(req, res, next);
+}
+
+// The admin bells of work this technician may finish are the office's, so they close as the office closes them.
+const bellRole = (req) => (readsAllMessages(req) ? 'admin' : req.techRole);
+
+async function mayMessageCustomer(req, customerId) {
+  if (!readsAllMessages(req)) return technicianServicesCustomer(req, customerId);
+  return Boolean(await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id'));
+}
+
+// Of these customers, the ones whose profile this login cannot open (Customer 360 stays on the technician's own
+// route), so a screen shows the name without a link that would answer "not found".
+async function closedProfiles(req, customerIds) {
+  const ids = [...new Set((customerIds || []).filter(Boolean).map(String))];
+  if (!readsAllMessages(req) || !ids.length) return new Set();
+  const open = await db('customers').whereIn('id', ids).whereIn('id', technicianCustomerIdsSubquery(req, db)).select('id');
+  const own = new Set(open.map((row) => String(row.id)));
+  return new Set(ids.filter((id) => !own.has(id)));
+}
+
+const LAST10_SQL = (column) => `right(regexp_replace(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10)`;
+
+// A call with an open job applicant who is no customer is the owner's (utils/recruiting-thread-scope.js has the same
+// rule for texts). `alias` is call_log's name in the query.
+function hideApplicantCalls(query, req, alias = 'cl') {
+  if (!isTechnicianRequest(req)) return query;
+  return query.where(function customerOrNoApplicant() {
+    this.whereNotNull(`${alias}.customer_id`).orWhereNotExists(function applicant() {
+      this.select(1).from('job_applications as ja')
+        .whereIn('ja.status', OPEN_APPLICATION_STATUSES)
+        .whereRaw(`length(${LAST10_SQL("ja.contact_snapshot->>'phone'")}) = 10`)
+        .whereRaw(`${LAST10_SQL("ja.contact_snapshot->>'phone'")} IN (${LAST10_SQL(`${alias}.from_phone`)}, ${LAST10_SQL(`${alias}.to_phone`)})`);
+    });
+  });
+}
+
+// One call by its id or recording id: may this login open it?
+async function mayOpenCall(req, where) {
+  if (!isTechnicianRequest(req)) return true;
+  return Boolean(await hideApplicantCalls(db('call_log as cl').where(where), req).first('cl.id'));
+}
+
+// Of these calls, the ones with a job applicant.
+async function closedCallIds(callIds) {
+  const ids = [...new Set((callIds || []).filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const open = await hideApplicantCalls(db('call_log as cl').whereIn('cl.id', ids), { techRole: 'technician' }).pluck('cl.id');
+  const shown = new Set(open.map(String));
+  return new Set(ids.filter((id) => !shown.has(id)));
+}
+
+// The call list without what only an admin works: the routing review, the lead record, and the provider's call id
+// that Process and Reprocess need. Profiles this login cannot open are marked.
+async function callsForLogin(req, calls) {
+  if (!isTechnicianRequest(req)) return calls;
+  const closed = await closedProfiles(req, calls.map((call) => call.customer_id));
+  return calls.map(({ twilio_call_sid, related_lead, ...call }) => ({
+    ...call, routeDecision: null, routeFeedback: null,
+    ...(closed.has(String(call.customer_id)) ? { profile_closed: true } : {}),
+  }));
+}
+
+// A call's details without what was billed after it or how staff sounded on it.
+function callDetailsForLogin(req, intelligence) {
+  if (!isTechnicianRequest(req)) return intelligence;
+  const { outcomes } = intelligence;
+  return {
+    ...intelligence, sound_check: null, sound_check_recovery: null,
+    outcomes: outcomes && { ...outcomes, invoices: [], revenue_cents: 0 },
+  };
+}
+
+// The follow-up list shows who to answer. Quoted amounts and email addresses stay with the office.
+function followUpsForLogin(req, queue) {
+  if (!isTechnicianRequest(req)) return queue;
+  const rows = (list) => (list || []).map(({ quotedAmount, email, ...row }) => row);
+  return { hotClicks: rows(queue.hotClicks), staleDrafts: rows(queue.staleDrafts), quietCallers: rows(queue.quietCallers) };
+}
+
+module.exports = {
+  readsAllMessages, ownRouteOnly, officeMessagesAccess, bellRole, mayMessageCustomer, closedProfiles,
+  hideApplicantCalls, mayOpenCall, closedCallIds, callsForLogin, callDetailsForLogin, followUpsForLogin,
+};

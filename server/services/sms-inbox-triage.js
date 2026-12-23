@@ -524,7 +524,7 @@ async function handleConversationTriagePost(req, res, next) {
       action: typeof body.action === 'string' ? body.action.trim() : '',
       readBefore,
       adminUserId: req.technicianId || null,
-      role: req.techRole,
+      role: require('./tech-messages').bellRole(req),
     });
     return res.json({ success: true, ...result });
   } catch (err) {
