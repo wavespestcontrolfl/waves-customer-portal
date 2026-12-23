@@ -147,23 +147,23 @@ function payoutStartAmount(attempts, method, limit) {
   return open ? (open.split(":")[1] / 100).toFixed(2) : payoutAmountInput(limit);
 }
 const BANKING_SECTIONS = [
-  {
-    key: "payouts",
-    label: "Payouts",
-  },
-  {
-    key: "cashflow",
-    label: "Cashflow",
-  },
-  {
-    key: "reconciliation",
-    label: "Reconciliation",
-  },
-  {
-    key: "exports",
-    label: "Exports",
-  },
+  { key: "payouts", label: "Payouts" },
+  { key: "cashflow", label: "Cashflow" },
+  { key: "exports", label: "Exports" },
 ];
+// Cash has two views. Forecast is owner only (useCashForecastAvailable).
+const CASH_VIEWS = [
+  { key: "cashflow", label: "History" },
+  { key: "forecast", label: "Forecast" },
+];
+// Every ?tab= value, with its section and the views beside it. Any other value, such as the retired
+// "reconciliation", opens Payouts.
+const BANKING_NAV = new Map([
+  ["payouts", { activeKey: "payouts", views: [], View: PayoutsTab }],
+  ["cashflow", { activeKey: "cashflow", views: CASH_VIEWS, View: CashFlowTab }],
+  ["forecast", { activeKey: "cashflow", views: CASH_VIEWS, View: CashForecastTab }],
+  ["exports", { activeKey: "exports", views: [], View: ExportsTab }],
+]);
 // Cashflow periods come as "2026-12" (a month) or "2026-12-14" (the day a week starts on).
 const periodLabel = (label, long) =>
   /^\d{4}-\d{2}$/.test(label)
@@ -186,12 +186,6 @@ function exportRange(preset, today = etDateString()) {
   if (preset === "this_quarter") return [monthStart(year, month - ((month - 1) % 3)), today];
   return [preset === "ytd" ? monthStart(year, 1) : thisMonth, today];
 }
-// The section row, with the owner-only Cash forecast tab when it is available
-// (useCashForecastAvailable).
-const BANKING_NAV = {
-  plain: { sections: BANKING_SECTIONS },
-  forecast: { sections: [...BANKING_SECTIONS, { key: "forecast", label: "Cash forecast" }] },
-};
 const PAYOUT_METHODS = [
   { key: "standard", label: "Standard", note: "No instant fee" },
   { key: "instant", label: "Instant", note: "~1.5% fee" },
@@ -208,70 +202,355 @@ const EXPORT_PRESETS = [
 ];
 
 // ═══════════════════════════════════════════════════════════════
-// PAYOUTS TAB
+// PAYOUTS TAB: every payout, each matched to its bank deposit on its own row
 // ═══════════════════════════════════════════════════════════════
-function PayoutsTab() {
-  const [payouts, setPayouts] = useState([]);
-  const [page, setPage] = useState(1);
-  const [list, setList] = useState({ pages: 1, total: 0 });
-  const [expanded, setExpanded] = useState(null);
-  const [txns, setTxns] = useState({});
-  const [txnErrors, setTxnErrors] = useState({});
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
+function usePayoutPage(page, version) {
+  const [read, setRead] = useState({ payouts: [], pages: 1, total: 0, loading: true, error: null });
   // reqId guard (same pattern as CashFlowTab): rapid Next/Previous clicks
   // must not let a slower OLDER request — success or failure — clobber the
   // newer page's rows or paint its error.
   const reqIdRef = useRef(0);
-  const load = useCallback(async (p) => {
+  const load = useCallback(async () => {
     const reqId = ++reqIdRef.current;
-    setLoading(true);
+    setRead((prev) => ({ ...prev, loading: true }));
     try {
-      const d = await adminFetch(`/admin/banking/payouts?limit=20&page=${p}`);
+      const d = await adminFetch(`/admin/banking/payouts?limit=20&page=${page}`);
       if (reqId !== reqIdRef.current) return;
-      setPayouts(d.payouts || []);
-      setLoadError(null);
       // The server counts the payouts and their pages; the paging row shows both.
-      setList({ pages: d.pages, total: d.total });
+      setRead({ payouts: d.payouts || [], pages: d.pages, total: d.total, loading: false, error: null });
     } catch (e) {
       if (reqId !== reqIdRef.current) return;
-      // Distinguish "load failed" from "no payouts" — the old no-op catch
-      // rendered a silently empty table.
-      setPayouts([]);
-      setLoadError(e.message || "Failed to load");
+      // "Load failed" must never read as "no payouts".
+      setRead((prev) => ({ ...prev, payouts: [], loading: false, error: e.message || "Failed to load" }));
     }
-    if (reqId === reqIdRef.current) setLoading(false);
+  }, [page]);
+  useEffect(() => {
+    load();
+  }, [load, version]);
+  return { ...read, load };
+}
+// Every paid payout with its match, read whole: one waiting from months ago is on no recent page.
+function useReconciliation() {
+  const [read, setRead] = useState({ items: [], loading: true, error: null });
+  const load = useCallback(async () => {
+    try {
+      const d = await adminFetch("/admin/banking/reconciliation");
+      setRead({ items: d.payouts || [], loading: false, error: null });
+    } catch (e) {
+      // A failed read must be told apart from "nothing outstanding".
+      setRead({ items: [], loading: false, error: e.message || "Failed to load" });
+    }
   }, []);
   useEffect(() => {
-    setExpanded(null);
-    load(page);
-  }, [page, load]);
-  const loadTransactions = async (payoutId) => {
-    setTxnErrors((prev) => ({
-      ...prev,
-      [payoutId]: null,
-    }));
+    load();
+  }, [load]);
+  return { ...read, load };
+}
+// One match is sent at a time, whichever row is open. What is typed stays with its payout.
+function useMatching(onMatched) {
+  const sendingRef = useRef(false);
+  const [sending, setSending] = useState(null);
+  const [failed, setFailed] = useState(null);
+  const [drafts, setDrafts] = useState({});
+  const edit = (id, change) => setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...change } }));
+  const send = async (payout) => {
+    const { actual, notes } = drafts[payout.id] || {};
+    // A reconciled payout cannot be undone here, so an amount that cannot be right is never sent.
+    if (sendingRef.current || !depositCents(actual, payout.amount)) return;
+    sendingRef.current = true;
+    setSending(payout.id);
+    setFailed(null);
+    try {
+      await adminFetch(`/admin/banking/reconciliation/${payout.id}`, {
+        method: "POST",
+        body: JSON.stringify({ actual_amount: parseFloat(actual), notes: notes || "" }),
+      });
+      await onMatched(payout.id);
+    } catch (e) {
+      reportError(e, "banking:reconcile");
+      setFailed({ id: payout.id, message: "Reconciliation failed: " + e.message });
+    } finally {
+      sendingRef.current = false;
+      setSending(null);
+    }
+  };
+  return { drafts, edit, send, sending, failed };
+}
+function MatchForm({ payout, matching }) {
+  const { actual = "", notes = "" } = matching.drafts[payout.id] || {};
+  const typedCents = depositCents(actual, payout.amount);
+  const difference = typedCents ? (typedCents - Math.round(payout.amount * 100)) / 100 : 0;
+  const wrong = payout.amount < 0 ? "This payout took money out: type it with a minus sign" : "Dollars and cents above $0";
+  const busy = !!matching.sending;
+  return (
+    <div role="group" aria-label={`Match the payout arriving ${fmtDay(payout.arrival_date)}`} className="mb-4">
+      {matching.failed?.id === payout.id && (
+        <ActionFeedback error className="mb-3 whitespace-pre-wrap">{matching.failed.message}</ActionFeedback>
+      )}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <Field label="Actual amount" className="min-w-0" error={actual && !typedCents ? wrong : undefined}>
+          <Input
+            type="number"
+            step="0.01"
+            value={actual}
+            onChange={(e) => matching.edit(payout.id, { actual: e.target.value })}
+            className="w-full"
+            disabled={busy}
+          />
+        </Field>
+        <Field label="Notes" className="min-w-0">
+          <Input
+            value={notes}
+            onChange={(e) => matching.edit(payout.id, { notes: e.target.value })}
+            className="w-full"
+            disabled={busy}
+          />
+        </Field>
+      </div>
+      {difference !== 0 && (
+        <div className={cn("u-nums mt-2", difference < 0 && "text-alert-fg")}>
+          Difference: {difference > 0 ? "+" : ""}
+          {fmtM(difference)}
+        </div>
+      )}
+      <Button
+        onClick={() => matching.send(payout)}
+        disabled={busy || !typedCents}
+        variant="primary"
+        loading={matching.sending === payout.id}
+        className="mt-3 w-full sm:w-auto"
+      >
+        Reconcile
+      </Button>
+    </div>
+  );
+}
+function MatchRecord({ match }) {
+  // Uploads and links made on the Tax page are written by the bank import too. Its notes hold row ids, not words.
+  const byImport = String(match.reconciled_by || "").startsWith("bank-import");
+  return (
+    <div className="mb-3 text-ink-secondary">
+      {byImport ? "Bank import" : "Entered here"} on {fmtD(match.reconciled_at)}
+      {!byImport && match.reconciliation_notes ? ` · ${match.reconciliation_notes}` : ""}
+    </div>
+  );
+}
+function MatchCell({ payout, match }) {
+  // No amount on record counts at the expected amount, as the bank import counts it (bank-import.js).
+  const actual = match?.actual_amount ?? payout.amount;
+  if (match?.reconciled && Math.round(actual * 100) !== Math.round(payout.amount * 100)) {
+    return <span className="u-nums text-alert-fg">Received {fmtM(actual)}</span>;
+  }
+  if ((match || payout).reconciled) return <Check size={16} aria-label="Yes" className="inline" />;
+  return <span className="text-ink-secondary">—</span>;
+}
+function PayoutTransactions({ payoutId, created }) {
+  const [rows, setRows] = useState(null);
+  const [error, setError] = useState(null);
+  const load = useCallback(async () => {
+    setError(null);
     try {
       const d = await adminFetch(`/admin/banking/payouts/${payoutId}`);
-      setTxns((prev) => ({
-        ...prev,
-        [payoutId]: d.transactions || [],
-      }));
-    } catch (error) {
-      setTxnErrors((prev) => ({
-        ...prev,
-        [payoutId]: error.message,
-      }));
+      setRows(d.transactions || []);
+    } catch (e) {
+      setError(e.message);
     }
-  };
-  const toggleExpand = (payoutId) => {
-    if (expanded === payoutId) {
-      setExpanded(null);
-      return;
-    }
-    setExpanded(payoutId);
-    if (!txns[payoutId]) loadTransactions(payoutId);
-  };
+  }, [payoutId]);
+  useEffect(() => {
+    load();
+  }, [load]);
+  if (error) {
+    return <ActionFeedback error onRetry={load}>Could not load payout transactions: {error}</ActionFeedback>;
+  }
+  if (!rows) return <ActionFeedback>Loading transactions…</ActionFeedback>;
+  if (rows.length === 0) return <ActionFeedback>No transaction details available</ActionFeedback>;
+  return (
+    <Table
+      layout="records"
+      aria-label={`Transactions in the payout of ${created}`}
+      className="min-[1101px]:min-w-[680px]"
+    >
+      <THead>
+        <TR>
+          <TH>Customer / type</TH>
+          <TH>Description</TH>
+          <TH align="right">Amount</TH>
+          <TH align="right">Fee</TH>
+          <TH align="right">Net</TH>
+        </TR>
+      </THead>
+      <TBody>
+        {rows.map((t, i) => (
+          <TR
+            key={i}
+            className={t.type === "stripe_fee" || t.type === "fee" ? "text-ink-secondary" : undefined}
+          >
+            <TD data-label="Customer / type" className="break-words">
+              {t.customer_name || plainWord(t.type) || "—"}
+            </TD>
+            <TD data-label="Description" className="break-words text-ink-secondary">
+              {t.description || "—"}
+            </TD>
+            <TD data-label="Amount" align="right" nums className="whitespace-nowrap">
+              {fmtM(t.amount)}
+            </TD>
+            <TD data-label="Fee" align="right" nums className="whitespace-nowrap text-ink-secondary">
+              {t.fee != null ? fmtM(t.fee) : "—"}
+            </TD>
+            <TD data-label="Net" align="right" nums className="whitespace-nowrap">
+              {t.net != null ? fmtM(t.net) : "—"}
+            </TD>
+          </TR>
+        ))}
+      </TBody>
+    </Table>
+  );
+}
+function PayoutRow({ p, match, open, onToggle, matching }) {
+  const created = fmtD(p.created_at_stripe || p.created_at);
+  // Only a paid payout can wait for its match, so the badge says that: a closed row on a phone shows no other column.
+  const waiting = match?.reconciled === false;
+  return (
+    <Fragment>
+      <TR className="banking-payout-row [&>td]:align-middle" data-expanded={open} onClick={onToggle}>
+        <TD data-label="Date" nums className="banking-payout-date whitespace-nowrap font-medium text-ink-primary">
+          <Button
+            variant="ghost"
+            className="justify-start gap-1 whitespace-nowrap px-0"
+            onClick={(event) => {
+              event.stopPropagation();
+              onToggle();
+            }}
+            aria-expanded={open}
+            aria-controls={open ? `payout-detail-${p.id}` : undefined}
+            aria-label={`Payout ${created}, ${fmtM(p.amount)}`}
+          >
+            {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+            {created}
+          </Button>
+        </TD>
+        <TD
+          data-label="Amount"
+          align="right"
+          nums
+          className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
+        >
+          {fmtM(p.amount)}
+        </TD>
+        <TD data-label="Status" className="banking-payout-status">
+          <Badge tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}>{waiting ? "To match" : plainWord(p.status)}</Badge>
+        </TD>
+        <TD
+          data-label="Transactions"
+          align="right"
+          nums
+          className="banking-payout-transactions whitespace-nowrap"
+        >
+          {p.transaction_count ?? "—"}
+        </TD>
+        <TD
+          data-label="Fees"
+          align="right"
+          nums
+          className="banking-payout-fees whitespace-nowrap text-ink-secondary"
+        >
+          {p.fee_total == null ? "—" : fmtM(p.fee_total)}
+        </TD>
+        <TD data-label="Arrival" nums className="banking-payout-arrival whitespace-nowrap">
+          {fmtDay(p.arrival_date)}
+        </TD>
+        <TD data-label="Reconciled" align="center" className="banking-payout-reconciled">
+          <MatchCell payout={p} match={match} />
+        </TD>
+      </TR>
+      {open && (
+        <TR id={`payout-detail-${p.id}`}>
+          <TD colSpan={7} className="banking-payout-detail">
+            <div className="px-0 py-3 min-[1101px]:px-5">
+              {waiting && <MatchForm payout={match} matching={matching} />}
+              {match?.reconciled && <MatchRecord match={match} />}
+              <PayoutTransactions payoutId={p.id} created={created} />
+            </div>
+          </TD>
+        </TR>
+      )}
+    </Fragment>
+  );
+}
+// Payouts still to match come first on the first page, however old. The rest follow in the server's order.
+function payoutRows(payouts, items, page) {
+  if (page > 1) return payouts;
+  const waiting = items.filter((item) => !item.reconciled);
+  const waitingIds = new Set(waiting.map((item) => item.id));
+  return [...waiting, ...payouts.filter((p) => !waitingIds.has(p.id))];
+}
+function PayoutsTable({ rows, matchById, matching, expanded, onToggle }) {
+  return (
+    <Table
+      layout="records"
+      aria-label="Stripe payouts"
+      containerClassName="banking-payouts-records border-t border-hairline border-zinc-200"
+      className="min-[1101px]:min-w-[860px]"
+    >
+      <THead>
+        <TR>
+          <TH>Date</TH>
+          <TH align="right">Amount</TH>
+          <TH>Status</TH>
+          <TH align="right">Transactions</TH>
+          <TH align="right">Fees</TH>
+          <TH>Arrival</TH>
+          <TH align="center">Reconciled</TH>
+        </TR>
+      </THead>
+      <TBody>
+        {rows.map((p) => (
+          <PayoutRow
+            key={p.id}
+            p={p}
+            match={matchById.get(p.id)}
+            open={expanded === p.id}
+            onToggle={() => onToggle(p.id)}
+            matching={matching}
+          />
+        ))}
+      </TBody>
+    </Table>
+  );
+}
+function PayoutReads({ list, matches, empty }) {
+  if (list.loading || matches.loading) {
+    return <div className="money-card-section-pad"><ActionFeedback>Loading payouts…</ActionFeedback></div>;
+  }
+  if (!list.error && !matches.error && !empty) return null;
+  return (
+    <div className="money-card-section-pad space-y-3">
+      {matches.error && (
+        <ActionFeedback error onRetry={matches.load}>
+          Couldn&apos;t load reconciliation ({matches.error}). Payouts still to match may be hidden.
+        </ActionFeedback>
+      )}
+      {list.error && <ActionFeedback error onRetry={list.load}>Couldn&apos;t load payouts ({list.error}).</ActionFeedback>}
+      {empty && !list.error && (
+        <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
+      )}
+    </div>
+  );
+}
+function PayoutsTab() {
+  const [page, setPage] = useState(1);
+  const [expanded, setExpanded] = useState(null);
+  // Each match reads the page on screen again, even if it was turned while the match was sent.
+  const [version, setVersion] = useState(0);
+  const list = usePayoutPage(page, version);
+  const matches = useReconciliation();
+  const matching = useMatching(async (id) => {
+    await matches.load();
+    setVersion((n) => n + 1);
+    setExpanded((current) => (current === id ? null : current));
+  });
+  const rows = matches.loading ? [] : payoutRows(list.payouts, matches.items, page);
+  const waiting = matches.items.filter((item) => !item.reconciled).length;
   return (
     <MoneySectionCard
       title="Recent payouts"
@@ -287,168 +566,16 @@ function PayoutsTab() {
         </a>
       }
     >
-      {loading && (
-        <div className="money-card-section-pad">
-          <ActionFeedback>Loading payouts…</ActionFeedback>
-        </div>
-      )}
-      {!loading && loadError && (
-        <div className="money-card-section-pad">
-          <ActionFeedback error onRetry={() => load(page)}>
-            Couldn't load payouts ({loadError}).
-          </ActionFeedback>
-        </div>
-      )}
-      {!loading && !loadError && payouts.length === 0 && (
-        <div className="money-card-section-pad">
-          <ActionFeedback>No payouts found. New Stripe payouts will appear here after syncing.</ActionFeedback>
-        </div>
-      )}
-      {payouts.length > 0 && (
-        <Table
-          layout="records"
-          aria-label="Stripe payouts"
-          containerClassName="banking-payouts-records border-t border-hairline border-zinc-200"
-          className="min-[1101px]:min-w-[860px]"
-        >
-          <THead>
-            <TR>
-              <TH>Date</TH>
-              <TH align="right">Amount</TH>
-              <TH>Status</TH>
-              <TH align="right">Transactions</TH>
-              <TH align="right">Fees</TH>
-              <TH>Arrival</TH>
-              <TH align="center">Reconciled</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {payouts.map((p) => {
-              const open = expanded === p.id;
-              const created = fmtD(p.created_at_stripe || p.created_at);
-              return (
-                <Fragment key={p.id}>
-                  <TR className="banking-payout-row [&>td]:align-middle" data-expanded={open} onClick={() => toggleExpand(p.id)}>
-                    <TD
-                      data-label="Date"
-                      nums
-                      className="banking-payout-date whitespace-nowrap font-medium text-ink-primary"
-                    >
-                      <Button
-                        variant="ghost"
-                        className="justify-start gap-1 whitespace-nowrap px-0"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          toggleExpand(p.id);
-                        }}
-                        aria-expanded={open}
-                        aria-controls={open ? `payout-detail-${p.id}` : undefined}
-                        aria-label={`Payout ${created}, ${fmtM(p.amount)}`}
-                      >
-                        {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                        {created}
-                      </Button>
-                    </TD>
-                    <TD
-                      data-label="Amount"
-                      align="right"
-                      nums
-                      className="banking-payout-amount whitespace-nowrap font-medium text-ink-primary"
-                    >
-                      {fmtM(p.amount)}
-                    </TD>
-                    <TD data-label="Status" className="banking-payout-status">
-                      <Badge tone={PAYOUT_ALERTS.has(p.status) ? "alert" : "neutral"}>{plainWord(p.status)}</Badge>
-                    </TD>
-                    <TD
-                      data-label="Transactions"
-                      align="right"
-                      nums
-                      className="banking-payout-transactions whitespace-nowrap"
-                    >
-                      {p.transaction_count ?? "—"}
-                    </TD>
-                    <TD
-                      data-label="Fees"
-                      align="right"
-                      nums
-                      className="banking-payout-fees whitespace-nowrap text-ink-secondary"
-                    >
-                      {p.fee_total == null ? "—" : fmtM(p.fee_total)}
-                    </TD>
-                    <TD data-label="Arrival" nums className="banking-payout-arrival whitespace-nowrap">
-                      {fmtDay(p.arrival_date)}
-                    </TD>
-                    <TD data-label="Reconciled" align="center" className="banking-payout-reconciled">
-                      {p.reconciled ? (
-                        <Check size={16} aria-label="Yes" className="inline" />
-                      ) : (
-                        <span className="text-ink-secondary">—</span>
-                      )}
-                    </TD>
-                  </TR>
-                  {open && (
-                    <TR id={`payout-detail-${p.id}`}>
-                      <TD colSpan={7} className="banking-payout-detail">
-                        <div className="px-0 py-3 min-[1101px]:px-5">
-                          {txnErrors[p.id] ? (
-                            <ActionFeedback error onRetry={() => loadTransactions(p.id)}>
-                              Could not load payout transactions: {txnErrors[p.id]}
-                            </ActionFeedback>
-                          ) : !txns[p.id] ? (
-                            <ActionFeedback>Loading transactions…</ActionFeedback>
-                          ) : txns[p.id].length === 0 ? (
-                            <ActionFeedback>No transaction details available</ActionFeedback>
-                          ) : (
-                            <Table
-                              layout="records"
-                              aria-label={`Transactions in the payout of ${created}`}
-                              className="min-[1101px]:min-w-[680px]"
-                            >
-                              <THead>
-                                <TR>
-                                  <TH>Customer / type</TH>
-                                  <TH>Description</TH>
-                                  <TH align="right">Amount</TH>
-                                  <TH align="right">Fee</TH>
-                                  <TH align="right">Net</TH>
-                                </TR>
-                              </THead>
-                              <TBody>
-                                {txns[p.id].map((t, i) => (
-                                  <TR
-                                    key={i}
-                                    className={t.type === "stripe_fee" || t.type === "fee" ? "text-ink-secondary" : undefined}
-                                  >
-                                    <TD data-label="Customer / type" className="break-words">
-                                      {t.customer_name || plainWord(t.type) || "—"}
-                                    </TD>
-                                    <TD data-label="Description" className="break-words text-ink-secondary">
-                                      {t.description || "—"}
-                                    </TD>
-                                    <TD data-label="Amount" align="right" nums className="whitespace-nowrap">
-                                      {fmtM(t.amount)}
-                                    </TD>
-                                    <TD data-label="Fee" align="right" nums className="whitespace-nowrap text-ink-secondary">
-                                      {t.fee != null ? fmtM(t.fee) : "—"}
-                                    </TD>
-                                    <TD data-label="Net" align="right" nums className="whitespace-nowrap">
-                                      {t.net != null ? fmtM(t.net) : "—"}
-                                    </TD>
-                                  </TR>
-                                ))}
-                              </TBody>
-                            </Table>
-                          )}
-                        </div>
-                      </TD>
-                    </TR>
-                  )}
-                </Fragment>
-              );
-            })}
-          </TBody>
-        </Table>
+      {waiting > 0 && <p className="money-card-section-pad m-0 text-ink-secondary">{payoutCount(waiting)} to match to the bank</p>}
+      <PayoutReads list={list} matches={matches} empty={rows.length === 0} />
+      {rows.length > 0 && (
+        <PayoutsTable
+          rows={rows}
+          matchById={new Map(matches.items.map((item) => [item.id, item]))}
+          matching={matching}
+          expanded={expanded}
+          onToggle={(id) => setExpanded(expanded === id ? null : id)}
+        />
       )}
       {(list.total > 0 || page > 1) && (
         <div className="money-card-section-pad">
@@ -459,7 +586,10 @@ function PayoutsTab() {
             totalPages={list.pages}
             total={list.total}
             pageSize={20}
-            onPageChange={setPage}
+            onPageChange={(next) => {
+              setExpanded(null);
+              setPage(next);
+            }}
           />
         </div>
       )}
@@ -595,211 +725,6 @@ function CashFlowTooltip({ active, payload, label }) {
           {fmtM(p.value)} {p.name}
         </div>
       ))}
-    </div>
-  );
-}
-
-// ═══════════════════════════════════════════════════════════════
-// RECONCILIATION TAB
-// ═══════════════════════════════════════════════════════════════
-function ReconciliationTab() {
-  const actionRef = useRef(false);
-  const [pendingAction, setPendingAction] = useState("");
-  const [actionError, setActionError] = useState("");
-  const [items, setItems] = useState([]);
-  const [loading, setLoading] = useState(false);
-  const [loadError, setLoadError] = useState(null);
-  const [actuals, setActuals] = useState({});
-  const [notes, setNotes] = useState({});
-  const [reconciling, setReconciling] = useState(null);
-  const [showAll, setShowAll] = useState(false);
-  // null = not chosen yet: a single waiting payout shows its form at once.
-  const [picked, setPicked] = useState(null);
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const d = await adminFetch("/admin/banking/reconciliation");
-      setItems(d.payouts || []);
-      setLoadError(null);
-    } catch (e) {
-      // A failed load must be distinguishable from "nothing outstanding" —
-      // the old no-op catch rendered the reassuring "No payouts to
-      // reconcile" empty state, hiding unreconciled payouts.
-      setItems([]);
-      setLoadError(e.message || "Failed to load");
-    }
-    setLoading(false);
-  }, []);
-  useEffect(() => {
-    load();
-  }, [load]);
-  const handleReconcile = async (payoutId, expected) => {
-    if (actionRef.current) return;
-    actionRef.current = true;
-    setPendingAction("handleReconcile");
-    setActionError("");
-    try {
-      const actual = actuals[payoutId];
-      // A reconciled payout cannot be undone here, so an amount that cannot be right is never sent.
-      if (!depositCents(actual, expected)) return;
-      setReconciling(payoutId);
-      try {
-        await adminFetch(`/admin/banking/reconciliation/${payoutId}`, {
-          method: "POST",
-          body: JSON.stringify({
-            actual_amount: parseFloat(actual),
-            notes: notes[payoutId] || "",
-          }),
-        });
-        await load();
-        setPicked(null);
-      } catch (e) {
-        reportError(e, "banking:reconcile");
-        setActionError("Reconciliation failed: " + e.message);
-      }
-      setReconciling(null);
-    } finally {
-      actionRef.current = false;
-      setPendingAction("");
-    }
-  };
-  // The work comes first. What is already matched (the bank import does most of it) is a short list under it.
-  const waiting = items.filter((item) => !item.reconciled);
-  const done = items.filter((item) => item.reconciled);
-  const openId = picked ?? (waiting.length === 1 ? waiting[0].id : "");
-  return (
-    <div>
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
-        </ActionFeedback>
-      )}
-      {loading && <ActionFeedback className="mb-4">Loading reconciliation data…</ActionFeedback>}
-      {!loading && loadError && (
-        <ActionFeedback error onRetry={load} className="mb-4">
-          Couldn't load reconciliation ({loadError}) — outstanding payouts may be hidden.
-        </ActionFeedback>
-      )}
-      {!loading && !loadError && items.length === 0 && <ActionFeedback>No payouts to reconcile</ActionFeedback>}
-      {waiting.length > 0 && (
-        <MoneySectionCard title="To reconcile" right={payoutCount(waiting.length)}>
-          {waiting.map((item) => {
-            const expected = item.amount;
-            const open = openId === item.id;
-            const typedCents = depositCents(actuals[item.id], expected);
-            const difference = typedCents ? (typedCents - Math.round(expected * 100)) / 100 : 0;
-            return (
-              <div key={item.id} role="group" aria-label={`Payout arriving ${fmtDay(item.arrival_date)}`}>
-                {/* One line per payout until it is opened: a list of open forms hid the reconciled list on a phone. */}
-                <button
-                  type="button"
-                  className="money-row money-row-link u-focus-ring min-h-11 w-full text-left"
-                  aria-expanded={open}
-                  aria-controls={open ? `reconcile-${item.id}` : undefined}
-                  onClick={() => setPicked(open ? "" : item.id)}
-                >
-                  <span className="money-row-main money-row-label">{`Arrival ${fmtDay(item.arrival_date)}`}</span>{" "}
-                  <span className="money-subline">
-                    Expected: <strong className="money-row-value">{fmtM(expected)}</strong>
-                  </span>
-                  {open ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
-                </button>
-                {open && (
-                  <div id={`reconcile-${item.id}`} className="money-row-detail">
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <Field
-                        label="Actual amount"
-                        className="min-w-0"
-                        error={actuals[item.id] && !typedCents
-                          ? (expected < 0 ? "This payout took money out: type it with a minus sign" : "Dollars and cents above $0")
-                          : undefined}
-                      >
-                        <Input
-                          type="number"
-                          step="0.01"
-                          value={actuals[item.id] || ""}
-                          onChange={(e) =>
-                            setActuals((prev) => ({
-                              ...prev,
-                              [item.id]: e.target.value,
-                            }))
-                          }
-                          className="w-full"
-                          disabled={!!pendingAction}
-                        />
-                      </Field>
-                      <Field label="Notes" className="min-w-0">
-                        <Input
-                          value={notes[item.id] || ""}
-                          onChange={(e) =>
-                            setNotes((prev) => ({
-                              ...prev,
-                              [item.id]: e.target.value,
-                            }))
-                          }
-                          className="w-full"
-                          disabled={!!pendingAction}
-                        />
-                      </Field>
-                    </div>
-                    {difference !== 0 && (
-                      <div className={cn("u-nums mt-2", difference < 0 && "text-alert-fg")}>
-                        Difference: {difference > 0 ? "+" : ""}
-                        {fmtM(difference)}
-                      </div>
-                    )}
-                    <Button
-                      onClick={() => handleReconcile(item.id, expected)}
-                      disabled={!!pendingAction || reconciling === item.id || !typedCents}
-                      variant="primary"
-                      loading={reconciling === item.id}
-                      className="mt-3 w-full sm:w-auto"
-                    >
-                      Reconcile
-                    </Button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </MoneySectionCard>
-      )}
-      {done.length > 0 && (
-        <MoneySectionCard title="Reconciled">
-          {(showAll ? done : done.slice(0, 10)).map((item) => {
-            // Uploads and links made on the Tax page are written by the bank import too. Its notes hold row ids, not words.
-            const byImport = String(item.reconciled_by || "").startsWith("bank-import");
-            // No amount on record counts at the expected amount, as the bank import counts it (bank-import.js).
-            const actual = item.actual_amount ?? item.amount;
-            const off = Math.round(actual * 100) !== Math.round(item.amount * 100);
-            return (
-              <div key={item.id} className="money-row">
-                <div className="money-row-main">
-                  <div className="money-row-label">{`Arrival ${fmtDay(item.arrival_date)}`}</div>
-                  <div className="money-subline">
-                    {byImport ? "Bank import" : "Entered here"} on {fmtD(item.reconciled_at)}
-                    {!byImport && item.reconciliation_notes ? ` · ${item.reconciliation_notes}` : ""}
-                  </div>
-                  {off && <div className="text-alert-fg">Expected {fmtM(item.amount)}</div>}
-                </div>
-                <strong className="money-row-value">{fmtM(actual)}</strong>
-              </div>
-            );
-          })}
-          {done.length > 10 && (
-            <div className="money-card-section-pad">
-              <Button
-                variant="ghost"
-                className="w-full"
-                aria-expanded={showAll}
-                onClick={() => setShowAll((shown) => !shown)}
-              >
-                {showAll ? "Show the latest 10" : `Show all ${done.length}`}
-              </Button>
-            </div>
-          )}
-        </MoneySectionCard>
-      )}
     </div>
   );
 }
@@ -1326,13 +1251,12 @@ function CashTodayCard({ balance, balanceError, refreshKey }) {
 }
 
 export default function BankingPage() {
-  // The address names the open section (?tab=cashflow), so a link, a reload and the low-week bell
-  // (?tab=forecast) land on it; with no section named, Payouts opens. The forecast reads its own data,
-  // so a login that may not see it gets the forecast's own refusal.
+  // ?tab= names the open view, so links, reloads and the low-week bell land on it. A login that may
+  // not see the forecast gets the forecast's own refusal.
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedTab = searchParams.get("tab");
-  const tab = BANKING_NAV.forecast.sections.some((s) => s.key === requestedTab) ? requestedTab : "payouts";
-  const nav = BANKING_NAV[useCashForecastAvailable() ? "forecast" : "plain"];
+  const tab = BANKING_NAV.has(searchParams.get("tab")) ? searchParams.get("tab") : "payouts";
+  const { activeKey, views, View } = BANKING_NAV.get(tab);
+  const forecastAvailable = useCashForecastAvailable();
   const [balance, setBalance] = useState(null);
   const [stats, setStats] = useState(null);
   const [balanceError, setBalanceError] = useState(false);
@@ -1439,9 +1363,13 @@ export default function BankingPage() {
       />
       <MoneySectionNav
         label="Banking section"
-        sections={nav.sections}
-        activeKey={tab}
+        sections={BANKING_SECTIONS}
+        activeKey={activeKey}
         onChange={handleSectionChange}
+        secondarySections={forecastAvailable ? views : []}
+        secondaryActiveKey={tab}
+        onSecondaryChange={handleSectionChange}
+        secondaryAriaLabel="Cash view"
       />
       {/* Keep Cash today mounted across tab changes to avoid repeating bank reads. */}
       <div hidden={tab !== "payouts"}>
@@ -1487,11 +1415,7 @@ export default function BankingPage() {
         )}
         <CashTodayCard balance={balance} balanceError={balanceError} refreshKey={cashRefresh} />
       </div>
-      {tab === "payouts" && <PayoutsTab key={cashRefresh} />}
-      {tab === "cashflow" && <CashFlowTab />}
-      {tab === "reconciliation" && <ReconciliationTab />}
-      {tab === "exports" && <ExportsTab />}
-      {tab === "forecast" && <CashForecastTab />}
+      <View key={cashRefresh} />
       {payoutModalMethod && (
         <PayoutModal
           available={available}
