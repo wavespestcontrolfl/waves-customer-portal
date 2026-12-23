@@ -1,7 +1,7 @@
 'use strict';
 
 /**
- * Ranked Admin -> Leads -> Follow-Up Workspace & automatic 90-Day Win-Back
+ * Lead follow-ups (Messages -> Queue, and the Action Inbox counts) & automatic 90-Day Win-Back
  * (owner 2026-11-29 /grill-me Decisions 1, 2, 4, 5, 7, 10, 11, 12; $0/mo extra).
  *
  * Four prioritized buckets ranked Pest-first for Tech #2:
@@ -32,7 +32,6 @@ const { classifyLeadDripTrack } = require('./new-lead-drip-tracks');
 const { newLeadDripStop } = require('./new-lead-drip-stops');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const VALID_BUCKETS = new Set(['hot_click', 'stale_draft', 'quiet_caller', 'winback']);
 const WINBACK_TEMPLATE_KEY = 'lead.followup_winback';
 const MAX_WINBACK_BATCH = 20;
 const WINBACK_WEEKLY_WINDOW_DAYS = 7;
@@ -645,39 +644,6 @@ async function getFollowUpQueue({ now = new Date(), winbackLimit = MAX_WINBACK_B
   };
 }
 
-async function dismissFollowUpItem({ leadId, bucket, reason = 'handled', actor = 'admin', conn = db } = {}) {
-  const lid = String(leadId || '').trim();
-  const b = String(bucket || '').trim();
-  if (!UUID_RE.test(lid)) throw Object.assign(new Error('Valid leadId is required'), { status: 400 });
-  if (!VALID_BUCKETS.has(b)) throw Object.assign(new Error('Invalid follow-up bucket'), { status: 400 });
-  const now = new Date();
-  try {
-    await conn('lead_followup_dismissals')
-      .insert({
-        lead_id: lid,
-        bucket: b,
-        dismissed_by: String(actor || 'admin').slice(0, 120),
-        reason: String(reason || 'handled').slice(0, 96),
-        created_at: now,
-      })
-      .onConflict(['lead_id', 'bucket'])
-      .merge({ dismissed_by: String(actor || 'admin').slice(0, 120), reason: String(reason || 'handled').slice(0, 96), created_at: now });
-  } catch (err) {
-    if (err && err.code === '23503') {
-      throw Object.assign(new Error('Lead not found'), { status: 404 });
-    }
-    throw err;
-  }
-
-  if (b === 'hot_click' && (await conn.schema.hasTable('new_lead_drip_hot_clicks'))) {
-    await conn('new_lead_drip_hot_clicks')
-      .where({ lead_id: lid })
-      .whereNull('resolved_at')
-      .update({ resolved_at: now, resolved_reason: 'admin_dismissed', updated_at: now });
-  }
-  return { ok: true, leadId: lid, bucket: b };
-}
-
 async function mintWinbackQuoteUrl(lead) {
   const fallback = `${PORTAL_BASE_URL}/quote`;
   const token = mintLeadPrefillToken(lead.id);
@@ -952,7 +918,8 @@ async function approveAndSendWinback({ leadIds = [], actor = 'admin', now = null
 
 module.exports = {
   getFollowUpQueue,
-  dismissFollowUpItem,
+  loadStaleDraftsBucket,
+  loadQuietCallersBucket,
   approveAndSendWinback,
   classifyTrack,
   basicLeadWinbackBlock,

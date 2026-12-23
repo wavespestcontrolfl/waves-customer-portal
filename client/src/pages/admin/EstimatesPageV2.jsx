@@ -41,7 +41,7 @@ import {
   getUrgencyIndicator,
   detectCompetitor,
 } from "./EstimatePage";
-import { LEADS_PARTS, LeadsSection, leadsPartFromParams } from "./LeadsTabs";
+import { LeadsSection } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -1102,34 +1102,29 @@ function fmtDateTime(value) {
   }
 }
 
-// The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
+// The page's one tab row. Lead sources, lost reasons and follow-up counts are on the dashboard.
 const PIPELINE_SECTIONS = [
   { key: "leads", label: "Leads" },
-  { key: "followup", label: "Follow-Up" },
   { key: "estimates", label: "Estimates" },
-  { key: "sources", label: "Sources" },
-  { key: "analytics", label: "Analytics" },
 ];
 function PipelineCommandHeader({
   activeTab,
-  leadsPart,
   onTabChange,
   onNewLead,
 }) {
   if (activeTab === "new") return null;
-  const section = (activeTab === "leads" && leadsPart) || activeTab;
   // One action for each section: the thing that section makes.
   const action = {
     leads: { label: "New lead", icon: Plus, onClick: onNewLead },
     estimates: { label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
-  }[section];
+  }[activeTab];
   return (
     <AdminCommandHeader
       variant="workspace"
       title="Quotes"
       icon={Users}
       sections={PIPELINE_SECTIONS}
-      activeKey={section}
+      activeKey={activeTab}
       onSectionChange={onTabChange}
       ariaLabel="Quotes section"
       action={action}
@@ -4790,17 +4785,13 @@ function EstimatesWorkspace() {
     });
   }, [activeTab, hasPrefill]);
   const selectTab = useCallback((key) => {
-    const leadsPart = LEADS_PARTS.includes(key) ? key : "";
-    const tab = leadsPart ? "leads" : key;
     setNewLeadRequest(0);
-    setActiveTab(tab);
+    setActiveTab(key);
     const next = new URLSearchParams(searchParams);
+    // leadsTab and followup named parts of Leads that are gone; old links still carry them.
     [...PREFILL_PARAM_KEYS, "leadsTab", "followup"].forEach((k) => next.delete(k));
-    // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
-    if (leadsPartFromParams(searchParams)) next.delete("lead");
     if (key === "leads") next.delete("tab");
-    else next.set("tab", tab);
-    if (leadsPart) next.set("leadsTab", leadsPart);
+    else next.set("tab", key);
     setSearchParams(next, { replace: false });
   }, [searchParams, setSearchParams]);
   return (
@@ -4810,7 +4801,7 @@ function EstimatesWorkspace() {
     >
       <MobileActionScope>
       <PipelineCommandHeader
-        activeTab={activeTab} leadsPart={leadsPartFromParams(searchParams)}
+        activeTab={activeTab}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
       />

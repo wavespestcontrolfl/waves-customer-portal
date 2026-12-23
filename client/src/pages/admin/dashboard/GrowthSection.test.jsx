@@ -17,6 +17,7 @@ const props = {
   callsBySource: { sources: [] },
   leadsBySource: { sources: [] },
   leadFunnel: { sources: [] },
+  leadReports: { lostReasons: { reasons: [] }, quotePaths: { rows: [] }, consultations: { booked: 0 } },
   kpis: { sales: { conversion: 50, booked: 1, leads: 2 }, membershipsSold: 3 },
   salesCapture: { captured: 100, missed: 100, captureRate: 50, wonCount: 1, lostCount: 1 },
 };

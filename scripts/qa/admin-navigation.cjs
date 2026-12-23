@@ -151,7 +151,7 @@ async function main() {
 
     const sections = desktop.getByRole('navigation', { name: 'Quotes section' });
     check('Quotes has one section row in workflow order',
-      (await sections.getByRole('button').allTextContents()).join('|') === 'Leads|Follow-Up|Estimates|Sources|Analytics');
+      (await sections.getByRole('button').allTextContents()).join('|') === 'Leads|Estimates');
     check('The leads view is selected', await sections.getByRole('button', { name: 'Leads' }).getAttribute('aria-current') === 'page');
     await desktop.goto(`${server.baseUrl}/admin/pipeline?tab=estimates`);
     await sections.getByRole('button', { name: 'Estimates', exact: true }).waitFor();

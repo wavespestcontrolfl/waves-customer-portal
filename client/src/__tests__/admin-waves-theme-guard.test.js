@@ -70,7 +70,6 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/accounting/AccountRegisterSheet.jsx',
   'pages/admin/accounting/ChartOfAccountsTab.jsx',
   'pages/admin/accounting/LedgerRows.jsx',
-  'components/admin/LeadFollowUpPanel.jsx',
   'components/admin/recruiting/OfferDialog.jsx',
   'components/admin/recruiting/OfferFirstDays.jsx',
   'components/admin/recruiting/OfferSection.jsx',
