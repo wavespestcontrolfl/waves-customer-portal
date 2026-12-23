@@ -460,6 +460,140 @@ describe('CustomersPageV2 workflow state', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/email/send'))).toBe(false);
   });
 
+  it('refreshes the customer list on the current page after quick-add and Customer 360 mutations', async () => {
+    const pagesRequested = [];
+    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
+      const parsed = new URL(String(url), 'http://fixture.invalid');
+      if (parsed.pathname === '/api/admin/customers' && options.method === 'POST') {
+        return response({ id: 'customer-new', firstName: 'New', lastName: 'Customer' });
+      }
+      if (parsed.pathname === '/api/admin/customers') {
+        pagesRequested.push(parsed.searchParams.get('page'));
+        return response({ ...list, total: 501, totalPages: 2 });
+      }
+      return response({});
+    }));
+
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    expect(screen.queryByTestId('geocode-review-refresh')).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(pagesRequested.at(-1)).toBe('2'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'New customer' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New customer' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'First name' }), { target: { value: 'New' } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Phone number' }), { target: { value: '5551234567' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(pagesRequested).toHaveLength(3));
+    expect(pagesRequested.at(-1)).toBe('2');
+
+    // Mutation callback receives { customerId, action } — must NOT leak into ?page=
+    fireEvent.click(await screen.findByRole('button', { name: 'Save profile address' }));
+    await waitFor(() => expect(pagesRequested).toHaveLength(4));
+    expect(pagesRequested.at(-1)).toBe('2');
+  });
+
+  it('refreshes the directory after a workspace address review', async () => {
+    const entry = '/admin/customers';
+    let customerReads = 0;
+    const reviewedAddress = '25 Reviewed Ave, Naples FL 34102';
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const parsed = new URL(String(url), 'http://fixture.invalid');
+      if (parsed.pathname !== '/api/admin/customers') return response({});
+      customerReads += 1;
+      return response({
+        ...list,
+        customers: [{ ...list.customers[0], address: customerReads > 1 ? reviewedAddress : list.customers[0].address }],
+      });
+    }));
+
+    render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Avery Customer customer profile' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Save profile address' }));
+    await waitFor(() => expect(customerReads).toBe(2));
+    fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
+    expect(await screen.findByText(reviewedAddress)).toBeInTheDocument();
+  });
+
+  it('shows recorded circular scores beside names and a search starts again at page one', async () => {
+    const requests = [];
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const parsed = new URL(String(url), 'http://fixture.invalid');
+      if (parsed.pathname === '/api/admin/customers') {
+        requests.push(parsed.searchParams);
+        return response({ ...list, customers: [{ ...list.customers[0], healthGrade: 'A' }], total: 501, totalPages: 2 });
+      }
+      return response({});
+    }));
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
+    const score = await screen.findByRole('img', { name: 'Health score: 90/100' });
+    expect(score.parentElement).toContainElement(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
+    expect(screen.queryByRole('button', { name: 'Health', exact: true })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Avery' } });
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', search: 'Avery', searchStatus: '1' }));
+  });
+
+  it.each(['?tableControls=0', '?customer360=overlay'])('opens the one list and the one record from an old rollback link (%s)', async (query) => {
+    const requests = [];
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const parsed = new URL(String(url), 'http://fixture.invalid');
+      if (parsed.pathname === '/api/admin/customers') requests.push(parsed.searchParams);
+      return response(list);
+    }));
+
+    render(<MemoryRouter initialEntries={[`/admin/customers${query}`]}><CustomersPageV2 /></MemoryRouter>);
+    const open = await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    expect(requests.at(-1).get('limit')).toBe('100');
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
+    fireEvent.click(open);
+    expect(await screen.findByTestId('customer-profile')).toHaveTextContent('customer-a');
+    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
+  });
+
+  it('pages and sorts server requests with shared controls by default', async () => {
+    const requests = [];
+    vi.stubGlobal('fetch', vi.fn((url) => {
+      const parsed = new URL(String(url), 'http://fixture.invalid');
+      if (parsed.pathname === '/api/admin/customers') {
+        requests.push(parsed.searchParams);
+        const limit = Number(parsed.searchParams.get('limit'));
+        return response({ ...list, total: 250, totalPages: Math.ceil(250 / limit) });
+      }
+      return response({});
+    }));
+
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
+    await screen.findByRole('searchbox', { name: 'Customers search' });
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
+      page: '1', limit: '100', sort: 'name', order: 'asc',
+    }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Customers rows per page' }), {
+      target: { value: '25' },
+    });
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', limit: '25' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Customers sort' }), {
+      target: { value: 'desc' },
+    });
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
+      page: '1', limit: '25', sort: 'name', order: 'desc',
+    }));
+    const customerHeader = screen.getByRole('columnheader', { name: /Customer/ });
+    expect(customerHeader).toHaveAttribute('aria-sort', 'descending');
+    fireEvent.click(within(customerHeader).getByRole('button'));
+    await waitFor(() => expect(screen.getByRole('combobox', { name: 'Customers sort' })).toHaveValue('asc'));
+    await waitFor(() => expect(requests.at(-1).get('order')).toBe('asc'));
+  });
+
   it.each(['/admin/customers?view=map', '/admin/customers?view=intelligence'])('opens the Directory for the removed view link %s', async (path) => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={[path]}><CustomersPageV2 /></MemoryRouter>);
