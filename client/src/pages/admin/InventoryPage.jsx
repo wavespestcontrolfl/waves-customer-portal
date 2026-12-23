@@ -394,11 +394,7 @@ export default function InventoryPage() {
           canAuthor={isAdminRole}
         />
       )}
-      {PlainTab && (
-        <Suspense fallback={<p role="status" className="m-0 text-ink-secondary">Loading…</p>}>
-          <PlainTab showToast={showToast} onUpdate={loadStats} />
-        </Suspense>
-      )}
+      {PlainTab && <Suspense fallback={<p role="status" className="m-0">Loading…</p>}><PlainTab showToast={showToast} onUpdate={loadStats} /></Suspense>}
       {tab === "protocols" && (
         <ProtocolsTab
           showToast={showToast}

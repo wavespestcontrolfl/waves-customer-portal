@@ -905,7 +905,6 @@ export default function App() {
                 bookmarks and internal links keep working. */}
             <Route path="lawn-assessment" element={<LawnAssessmentRedirect />} />
             <Route path="lawn-assessments" element={<Suspense fallback={<RouteFallback label="Loading assessments..." />}><AdminAssessmentsHubPage /></Suspense>} />
-            {/* Recruiting is a section of Staff. Its old ?tab= named the applicant stage; ?application= still opens the applicant. */}
             <Route path="recruiting" element={<AdminTabRedirect to="/admin/timetracking" tab="recruiting" remapQuery={{ from: 'tab', to: 'stage' }} />} />
             <Route
               path="lawn-protocol"

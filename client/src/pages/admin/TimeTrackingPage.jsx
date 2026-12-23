@@ -201,6 +201,12 @@ function StaffToast({ toast }) {
   );
 }
 
+// Links already sent or saved still open the right screen.
+const MOVED_TABS = new Map([
+  ["scoreboard", () => "/admin/dispatch?tab=scoreboard"],
+  ["timesheet", () => `/admin/timetracking?tab=approvals&weekStart=${staffMondayET(new Date())}`],
+]);
+
 export default function TimeTrackingPage() {
   const outletContext = useOutletContext();
   const staffProfile = useMemo(() => outletContext?.user || readStaffProfile(), [outletContext?.user]);
@@ -209,17 +215,11 @@ export default function TimeTrackingPage() {
   const payrollAvailable = usePayrollAvailable(staffRole === "admin");
   const payStubs = useTechPayStubs();
   const [searchParams, setSearchParams] = useSearchParams();
-  // Timesheet joined Approvals; a saved link still opens the current week.
-  const oldTimesheetLink = searchParams.get("tab") === "timesheet";
-  const requestedTab = oldTimesheetLink ? "approvals" : searchParams.get("tab");
-  const rawTab = STAFF_LEAF_BY_KEY[requestedTab] ? requestedTab : "dashboard";
+  const rawTab = STAFF_LEAF_BY_KEY[searchParams.get("tab")] ? searchParams.get("tab") : "dashboard";
   const payrollGateOpen = payrollAvailable === true && staffRole === "admin";
   const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status);
   const ModernTab = MODERN_TABS[tab];
-  const leafOpen = {
-    payroll: payrollGateOpen,
-    "pay-stubs": payStubs.status === "ready",
-  };
+  const leafOpen = { payroll: payrollGateOpen, "pay-stubs": payStubs.status === "ready" };
   const visibleLeaves = (group) => openStaffLeaves(group, leafOpen, staffRole);
   const setTab = (value, weekStart = null) => {
     const next = new URLSearchParams(searchParams);
@@ -256,9 +256,8 @@ export default function TimeTrackingPage() {
     .map((g) => ({ key: g.key, label: g.label }));
   const secondaryLeaves = visibleLeaves(activeGroup);
 
-  // The scoreboard lives on Schedule; pushes already sent still link here.
-  if (searchParams.get("tab") === "scoreboard") return <Navigate to="/admin/dispatch?tab=scoreboard" replace />;
-  if (oldTimesheetLink) return <Navigate to={`/admin/timetracking?tab=approvals&weekStart=${staffMondayET(new Date())}`} replace />;
+  const movedTo = MOVED_TABS.get(searchParams.get("tab"));
+  if (movedTo) return <Navigate to={movedTo()} replace />;
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
       <AdminMobileActionSlot slotRef={setMobileActionSlot} />
