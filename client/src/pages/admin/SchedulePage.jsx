@@ -1,3 +1,4 @@
+import { ProductPhotoById } from "../../components/ProductPhoto";
 import AdminLink from "../../components/admin/AdminLink";
 import { isAdminLogin } from "../../lib/adminAuth";
 import { useVisitDialogs } from "../../hooks/useVisitDialogs";
@@ -157,6 +158,7 @@ import {
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
 import { normalizeApplicationMethod } from "@application-method";
+import { fullFormMethods } from "../../lib/full-form-methods";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -7417,7 +7419,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false, rates, s
     </>
   );
   return (
-    <JobCardCollapsible title={jobCardProductTitle(p)} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
+    <JobCardCollapsible title={<span style={{ display: "inline-flex", alignItems: "center", gap: 10 }}><ProductPhotoById productId={p.id} size={40} />{jobCardProductTitle(p)}</span>} right={right} aside={use && <JobCardUse name={p.name} use={use} D={D} />} summary={<JobCardRates rates={rates} pending={pending} D={D} />} defaultOpen={Boolean(p.governed)} D={D} domId={`job-card-product-${jobCardRowId(p)}`}>
       <div style={{ fontSize: 13, color: D.text, marginTop: 10, display: "grid", gap: 8 }}>
         {p.line && <div style={{ color: D.muted }}>{p.line}</div>}
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
@@ -10441,6 +10443,12 @@ function productApplicationMethod(product = {}, serviceType = "") {
   if (product.lawnPlanDefaults && product.applicationMethod === "") return "";
   return normalizeApplicationMethod(product.applicationMethod) ||
     defaultApplicationMethod(product, serviceType);
+}
+
+// The ways this product can go down on the full form (lib/full-form-methods.js), read from its catalog row (none: every way).
+function fullFormMethodChoices(row, serviceType, products) {
+  const product = (products || []).find((p) => String(p.id) === String(row.productId));
+  return fullFormMethods(product, { line: serviceLineFromType(serviceType), serviceType, current: productApplicationMethod(row, serviceType) });
 }
 
 function normalizeProductArea(product = {}, serviceType = "", treeShrubWork = false) {
@@ -21603,17 +21611,7 @@ export function CompletionPanel({
                         }}
                       >
                         <option value="" disabled>Application method</option>
-                        <option value="perimeter_spray">Perimeter spray</option>
-                        <option value="broadcast_spray">Broadcast spray</option>
-                        <option value="spot_treatment">Spot treatment</option>
-                        <option value="granular_broadcast">Granular</option>
-                        <option value="soil_drench">Soil drench</option>
-                        <option value="bait_placement">Bait</option>
-                        <option value="station_check">Station check</option>
-                        <option value="fog_ulv">Fog/ULV</option>
-                        <option value="foliar_spray">Foliar spray</option>
-                        <option value="trunk_injection">Trunk injection</option>
-                        <option value="pin_stream">Pin stream</option>
+                        {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                       </select>
                       {(() => {
                         const areaRequirement = requiredApplicationArea(
@@ -24016,17 +24014,7 @@ export function CompletionPanel({
                     }}
                   >
                     <option value="" disabled>Application method</option>
-                    <option value="perimeter_spray">Perimeter spray</option>
-                    <option value="broadcast_spray">Broadcast spray</option>
-                    <option value="spot_treatment">Spot treatment</option>
-                    <option value="granular_broadcast">Granular</option>
-                    <option value="soil_drench">Soil drench</option>
-                    <option value="bait_placement">Bait</option>
-                    <option value="station_check">Station check</option>
-                    <option value="fog_ulv">Fog/ULV</option>
-                    <option value="foliar_spray">Foliar spray</option>
-                    <option value="trunk_injection">Trunk injection</option>
-                    <option value="pin_stream">Pin stream</option>
+                    {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                   </select>
                   {(() => {
                     const areaRequirement = requiredApplicationArea(

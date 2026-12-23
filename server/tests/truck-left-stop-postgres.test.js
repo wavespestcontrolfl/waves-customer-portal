@@ -20,7 +20,7 @@ const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const PushService = require('../services/push-notifications');
-const { noteTruckPosition } = require('../services/truck-left-stop');
+const { noteTruckPosition, askAboutLeftStops } = require('../services/truck-left-stop');
 const { scopeRouteNotices } = require('../services/tech-notice-scope');
 const { attachCardVisits } = require('../services/tech-notice-visits');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -64,6 +64,8 @@ describeDb('the truck left a stop still marked On site', () => {
   const drive = (tech, jobId, meters, { status = 'on_site', minutesAgo = 0, stored = minutesAgo, ...point } = {}) => noteTruckPosition({
     tech, techStatus: { tech_id: tech.id, current_job_id: jobId, status, location_updated_at: ago(stored) }, point: { ...north(meters), reported_at: ago(minutesAgo).toISOString(), ...point }, now,
   });
+  const ask = (minutesLater = 0) => askAboutLeftStops({ now: now + minutesLater * MIN });
+  const feed = (id) => scopeRouteNotices(cards(id).whereNull('dismissed_at'), db, etDateString(new Date(now)));
   const cards = (id) => db('tech_notifications').where({ technician_id: id });
   // Parked until 6 minutes ago, then gone.
   const leftScene = async (visit = {}, tech = {}) => {
@@ -78,6 +80,7 @@ describeDb('the truck left a stop still marked On site', () => {
   afterEach(() => expect(logger.warn.mock.calls.flat().join(' ')).not.toContain('truck-left-stop'));
   afterAll(async () => {
     await db('tech_notifications').whereIn('technician_id', techIds).del();
+    await db('tech_status').whereIn('tech_id', techIds).del();
     await db('scheduled_services').whereIn('technician_id', techIds).del();
     await db('bouncie_webhook_log').whereIn('vehicle_imei', imeis).del();
     await db('technicians').whereIn('id', techIds).del();
@@ -89,6 +92,8 @@ describeDb('the truck left a stop still marked On site', () => {
     const [tech, visit] = await leftScene();
     await drive(tech, visit, 900);
     await drive(tech, visit, 2000);
+    await ask();
+    await ask(1);
     const [card, ...more] = await cards(tech.id);
     expect(more).toEqual([]);
     expect(card).toMatchObject({ type: 'truck_left_stop', message: 'Finish Dana P.?', payload: { visit_id: visit, minutes: 34 } });
@@ -111,15 +116,44 @@ describeDb('the truck left a stop still marked On site', () => {
   ])('asks nothing when %s', async (_, visit, tech, [meters, opts]) => {
     const [t, id] = await leftScene(visit, tech);
     await drive(t, id, meters, opts);
+    await ask();
     expect(await cards(t.id)).toEqual([]);
     expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
   });
 
-  test('counts only the minutes up to the position that says it left', async () => {
+  test('waits until 5 minutes after the truck was last at the stop, with nothing on the phone or the page', async () => {
+    const tech = await makeTech();
+    const visit = await makeVisit(tech.id);
+    await truckAt(tech.bouncie_imei, 20, 2);
+    await drive(tech, visit, 900);
+    await ask(2);
+    expect(await feed(tech.id)).toEqual([]);
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+    // No further position: the truck is parked at the next stop.
+    await ask(3);
+    expect((await feed(tech.id)).map((card) => card.payload.minutes)).toEqual([38]);
+    expect(PushService.sendToAdminUser).toHaveBeenCalledTimes(1);
+  });
+
+  test('closed out during the wait: never asked', async () => {
     const [tech, visit] = await leftScene();
-    await truckAt(tech.bouncie_imei, 20, 1);
-    await drive(tech, visit, 900, { minutesAgo: 4 });
-    expect((await cards(tech.id))[0].payload.minutes).toBe(34);
+    await drive(tech, visit, 900);
+    await db('scheduled_services').where({ id: visit }).update({ status: 'completed' });
+    await ask();
+    expect(await cards(tech.id)).toEqual([]);
+    expect(PushService.sendToAdminUser).not.toHaveBeenCalled();
+  });
+
+  test('back at the stop during the wait: not asked, and leaving again starts a new wait', async () => {
+    const [tech, visit] = await leftScene();
+    await drive(tech, visit, 900);
+    await db('tech_status').insert({ tech_id: tech.id, status: 'on_site', ...north(30), location_updated_at: ago(0) });
+    await ask();
+    expect(await cards(tech.id)).toEqual([]);
+    await db('tech_status').where({ tech_id: tech.id }).update(north(900));
+    await drive(tech, visit, 900);
+    await ask();
+    expect(await feed(tech.id)).toHaveLength(1);
   });
 
   test('asks nothing about a stop the truck was never seen at, or another technician\'s stop', async () => {
@@ -130,6 +164,7 @@ describeDb('the truck left a stop still marked On site', () => {
     const [, theirs] = await leftScene();
     await truckAt(tech.bouncie_imei, 20, 20);
     await drive(tech, theirs, 900);
+    await ask();
     expect(await cards(tech.id)).toEqual([]);
   });
 
@@ -142,7 +177,8 @@ describeDb('the truck left a stop still marked On site', () => {
     expect(await cards(tech.id)).toEqual([]);
     await db('staged_service_completions').where({ id: hold.id }).update({ status: 'cancelled' });
     await drive(tech, visit, 1500);
-    expect(await cards(tech.id)).toHaveLength(1);
+    await ask();
+    expect(await feed(tech.id)).toHaveLength(1);
   });
 
   test('closed between the card and the phone: no banner', async () => {
@@ -152,28 +188,30 @@ describeDb('the truck left a stop still marked On site', () => {
       expect(await beforeHandoff()).toBe(false);
     });
     await drive(tech, visit, 900);
+    await ask();
     expect(PushService.sendToAdminUser).toHaveBeenCalledTimes(1);
   });
 
   test('the card carries its visit while it is open, and goes by itself once it is closed', async () => {
     const [tech, visit] = await leftScene();
     await drive(tech, visit, 900);
-    const feed = () => scopeRouteNotices(cards(tech.id).whereNull('dismissed_at'), db, etDateString(new Date(now)));
-    const [card] = await attachCardVisits(await feed(), tech.id, db);
+    await ask();
+    const [card] = await attachCardVisits(await feed(tech.id), tech.id, db);
     expect(card.visits.map((v) => v.id)).toEqual([visit]);
     await db('scheduled_services').where({ id: visit }).update({ status: 'completed' });
-    expect(await feed()).toEqual([]);
+    expect(await feed(tech.id)).toEqual([]);
   });
 
   test('a stop moved and arrived at again does not bring back the old card', async () => {
     const [tech, visit] = await leftScene();
     await drive(tech, visit, 900);
-    const feed = () => scopeRouteNotices(cards(tech.id).whereNull('dismissed_at'), db, etDateString(new Date(now)));
-    expect(await feed()).toHaveLength(1);
+    await ask();
+    expect(await feed(tech.id)).toHaveLength(1);
     await db('scheduled_services').where({ id: visit }).update({ arrived_at: ago(3) });
-    expect(await feed()).toEqual([]);
+    expect(await feed(tech.id)).toEqual([]);
     await truckAt(tech.bouncie_imei, 20, 1);
     await drive(tech, visit, 900);
-    expect((await feed()).map((card) => card.payload.minutes)).toEqual([2]);
+    await ask(4);
+    expect((await feed(tech.id)).map((card) => card.payload.minutes)).toEqual([2]);
   });
 });

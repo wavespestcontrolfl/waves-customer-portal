@@ -1,17 +1,28 @@
 'use strict';
-// Pure timing, arrival-history, and push-freshness helpers for no-show-detector.js (no DB imports at module scope).
+// Timing, drive-time and arrival-history helpers for no-show-detector.js (no DB imports at module scope).
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { ARRIVAL_WINDOW_MINUTES } = require('../utils/sms-time-format');
 
-const ASSIGNED_STAGE1_MINUTES = 105; // 15 min left in 2h window (owner 2026-12-18)
+const ASSIGNED_STAGE1_MINUTES = 105; // used when the drive time is unknown: 15 min left in the 2h window
 const UNASSIGNED_STAGE1_MINUTES = 45; // preserved for unassigned office escalation
-const PUSH_FRESHNESS_MS = 60 * 60000;
+// The sweep runs every 5 minutes: alert on its last run at or before the
+// leave-by time (4 = any minute since the run before it), never after it.
+const SWEEP_LEAD_MINUTES = 4;
+// A parked truck sends no new position, so its last one stands for a day.
+const TRUCK_POSITION_MAX_AGE_MS = 24 * 3600000;
 // Explicit human admin reschedules (owner ruling 2026-12-20). Excludes automated
 // moves (auto_dispatch, day_replan, system) and tech self-moves ('tech').
 const ADMIN_RESCHEDULE_INITIATORS = Object.freeze(['admin', 'admin_ib', 'admin_bulk']);
 const ACTIVE_TRACKING_STATUSES = new Set(['pending', 'confirmed', 'en_route', 'on_site']);
 const instant = (v) => (v == null ? NaN : new Date(v).getTime());
-const stage1MinutesFor = (hasAssignableTech) => (hasAssignableTech ? ASSIGNED_STAGE1_MINUTES : UNASSIGNED_STAGE1_MINUTES);
+// Minutes into the promised window at which stage 1 is due. With a drive time
+// (owner 2026-12-23), an assigned tech's is the window's end less that drive.
+function stage1MinutesFor(hasAssignableTech, driveMinutes = null) {
+  if (!hasAssignableTech) return UNASSIGNED_STAGE1_MINUTES;
+  if (driveMinutes == null) return ASSIGNED_STAGE1_MINUTES;
+  return Math.max(0, ARRIVAL_WINDOW_MINUTES - driveMinutes - SWEEP_LEAD_MINUTES);
+}
 
 function formatETClock(ms) {
   const d = new Date(ms);
@@ -44,14 +55,31 @@ function standingWindowFloor({ promise, promiseEvents = [], start, nowMs }) {
 function hasHistoricalArrival({ arrivalTimestamps = [], floorMs, nowMs }) {
   return arrivalTimestamps.some((stamp) => { const at = instant(stamp); return Number.isFinite(at) && at >= floorMs && at <= nowMs; });
 }
-function isFreshTrackingPush(live, now = new Date()) {
-  const nowMs = instant(now); const dueMs = instant(live?.due_at);
-  if (!live || !Number.isFinite(nowMs) || !Number.isFinite(dueMs)) return false;
-  const age = nowMs - dueMs;
-  if (age < 0 || age >= PUSH_FRESHNESS_MS) return false;
-  if (live.stage !== 1) return true;
-  const endMs = instant(live.promised_window?.end_at);
-  return Number.isFinite(endMs) && nowMs < endMs;
+// Drive minutes from each visit's assigned truck, where it is now, to the
+// visit: the schedule's own straight-line estimate, no paid routing call. A
+// visit without a recent truck position or a pin is left out (unknown).
+async function loadDriveMinutes(conn, visitIds, { now = new Date() } = {}) {
+  const map = new Map();
+  if (!visitIds.length) return map;
+  const { resolveLiveEtaDestination } = require('./live-eta-destination');
+  const { driveMin } = require('./auto-dispatch/geo');
+  const rows = await conn('scheduled_services as s')
+    .join('customers as c', 'c.id', 's.customer_id')
+    .join('technicians as t', 't.id', 's.technician_id')
+    .join('tech_status as ts', 'ts.tech_id', 't.id')
+    .whereIn('s.id', visitIds)
+    .whereBetween('ts.location_updated_at', [new Date(now.getTime() - TRUCK_POSITION_MAX_AGE_MS), now])
+    // A position from before the tech's tracker was changed is another truck's.
+    .whereRaw('(t.bouncie_imei_changed_at IS NULL OR ts.location_updated_at >= t.bouncie_imei_changed_at)')
+    .select('s.id', 's.lat as service_lat', 's.lng as service_lng', 's.service_address_line1', 's.service_address_city', 's.service_address_zip',
+      'c.address_line1', 'c.city', 'c.zip', 'c.latitude', 'c.longitude', 'ts.lat as truck_lat', 'ts.lng as truck_lng');
+  for (const row of rows) {
+    const stop = resolveLiveEtaDestination(row, row);
+    // A null or 0/0 pin is no place.
+    const located = [stop.lat, stop.lng, row.truck_lat, row.truck_lng].every((v) => Number(v));
+    if (located) map.set(String(row.id), driveMin({ lat: row.truck_lat, lng: row.truck_lng }, stop));
+  }
+  return map;
 }
 async function loadArrivalHistory(conn, visitIds, { now = new Date() } = {}) {
   if (!visitIds.length) return new Map();
@@ -315,4 +343,4 @@ async function reconcileStretchBells(conn, { allowReopen = true } = {}) {
     .update({ ...DONE_CLEARED, read_at: conn.raw('COALESCE(read_at, NOW())') });
   return { closed: Number(closed) || 0, reopened: Number(reopened) || 0 };
 }
-module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, ADMIN_RESCHEDULE_INITIATORS, stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, loadAdminReschedules, scheduledSlotStartMs, effectiveTrackingPromise, loadAssignableTechIds, loadRecipientTech, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells };
+module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, ADMIN_RESCHEDULE_INITIATORS, stage1MinutesFor, formatETClock, standingWindowFloor, hasHistoricalArrival, loadDriveMinutes, loadArrivalHistory, loadAdminReschedules, scheduledSlotStartMs, effectiveTrackingPromise, loadAssignableTechIds, loadRecipientTech, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells };

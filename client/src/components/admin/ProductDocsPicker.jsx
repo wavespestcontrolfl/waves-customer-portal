@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { ProductPhotoById } from "../ProductPhoto";
 import React, { useEffect, useMemo, useState } from "react";
 import { ActionFeedback, Button, Checkbox, SearchInput } from "../ui";
 import { adminLoginUrl } from "../../utils/admin-fetch";
@@ -29,6 +30,8 @@ function ProductDocRow({ product, suggested, selectedKeys, atCap, disabled, onTo
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-3 py-2.5 bg-white">
+      <div className="flex min-w-0 items-center gap-3">
+      <ProductPhotoById productId={product.id} size={40} />
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{product.name}</span>
@@ -41,6 +44,7 @@ function ProductDocRow({ product, suggested, selectedKeys, atCap, disabled, onTo
         {subParts.length > 0 && (
           <p className="text-14 text-ink-secondary [overflow-wrap:anywhere] mt-0.5">{subParts.join(" · ")}</p>
         )}
+      </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 shrink-0">
         {product.hasLabel && (

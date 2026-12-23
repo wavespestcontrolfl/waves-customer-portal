@@ -66,6 +66,7 @@
 // every Fast Complete sheet (FastCompleteParts.jsx), as is the /complete
 // submit (hooks/useFastCompleteSubmit.js); products, photos, pests and the
 // completion body are this sheet's own.
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
@@ -74,6 +75,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
+import { methodsForProduct } from '@application-method';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
@@ -132,7 +134,7 @@ import {
 } from '../../lib/typed-findings-rules';
 import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
-  SavedView, VisitBody, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
+  SavedView, VisitBody, SheetHeader, TipSection, fittingChoices, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
   useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -295,9 +297,25 @@ function catalogMethodOf(product, serviceType, lane = null) {
   const resolved = defaultApplicationMethodForLine(product, serviceLine, { serviceType, interiorLane });
   if (product.application_method || product.method || !SPRAY_METHODS.has(resolved)) return resolved;
   const form = `${product.name || ''} ${product.category || ''} ${product.formulation || ''}`;
-  if (SPRAYED_DRY_FORM.test(form)) return resolved;
-  if (PLACED_FORM.test(form)) return 'bait_placement';
-  return BROADCAST_FORM.test(form) ? 'granular_broadcast' : resolved;
+  if (!SPRAYED_DRY_FORM.test(form)) {
+    if (PLACED_FORM.test(form)) return 'bait_placement';
+    if (BROADCAST_FORM.test(form)) return 'granular_broadcast';
+  }
+  // The product's usual way, when the resolver's is not one of its ways (Celsius is no perimeter spray).
+  const fit = methodsForProduct(product, methodLineOf(lane));
+  return fit && !fit.includes(resolved) ? fit[0] : resolved;
+}
+
+// The work a row's ways are read for: a lane visit's own, else general pest.
+function methodLineOf(lane) {
+  if (!lane) return 'pest';
+  return lane === 'mosquito' ? 'mosquito' : 'specialty';
+}
+
+// The way the visit's How puts a spray down, or the product's usual way when the How is not one of its ways.
+function followedMethod(row, sprayMethod) {
+  const fit = methodsForProduct(row.product, methodLineOf(row.lane));
+  return !fit || fit.includes(sprayMethod) ? sprayMethod : row.catalogMethod;
 }
 
 // A spray with no way picked for it goes down the way the How row says.
@@ -305,7 +323,7 @@ const followsVisitMethod = (row) => !row.methodInput && SPRAY_METHODS.has(row.ca
 
 function rowMethod(row, sprayMethod) {
   if (row.methodInput) return row.methodInput;
-  return SPRAY_METHODS.has(row.catalogMethod) ? sprayMethod : row.catalogMethod;
+  return SPRAY_METHODS.has(row.catalogMethod) ? followedMethod(row, sprayMethod) : row.catalogMethod;
 }
 
 // The row's rate at its submitted method, plus the label ceiling the recap
@@ -3020,6 +3038,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
   return (
     <div id={id} role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
@@ -3050,10 +3069,9 @@ function followHint(row, sticky) {
 function RowMethodPicker({ row, method, sticky = false, locked, onChange }) {
   const labelId = useId();
   const current = rowMethod(row, method);
-  const standard = SPRAY_METHODS.has(row.catalogMethod) ? method : row.catalogMethod;
+  const standard = rowMethod({ ...row, methodInput: null }, method);
   const ways = row.lane ? LANE_METHOD_CHOICES : ROW_METHOD_CHOICES;
-  const ownMethod = row.catalogMethod && !ways.some((choice) => choice.value === row.catalogMethod);
-  const choices = ownMethod ? [...ways, { value: row.catalogMethod, label: methodLabel(row.catalogMethod) }] : ways;
+  const choices = fittingChoices(LANE_METHOD_CHOICES, row.product, methodLineOf(row.lane), [row.catalogMethod, current], ways);
   const pick = (value) => onChange({
     // the tech's own pick, even when it is the row's standard way (voice fill never replaces it)
     methodPicked: true,

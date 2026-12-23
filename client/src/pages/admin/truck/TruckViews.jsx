@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 // The two views of one truck, the same for its technician and for the office. Stock is never red.
+import { ProductPhotoById } from '../../../components/ProductPhoto';
 import { Check, Fuel } from 'lucide-react';
 import { Badge, Button, Card, CardHeader, CardTitle, buttonStyles, cn, useUiDensity } from '../../../components/ui';
 import SegmentBar, { SEGMENTS } from '../../../components/schedule/SegmentBar';
@@ -37,9 +38,10 @@ export function GasLevel({ gas }) {
   );
 }
 
-function Row({ title, note, error, bar, children }) {
+function Row({ title, note, error, bar, photo, children }) {
   return (
     <li className="flex items-center gap-3 border-t border-hairline border-zinc-200 px-4 py-3 first:border-t-0">
+      {photo}
       <div className="min-w-0 flex-1">
         <div className="break-words font-semibold text-zinc-900">{title}</div>
         {bar}
@@ -60,13 +62,15 @@ export function Section({ title, children }) {
 }
 
 function LoadRow({ product, item, stockOrders }) {
+  // The space stays without a picture, so the names line up.
+  const photo = <div className="w-11 shrink-0"><ProductPhotoById productId={(item || product).productId} size={44} /></div>;
   const note = product ? [amountText(product) || 'Needed', forStops(product.stops)].join(' ') : '';
-  if (!item) return <Row title={product.name} note={note} />;
+  if (!item) return <Row photo={photo} title={product.name} note={note} />;
   const state = stockOrders.stateOf(item);
   const { request, orderSize, onList } = state.order || {};
   const order = request ? `In the cart, ${orderSize.label}` : onList;
   return (
-    <Row title={item.name} error={state.error} bar={<SegmentBar filled={segmentsLeft(item.share)} />}
+    <Row photo={photo} title={item.name} error={state.error} bar={<SegmentBar filled={segmentsLeft(item.share)} />}
       note={<><span className={cn(item.status === 'hold' && 'text-warn-fg')}>{item.note}</span>{note && <><br />{note}</>}{order && <><br />{order}</>}</>}>
       <OrderControl item={item} state={state} stockOrders={stockOrders} />
     </Row>

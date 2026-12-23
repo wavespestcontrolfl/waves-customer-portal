@@ -77,3 +77,24 @@ it('shows a request sent since on the way back to the app, and keeps it when a l
   expect(adminFetch).toHaveBeenCalledTimes(3);
   expect(screen.getByText('Wasps by the garage')).toBeVisible();
 });
+
+it('opens cut-off notes from the last visit in place with a tap, and leaves short ones plain', async () => {
+  const long = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(120);
+  const shown = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(40);
+  adminFetch.mockResolvedValue({ facts: {} });
+  const visit = { ...VISIT, lastLineServiceDate: '2026-10-28', lastLineServiceNotes: 'Treated the lanai and the herb garden' };
+  const { unmount } = render(show(visit));
+  showMore();
+  const row = await screen.findByRole('button', { name: /Treated the lanai/ });
+  expect(row).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(row);
+  expect(row).toHaveAttribute('aria-expanded', 'true');
+  expect(row.querySelector('.stop-brief-clamp')).toBeNull();
+  unmount();
+  long.mockReturnValue(40);
+  render(show(visit));
+  showMore();
+  expect(await screen.findByText(/Treated the lanai/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: /Treated the lanai/ })).toBeNull();
+  long.mockRestore(); shown.mockRestore();
+});
