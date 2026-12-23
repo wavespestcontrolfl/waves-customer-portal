@@ -87,22 +87,31 @@ async function handledAlerts(technicianId, keys) {
   return handled;
 }
 
+// One phone's push. A temporary refusal (Apple down, too many requests) gives the keys back for a later sweep, after the
+// wait the provider asked for; any other refusal would only repeat, so the open page catches those.
+async function takeDown(sub, keys) {
+  const result = await require('./push-notifications').takeDownAlerts(sub, keys);
+  if (result.sent || !result.retryable) return;
+  await db('push_shown_alerts').whereIn('id', keys)
+    .update({ cleared_at: null, retry_at: new Date(Date.now() + (Number(result.retryAfterMs) || 60000)) });
+}
+
 /** Every minute: tells each phone which of its alerts are handled. Once each; a push iOS drops is the page's to catch. */
 async function clearHandledAlerts() {
   try {
     await db('push_shown_alerts').where('sent_at', '<', new Date(Date.now() - KEEP_DAYS * 86400000)).del();
     const handled = await whereHandled(db('push_shown_alerts as p').join('push_subscriptions as s', 's.id', 'p.subscription_id')
-      .where('s.active', true).whereNull('p.cleared_at')).pluck('p.id');
+      .where('s.active', true).whereNull('p.cleared_at')
+      .whereRaw('(p.retry_at IS NULL OR p.retry_at <= now())')).pluck('p.id');
     if (!handled.length) return;
     // Claimed first, so two app instances never both send.
     const claimed = await db('push_shown_alerts').whereIn('id', handled).whereNull('cleared_at')
       .update({ cleared_at: new Date() }).returning(['id', 'subscription_id']);
     const byPhone = new Map();
     for (const row of claimed) byPhone.set(row.subscription_id, [...(byPhone.get(row.subscription_id) || []), row.id]);
-    const push = require('./push-notifications');
     for (const sub of await db('push_subscriptions').whereIn('id', [...byPhone.keys()])) {
       const keys = byPhone.get(sub.id);
-      for (let i = 0; i < keys.length; i += KEYS_PER_PUSH) await push.takeDownAlerts(sub, keys.slice(i, i + KEYS_PER_PUSH));
+      for (let i = 0; i < keys.length; i += KEYS_PER_PUSH) await takeDown(sub, keys.slice(i, i + KEYS_PER_PUSH));
     }
   } catch (err) {
     logger.warn(`[shown-alerts] sweep failed: ${err.code || err.name}`);

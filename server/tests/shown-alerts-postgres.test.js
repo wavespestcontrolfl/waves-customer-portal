@@ -75,6 +75,21 @@ describeDb('handled alerts leave the iPhone screen', () => {
     expect(await handledAlerts(tech, [key, openKey])).toEqual([key]);
   });
 
+  test('Apple down for now: the same alert is tried again after the wait, not before', async () => {
+    const tech = await makePhone();
+    const bell = await makeBell();
+    const key = await send(tech, alertRef('bell', bell));
+    await db('notifications').where({ id: bell }).update({ read_at: new Date() });
+    apns.send.mockResolvedValueOnce({ ok: false, reason: 'ServiceUnavailable', retryable: true, retryAfterMs: 900000 });
+    await clearHandledAlerts();
+    await clearHandledAlerts();
+    expect(takenDown()).toEqual([key]);
+    await db('push_shown_alerts').where({ id: key }).update({ retry_at: new Date(Date.now() - 1000) });
+    await clearHandledAlerts();
+    await clearHandledAlerts();
+    expect(takenDown()).toEqual([key, key]);
+  });
+
   test('a technician card goes when dismissed; a bundle only when every card is', async () => {
     const tech = await makePhone();
     const ids = [await makeCard(tech), await makeCard(tech)];
