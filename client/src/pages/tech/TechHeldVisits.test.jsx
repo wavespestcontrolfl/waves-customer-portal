@@ -28,14 +28,14 @@ describe('TechHeldVisits', () => {
   it('lists today\'s held rows with the Dispatch wording and links to Dispatch on today', async () => {
     const fetcher = stubHeld({ ok: true, json: async () => ({ heldVisits: [ROW, DAY_ONLY] }) });
     renderCard();
-    expect(await screen.findByText('11:00 AM · Riley Example')).toBeInTheDocument();
+    expect(await screen.findByText('Riley Example')).toBeInTheDocument();
     expect(String(fetcher.mock.calls[0][0])).toContain(`/api/admin/schedule/held-visits?date=${etDateString()}`);
-    expect(screen.getByText('PROMISED · not booked')).toBeInTheDocument();
-    expect(screen.getAllByText('12 Test Lane, Bradenton · General Pest Control')).toHaveLength(2);
+    expect(screen.getByText('Promised 11:00 AM')).toBeInTheDocument();
+    expect(screen.getAllByText('12 Test Lane, Bradenton')).toHaveLength(2);
     // A day-only row is never called a promise.
-    expect(screen.getByText('Time not set · asked for the morning · Morgan Example')).toBeInTheDocument();
-    expect(screen.getByText('NOT CONFIRMED · not booked')).toBeInTheDocument();
-    expect(screen.getByText('From the call: Can meet after 10:30.')).toBeInTheDocument();
+    expect(screen.getByText('No time set, asked for the morning')).toBeInTheDocument();
+    expect(screen.getByText('Can meet after 10:30.')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /^Call from Fri, Oct 9, 3:54 PM$/ })[0]).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
     expect(screen.getByRole('link', { name: 'Dispatch' })).toHaveAttribute('href', `/admin/dispatch?tab=schedule&date=${etDateString()}`);
   });
 
@@ -53,7 +53,7 @@ describe('TechHeldVisits', () => {
   it('drops the rows when a later read fails, so stale rows never stay on screen', async () => {
     const fetcher = stubHeld({ ok: true, json: async () => ({ heldVisits: [ROW] }) });
     const { container } = renderCard();
-    expect(await screen.findByText('11:00 AM · Riley Example')).toBeInTheDocument();
+    expect(await screen.findByText('Riley Example')).toBeInTheDocument();
     fetcher.mockImplementation(async () => ({ ok: false, status: 401, json: async () => ({}) }));
     window.dispatchEvent(new Event('focus'));
     await waitFor(() => expect(container).toBeEmptyDOMElement());
