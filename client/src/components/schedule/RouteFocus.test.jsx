@@ -159,6 +159,8 @@ describe('RouteFocus selection rules', () => {
     for (const [early, late] of [[older, current], [current, older]]) {
       const services = [{ ...early, windowStart: '08:00' }, { ...late, windowStart: '13:00' }];
       expect(selectRouteFocus({ ...BASE_PROPS, services })).toMatchObject({ stop: { id: 'current' }, unclosed: [{ id: 'older' }] });
+      const everyone = [...services, { ...BASE_STOP, id: 'b1', technicianId: 'tech-2', status: 'confirmed' }];
+      expect(selectRouteFocus({ ...BASE_PROPS, services: everyone }).team[0]).toMatchObject({ id: 'tech-1', stop: { id: 'current' } });
     }
   });
 
