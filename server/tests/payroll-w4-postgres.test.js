@@ -30,6 +30,7 @@ const { etDateString, addETDays } = require('../utils/datetime-et');
 const { computePaycheck } = require('../services/payroll-calc');
 const payrollW4 = require('../services/payroll-w4');
 const router = require('../routes/admin-payroll');
+const { withoutIds } = require('./helpers/without-ids');
 
 jest.setTimeout(30000);
 postgres('payroll W-4 elections and pay method', () => {
@@ -308,7 +309,7 @@ postgres('payroll W-4 elections and pay method', () => {
       expect(Object.keys(byName).sort()).toEqual(['Sample Admin', 'Sample Alpha', 'Sample Prospect']);
       expect(byName['Sample Alpha']).toMatchObject({ payRate: '22.00', payMethod: 'check', currentW4: { filingStatus: 'married_jointly', step4cExtraWithholding: '3.00' } });
       expect(byName['Sample Prospect'].currentW4).toBeNull();
-      expect(JSON.stringify(response.body)).not.toMatch(/ssn|1234|bank_account|routing/i);
+      expect(withoutIds(response.body)).not.toMatch(/ssn|1234|bank_account|routing/i);
     });
 
     it('records a W-4 (201), lists the history, and refuses bad input with 400', async () => {

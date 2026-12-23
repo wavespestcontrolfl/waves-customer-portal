@@ -326,7 +326,7 @@ describe('Action Inbox generators', () => {
     primeDb({ 'leads as l': followUps({ callers: [caller('lead-b'), caller('lead-a')] }) });
     expect(await find()).toEqual({
       id: 'quiet_callers', kind: 'action', tier: 'urgent', severity: 'warn', count: 2, members: ['lead-a', 'lead-b'],
-      label: '2 quiet callers with no quote yet', href: '/admin/communications#tab=queue',
+      label: '2 quiet callers with no quote yet', href: '/admin/communications#tab=need',
     });
     primeDb({ 'leads as l': followUps({ callers: [caller('lead-a')] }) });
     expect(await find()).toMatchObject({ label: '1 quiet caller with no quote yet', href: '/admin/pipeline?tab=leads&lead=lead-a' });

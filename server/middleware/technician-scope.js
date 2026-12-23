@@ -198,12 +198,16 @@ const TECHNICIAN_ALLOW_LIST = [
   // stats, the compliance export, outbound calls from the business line,
   // and link library configuration.
   // Quick Links (owner 2026-12-21, "build all"): the link builders make a link only for a customer on the
-  // technician's own route, never one whose page shows prices, and for a text only while
+  // technician's own route, and for a text only while
   // GATE_TECH_QUICK_LINK_TEXTS is on (services/tech-quick-links.js).
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(customer|reschedule|reservice|moving)-link$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/(log|unread-count|link-library|agent-draft)$/ },
   { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/communications\/(sms|attach|messages\/read|send-prep|send-howto|send-welcome|rewrite-sms|ai-draft|name-check)$/ },
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/blocked-numbers$/ },
+  // Analyze photos a customer texted, and read the result (owner 2026-12-23); the router holds a technician to customers
+  // they may text and to these two routes (services/tech-photo-assessments.js).
+  { bucket: 'own-texts', methods: ['POST'], pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)$/ },
+  { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/photo-assessments\/(lawn|pest|tree_shrub)\/[^/]+$/ },
   // The line a text to this number leaves from (the composer's server-chosen
   // sender); it returns one of the business's own lines, never customer data.
   { bucket: 'own-texts', methods: READ, pattern: /^\/api\/admin\/communications\/sender$/ },
@@ -298,6 +302,7 @@ const OFFICE_MESSAGES_ALLOW_LIST = [
   { bucket: 'office-messages', methods: ['PUT'], pattern: /^\/api\/admin\/notifications\/[^/]+\/done$/ },
   // The Queue's lead follow-ups.
   { bucket: 'office-messages', methods: READ, pattern: /^\/api\/admin\/leads\/followup-queue$/ },
+  { bucket: 'office-messages', methods: ['POST'], pattern: /^\/api\/admin\/leads\/followup-queue\/dismiss$/ },
 ];
 
 function technicianMayReach(method, fullPath, { officeMessages = false } = {}) {

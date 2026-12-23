@@ -354,16 +354,16 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       expect((await bells()).map((row) => row.title)).toContain('Billing — check Synthetic Payer\'s unfinished refund');
     });
 
-    test('the profile lists the customer\'s own payments without Stripe ids, only with the switch on', async () => {
+    test('the profile lists the customer\'s own payments without Stripe ids, and the card only with the switch on', async () => {
       const customerId = await customerOn(mockTech.id);
       const payment = await paymentFor(customerId);
       const { body } = await request('GET', `/customers/${customerId}`);
       expect(body.payments.map((row) => row.id)).toEqual([payment.id]);
       expect(body.payments[0]).not.toHaveProperty('stripe_payment_intent_id');
       expect(body.payments[0]).not.toHaveProperty('metadata');
-      expect(body).not.toHaveProperty('invoices');
+      expect(body.payments[0]).toHaveProperty('last_four');
       mockTech = { ...mockTech, can_manage_billing: false };
-      expect((await request('GET', `/customers/${customerId}`)).body).not.toHaveProperty('payments');
+      expect((await request('GET', `/customers/${customerId}`)).body.payments[0]).not.toHaveProperty('last_four');
     });
   });
 

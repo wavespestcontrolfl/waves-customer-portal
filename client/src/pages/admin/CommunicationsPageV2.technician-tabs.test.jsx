@@ -50,11 +50,13 @@ function mount(role, entry = "/admin/communications", extra = {}) {
 const sections = () => within(screen.getByRole("navigation", { name: "Messages section" }))
   .getAllByRole("button").map((button) => button.textContent.trim());
 
+const TEXTS = "/admin/communications#tab=sms";
+
 describe("Communications tabs by role", () => {
-  it("gives a technician two direct tabs: SMS and Promises", async () => {
+  it("gives a technician two direct tabs: Texts and Promises", async () => {
     mount("technician");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Promises"]);
+    expect(sections()).toEqual(["Texts", "Promises"]);
   });
 
   // Can use office messages (owner 2026-12-22): the office's tabs and actions, without what stays with an admin.
@@ -62,13 +64,16 @@ describe("Communications tabs by role", () => {
     const office = { canUseOfficeMessages: true };
     const asked = () => fetch.mock.calls.map(([url]) => String(url));
 
-    it("gets Calls, Voicemail, Portal and Queue, and Done on a thread that waits", async () => {
+    it("opens on Needs you, with Calls and Voicemail, and Done on a thread that waits", async () => {
       const waiting = [{ ...MESSAGES[0], createdAt: new Date(Date.now() - 3600000).toISOString(), responseNeedsResponse: true }];
       const base = fetch;
       vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages: waiting })) : base(url, init))));
       mount("technician", undefined, office);
+      expect(await screen.findByRole("group", { name: /^Actions for/ })).toBeInTheDocument();
+      expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Voicemail", "Promises"]);
+      cleanup();
+      mount("technician", TEXTS, office);
       await screen.findByText("Synthetic customer text");
-      expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Portal", "Queue", "Promises"]);
       expect(screen.getByRole("button", { name: /^Mark .* done$/ })).toBeInTheDocument();
       cleanup();
       mount("technician");
@@ -97,10 +102,10 @@ describe("Communications tabs by role", () => {
       expect(screen.getByRole("button", { name: "Create Lead" })).toBeInTheDocument();
     });
 
-    it("sends a closed tab's link to SMS", async () => {
-      for (const tab of ["email", "templates", "call_routing", "triage"]) {
+    it("sends a closed tab's link, and the old Queue's, to Needs you", async () => {
+      for (const tab of ["email", "templates", "call_routing", "triage", "queue"]) {
         mount("technician", `/admin/communications#tab=${tab}`, office);
-        await screen.findByText("Synthetic customer text");
+        expect(await screen.findByRole("button", { name: "Needs you", current: "page" })).toBeInTheDocument();
         cleanup();
       }
       expect(asked().some((url) => /\/admin\/(email|sms-templates|triage)/.test(url))).toBe(false);
@@ -111,11 +116,11 @@ describe("Communications tabs by role", () => {
       const base = fetch;
       const log = (messages) => vi.stubGlobal("fetch", vi.fn((url, init) => (String(url).includes("/communications/log") ? Promise.resolve(Response.json({ messages })) : base(url, init))));
       log([{ ...row, profileClosed: true }]);
-      mount("technician", undefined, office);
+      mount("technician", TEXTS, office);
       expect(await screen.findByText("Riley Offroute")).not.toHaveAttribute("title", "Open customer profile");
       cleanup();
       log([row]);
-      mount("technician", undefined, office);
+      mount("technician", TEXTS, office);
       expect(await screen.findByText("Riley Offroute")).toHaveAttribute("title", "Open customer profile");
     });
   });
@@ -128,7 +133,7 @@ describe("Communications tabs by role", () => {
     expect(urls.some((url) => url.includes("/messages/read"))).toBe(false);
 
     // Switch to SMS, type a draft, open the emergency numbers from Quick Links and close them: the draft stays, unsent.
-    fireEvent.click(screen.getByRole("button", { name: /^SMS/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Texts" }));
     const box = await screen.findByRole("textbox", { name: "Text message" });
     fireEvent.change(box, { target: { value: "Draft stays safe" } });
     fireEvent.click(screen.getByRole("button", { name: "Quick Links" }));
@@ -154,8 +159,8 @@ describe("Communications tabs by role", () => {
 
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
-    await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Queue", "Promises", "Templates", "Routing"]);
+    expect(await screen.findByRole("button", { name: "Needs you", current: "page" })).toBeInTheDocument();
+    expect(sections()).toEqual(["Needs you", "Texts", "Calls", "Voicemail", "Promises", "Email", "Templates", "Routing"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });
@@ -165,10 +170,10 @@ describe("customer rows in Quick Links by role", () => {
   const made = (more) => customerLinkRows({ ...all, ...more }).filter((row) => row.dynamic);
   const PRICE = ["estimate", "receipt", "statement", "contract", "card_request"];
 
-  it("a technician never sees a link whose page shows prices; the office keeps them, with no code", () => {
-    const tech = made({ isAdmin: false }).map((row) => row.key);
-    expect(tech).toEqual(expect.arrayContaining(["review_request", "pay_balance", "service_report", "reschedule", "moving"]));
-    for (const key of PRICE) expect(tech).not.toContain(key);
+  it("a technician has the office's rows while texting is on; pages with prices have no code, so they go with it", () => {
+    const keys = (more) => made(more).map((row) => row.key);
+    expect(keys({ isAdmin: false })).toEqual(keys({ isAdmin: true }));
+    expect(keys({ isAdmin: false, techTexts: false })).toEqual(keys({ isAdmin: true }).filter((key) => !PRICE.includes(key)));
     expect(made({ isAdmin: true }).filter((row) => row.noCode).map((row) => row.key).sort()).toEqual([...PRICE].sort());
   });
 

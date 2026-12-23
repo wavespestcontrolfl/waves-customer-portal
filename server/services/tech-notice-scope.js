@@ -59,6 +59,8 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   for (const type of ['storm_watch_alert', 'weather_safety_advisory']) {
     q = q.where(function fresh() { this.whereNot({ type }).orWhereRaw("created_at >= now() - interval '6 hours'"); });
   }
+  // Four days covers a weekend off (tech-win-alerts.js recent).
+  q = q.whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')");
   const photos = require('./visit-prep-tech-alert');
   if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
     q = q.whereNot({ type: 'follow_through_tracking' });

@@ -2561,12 +2561,13 @@ export default function DispatchPageV2({
           service={detailService}
           // A technician login (the tech portal's Edit / Book next hand-off
           // lands here too) sees no office-only controls the server refuses.
-          adminActions={verifiedRole === "admin"}
+          adminActions={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
           openCancelPanel={cancelPanelFor === detailService}
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          onEdit={leaveVisitDetails(setEditingService)}
+          // GATE_TECH_PRICE_CHANGES: a technician's Edit is the visit's price; the office's is the whole appointment.
+          onEdit={leaveVisitDetails((svc) => (isAdminRole ? setEditingService : setEditingLineService)(svc))}
           onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
           onReviewCheckout={leaveVisitDetails(setCheckoutService)}
           onCompleteService={(svc) => {
@@ -2693,7 +2694,7 @@ export default function DispatchPageV2({
         <MobileCheckoutSheet
           key={checkoutService.id}
           service={checkoutService}
-          isAdmin={verifiedRole === "admin"}
+          isAdmin={verifiedRole === "admin"} canEditPrice={safeData.techPriceChanges}
           desktopVisible
           onClose={() => setCheckoutService(null)}
           onChargeSuccess={({
@@ -2731,7 +2732,7 @@ export default function DispatchPageV2({
       )}
       {editingLineService && (
         <MobileServiceEditModal
-          desktopVisible
+          desktopVisible priceOnly={!isAdminRole}
           service={editingLineService}
           technicians={technicians}
           onClose={() => setEditingLineService(null)}
@@ -2744,12 +2745,12 @@ export default function DispatchPageV2({
             // reopening checkout from a stale week row would hand the
             // pre-edit totals right back.
             setScheduleRefreshKey((k) => k + 1);
-            // Re-seat the checkout sheet on the updated service record so
-            // the new totals render immediately without the tech having
-            // to close + reopen the sheet.
+            // Re-seat the sheet the edit came from (checkout, or a
+            // technician's visit details) on the updated service record so
+            // the new totals render immediately.
             const updated = fresh?.services?.find((s) => s.id === svcId);
             if (updated) {
-              setCheckoutService(updated);
+              (checkoutService ? setCheckoutService : setDetailService)(updated);
               return;
             }
             // The line edit saved, but the refresh failed or the visit
@@ -2758,7 +2759,7 @@ export default function DispatchPageV2({
             // reopening re-derives fresh state.
             setCheckoutService(null);
             showScheduleSaveNotice(
-              "Line saved, but the schedule refresh didn't return this visit — reopen checkout to continue with updated totals.",
+              "Saved, but the schedule refresh didn't return this visit. Open it again to continue with the updated totals.",
             );
           }}
         />

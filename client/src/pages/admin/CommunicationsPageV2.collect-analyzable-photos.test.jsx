@@ -67,6 +67,11 @@ describe("collectAnalyzablePhotos", () => {
     expect(collectAnalyzablePhotos(messages, ALLOWED)[0].customerId).toBeNull();
   });
 
+  it("keeps the customer of a text sent from their second number", () => {
+    const messages = [{ id: "m1", direction: "inbound", createdAt: "2024-01-01T00:00:00Z", customerId: null, linkedCustomerId: "customer-a", media: [media("a")] }];
+    expect(collectAnalyzablePhotos(messages, ALLOWED)[0].customerId).toBe("customer-a");
+  });
+
   it("sorts newest first regardless of input order", () => {
     const messages = [
       { id: "old", direction: "inbound", createdAt: "2024-01-01T00:00:00Z", media: [media("old-key")] },

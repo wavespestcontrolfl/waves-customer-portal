@@ -73,6 +73,8 @@ import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { mixRateFor, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
@@ -85,7 +87,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -438,6 +440,7 @@ function completionBody(form, rows, { visitIdentity, ratingAllowed, tipsAvailabl
         totalAmount,
         amountUnit,
         applicationArea,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
         // Linear feet are optional (owner 2026-10-22): an empty box sends no length, never 0.
         ...(applicationMethod === 'perimeter_spray' ? { areaValue: Number(form.linearFt) > 0 ? Number(form.linearFt) : null, areaUnit: 'linear_ft' } : {}),
@@ -649,6 +652,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     taurusYearly,
     topchoiceYearly: autofill.topchoiceYearly,
     houseMix,
+    cardDefaults,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
     traceOnReport: data?.traceOnReport !== false,
@@ -912,10 +916,10 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
       ...prev,
-      productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }),
+      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) },
     ]));
     setEditingId(product.id);
-  }, [serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
@@ -927,10 +931,11 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
         ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
         ...(method && { methodInput: method }),
         ...(rate != null && { rateInput: rate, rateMethod: null }),
+        mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
       },
     ]));
     setEditingId(product.id);
-  }, [ctx.products, serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane]);
   const autoAddBaitRow = useCallback((stationBait) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
@@ -1351,6 +1356,7 @@ function reportCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
@@ -3006,7 +3012,6 @@ function ProductsSection({
 // tracked stock at zero shows on the tile; Complete holds for it when the
 // server would refuse the amount against that stock (stockHolds).
 function ProductTile({ tileRef, row, editorId, locked, onClick }) {
-  const amount = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
   const state = row.added
     ? { 'aria-expanded': !!editorId, 'aria-controls': editorId || undefined }
     : { 'aria-pressed': row.active };
@@ -3014,7 +3019,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
     <ProductTileButton
       tileRef={tileRef}
       row={row}
-      detail={amount}
+      detail={rowAmountText(row)}
       off={!row.active}
       added={row.added}
       editing={!!editorId}
@@ -3042,6 +3047,7 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
+      <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
       <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">

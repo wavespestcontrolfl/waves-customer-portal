@@ -4,7 +4,7 @@
 // offers neither a Call button nor the requests panel. Admins keep both.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import Customer360ProfileV2 from './Customer360ProfileV2';
@@ -92,12 +92,21 @@ describe('Billing for a technician', () => {
   const PAYMENT = {
     id: 'pay-1', amount: '120.00', status: 'paid', processor: 'stripe', payment_date: '2026-12-20', card_brand: 'visa', last_four: '4242',
   };
+  const INVOICE = {
+    id: 'inv-1', invoice_number: 'WPC-1', status: 'sent', created_at: '2026-12-20T12:00:00Z', total: 107, tax_amount: 7, credit_applied: 0, amount_paid: 47, amount_due: 60,
+    line_items: [{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 100, amount: 100 }],
+  };
   const mountTech = (user) => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url).split('?')[0];
       requests.push(path);
-      if (path.endsWith('/customer-a')) return response({ ...customerDetail(), payments: [PAYMENT] });
+      const detail = customerDetail();
+      if (path.endsWith('/customer-a')) return response({
+        ...detail, payments: [PAYMENT], invoices: [INVOICE], customer: { ...detail.customer, billingMode: 'monthly_membership', monthlyRate: 49 },
+        billingSummary: { complete: true, openBalance: 60, overdueBalance: 0, overdueCount: 0 },
+        prepaidPlans: [{ seriesParentId: 's1', serviceType: 'Lawn Care', usedVisits: 1, paidVisits: 4, remainingVisits: 3, perVisitAmount: 75, seriesTotal: 300 }],
+      });
       return response({ comms: [], commitments: [], timeline: [], enabled: true, has_more: false });
     }));
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician', ...user }));
@@ -115,9 +124,15 @@ describe('Billing for a technician', () => {
     expect(await screen.findByLabelText('Refund amount')).toHaveValue(120);
   });
 
-  it('any other technician has no Billing tab', async () => {
-    mountTech({});
-    await screen.findByRole('tab', { name: 'Property' });
-    expect(screen.queryByRole('tab', { name: 'Billing' })).not.toBeInTheDocument();
+  it('any other technician reads the balance, plans, invoice lines and payments, with nothing to press', async () => {
+    const requests = mountTech({});
+    fireEvent.click(await screen.findByRole('tab', { name: 'Billing' }));
+    const panel = await screen.findByRole('tabpanel');
+    for (const text of ['Balance$60.00', 'Lawn Care', '$75.00/visit', '#WPC-1', 'Quarterly Pest Control$100.00', 'Tax$7.00', '$120.00', 'Monthly rate$49.00']) {
+      expect(panel).toHaveTextContent(text);
+    }
+    expect(within(panel).queryAllByRole('button')).toEqual([]);
+    expect(within(panel).queryAllByRole('link')).toEqual([]);
+    expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path))).toEqual([]);
   });
 });

@@ -1881,7 +1881,7 @@
       "reviewedFingerprint": "ev2-y4phAs1tN_KlQhozVZtE--XlgEeUrBIgibivQmI",
       "exception": {
         "review": "PR #4725: admin Communications “Analyze photos” dialog (AnalyzePhotosDialog inside CommunicationsPageV2.jsx) pulls inbound MMS photos from the open SMS thread and posts them to the existing admin-created photo-assessment endpoint via the new message_photos request shape.",
-        "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js, requireAdmin) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second admin-only UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
+        "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js; a technician for customers they may text, services/tech-photo-assessments.js) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
       }
     },
     {
@@ -3057,13 +3057,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6Dl6uCndZNyjR5sYsJ2RNtLxVEURMsJ7i89tEfeHdXQ",
+      "reviewedFingerprint": "ZClOvv_c2ZxeHwog5tan9VBGNVwDyFpdFM1D8aVknqU",
       "evidence": [
         "client/src/native/wavesAdminPush.test.js",
         "server/tests/admin-push-native-subscribe.test.js"
       ],
       "exception": {
-        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused).",
+        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused). Reviewed again 2026-12-23: the body also says whether the app can clear handled alerts (clearsAlerts).",
         "reason": "App-internal POST that registers the Waves Admin iOS app's APNs device token for the signed-in staff member, so staff alerts reach the app the way web push reaches the home-screen web app. It runs only inside the Waves Admin web view after the app returns a token, sends nothing to a customer, and changes no customer or billing data. Not an Intelligence Bar action; parity remains unsupported and unverified."
       }
     },
@@ -15518,7 +15518,7 @@
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS). The IB executor refuses technician tokens.",
       "approval": "Portal inserts on tap (no send). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "Customer UUID and kind; the executor supplies the customer's own phone. Effects are the per-kind builder's (a tracked short link, a referral code, a card request row, a prepared contract link); no messages or money movement.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -15586,7 +15586,7 @@
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS). The IB executor refuses technician tokens.",
       "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send (email review requests were turned off by owner ruling 2026-12-21, so review_request is 1-tap SMS only). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), channel sms for review_request, and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row for SMS only.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -32439,9 +32439,9 @@
       },
       "baselineFingerprint": "PN2FwWFi2ujFrOT3A3WKRsYfFeIXHooA8K8Q32NJyhE",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "iivOUrs5R4K7NVHnVrPn5IHuxVknXkmKtFc2fk2Ckvo",
+      "reviewedFingerprint": "cOmqExaa6AmIIFQdcd_c7nBY0pAYmufUDNdUpdwSasc",
       "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry.",
+        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry. 2026-12-23 Messages opens on Needs you: NeedsYouTab.test.jsx and fixture browser checks.",
         "reason": "The existing staff call request now uses a 30-second abort signal. The method, endpoint, authentication and body are unchanged. A timeout leaves the outcome uncertain, so the dialog asks staff to check their phone before trying again."
       }
     },

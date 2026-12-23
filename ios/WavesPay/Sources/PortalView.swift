@@ -287,6 +287,10 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         case "registerPush": registerPush(from: sender)
         case "googleSignIn": startGoogleSignIn(body, from: sender)
         case "badge": StaffAlerts.shared.setBadge((body["count"] as? Int) ?? 0)
+        case "shownAlerts": deliverShownAlerts(to: sender)
+        case "clearAlerts":
+            let keys = body["keys"] as? [String] ?? []
+            Task { await StaffAlerts.takeDown(keys: keys) }
         case "signOut":
             StaffAlerts.shared.signOut()
             bridge.signOut()
@@ -413,13 +417,28 @@ final class PortalCoordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKS
         }
     }
 
+    // The alerts this iPhone still shows; the page answers with the handled ones ("clearAlerts").
+    private func deliverShownAlerts(to page: WKWebView) {
+        Task { [weak page] in
+            let keys = await StaffAlerts.shownKeys()
+            guard let page, let url = page.url, Portal.isPortal(url), !keys.isEmpty else { return }
+            page.callAsyncJavaScript(
+                "window.dispatchEvent(new CustomEvent(name, { detail }));",
+                arguments: ["name": "wavesadmin:shownalerts", "detail": ["keys": keys]],
+                in: nil,
+                in: .page,
+                completionHandler: nil
+            )
+        }
+    }
+
     private func deliverPushToken(_ token: String) {
         guard let page = webView, let url = page.url, Portal.isPortal(url) else { return }
         page.callAsyncJavaScript(
             "window.dispatchEvent(new CustomEvent(name, { detail }));",
             arguments: [
                 "name": "wavesadmin:pushtoken",
-                "detail": ["token": token, "environment": StaffAlerts.environment],
+                "detail": ["token": token, "environment": StaffAlerts.environment, "clearsAlerts": true] as [String: Any],
             ],
             in: nil,
             in: .page,

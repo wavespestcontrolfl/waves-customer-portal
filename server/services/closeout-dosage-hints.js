@@ -148,6 +148,14 @@ function isUnsafeAggregateLookup(snap, record) {
   return Boolean(propType && MULTI_UNIT_LOOKUP_RE.test(propType));
 }
 
+// The home's own number of floors. A whole condo or apartment building's floors say nothing about one unit.
+function storiesOf(cached) {
+  const snap = parseJson(cached?.enriched_snapshot);
+  const record = parseJson(cached?.property_record);
+  if (isUnsafeAggregateLookup(snap, record)) return null;
+  return firstPos(parseJson(cached.verified_overrides)?.stories?.value, snap.stories, record?.stories);
+}
+
 function dimsFromCachedRow(cached) {
   if (!cached) return null;
   const overrides = parseJson(cached.verified_overrides) || {};
@@ -160,7 +168,7 @@ function dimsFromCachedRow(cached) {
   const footprintSqFt = firstPos(safe.footprintSqFt, safe.footprint);
   const estimatedAtticSqFt = firstPos(safe.estimatedAtticSqFt, safe.atticSqFt);
   if (homeSqFt || lotSqFt || footprintSqFt || estimatedAtticSqFt) {
-    return { homeSqFt, lotSqFt, footprintSqFt, estimatedAtticSqFt, unsafeAggregate };
+    return { homeSqFt, lotSqFt, footprintSqFt, estimatedAtticSqFt, unsafeAggregate, stories: storiesOf(cached) };
   }
   return unsafeAggregate ? { unsafeAggregate: true } : null;
 }
@@ -179,6 +187,7 @@ async function loadLookupDims(address, deps) {
         lotSqFt: firstPos(snap.lotSqFt, snap.lotSizeSqFt),
         footprintSqFt: firstPos(snap.footprintSqFt, snap.footprint),
         estimatedAtticSqFt: firstPos(snap.estimatedAtticSqFt, snap.atticSqFt),
+        stories: storiesOf(cached),
       };
     }
     const fromCache = dimsFromCachedRow(cached);
@@ -323,6 +332,13 @@ function resolveHomeSqftSource(estimateDims, estimateSizing, lookupDims, footpri
   return footprintDims?.footprintSqft ? 'footprint' : null;
 }
 
+// What sets the feet around a home: the building's outline, else its living area over its floors. Null when neither is known.
+function resolveFirstFloorSqft({ homeSqft, estimateDims, lookupDims, footprintDims }) {
+  const outline = firstPos(estimateDims.footprintSqFt, footprintDims.footprintSqft, lookupDims.footprintSqFt);
+  if (outline) return Math.round(outline);
+  return homeSqft && lookupDims.stories ? Math.round(homeSqft / lookupDims.stories) : null;
+}
+
 function boraCareDosageSpread(args) {
   const boraCare = buildBoraCareDosageHints(args);
   return boraCare ? { boraCare } : {};
@@ -341,6 +357,7 @@ function buildDosageHints({ areas, estimateDims, estimateSizing = {}, lookupDims
   return {
     homeSqft: homeSqft ? Math.round(homeSqft) : null,
     homeSqftSource: resolveHomeSqftSource(estimateDims, estimateSizing, lookupDims, footprintDims),
+    firstFloorSqft: resolveFirstFloorSqft({ homeSqft, estimateDims, lookupDims, footprintDims }),
     ...linearFields,
     mosquitoAreaSqft: mosquitoAreaSqft ? Math.round(mosquitoAreaSqft) : null,
     mosquitoAreaEstimated,

@@ -127,11 +127,12 @@ describe("the pop-up's message box", () => {
     expect((await box()).value).toBe("Lawn care: wavespestcontrol.com/lawn-care");
   });
 
-  it("does not offer a technician links to pages with prices", async () => {
+  it("offers a technician every customer link while texting them is on, prices too", async () => {
     open({ isAdmin: false });
     const sheet = await openLinks();
-    expect(within(sheet).getByText("Reschedule link")).toBeInTheDocument();
-    expect(within(sheet).queryByText("Latest estimate link")).not.toBeInTheDocument();
+    for (const name of ["Reschedule link", "Latest estimate link", "Card request link", "Contract signing link"]) {
+      expect(within(sheet).getByRole("button", { name: `Text ${name}` })).toBeInTheDocument();
+    }
   });
 
   it("rewrites the draft, and an on-site contact's rewrite names no phone or customer", async () => {
@@ -157,11 +158,12 @@ describe("the pop-up's message box", () => {
     expect(bodyOf("/admin/photo-assessments/lawn")).toEqual({ message_photos: [{ message_id: "m1", key: "k" }], customer_id: "cust-a" });
   });
 
-  it("does not offer a technician Analyze photos", async () => {
+  it("offers a technician Analyze photos", async () => {
     adminFetch.mockResolvedValue({ comms: [RECEIVED], messages: [RECEIVED] });
     open({ isAdmin: false });
     await screen.findByRole("img", { name: "ants.jpg" });
-    expect(screen.queryByRole("button", { name: "Analyze photos" })).not.toBeInTheDocument();
+    fireEvent.focus(await box());
+    expect(screen.getByRole("button", { name: "Analyze photos" })).toBeInTheDocument();
   });
 
   it("shows a received photo as a picture", async () => {

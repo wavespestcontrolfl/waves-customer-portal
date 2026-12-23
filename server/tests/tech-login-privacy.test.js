@@ -84,11 +84,17 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(stored.map((p) => p.billing)).toEqual([true, undefined]);
   });
 
-  test.each(['Did my card go through?', 'I mailed a check yesterday'])('a text about money rings the office only, gate on or off: %s', async (message) => {
+  test.each(['My card is 4242 4242 4242 4242', 'My account number is changing'])('a text with card or account details rings the office only, gate on or off: %s', async (message) => {
     await triggerNotification('sms_reply', { ...ownText, message });
     process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
     await triggerNotification('sms_reply', { ...ownText, message });
     expect(pushedIds()).toEqual([['admin-1'], ['admin-1']]);
+  });
+
+  test.each(['Did my card go through?', 'I mailed a check yesterday'])('a text about a payment rings that customer\'s technician too: %s', async (message) => {
+    process.env.GATE_TECH_LOGIN_PRIVACY = 'true';
+    await triggerNotification('sms_reply', { ...ownText, message });
+    expect(pushedIds()).toEqual([['admin-1', 'tech-own']]);
   });
 
   test('gate on: a text about a later visit stays in the technician\'s list and leaves that phone quiet', async () => {
@@ -116,12 +122,12 @@ describe('M4: a customer-text alert reaches a technician only for that technicia
     expect(pushedIds()).toEqual([['admin-1']]);
   });
 
-  test('a reschedule request about money rings the technician without the customer\'s words', async () => {
-    await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-own', name: 'Dana Example', message: 'Move it, I mailed a check yesterday' });
+  test('a reschedule request with account details rings the technician without the customer\'s words', async () => {
+    await triggerNotification('appointment_reschedule_intent', { customerId: 'customer-own', name: 'Dana Example', message: 'Move it, my account number is changing' });
     const [ids, build] = PushService.sendToAdminUsers.mock.calls[0];
     expect(ids).toContain('tech-own');
-    expect(JSON.stringify(build('tech-own'))).not.toContain('mailed a check');
-    expect(JSON.stringify(build('admin-1'))).toContain('mailed a check');
+    expect(JSON.stringify(build('tech-own'))).not.toContain('account number');
+    expect(JSON.stringify(build('admin-1'))).toContain('account number');
   });
 
   test('gate on: the service report alerts carry scopeCustomerId and follow the same rule', async () => {

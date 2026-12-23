@@ -112,6 +112,35 @@ describe("Blog editor keeps unsaved edits (BLOG-06)", () => {
   });
 });
 
+describe("Blog editor fields", () => {
+  it("saves each edited detail and flags a meta description that is too short", async () => {
+    let saved;
+    routes["PUT /api/admin/content/blog/post-17"] = (_url, options) => {
+      saved = JSON.parse(options.body);
+      return json({ post: { ...basePost, ...saved } });
+    };
+    await openEditor(basePost);
+    const edits = {
+      Title: "New title", Keyword: "new keyword", Tag: "Ants",
+      "Meta description": "Too short", "Post content": "New body text",
+    };
+    for (const [label, value] of Object.entries(edits)) {
+      fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    }
+    expect(screen.getByLabelText("City")).toHaveAttribute("readonly");
+    expect(screen.getByText(/^9 characters/)).toHaveClass("text-alert-fg");
+    expect(screen.getByText("3 words")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saved).toMatchObject({
+        title: "New title", keyword: "new keyword", tag: "Ants",
+        meta_description: "Too short", content: "New body text",
+      }),
+    );
+  });
+});
+
 describe("Blog editor failures are visible (BLOG-11)", () => {
   it("a failed status refresh says so", async () => {
     routes["POST /api/admin/content/blog/post-17/refresh-astro"] = () =>
@@ -299,6 +328,25 @@ describe("Posts list (BLOG-08, BLOG-12)", () => {
     fireEvent.change(search, { target: { value: "termite" } });
     expect(search).toHaveValue("termite");
     await act(async () => release());
+  });
+
+  it("each post is a button that keeps its details and names a low score", async () => {
+    routes["GET /api/admin/content/blog"] = () =>
+      json({
+        posts: [{ ...basePost, tag: "Termites", city: "Sarasota", keyword: "swarmers", word_count: 900, seo_score: 38, publish_date: "2026-07-15T00:00:00.000Z" }],
+        counts: {},
+        total: 1,
+      });
+    render(
+      <MemoryRouter initialEntries={["/admin/blog?status=draft"]}>
+        <BlogPage />
+      </MemoryRouter>,
+    );
+    const row = await screen.findByRole("button", { name: /Synthetic termite guide/ });
+    for (const detail of ["SEO 38 of 100, needs optimization", "Termites", "Sarasota", "swarmers", "Jul 15, 2026", "900 words"]) {
+      expect(row).toHaveTextContent(detail);
+    }
+    expect(screen.getByText("1 post")).toBeInTheDocument();
   });
 
   it("pages by offset and shows the range of the total", async () => {

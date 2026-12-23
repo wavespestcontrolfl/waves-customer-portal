@@ -135,7 +135,7 @@ import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 // Secondary channel tabs and the Customer 360 sheet stay out of the initial
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
-const WorkQueue = lazyPanel(() => import("./WorkQueue"));
+const NeedsYouTab = lazyPanel(() => import("./needsYou/NeedsYouTab"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
 const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
@@ -383,7 +383,7 @@ function EmergencyTabPanel() {
   );
 }
 
-const SIMPLE_TABS = { queue: WorkQueue, owed: OwedTabV2, emergency: EmergencyTabPanel };
+const SIMPLE_TABS = { portal: PortalInboxTabV2, owed: OwedTabV2, emergency: EmergencyTabPanel };
 
 function ConversationReadError({ error }) {
   if (!error) return null;
@@ -408,18 +408,19 @@ function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTa
     </div>
   );
 }
-// One row of direct tabs: where people write to us, then the work lists, then the setup parts.
+// One row of direct tabs: the work everyone has, then the admin's email and setup parts.
 // Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
 const TABS = [
-  { key: "sms", label: "SMS" },
+  // Everything waiting on us, in one list; Messages opens on it (owner 2026-12-22).
+  { key: "need", label: "Needs you" },
+  { key: "sms", label: "Texts" },
   { key: "calls", label: "Calls" },
   // Open voicemails callers left (owner 2026-12-21): the count drops as each is marked done.
   { key: "voicemail", label: "Voicemail", summary: "/admin/voicemail/summary", countField: "count" },
-  { key: "email", label: "Email" },
   // What customers asked for inside the customer portal and nobody answered.
-  { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
-  { key: "queue", label: "Queue" },
+  { key: "portal", label: "Portal", hiddenFromNav: true },
   { key: "owed", label: "Promises" },
+  { key: "email", label: "Email" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
   { key: "email_templates", label: "Emails", hiddenFromNav: true },
@@ -430,23 +431,27 @@ const TABS = [
   { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
-// Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail, the Portal tab and the Queue.
+// Can use office messages switch is on (owner 2026-12-22) also gets Needs you, calls, voicemail and the Portal tab.
 const tabsNamed = (keys) => TABS.filter((tab) => keys.includes(tab.key));
 const TECH_TABS = tabsNamed(["sms", "emergency", "owed"]);
-const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["sms", "calls", "voicemail", "portal", "queue", "owed", "emergency"]);
+const OFFICE_MESSAGES_TECH_TABS = tabsNamed(["need", "sms", "calls", "voicemail", "portal", "owed", "emergency"]);
 const isOwnRouteTechnician = (user) => user.role === "technician" && !usesOfficeMessages(user);
 function tabsFor(user) {
   if (user?.role === "admin") return TABS;
   return usesOfficeMessages(user) ? OFFICE_MESSAGES_TECH_TABS : TECH_TABS;
 }
-const INBOX_TABS = TABS.filter((tab) => tab.summary);
 
-function parseCommunicationsHashTab(hashValue, tabs) {
+// A link to one text conversation opens Texts; anything else without a tab opens Needs you, for whoever has it.
+const SMS_LINK_KEYS = ["thread", "message", "phone", "fromNumber", "draftId", "draft", "needsResponse"];
+function parseCommunicationsHashTab(hashValue, tabs, search = window.location.search) {
+  const has = (key) => tabs.some((item) => item.key === key);
+  const query = new URLSearchParams(search);
+  const home = has("need") && !SMS_LINK_KEYS.some((key) => query.get(key)) ? "need" : "sms";
   const raw = String(hashValue || "").replace(/^#/, "");
-  if (!raw) return "sms";
+  if (!raw) return home;
   const nextTab = new URLSearchParams(raw).get("tab");
   if (!nextTab) return null;
-  return tabs.some((item) => item.key === nextTab) ? nextTab : "sms";
+  return has(nextTab) ? nextTab : home; // a saved link to the old Queue lands here too
 }
 const SMS_LOG_PAGE_SIZE = 500;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -3165,8 +3170,7 @@ export function SmsTab({
   const focusReplyPendingRef = useRef(hasFocusReplyQuery());
   const [deepLinkThreadKey, setDeepLinkThreadKey] = useState(null);
   useEffect(() => {
-    if (!active || customer || loading || (threadDeepLinkDone.current &&
-      (!location.state?.fromWorkQueue || location.key === threadDeepLinkDone.current))) return;
+    if (!active || customer || loading || threadDeepLinkDone.current) return;
     threadDeepLinkDone.current = location.key;
     const params = new URLSearchParams(window.location.search);
     const [threadCustomerId, messageSid] = [params.get("thread"), params.get("message")];
@@ -3199,7 +3203,7 @@ export function SmsTab({
           : loaded ? smsThreadKey(loaded.contactPhone) : smsMessageThreadKey(data.messages[0]));
       })
       .catch(() => { if (loaded && request === deepLinkRequestRef.current) setDeepLinkThreadKey(smsThreadKey(loaded.contactPhone)); }); // the list is still there
-  }, [active, customer, loading, completeThreads, location.key, location.state]);
+  }, [active, customer, loading, completeThreads, location.key]);
   // Open the thread once it is among the loaded ones, and bring the message
   // the alert was about (?message=<sid>) into view and briefly mark it; with
   // no sid, or one not in the thread, the newest message.
@@ -3817,7 +3821,7 @@ export function SmsTab({
               <QuickLinksButton open={showLinkSheet} onOpen={openLinkSheet} disabled={linkBusy || insertingMoving}
                 busy={insertingResched || insertingReservice || insertingMoving || insertingCustomerLink} />
               {/* Analyze photos — button + dialog live in AnalyzePhotosAction,
-                  which renders nothing for a technician or a photo-less thread. */}
+                  which renders nothing for a photo-less thread. */}
               <AnalyzePhotosAction
                 active={active}
                 isAdmin={smsIsAdminRole}
@@ -4143,23 +4147,16 @@ function useCommunicationsHashSync(tabs, tab, location, setTab) {
 export default function CommunicationsPageV2() {
   const location = useLocation();
   const navigate = useNavigate();
-  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   // Server-verified role from the shell's Outlet context (never localStorage).
   const staffUser = useOutletContext()?.user;
   const isAdminRole = staffUser?.role === "admin";
   const tabs = tabsFor(staffUser);
+  const [tab, setTab] = useState(() => parseCommunicationsHashTab(location.hash, tabs, location.search) || "sms");
   // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
-  // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
-  // countSetters, which keep one identity for the life of the page.
+  // without the tab leaves it out, and the tab shows with no count).
   const [counts, setCounts] = useState({});
   const countSeqRef = useRef({});
-  const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ key }) => [
-    key, (n) => {
-      countSeqRef.current[key] = (countSeqRef.current[key] || 0) + 1;
-      setCounts((prev) => (prev[key] === n ? prev : { ...prev, [key]: n }));
-    },
-  ])), []);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -4185,7 +4182,6 @@ export default function CommunicationsPageV2() {
   }, [refreshInboxCounts]);
   const activeTab = tabs.some((item) => item.key === tab) ? tab : "sms";
   const SimpleTab = SIMPLE_TABS[activeTab];
-  const InboxTab = INBOX_TABS.find(({ key }) => key === activeTab)?.Component;
   const smsParams = new URLSearchParams(location.search);
   const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
   const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
@@ -4234,9 +4230,9 @@ export default function CommunicationsPageV2() {
         {activeTab === "events" && <NotificationEventsTabV2 />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
-        {SimpleTab && <SimpleTab navigation={navigation} />}
+        {activeTab === "need" && <NeedsYouTab onOpenTab={selectTab} />}
+        {SimpleTab && <SimpleTab navigation={navigation} onMutate={refreshInboxCounts} />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
-        {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
