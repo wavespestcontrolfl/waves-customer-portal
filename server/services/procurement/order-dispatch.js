@@ -126,6 +126,7 @@ const GATE = 'GATE_AUTO_ORDER';
 const SOURCE_AUTO_INVENTORY = 'auto_inventory';
 // A technician's cart, inside the weekly limit or approved by the office (tech-cart.js).
 const SOURCE_CART_ORDER = 'cart_order';
+const { exceptDrafts } = require('./live-restock-request');
 const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY, SOURCE_CART_ORDER];
 const RESTOCK_TAB = '/admin/inventory?tab=restock';
 // The DB policy key: an injected test env may override it; prod always reads POLICY_KEY.
@@ -224,13 +225,17 @@ const dollars = (cents) => `$${(Number(cents || 0) / 100).toFixed(2)}`;
 const bellKey = (ledgerId, v = null) => (v ? `auto-order:${ledgerId}:${v}` : `auto-order:${ledgerId}`);
 const num = (v) => { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? null : n; };
 
+// A technician's cart line may cost no more than was approved. Only a store whose own checkout total is checked before the
+// order is sent can hold that (the Mac runs such an adapter); a total read from past orders has its own limits.
+const capsAtCheckout = (adapter) => Boolean(adapter.quotesAtPlace || adapter.remoteRunner);
+
 /**
  * true when the dispatcher WILL try to order from this vendor (gates +
  * adapter + the vendor row is active). Mirrors dispatchRestockOrder's own
  * vendor check so the sweep never suppresses its manual bell for a request
  * the dispatcher will then refuse (Codex r1 P2).
  */
-async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = null } = {}) {
+async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = null, cart = false } = {}) {
   if (!gateEnvValue(GATE)) return false;
   const row = vendor || (vendorId ? await conn('vendors').where({ id: vendorId }).first('id', 'name', 'code', 'active') : null);
   if (!row || row.active === false) return false;
@@ -242,6 +247,7 @@ async function canAutoOrder({ conn = db, vendorId, vendor = null, adapters = nul
   // P2). Unconfigured = not auto-orderable = the sweep bells the office.
   const configured = !!adapter && (typeof adapter.configured !== 'function' || adapter.configured() === true);
   if (!configured || !gateEnvValue(VENDOR_GATE[key])) return false;
+  if (cart && !capsAtCheckout(adapter)) return false;
   if (!adapter.loginRequired) return true;
   // Configured by the vendor row (the SiteOne login + account number): a row
   // without it is not auto-orderable — the sweep bells the office rather
@@ -1024,8 +1030,8 @@ function macRunnerSkip(adapter, m) {
 }
 
 function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
-  // Switched off with a line still waiting: the office gets the "order manually" bell.
-  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) ? null : 'vendor_gated';
+  // Switched off, or a store that cannot hold the approved amount: the office gets the "order manually" bell.
+  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) && (!registry[adapterKey] || capsAtCheckout(registry[adapterKey])) ? null : 'vendor_gated';
   if (request.source !== SOURCE_AUTO_INVENTORY) return adapterKey === 'siteone' && fullAutoInventoryLive(env) ? 'siteone_full_auto_only' : null;
   if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
   if (adapterKey !== 'siteone' || !siteoneRunsOnMac(env) || !registry[adapterKey] || registry[adapterKey].remoteRunner) return 'auto_inventory_mac_only';
@@ -1153,7 +1159,7 @@ async function cancelAtClaim(trx, { request, product, m, ineligible }) {
  * the reconciliation.
  */
 async function lockedProductGuards(trx, { request }) {
-  const sibling = await trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered']).whereNot('id', request.id).first('id', 'source', 'status');
+  const sibling = await exceptDrafts(trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered'])).whereNot('id', request.id).first('id', 'source', 'status');
   if (sibling) return { skipped: 'sibling_live_request', sibling };
   const unreconciled = await trx('vendor_orders as vo')
     .join('product_restock_requests as prr', 'prr.id', 'vo.restock_request_id')

@@ -13,7 +13,7 @@ const { orderStateFor } = require('../inventory-restock-queue');
 const { buildWeeklyBuyList, lowItem, readPlanProducts } = require('./weekly-buy-list');
 const { buildLowStock } = require('./low-stock-list');
 const { DISPATCHABLE_SOURCES } = require('./order-dispatch');
-const { LIVE_RESTOCK_STATUSES } = require('./live-restock-request');
+const { LIVE_RESTOCK_STATUSES, exceptDrafts } = require('./live-restock-request');
 
 const MAX_COUNT = 500; // the Order screen's own limit for the office
 const OFFICE = { isAdmin: true, actorId: null };
@@ -98,7 +98,7 @@ async function buildCartSuggestions({ now = new Date() } = {}) {
   const ids = items.map((item) => String(item.productId));
   const [orders, asked] = await Promise.all([
     orderStateFor(ids, OFFICE),
-    ids.length ? db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES).pluck('product_id') : [],
+    ids.length ? exceptDrafts(db('product_restock_requests').whereIn('product_id', ids).whereIn('status', LIVE_RESTOCK_STATUSES)).pluck('product_id') : [],
   ]);
   const onList = new Set(asked.map(String));
   const low = items.filter((item) => !onList.has(String(item.productId)) && orders.get(String(item.productId))?.orderSize).map((item) => {

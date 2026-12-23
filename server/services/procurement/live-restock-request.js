@@ -12,14 +12,22 @@
  */
 const LIVE_RESTOCK_STATUSES = ['open', 'ordered'];
 
+// A line a technician put in their own cart and has not sent (tech-cart.js) is not a request to anyone else yet: it never
+// blocks another person's request, automatic ordering or a receipt.
+const SOURCE_TECH_CART = 'tech_cart';
+const SENT_SQL = "(source IS DISTINCT FROM 'tech_cart' OR metadata->'cart'->>'state' IS NOT NULL)";
+const exceptDrafts = (query) => query.whereRaw(SENT_SQL);
+
 async function findLiveRestockRequest(conn, productId, { preferActorId = null } = {}) {
   let query = conn('product_restock_requests')
     .where({ product_id: productId })
     .whereIn('status', LIVE_RESTOCK_STATUSES);
-  if (preferActorId) {
-    query = query.orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [preferActorId]);
+  if (!preferActorId) query = exceptDrafts(query);
+  else {
+    query = query.whereRaw(`(${SENT_SQL} OR created_by = ?)`, [preferActorId])
+      .orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [preferActorId]);
   }
   return query.orderBy('created_at', 'asc').first();
 }
 
-module.exports = { findLiveRestockRequest, LIVE_RESTOCK_STATUSES };
+module.exports = { findLiveRestockRequest, exceptDrafts, SOURCE_TECH_CART, LIVE_RESTOCK_STATUSES };

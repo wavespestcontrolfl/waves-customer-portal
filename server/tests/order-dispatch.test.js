@@ -352,6 +352,8 @@ test('an adapter without its credential does not own requests: canAutoOrder is f
     expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(false);
   } finally { process.env.STICKERMULE_API_KEY = key; }
   expect(await dispatch.canAutoOrder({ vendor: stickerMule })).toBe(true);
+  // Its total comes from a past order, so it cannot hold the amount approved for a technician's cart.
+  expect(await dispatch.canAutoOrder({ vendor: stickerMule, cart: true })).toBe(false);
 });
 
 test('re-arming a dry-run row retires its "nothing was submitted" bell inside the claim (pre-push P0)', async () => {
