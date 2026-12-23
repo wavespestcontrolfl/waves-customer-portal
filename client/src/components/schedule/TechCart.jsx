@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { ActionFeedback, Button, Dialog, DialogBody, DialogHeader, DialogTitle, UiSurface } from '../ui';
 import { adminFetch } from '../../utils/admin-fetch';
-import { CartBar, CartLine, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
+import { BranchPick, CartBar, CartLine, branchFor, ReadFailed, StoreHead, byStore, useCart } from './CartParts';
 
 const STATE_WORD = { asked: 'Asked', approved: 'Ordering', ordered: 'Ordered' };
 
@@ -24,7 +24,8 @@ const WHY_ASK = { over_limit: 'Over the limit', on_order: 'Already asked for' };
 function TechCartDialog({ cart, stockOrders, onClose }) {
   const [sending, setSending] = useState(null);
   const [error, setError] = useState('');
-  const { lines } = cart.data;
+  const [branch, setBranch] = useState(null);
+  const { lines, pickup } = cart.data;
   const open = lines.filter((line) => !line.state);
   // Order waits for an amount still being saved, and the amounts hold still while an order is sent: what goes is what is shown.
   const saving = (group) => group.lines.some((line) => stockOrders.stateOf({ ...line, ordersReadAt: cart.data.readAt }).busy);
@@ -33,7 +34,7 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
     setSending(group.key);
     setError('');
     try {
-      await adminFetch('/admin/inventory/tech-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: group.lines.map((line) => line.requestId) }) });
+      await adminFetch('/admin/inventory/tech-cart/order', { method: 'POST', body: JSON.stringify({ requestIds: group.lines.map((line) => line.requestId), branchId: branchFor(pickup, group.store, branch) }) });
     } catch (err) {
       setError(err.message || 'Not sent. Try again.');
     } finally {
@@ -56,6 +57,7 @@ function TechCartDialog({ cart, stockOrders, onClose }) {
           const word = why ? 'Ask' : 'Order';
           return (
             <StoreLines key={group.key} lines={group.lines} right={WHY_ASK[why] || ''} cart={cart} stockOrders={stockOrders} locked={sending != null}>
+              <BranchPick pickup={pickup} branchId={branchFor(pickup, group.store, branch)} disabled={sending != null} onPick={setBranch} />
               <Button variant="primary" className="w-full" loading={sending === group.key} disabled={sending != null || saving(group)} aria-label={`${word} from ${group.store?.name || 'no store'}`} onClick={() => send(group)}>{word}</Button>
             </StoreLines>
           );

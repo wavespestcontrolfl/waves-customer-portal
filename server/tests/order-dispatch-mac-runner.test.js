@@ -360,6 +360,25 @@ describe('the Mac run', () => {
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     await expect(macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: jest.fn() })).rejects.toThrow(/lease_held/);
   });
+
+  test('each branch is its own pass: a closed Chrome at one fails the run after the other has ordered', async () => {
+    const was = { ...process.env };
+    Object.assign(process.env, { SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222', SITEONE_APPROVED_STORE_ID: '238', SITEONE_BRANCHES: '238|Lakewood Ranch;9|Sarasota|Sarasota,9|http://127.0.0.1:9223' });
+    try {
+      const runDispatch = jest.fn(async ({ env }) => { if (env.SITEONE_APPROVED_STORE_ID === '238') throw new Error('Chrome is not reachable'); return { results: [] }; });
+      await expect(macRun({ adapters: { siteone: {} }, runExclusive: async (n, fn) => fn(), dispatch: runDispatch })).rejects.toThrow('store 238: Chrome is not reachable');
+      expect(runDispatch.mock.calls.map(([{ env }]) => env.SITEONE_CDP_URL)).toEqual(['http://127.0.0.1:9222', 'http://127.0.0.1:9223']);
+    } finally {
+      for (const key of ['SITEONE_APPROVED_STORE_ID', 'SITEONE_BRANCHES']) if (was[key] === undefined) delete process.env[key]; else process.env[key] = was[key];
+    }
+  });
+
+  test("the adapter checks out in the pass's own branch", async () => {
+    const place = jest.fn(async () => ({}));
+    const branch = { SITEONE_APPROVED_STORE_ID: '9' };
+    await withLiveSwitches({ place }, { env: branch }).place({ beforeSubmit: jest.fn() });
+    expect(place.mock.calls[0][1].env).toBe(branch);
+  });
 });
 
 describe("a technician's cart line (source cart_order)", () => {

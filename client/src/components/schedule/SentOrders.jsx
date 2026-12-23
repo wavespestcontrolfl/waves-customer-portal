@@ -2,7 +2,7 @@
 // In the office's cart: what Order sent to a store and how it went, until the products arrive. A line that stopped can be
 // bought by hand; one the store may already have (Check) offers nothing here, so it is never bought twice.
 import { Button, useConfirmDialog } from '../ui';
-import { CartRow, StoreHead, byStore, usd } from './CartParts';
+import { CartRow, StoreHead, atBranch, byStore, usd } from './CartParts';
 
 const STATES = [['stopped', 'Not ordered'], ['check', 'Check with the store'], ['test', 'Test run'], ['ordering', 'Ordering'], ['ordered', 'Ordered']];
 const CAN_REMOVE = ['stopped', 'test', 'ordering'];
@@ -25,7 +25,7 @@ export default function SentOrders({ sent, busy, onAct }) {
     <section key={state + group.key} aria-label={`${word}, ${group.store?.name || 'No store set'}`} className="order-cart-store">
       <StoreHead store={group.store} right={word} />
       <ul className="m-0 list-none p-0">{group.lines.map((line) => (
-        <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={noteOf(line)}>
+        <CartRow key={line.requestId} photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={atBranch(noteOf(line), line)}>
           {CAN_REMOVE.includes(state) && <Button variant="ghost" disabled={Boolean(busy)} aria-label={`Remove ${line.name}`} onClick={() => remove(line)}>Remove</Button>}
         </CartRow>
       ))}</ul>

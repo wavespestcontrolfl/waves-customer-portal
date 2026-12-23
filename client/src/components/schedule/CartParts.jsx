@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // What the office's cart and the technician's cart share: reading a cart, its lines by store, and the button that opens it.
 import { useCallback, useEffect, useState } from 'react';
-import { ActionFeedback, Button } from '../ui';
+import { ActionFeedback, Button, Field, Select } from '../ui';
 import { BrandLogo } from '../admin/BrandLogo';
 import ProductPhoto from '../ProductPhoto';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -62,6 +62,8 @@ export function CartRow({ photoUrl, name, url, note, error, children }) {
   );
 }
 
+export const atBranch = (note, line) => (line.branch ? `${note}, ${line.branch}` : note);
+
 // `locked`: the line is being sent, so its amount cannot change.
 export function CartLine({ line, readAt, stockOrders, locked = false }) {
   const item = { ...line, ordersReadAt: readAt };
@@ -71,7 +73,7 @@ export function CartLine({ line, readAt, stockOrders, locked = false }) {
   // A technician's line comes without a cost at all; the office's says when there is none on file.
   // The cost is for the whole line, so more than one container says how many.
   const several = line.order?.request?.count > 1 ? ` for ${line.order.request.count}` : '';
-  const note = line.costCents === undefined ? amount : `${amount}, ${line.costCents == null ? 'no price' : `${usd(line.costCents)}${several}`}`;
+  const note = line.costCents === undefined ? atBranch(amount, line) : `${amount}, ${line.costCents == null ? 'no price' : `${usd(line.costCents)}${several}`}`;
   return (
     <CartRow photoUrl={line.order?.photoUrl} name={line.name} url={line.url} note={note} error={error}>
       {stepped && <CountButtons item={item} order={order} busy={busy || locked} setCount={stockOrders.setCount} />}
@@ -86,6 +88,19 @@ export function StoreHead({ store, right }) {
       <h3 className="order-cart-title">{store?.name || 'No store set'}</h3>
       <span className="font-semibold u-nums text-ink-primary">{right}</span>
     </div>
+  );
+}
+
+// Where to pick up, for the one store with a choice of branches. `pickup.usual` until someone picks.
+export const branchFor = (pickup, store, picked) => (pickup && pickup.storeId === store?.id ? picked || pickup.usual : undefined);
+export function BranchPick({ pickup, branchId, disabled, onPick }) {
+  if (!branchId) return null;
+  return (
+    <Field label="Pick up at" className="mb-2">
+      <Select value={branchId} disabled={disabled} onChange={(event) => onPick(event.target.value)}>
+        {pickup.branches.map((branch) => <option key={branch.id} value={branch.id}>{branch.name}</option>)}
+      </Select>
+    </Field>
   );
 }
 
