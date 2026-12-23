@@ -1443,11 +1443,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
       </PhoneSectionDisclosure>
       {/* Call history */}
       {view !== "voicemail" && <Card className="min-w-0 overflow-hidden">
-        {" "}
         <CardBody className="p-3 sm:p-4">
-          {" "}
           <div className="mb-3 flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            {" "}
             <div className="text-16 font-medium text-ink-primary">
               Call History
             </div>{" "}
@@ -1530,7 +1527,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         : "border-l-[3px] border-l-transparent",
                     )}
                   >
-                    {" "}
                     <div className={historyGrid}>
                       <div className="order-1 flex min-w-0 items-start gap-2">
                         <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-zinc-600">
@@ -1565,7 +1561,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         ) : <span className="text-14 text-ink-secondary">Outbound call</span>}
                       </div>
                       <div className="order-2 flex flex-col items-end gap-1 md:order-4">
-                        {" "}
                         <Badge tone={badgeTone}>{answeredLabel}</Badge>{" "}
                         {isDeadAirVm(c) && (
                           <Badge tone="neutral">Dead air</Badge>
@@ -1626,7 +1621,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                         the browser gets past Twilio's Basic-auth gate. */}
                     {c.recording_available && (
                       <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                        {" "}
                         <div className="text-14 text-ink-tertiary font-medium mb-1">
                           Recording{recordingLength(c.recording_duration_seconds)}
                         </div>{" "}
@@ -1698,14 +1692,12 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                             : shown;
                         return (
                           <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
-                            {" "}
                             <button
                               type="button"
                               onClick={() => toggleOpen(`${c.id}:transcript`)}
                               className="w-full min-h-11 flex items-center justify-between gap-2 p-2 text-left u-focus-ring"
                               aria-expanded={open}
                             >
-                              {" "}
                               <span className="text-14 text-ink-tertiary font-medium">
                                 Transcription
                                 {shown.length > 120
