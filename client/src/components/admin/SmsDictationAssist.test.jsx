@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import React, { useCallback, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import SmsDictationAssist, { replaceSuggestionWord, SmsMicButton, SmsTalkBarOverlay, SmsTalkComposer, useSmsComposerDictation } from './SmsDictationAssist';
@@ -553,5 +554,13 @@ describe('SmsTalkComposer', () => {
       press(screen.getByRole('button', { name: 'Outside' }));
       expect(buttonsShown()).toBe(true);
     } finally { sheet.remove(); vi.useRealTimers(); }
+  });
+
+  test('a press on a button keeps the caret in the box; a press in a window opened from a button can take it', () => {
+    const extra = <><button type="button">Links</button>{createPortal(<input aria-label="Photo note" />, document.body)}</>;
+    render(<SmsTalkComposer dict={idle} hasDraft extra={extra}>{() => <textarea aria-label="Text" />}</SmsTalkComposer>);
+    // fireEvent returns false when the press was prevented.
+    expect(fireEvent.mouseDown(screen.getByRole('button', { name: 'Links' }))).toBe(false);
+    expect(fireEvent.mouseDown(screen.getByLabelText('Photo note'))).toBe(true);
   });
 });

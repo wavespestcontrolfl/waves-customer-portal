@@ -17,8 +17,9 @@ export default function AskBarTools({ shown, hasText, busy, attaching, addAttach
     if (e.target.files?.length) addAttachments(e.target.files);
     e.target.value = '';
   };
-  // Keeps the phone keyboard up while a button is pressed.
-  const keepFocus = (e) => e.preventDefault();
+  // Keeps the phone keyboard up while a button is pressed. React also sends presses from a window
+  // opened by a button (Analyze photos) through here; its own fields must still take the caret.
+  const keepFocus = (e) => { if (e.currentTarget.contains(e.target)) e.preventDefault(); };
   return (
     <div className="ask-bar__tools" hidden={!shown} onMouseDown={keepFocus}>
       {extra}
