@@ -595,6 +595,19 @@ describe('a visit the tech closes as an inspection only', () => {
     expect((await send(request)).structuredFindings.values.stations_checked).toBe('4');
   }, 30000);
 
+  test('a station the note named and the tech took back stays unchecked when the report is written again', async () => {
+    const request = makeRequest();
+    await openSheet(request);
+    fireEvent.click(outcome('Inspection only'));
+    await generate();
+    fireEvent.click(station('Station 3: Serviced'));
+    fireEvent.click(station('Station 3: No access'));
+    fireEvent.click(screen.getByRole('button', { name: 'Write it again' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
+    expect(request.bodies('generate-report')[1].stationChecks).toEqual([{ number: 2, status: 'activity' }]);
+    expect((await send(request)).structuredFindings.values.stations_checked).toBe('1');
+  }, 30000);
+
   test('back to Completed: billed as before, every station checked, and the report is written again', async () => {
     const request = makeRequest({ typedFacts: CLEAN });
     await openSheet(request);

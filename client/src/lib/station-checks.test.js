@@ -114,6 +114,13 @@ describe("an inspection only", () => {
     }
     expect(seen).toEqual(["ok", "activity", "serviced", "inaccessible", undefined]);
     expect(checkedStatuses(checkEveryStation(marks, ["s1", "s2", "s3"]), true)).toEqual({ s1: "ok", s2: "activity", s3: "ok" });
+    // Taken back stays taken back when the note is read again; tapping checks it again.
+    const heard = [{ id: "s1", status: "activity", quote: "station 1 had activity" }];
+    const reread = mergeHeardStationExceptions(marks, heard, ["s1", "s2"], true);
+    expect(checkedStatuses(reread, true).s1).toBeUndefined();
+    expect(checkedStatuses(tapInspectedStation(reread, "s1"), true).s1).toBe("ok");
+    // On a completed visit the note speaks for it again, so no activity is lost.
+    expect(mergeHeardStationExceptions(marks, heard, ["s1", "s2"]).statuses.s1).toBe("activity");
     // A completed visit names the exceptions alone.
     expect(checkedStatuses(checkEveryStation(marks, ["s1"]), false)).toEqual({ s2: "activity" });
   });

@@ -30,8 +30,8 @@ export default function useStationMarks({ program, registry, registryRef, inspec
 
   // The marks a note's read would leave, without landing them.
   const heardMarks = useCallback(
-    (exceptions) => mergeHeardStationExceptions(marksRef.current, exceptions, pinnedIds(registryRef.current)),
-    [registryRef],
+    (exceptions) => mergeHeardStationExceptions(marksRef.current, exceptions, pinnedIds(registryRef.current), inspectionOnly),
+    [registryRef, inspectionOnly],
   );
   const countsFor = useCallback((next) => {
     if (registryRef.current.state !== 'ready') return null;
