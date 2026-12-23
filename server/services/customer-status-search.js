@@ -22,7 +22,6 @@ const CUSTOMER_SECTIONS = {
   owes: filter({ hasBalance: true }),
   // The same customers as the dashboard's "at churn risk" alert, which links here.
   at_risk: liveFilter({ healthRisk: 'at_risk' }),
-  no_house_note: liveFilter({ homeNotes: 'missing' }),
   past: inStages(PAST_STAGES),
 };
 

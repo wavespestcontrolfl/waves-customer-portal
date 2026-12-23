@@ -5,15 +5,13 @@ import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBa
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
 // The Customers page: the directory, the open record, and the hidden map and signals views.
 // Reads GET /admin/customers (the server searches, filters, sorts and pages); deletes with DELETE /admin/customers/:id.
-import { Suspense, useState, useEffect, useRef, useId } from "react";
+import { Suspense, useState, useEffect, useRef } from "react";
 import { Link, useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
 import { lazyPanel } from "../../components/LazyPanel";
 import {
-  ChevronDown,
-  Filter,
   Plus,
   UserPlus,
   Users,
@@ -30,7 +28,6 @@ const NewCustomerDialog = lazyPanel(
   { dialog: "New customer" },
 );
 import useIsMobile from "../../hooks/useIsMobile";
-import CustomerHealthFilters from "../../components/admin/CustomerHealthFilters";
 import { splitApproximate } from "../../components/admin/DidYouMean";
 import {
   Select,
@@ -38,11 +35,6 @@ import {
   Card,
   CardBody,
   Field,
-  Dialog,
-  DialogHeader,
-  DialogTitle,
-  DialogBody,
-  DialogFooter,
   SearchInput,
   ActionFeedback,
   buttonStyles,
@@ -55,11 +47,11 @@ import {
   Tab,
   UiSurface,
   useUiDensity,
-  cn,
 } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import { archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import {
+  ALL_CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_SECTIONS,
   CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_TABLE_VIEW_DEFAULTS,
@@ -155,17 +147,8 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
   );
 }
 
-function PhoneListOptions({ children }) {
-  return (
-    <details className="customer-list-options">
-      <summary className="ui-btn-secondary u-focus-ring">List options <ChevronDown size={16} aria-hidden /></summary>
-      <div className="flex flex-wrap items-end gap-2 py-2">{children}</div>
-    </details>
-  );
-}
-
 function PhoneDirectoryControls({
-  search, onSearchChange, filterButton, onAdd, onClearFilters, count,
+  search, onSearchChange, onAdd, count,
 }) {
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
@@ -175,13 +158,9 @@ function PhoneDirectoryControls({
           New customer
         </Button>
       )}
-      <div className="flex items-center gap-2">
-        <SearchInput className="flex-1" value={search} onChange={(event) => onSearchChange(event.target.value)} />
-        {filterButton}
-      </div>
+      <SearchInput value={search} onChange={(event) => onSearchChange(event.target.value)} />
       <div className="flex items-center justify-between gap-2">
         <span className="u-nums">{count}</span>
-        {onClearFilters && <Button variant="primary" onClick={onClearFilters}>Clear filters</Button>}
         {onAdd && <DuplicatesLink />}
       </div>
     </section>
@@ -219,54 +198,30 @@ function DirectoryListOptions({
 }
 
 function CustomerDirectoryToolbar({
-  view, isMobile, compact, count, onAdd,
-  search, onSearchChange, activeFilterCount, filtersOpen, onFilter, onReset, onClearFilters,
+  view, compact, count, onAdd, search, onSearchChange,
   ...listOptions
 }) {
   if (view !== "directory") return null;
-  const filterButton = (
-    <Button
-      aria-expanded={filtersOpen}
-      onClick={onFilter}
-      aria-label="Filter customers"
-      className="shrink-0 gap-2"
-      data-active={activeFilterCount > 0}
-    >
-      <Filter size={16} strokeWidth={1.75} />
-      {compact ? "Filters" : "Filter"}
-      {activeFilterCount > 0 && (
-        <span className="customer-filter-count u-nums inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-14 font-semibold">
-          {activeFilterCount}
-        </span>
-      )}
-    </Button>
-  );
-
-  const canReset = Boolean(search.trim()) || activeFilterCount > 0;
   if (compact) {
     return (
       <PhoneDirectoryControls
         search={search}
         onSearchChange={onSearchChange}
-        filterButton={filterButton}
         onAdd={onAdd}
-        onClearFilters={activeFilterCount > 0 ? onClearFilters : null}
         count={count}
       />
     );
   }
-  const options = <DirectoryListOptions {...listOptions} />;
   return (
     <div className="mb-4">
       <TableToolbar
         label="Customers"
         search={search}
         onSearchChange={onSearchChange}
-        onReset={onReset}
-        canReset={canReset}
+        onReset={() => onSearchChange("")}
+        canReset={Boolean(search.trim())}
       >
-        {filterButton}
-        {isMobile ? <PhoneListOptions>{options}</PhoneListOptions> : options}
+        <DirectoryListOptions {...listOptions} />
         {onAdd && <DuplicatesLink />}
       </TableToolbar>
     </div>
@@ -302,10 +257,9 @@ function customerTableMode(searchParams, { view, isAdmin, isMobile }) {
   };
 }
 
-// A link from an alert names one list by its old filter.
+// The churn alert links to its list by the old filter.
 function customerSectionFromLink(params) {
-  if (params.get("healthRisk") === "at_risk") return "at_risk";
-  return params.get("homeNotes") === "missing" ? "no_house_note" : null;
+  return params.get("healthRisk") === "at_risk" ? "at_risk" : null;
 }
 
 function CustomerSections({ value, onChange }) {
@@ -441,8 +395,8 @@ function CustomerDirectoryView({
               </div>{" "}
               <div className="text-ui-body text-ink-tertiary">
                 {isAdmin
-                  ? "Try adjusting your filters or add a new customer"
-                  : "Try adjusting your filters"}
+                  ? "Try another search or list, or add a new customer"
+                  : "Try another search"}
               </div>{" "}
             </CardBody>{" "}
           </Card>
@@ -480,104 +434,7 @@ function CustomerDirectoryView({
   );
 }
 
-function FiltersViewSection({ compact, viewOptions }) {
-  const [open, setOpen] = useState(false);
-  const sectionId = useId();
-  if (!compact) return null;
-  return (
-    <div className="mt-4 border-t border-hairline border-zinc-200 pt-4">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={sectionId}
-        onClick={() => setOpen((current) => !current)}
-        className="customer-filters-view-toggle u-focus-ring flex min-h-11 w-full items-center justify-between gap-2 rounded-sm border-0 bg-transparent px-0 text-left text-14 font-medium text-ink-primary"
-      >
-        <span>View</span>
-        <ChevronDown
-          size={16}
-          aria-hidden="true"
-          className={cn("transition-transform", open && "rotate-180")}
-        />
-      </button>
-      <div id={sectionId} hidden={!open} className="pt-2">
-        <div className="directory-phone-options flex flex-wrap items-end gap-2">
-          <DirectoryListOptions {...viewOptions} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-const VISITED_CHOICES = [["all", "Any"], ["30", "≤ 30 days"], ["90", "≤ 90 days"], ["180", "≤ 180 days"], ["never", "Never"]];
-const CARD_CHOICES = [["all", "Any"], ["has", "Has card"], ["none", "No card"]];
-const TIER_CHOICES = [["all", "Any"], ["Platinum", "Platinum"], ["Gold", "Gold"], ["Silver", "Silver"], ["Bronze", "Bronze"], ["One-Time", "One-Time"], ["none", "No plan"]];
-
-function FilterChoices({ label, choices, value, onChange }) {
-  return (
-    <div>
-      <div className="mb-2 text-14 font-medium text-ink-secondary">{label}</div>
-      <div className="u-mobile-slider flex gap-2 md:flex-wrap" role="group" aria-label={label}>
-        {choices.map(([key, name]) => (
-          <Button key={key} className="shrink-0" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</Button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function CustomerFiltersDialog({
-  showFilters,
-  setShowFilters,
-  isAdmin,
-  healthFilters,
-  setHealthFilters,
-  filterLastVisited,
-  setFilterLastVisited,
-  filterCards,
-  setFilterCards,
-  filterTier,
-  setFilterTier,
-  onClearFilters,
-  compact,
-  viewOptions,
-}) {
-  return (
-    <Dialog open={showFilters} onClose={() => setShowFilters(false)}>
-      {" "}
-      <DialogHeader onClose={() => setShowFilters(false)}>
-        {" "}
-        <DialogTitle>Filter customers</DialogTitle>{" "}
-      </DialogHeader>{" "}
-      <DialogBody>
-        {isAdmin && (
-          <CustomerHealthFilters
-            value={healthFilters}
-            onChange={setHealthFilters}
-          />
-        )}
-        <div className="grid grid-cols-1 gap-4">
-          <FilterChoices label="Last visited" choices={VISITED_CHOICES} value={filterLastVisited} onChange={setFilterLastVisited} />
-          {/* Cards on file reads a field the server withholds from a technician: it would count as active and change nothing. */}
-          {isAdmin && <FilterChoices label="Cards on file" choices={CARD_CHOICES} value={filterCards} onChange={setFilterCards} />}
-          <FilterChoices label="Tier" choices={TIER_CHOICES} value={filterTier} onChange={setFilterTier} />
-        </div>
-        <FiltersViewSection compact={compact} viewOptions={viewOptions} />
-      </DialogBody>{" "}
-      <DialogFooter>
-        {" "}
-        <Button variant="primary" onClick={onClearFilters}>
-          Clear all
-        </Button>{" "}
-        <Button variant="primary" onClick={() => setShowFilters(false)}>
-          Done
-        </Button>{" "}
-      </DialogFooter>{" "}
-    </Dialog>
-  );
-}
-
-// Page controllers stay above these presentations so filters, pagination, and
+// Page controllers stay above these presentations so search, pagination, and
 // editor drafts survive opening a workspace or switching the selected record.
 function CustomersWorkspacePage({
   selectedId,
@@ -668,20 +525,15 @@ function useDirectoryState(options, {
   };
 }
 
-// The list (section) is not a filter: a reset leaves it, and the link that opened it, alone.
-const NO_FILTERS = { healthFilters: {}, filterTier: "all", filterLastVisited: "all", filterCards: "all", page: 1, scrollTop: 0 };
+// An alert counts its whole list: no earlier search may hide one of those customers.
+const openLinkedList = (state, section) => ({ ...state, search: "", section, page: 1, scrollTop: 0 });
 
-function clearCustomerDirectoryFilters(setTableState, clearSearch = false) {
-  setTableState((current) => ({ ...current, ...NO_FILTERS, search: clearSearch ? "" : current.search }));
-}
-
-// An alert counts its whole list: no earlier search or filter may hide one of those customers.
-const openLinkedList = (state, section) => ({ ...state, ...NO_FILTERS, search: "", section });
+// A phone has no sort or column control, so nothing saved there may hide a column or reverse the names.
+const PHONE_TABLE = { sortBy: "lastName", sortDir: "asc", visibleColumns: ALL_CUSTOMER_TABLE_COLUMNS };
 
 function withoutFilterLinks(current) {
   const next = new URLSearchParams(current);
   next.delete("healthRisk");
-  next.delete("homeNotes");
   return next;
 }
 
@@ -724,7 +576,6 @@ export default function CustomersPageV2() {
   const [quickAddPreset, setQuickAddPreset] = useState(() =>
     isNewCustomerRoute ? quickAddPresetFromSearchParams(searchParams) : null,
   );
-  const [showFilters, setShowFilters] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [actionError, setActionError] = useState("");
   const {
@@ -746,7 +597,8 @@ export default function CustomersPageV2() {
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
-      const next = savedList?.options.tableState ?? loaded;
+      const saved = savedList?.options.tableState ?? loaded;
+      const next = isMobile ? { ...saved, ...PHONE_TABLE } : saved;
       return linkedSection ? openLinkedList(next, linkedSection) : next;
     },
   });
@@ -754,12 +606,8 @@ export default function CustomersPageV2() {
   const {
     search,
     section,
-    filterTier,
-    healthFilters,
     sortBy,
     sortDir,
-    filterLastVisited,
-    filterCards,
     page,
     pageSize: selectedPageSize,
     visibleColumns,
@@ -772,10 +620,6 @@ export default function CustomersPageV2() {
     }));
   };
   const setSearch = (value) => setTableField("search", value);
-  const setFilterTier = (value) => setTableField("filterTier", value);
-  const setHealthFilters = (value) => setTableField("healthFilters", value);
-  const setFilterLastVisited = (value) => setTableField("filterLastVisited", value);
-  const setFilterCards = (value) => setTableField("filterCards", value);
   // Staff's own choice drops the link that opened a list, so the list they chose stays.
   const leaveLinkedList = () => {
     if (!linkedSection) return;
@@ -888,17 +732,10 @@ export default function CustomersPageV2() {
     setError(null);
     const params = new URLSearchParams();
     if (search.trim()) params.set("search", search.trim());
-    if (filterTier !== "all") params.set("tier", filterTier);
-    if (filterCards !== "all") params.set("cards", filterCards);
-    if (filterLastVisited !== "all")
-      params.set("lastVisited", filterLastVisited);
     if (isAdmin) {
       // "gold", "owes" or "no card" in the search finds those customers, not only a name.
       params.set("searchStatus", "1");
       if (section !== "all") params.set("section", section);
-      for (const [key, value] of Object.entries(healthFilters)) {
-        if (value !== "") params.set(key, value);
-      }
     }
     params.set("sort", SERVER_SORT_KEYS[sortBy] || "name");
     params.set("order", sortDir);
@@ -960,15 +797,6 @@ export default function CustomersPageV2() {
   const customerQueryKey = JSON.stringify([
     search,
     section,
-    filterTier,
-    filterCards,
-    filterLastVisited,
-    healthFilters.healthGrade,
-    healthFilters.healthRisk,
-    healthFilters.minHealthScore,
-    healthFilters.maxHealthScore,
-    healthFilters.minChurnProbability,
-    healthFilters.retention,
     sortBy,
     sortDir,
     pageSize,
@@ -1040,7 +868,7 @@ export default function CustomersPageV2() {
       });
   const sorted = [...sortedExact, ...approximateCustomers];
 
-  // The server applies every filter (balance, cards, last visited) before it
+  // The server applies the list and the search before it
   // counts and pages, so the sorted page is exactly what the count describes.
   const filteredSorted = sorted;
 
@@ -1051,16 +879,6 @@ export default function CustomersPageV2() {
       </div>
     );
   }
-
-  const activeFilterCount =
-    [filterTier, filterLastVisited].filter((value) => value !== "all").length +
-    (isAdmin
-      ? Number(filterCards !== "all") +
-        Object.values(healthFilters).filter((value) => value !== "").length
-      : 0);
-
-  const resetTableFilters = () => clearCustomerDirectoryFilters(setTableState, true);
-  const clearDirectoryFilters = () => clearCustomerDirectoryFilters(setTableState);
 
   const directoryOptions = {
     sortDir,
@@ -1082,24 +900,6 @@ export default function CustomersPageV2() {
       overlays={
         <>
           {confirmDialog}
-          {/* Filters dialog */}
-          <CustomerFiltersDialog
-            showFilters={showFilters}
-            setShowFilters={setShowFilters}
-            isAdmin={isAdmin}
-            healthFilters={healthFilters}
-            setHealthFilters={setHealthFilters}
-            filterLastVisited={filterLastVisited}
-            setFilterLastVisited={setFilterLastVisited}
-            filterCards={filterCards}
-            setFilterCards={setFilterCards}
-            filterTier={filterTier}
-            setFilterTier={setFilterTier}
-            onClearFilters={clearDirectoryFilters}
-            compact={compactDirectory}
-            viewOptions={directoryOptions}
-          />
-
           {showAddModal && (
             <Suspense fallback={null}>
               <NewCustomerDialog
@@ -1134,15 +934,9 @@ export default function CustomersPageV2() {
         compact={compactDirectory}
         onAdd={isAdmin ? openAddCustomer : null}
         count={counts.toolbar}
-        isMobile={isMobile}
         search={search}
         onSearchChange={setSearch}
-        activeFilterCount={activeFilterCount}
-        filtersOpen={showFilters}
-        onFilter={() => setShowFilters(true)}
         {...directoryOptions}
-        onReset={resetTableFilters}
-        onClearFilters={clearDirectoryFilters}
       />
       {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
       {showSections && <CustomerSections value={section} onChange={chooseSection} />}

@@ -122,30 +122,8 @@ async function captureFailure(page, report, error) {
   });
 }
 
-async function openCustomerViewSection(page) {
-  let filtersDialog = page.getByRole("dialog", { name: "Filter customers", exact: true });
-  if (!(await filtersDialog.isVisible())) {
-    await page.getByRole("button", { name: "Filter customers" }).click();
-    await filtersDialog.waitFor();
-  }
-  const viewToggle = filtersDialog.getByRole("button", { name: "View", exact: true });
-  if (await viewToggle.getAttribute("aria-expanded") !== "true") {
-    await viewToggle.click();
-    assert.equal(await viewToggle.getAttribute("aria-expanded"), "true");
-  }
-  return filtersDialog;
-}
-
-async function closeCustomerFiltersIfOpen(page) {
-  const filtersDialog = page.getByRole("dialog", { name: "Filter customers", exact: true });
-  if (await filtersDialog.isVisible()) {
-    await filtersDialog.getByRole("button", { name: "Done", exact: true }).click();
-    await filtersDialog.waitFor({ state: "hidden" });
-  }
-}
-
-async function columns(page, report, label, optional, selector, container = null) {
-  const scope = container || page.getByRole("region", { name: `${label} controls`, exact: true });
+async function columns(page, report, label, optional, selector) {
+  const scope = page.getByRole("region", { name: `${label} controls`, exact: true });
   const trigger = scope.getByRole("button", { name: "Columns", exact: true });
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: `${label} columns`, exact: true });
@@ -181,33 +159,9 @@ async function exerciseCustomers(page, server, report) {
   await page.getByRole("button", { name: "Open Customer Example 001 customer profile", exact: true }).waitFor();
   await waitForFonts(page);
   await screenshot(page, report, "customers-toolbar");
-  async function checkControl(button, selected) {
-    await page.mouse.move(0, 0);
-    await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
-    const style = await button.evaluate((node) => {
-      const css = getComputedStyle(node);
-      return { color: css.color, fill: css.backgroundColor, height: node.offsetHeight };
-    });
-    assert.equal(style.color, "rgb(6, 90, 140)");
-    assert.equal(style.fill, selected ? "rgb(227, 245, 253)" : "rgb(255, 255, 255)");
-    if (report.width < 768) assert.ok(style.height >= 44);
-  }
-  const filter = page.getByRole("button", { name: "Filter customers" });
-  await checkControl(filter, false);
-  await filter.click();
-  const dialog = page.getByRole("dialog", { name: "Filter customers" });
-  const never = dialog.getByRole("button", { name: "Never", exact: true });
-  await never.click();
-  assert.equal(await never.getAttribute("aria-pressed"), "true");
-  await checkControl(never, true);
-  await dialog.getByRole("button", { name: "Done", exact: true }).click();
-  await checkControl(filter, true);
-  await page.getByRole("button", { name: report.width < 768 ? "Clear filters" : "Reset filters" }).click();
-  await checkControl(filter, false);
-  const compactViewDialog = report.width < 768 ? await openCustomerViewSection(page) : null;
+  assert.equal(await page.getByRole("button", { name: /filter customers/i }).count(), 0, "Search and the lists replace the Filters popup");
   report.geometry.push(await geometry(page, "Customers"));
-  await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]', compactViewDialog);
-  if (compactViewDialog) await closeCustomerFiltersIfOpen(page);
+  if (report.width >= 768) await columns(page, report, "Customers", "Property", '.customer-directory-table th[data-column="property"]');
   const customerPager = page.getByRole("navigation", { name: "Customers pagination", exact: true });
   await choosePageSize(page, report, customerPager, "25");
   await customerPager.getByText("Page 1 of 3", { exact: true }).waitFor();
@@ -227,12 +181,9 @@ async function exerciseCustomers(page, server, report) {
   if (report.width < 768) await customerSearch.fill("");
   else await page.getByRole("button", { name: "Reset filters", exact: true }).click();
   await page.getByRole("button", { name: "Open Customer Example 001 customer profile", exact: true }).waitFor();
-  const sortContainer = report.width < 768
-    ? await openCustomerViewSection(page)
-    : page.getByRole("region", { name: "Customers controls", exact: true });
-  const customerSort = sortContainer.getByRole("combobox", { name: "Customers sort", exact: true });
-  await customerSort.selectOption({ label: "Name Z–A" });
-  if (report.width < 768) await closeCustomerFiltersIfOpen(page);
+  // A phone has no sort or column control.
+  if (report.width < 768) return;
+  await page.getByRole("combobox", { name: "Customers sort", exact: true }).selectOption({ label: "Name Z–A" });
   await page.getByRole("button", { name: "Open Customer Example 055 customer profile", exact: true }).waitFor();
   assert.equal(report.customerQueries.at(-1).order, "desc");
 }

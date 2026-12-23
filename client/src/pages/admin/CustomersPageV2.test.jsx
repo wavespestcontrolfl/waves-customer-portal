@@ -126,7 +126,7 @@ function VerifiedDirectory({ remountable = false, role = 'admin' }) {
 }
 
 describe('CustomersPageV2 workflow state', () => {
-  it('keeps one phone toolbar through search, sort, clear filters and rotation without a second list read', async () => {
+  it('keeps one phone toolbar through search and rotation, with no Filters button without a second list read', async () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
@@ -141,34 +141,23 @@ describe('CustomersPageV2 workflow state', () => {
     expect(newCustomer).toHaveClass('ui-btn-primary', 'w-full');
     expect(newCustomer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(controls.queryByRole('button', { name: 'List options' })).toBeNull();
-    expect(controls.getByRole('button', { name: 'Filter customers' })).toHaveTextContent('Filters');
+    expect(screen.queryByRole('button', { name: /filter/i })).toBeNull();
     expect(controls.getByText('1 result')).toBeVisible();
     fireEvent.click(newCustomer);
     expect(await screen.findByRole('dialog', { name: 'New customer' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(controls.getByRole('button', { name: 'Filter customers' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    const viewToggle = dialog.getByRole('button', { name: 'View' });
-    expect(viewToggle).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(viewToggle);
-    expect(viewToggle).toHaveAttribute('aria-expanded', 'true');
-    expect(dialog.getByRole('button', { name: /Columns/ })).toBeVisible();
     expect(reads()).toHaveLength(1);
-    fireEvent.change(dialog.getByLabelText('Customers sort'), { target: { value: 'desc' } });
-    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
     field.focus();
     fireEvent.change(field, { target: { value: 'Avery' } });
     expect(field).toHaveFocus();
     expect(controls.queryByText('1 result')).toBeNull();
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
-    expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
     vi.stubGlobal('innerWidth', 1200);
     fireEvent(window, new Event('resize'));
     expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(screen.getAllByText('1 result')).toHaveLength(1);
-    expect(reads()).toHaveLength(3);
+    expect(reads()).toHaveLength(2);
   });
 
   it('gives a technician the same phone toolbar, without New customer or Duplicates', async () => {
@@ -177,54 +166,23 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory role="technician" /></MemoryRouter>);
     const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
     expect(await controls.findByText('1 result')).toBeVisible();
-    expect(controls.getByRole('button', { name: 'Filter customers' })).toHaveTextContent('Filters');
+    expect(screen.queryByRole('button', { name: /filter/i })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'New customer' })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Duplicates' })).toBeNull();
   });
 
-  it('clears the popup filters while preserving list, search and sort on compact phone, with no saved views in the filters View section', async () => {
-    vi.stubGlobal('innerWidth', 390);
+  it('ignores a sort and hidden columns saved on a wider screen, since a phone cannot change them', async () => {
+    const open = (width) => { vi.stubGlobal('innerWidth', width); return render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>); };
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
-    const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
-    render(
-      <MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk']}>
-        <VerifiedDirectory remountable />
-      </MemoryRouter>,
-    );
+    const last = () => String(fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?')).at(-1)[0]);
+    const wide = open(1200);
+    fireEvent.change(await screen.findByLabelText('Customers sort'), { target: { value: 'desc' } });
+    await waitFor(() => expect(last()).toContain('order=desc'));
+    wide.unmount();
+    open(390);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
-    const filterBtn = controls.getByRole('button', { name: 'Filter customers' });
-    expect(filterBtn).toHaveTextContent(/^Filters$/);
-    expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
-    expect(controls.getByText('1 result')).toBeVisible();
-
-    const field = controls.getByRole('searchbox', { name: 'Search' });
-    fireEvent.change(field, { target: { value: 'Avery' } });
-    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
-
-    fireEvent.click(filterBtn);
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'Gold' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'No card' }));
-    await waitFor(() => expect(filterBtn).toHaveTextContent('2'));
-    fireEvent.click(dialog.getByRole('button', { name: 'View' }));
-    expect(dialog.queryByRole('button', { name: 'Customers saved views' })).not.toBeInTheDocument();
-    fireEvent.change(dialog.getByLabelText('Customers sort'), { target: { value: 'desc' } });
-    await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-
-    fireEvent.click(controls.getByRole('button', { name: 'Clear filters' }));
-    await waitFor(() => {
-      const lastUrl = String(reads().at(-1)[0]);
-      expect(lastUrl).toContain('search=Avery');
-      expect(lastUrl).toContain('order=desc');
-      expect(lastUrl).not.toContain('tier=');
-      expect(lastUrl).not.toContain('cards=');
-    });
-    expect(field).toHaveValue('Avery');
-    expect(filterBtn).not.toHaveTextContent('2');
-    expect(controls.queryByRole('button', { name: 'Clear filters' })).toBeNull();
+    expect(last()).toContain('order=asc');
   });
 
   it('opens the directory next tick once and still debounces typing', async () => {
@@ -277,38 +235,26 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('button', { name: 'Call Avery Customer via Waves', hidden: true })).toBeInTheDocument();
   });
 
-  // Three filters read fields the server withholds from a technician (cards, status, balance): they would be
-  // empty or count as active and change nothing.
-  it.each(['/admin/customers', '/admin/customers?view=map'])('gives a technician no Map and no cards, status or balance filter at %s', async (entry) => {
+  it.each(['/admin/customers', '/admin/customers?view=map'])('gives a technician no Map, no lists and no status words at %s', async (entry) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Map', exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    expect(dialog.getByText('Last visited')).toBeInTheDocument();
-    expect(dialog.getByText('Tier')).toBeInTheDocument();
-    expect(dialog.queryByText('Cards on file')).not.toBeInTheDocument();
-    expect(dialog.queryByText('Status')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Filter customers' })).not.toBeInTheDocument();
     // Who owes money or is at risk is for the office: no lists and no status words for a technician.
     expect(screen.queryByRole('tablist', { name: 'Customer lists' })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => /searchStatus=|section=/.test(String(url)))).toBe(false);
   });
 
-  it('gives an admin the lists as one row and the cards filter in the popup, while hiding Map from the header', async () => {
+  it('gives an admin the lists as one row', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Map', exact: true })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    expect(dialog.getByText('Cards on file')).toBeInTheDocument();
-    expect(dialog.queryByText('Status')).not.toBeInTheDocument();
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
     const lists = within(screen.getByRole('tablist', { name: 'Customer lists' }));
-    expect(lists.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['All', 'Active', 'Leads', 'Owes', 'At risk', 'No house note', 'Past']);
+    expect(lists.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['All', 'Active', 'Leads', 'Owes', 'At risk', 'Past']);
     const last = () => new URL(String(fetch.mock.calls.filter(([u]) => String(u).includes('/admin/customers?')).at(-1)[0]), 'http://x').searchParams;
     expect(last().get('searchStatus')).toBe('1');
     expect(last().get('section')).toBeNull();
@@ -335,42 +281,6 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     await waitFor(() => expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue(''));
     expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('opens and leaves the No house note list when URL navigation adds or removes ?homeNotes=', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
-    function NavHarness() {
-      const navigate = useNavigate();
-      return (
-        <>
-          <button type="button" onClick={() => navigate('/admin/customers')}>Bare customers</button>
-          <CustomersPageV2 />
-        </>
-      );
-    }
-    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><NavHarness /></MemoryRouter>);
-    await waitFor(() => {
-      const urls = fetch.mock.calls.map(([u]) => String(u));
-      expect(urls.some((u) => u.includes('/admin/customers?') && u.includes('section=no_house_note'))).toBe(true);
-    });
-    const beforeNav = fetch.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
-    await waitFor(() => {
-      const laterUrls = fetch.mock.calls.slice(beforeNav).map(([u]) => String(u));
-      expect(laterUrls.some((u) => u.includes('/admin/customers?') && !u.includes('section='))).toBe(true);
-    });
-  });
-
-  it('hides House notes filter from technicians and ignores ?homeNotes= URL params for technicians', async () => {
-    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
-    render(<MemoryRouter initialEntries={['/admin/customers?homeNotes=missing']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    expect(dialog.queryByText('House notes')).not.toBeInTheDocument();
-    const urls = fetch.mock.calls.map(([u]) => String(u));
-    expect(urls.some((u) => /homeNotes=|section=/.test(u))).toBe(false);
   });
 
   // A search can match one of a customer's other homes; the server then sends it as matchedHomeAddress.
@@ -507,14 +417,8 @@ describe('CustomersPageV2 workflow state', () => {
     expect(requests.at(-1).get('section')).toBe('at_risk');
     fireEvent.click(screen.getByRole('button', { name: 'Bare customers' }));
     await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.change(dialog.getByLabelText('Health / churn risk'), { target: { value: 'low' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(requests.at(-1).get('healthRisk')).toBe('low'));
     fireEvent.click(screen.getByRole('button', { name: 'Risk history back' }));
     await waitFor(() => expect(requests.at(-1).get('section')).toBe('at_risk'));
-    expect(requests.at(-1).has('healthRisk')).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Risk history forward' }));
     await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
   });
@@ -615,7 +519,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(await screen.findByText(reviewedAddress)).toBeInTheDocument();
   });
 
-  it('shows recorded circular scores beside names and composes server filters with search and pagination', async () => {
+  it('shows recorded circular scores beside names and a search starts again at page one', async () => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
@@ -632,69 +536,7 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
     fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), { target: { value: 'Avery' } });
-    fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.change(dialog.getByLabelText('Health grade'), { target: { value: 'A' } });
-    fireEvent.change(dialog.getByLabelText('Health / churn risk'), { target: { value: 'low' } });
-    fireEvent.change(dialog.getByLabelText('Minimum health score'), { target: { value: '50' } });
-    const maximum = dialog.getByLabelText('Maximum health score');
-    fireEvent.change(maximum, { target: { value: '8' } });
-    expect(maximum).toHaveValue(8);
-    fireEvent.change(maximum, { target: { value: '80' } });
-    expect(maximum).toHaveValue(80);
-    fireEvent.change(dialog.getByLabelText('Minimum health score'), { target: { value: '0' } });
-    fireEvent.change(dialog.getByLabelText('Retention outcome, last 30 days'), { target: { value: 'saved' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', search: 'Avery', healthGrade: 'A', healthRisk: 'low', minHealthScore: '0', maxHealthScore: '80', retention: 'saved' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
-    fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
-    fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
-    expect(screen.getByLabelText('Health grade')).toHaveValue('A');
-    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }));
-    await waitFor(() => expect(requests.at(-1).has('healthGrade')).toBe(false));
-    expect(requests.at(-1).get('search')).toBe('Avery');
-    expect(requests.at(-1).has('retention')).toBe(false);
-  });
-
-  it('refetches page one when an unchanged filter or clear-all only resets pagination', async () => {
-    const requestedPages = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname !== '/api/admin/customers') return response({});
-      const requestedPage = Number(parsed.searchParams.get('page'));
-      requestedPages.push(requestedPage);
-      return response({
-        customers: [{
-          ...list.customers[0],
-          id: `page-${requestedPage}`,
-          firstName: `Page ${requestedPage}`,
-        }],
-        total: 200,
-        totalPages: 2,
-      });
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    let dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(within(dialog.getByRole('group', { name: 'Tier' })).getByRole('button', { name: 'Any' }));
-    await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
-    expect(requestedPages).toEqual([1, 2, 1]);
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    // On a phone the footer keeps the lowest 140 px clear (tab bar and Safari).
-    expect(dialog.getByRole('button', { name: 'Clear all' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
-    fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }));
-    await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
-    expect(requestedPages).toEqual([1, 2, 1, 2, 1]);
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', search: 'Avery', searchStatus: '1' }));
   });
 
   it.each(['?tableControls=0', '?customer360=overlay'])('opens the one list and the one record from an old rollback link (%s)', async (query) => {
@@ -764,52 +606,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(urls.filter((url) => url.includes('limit=500') || url.includes('/customers/intelligence'))).toEqual([]);
   });
 
-  it('shows every row the server returned for Last visited, even after 8 PM Eastern', async () => {
-    // 10 PM EDT on Oct 29 is already Oct 30 in UTC. A visit on Sep 29 is 30
-    // calendar days back (inside "30 days" for the server) but 31 elapsed UTC
-    // days, which the old browser re-filter used to drop.
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-10-30T02:00:00Z'));
-    try {
-      const requests = [];
-      vi.stubGlobal('fetch', vi.fn((url) => {
-        const parsed = new URL(String(url), 'http://fixture.invalid');
-        if (parsed.pathname !== '/api/admin/customers') return response({});
-        requests.push(parsed.searchParams);
-        const row = { ...list.customers[0], lastServiceDate: '2026-09-29', balanceOwed: 0, cardsOnFile: 0 };
-        return response({ ...list, customers: [row], total: 1, totalPages: 1 });
-      }));
-      render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-      await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-      fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
-      fireEvent.click(within(screen.getByRole('dialog', { name: 'Filter customers' })).getByRole('button', { name: '≤ 30 days' }));
-      await waitFor(() => expect(requests.at(-1).get('lastVisited')).toBe('30'));
-      fireEvent.click(within(screen.getByRole('dialog', { name: 'Filter customers' })).getByRole('button', { name: 'Done' }));
-      expect(await screen.findByRole('button', { name: 'Open Avery Customer customer profile' })).toBeInTheDocument();
-      expect(screen.queryByText('No customers found')).not.toBeInTheDocument();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('does not hide server-returned rows the old client re-filter rejected (balance and card filters)', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname !== '/api/admin/customers') return response({});
-      const row = { ...list.customers[0], balanceOwed: 0, cardsOnFile: 0 };
-      return response({ ...list, customers: [row], total: 1, totalPages: 1 });
-    }));
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'Has card' }));
-    await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('cards=has'))).toBe(true));
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-    expect(await screen.findByRole('button', { name: 'Open Avery Customer customer profile' })).toBeInTheDocument();
-    expect(screen.queryByText('No customers found')).not.toBeInTheDocument();
-  });
-
   it('clamps and refetches when a refresh removes the current final page', async () => {
     const pageRequests = [];
     let pageTwoReads = 0;
@@ -871,7 +667,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(pagination.getByRole('status')).not.toHaveTextContent('results');
   });
 
-  it('resets preview search and filters without clearing unrelated URL state', async () => {
+  it('resets the search without clearing unrelated URL state', async () => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
@@ -889,11 +685,7 @@ describe('CustomersPageV2 workflow state', () => {
     );
     const searchbox = await screen.findByRole('searchbox', { name: 'Customers search' });
     fireEvent.change(searchbox, { target: { value: 'Avery' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
-    const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'Gold' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ search: 'Avery', tier: 'Gold', page: '1' }));
+    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ search: 'Avery', page: '1' }));
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
 
@@ -903,7 +695,6 @@ describe('CustomersPageV2 workflow state', () => {
       expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', limit: '100' });
     });
     expect(requests.at(-1).has('search')).toBe(false);
-    expect(requests.at(-1).has('tier')).toBe(false);
     expect(screen.getByTestId('directory-url')).toHaveTextContent('fixture=1');
   });
 
