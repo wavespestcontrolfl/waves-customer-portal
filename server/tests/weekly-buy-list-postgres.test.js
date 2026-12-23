@@ -144,7 +144,7 @@ jest.setTimeout(60000);
 
   test('alerts are written on the connection the run was given: inside a caller\'s transaction they roll back with it', async () => {
     const list = await buildWeeklyBuyList({ knex: mockConn, now: NOW });
-    const key = `weekly-buy:${techId}:2026-12-07`;
+    const key = 'weekly-buy:all:2026-12-07';
     await expect(mockConn.transaction(async (trx) => {
       await runWeeklyBuyList({ knex: trx, list });
       expect(await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key])).toHaveLength(1); // visible to the caller's connection
@@ -155,19 +155,19 @@ jest.setTimeout(60000);
 
   test('the alert store: raise, rerun quietly, close when nothing is left, end last week', async () => {
     const list = await buildWeeklyBuyList({ knex: mockConn, now: NOW });
-    const key = `weekly-buy:${techId}:2026-12-07`;
+    const key = 'weekly-buy:all:2026-12-07';
     const rows = () => mockConn('notifications').whereRaw("metadata->>'dedupeKey' = ?", [key]);
-    expect((await runWeeklyBuyList({ knex: mockConn, list })).raised).toBeGreaterThanOrEqual(1);
+    expect((await runWeeklyBuyList({ knex: mockConn, list })).raised).toBe(1);
     const [row] = await rows();
-    expect(row.title).toBe("Inventory — buy Alex's supplies, week of Dec 7");
+    expect(row.title).toBe("Inventory — buy supplies, week of Dec 7");
     expect(row.done_at).toBeNull();
-    expect((await runWeeklyBuyList({ knex: mockConn, list })).unchanged).toBeGreaterThanOrEqual(1);
+    expect((await runWeeklyBuyList({ knex: mockConn, list })).unchanged).toBe(1);
     expect(await rows()).toHaveLength(1);
     // Last week's alert closes on this week's run.
     await mockConn('notifications').insert({ id: randomUUID(), recipient_type: 'admin', category: 'system', title: 'Old week', body: 'x', metadata: JSON.stringify({ dedupeKey: `weekly-buy:${techId}:2026-11-30` }) });
     const empty = { ...list, technicians: [], unassigned: { ...list.unassigned, items: [], warnings: [] } };
     const result = await runWeeklyBuyList({ knex: mockConn, list: empty });
-    expect(result.closed).toBe(3); // this week's two alerts (nothing short now) and last week's
+    expect(result.closed).toBe(2); // this week's alert (nothing short now) and last week's
     expect((await rows())[0].done_at).not.toBeNull();
     expect((await mockConn('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`weekly-buy:${techId}:2026-11-30`]))[0].done_at).not.toBeNull();
   });

@@ -394,27 +394,41 @@ function itemOf(l, cents) {
   };
 }
 
+function totalsOf(items) {
+  return {
+    estTotalCents: items.some((i) => i.estCostCents != null) ? items.reduce((sum, i) => sum + (i.estCostCents || 0), 0) : null,
+    // Lines to buy with no price (no price row, no readable pack, or bought by count): the total leaves them out.
+    unpricedLines: items.filter((i) => i.packs !== 0 && i.estCostCents == null).length,
+    // Priced lines whose row also carries a delivery or hazmat charge the estimate does not include.
+    shippingLines: items.filter((i) => i.plusShipping).length,
+  };
+}
+
+// One line of the low-stock part (low-stock-list.js), by the same packs and prices as the week's lines. A product with no
+// pack on its price row is bought in its catalog container, unpriced.
+function lowItem({ product, need, short, size }) {
+  let { packs, label } = packsFor(product, short);
+  if (packs == null && size?.isPack) {
+    packs = Math.max(1, Math.ceil(short / size.amountPerUnit - NOISE));
+    label = size.label;
+  }
+  return itemOf({ pid: product.id, product, need, short, packs, label, reasons: ['low_stock'] }, costCents(product, packs));
+}
+
 function groupEntry({ key, group, lines, notes, sharing, techs }) {
   const tech = key === UNASSIGNED ? null : techs.get(key);
   const items = [];
-  let total = 0;
   for (const l of lines.sort((a, b) => a.product.name.localeCompare(b.product.name))) {
     if (sharing.get(l.pid) > 1) notes.push(`${l.product.name}: one company count is shared by ${sharing.get(l.pid)} lists, given out by first visit.`);
     if (!(l.packs > 0 || (l.short > 0 && (l.product.hold || l.packs == null)))) continue;
-    const cents = costCents(l.product, l.packs);
-    total += cents || 0;
-    items.push(itemOf(l, cents));
+    items.push(itemOf(l, costCents(l.product, l.packs)));
   }
   return {
     technicianId: key === UNASSIGNED ? null : key,
     technicianName: tech?.name || (key === UNASSIGNED ? null : 'Technician'),
     supplyStore: tech?.supplyStore || null,
     items,
-    estTotalCents: items.some((i) => i.estCostCents != null) ? total : null,
-    // Lines to buy with no price (no price row, no readable pack, or bought by count): the total leaves them out.
-    unpricedLines: items.filter((i) => i.packs !== 0 && i.estCostCents == null).length,
-    // Priced lines whose row also carries a delivery or hazmat charge the estimate does not include.
-    shippingLines: items.filter((i) => i.plusShipping).length,
+    ...totalsOf(items),
     notes: [...new Set(notes)],
     warnings: [...WARNING_TEXT.filter(([read]) => read(group)).map(([read, text]) => text(read(group))), ...[...group.extra].sort()],
   };
@@ -688,6 +702,10 @@ async function readCatalog(knex, { ids, mixRows, now }) {
   return { products, onOrderProblems, onOrderUnsettled };
 }
 
+async function readPlanProducts({ knex = db, ids, now }) {
+  return (await inSnapshot(knex, (conn) => readCatalog(conn, { ids, mixRows: { matched: [] }, now }))).products;
+}
+
 // One consistent read: a read-only REPEATABLE READ transaction, so every statement sees the same moment. A caller
 // that already holds a transaction (the dry-run script, tests) keeps it; its own isolation applies.
 function inSnapshot(knex, read) {
@@ -786,5 +804,5 @@ async function readUpcomingDemand({ knex = db, now = new Date(), fromDate, toDat
 }
 
 module.exports = {
-  buildWeeklyBuyList, readUpcomingDemand, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
+  buildWeeklyBuyList, readUpcomingDemand, readPlanProducts, lowItem, totalsOf, weekBounds, deriveDemand, planGroups, toPlanProduct, findActiveDeal, readRecentDealEmails, withCompletionKind, UNASSIGNED, FORECAST_VISIT_LIMIT,
 };
