@@ -25,6 +25,8 @@ import {
   replayOfflineOnSite,
   queueOfflineOnSite,
 } from '../tech/offlineOnSite';
+import { stopDirectionsHref } from '../../lib/directionsHref';
+import { openExternalUrl } from '../../native/nativeLinks';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -151,10 +153,12 @@ async function sendOnSite(service, staffId) {
 // What the current stop's main button does on the way to it.
 export function stopStepsOf({ data, staffId, markEnRoute, onStatus, onRefresh }) {
   return {
-    // The tap itself opens Maps, unless a question has to be answered here first.
-    onGo: (service, event) => {
-      if (isBrowserOffline() || findOtherOpenOnSiteStop(data, service)) event.preventDefault();
-      return markEnRoute(service);
+    // The tap itself opens Maps, unless a question has to be answered here first: then the answer opens it.
+    onGo: async (service, event) => {
+      const asksFirst = isBrowserOffline() || findOtherOpenOnSiteStop(data, service);
+      if (asksFirst) event.preventDefault();
+      const marked = await markEnRoute(service);
+      if (asksFirst && marked && service.address) openExternalUrl(stopDirectionsHref(service));
     },
     onArrive: async (service) => {
       try {

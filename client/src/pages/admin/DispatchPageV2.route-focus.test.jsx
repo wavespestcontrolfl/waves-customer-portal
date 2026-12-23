@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import DispatchPageV2, { ScheduleFollowUps } from './DispatchPageV2';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -170,13 +170,26 @@ describe('Today on an office phone', () => {
     expect(statusWrites()).toEqual([['/admin/schedule/visit-1/status', 'en_route']]);
   });
 
-  it('asks before leaving a stop still on site, and opens no Maps until that is answered', async () => {
+  it('asks before leaving a stop still on site, and opens Maps only once the answer is yes', async () => {
+    const opened = [];
+    const onClick = (event) => { const link = event.target.closest('a[href*="maps"]'); if (link && !event.defaultPrevented) { opened.push(link.href); event.preventDefault(); } };
+    window.addEventListener('click', onClick);
     appointments = [{ ...NEXT, technicianId: 'staff-admin' },
       { ...ACTIVE_STOP, customerId: 'c2', customerName: 'Pat Open', address: '9 Elm St, Parrish', windowStart: '08:00', technicianId: null }];
     renderPage({ role: 'admin' });
     expect(fireEvent.click(await screen.findByRole('link', { name: 'Go' }))).toBe(false);
     expect(await screen.findByText(/still marked On site/)).toBeVisible();
     expect(statusWrites()).toEqual([]);
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByText(/still marked On site/)).toBeNull());
+    expect([statusWrites(), opened]).toEqual([[], []]);
+    await new Promise((resolve) => { setTimeout(resolve, 50); });
+    fireEvent.click(screen.getByRole('link', { name: 'Go' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getAllByRole('button').find((b) => b.textContent !== 'Cancel'));
+    await waitFor(() => expect(opened).toHaveLength(1));
+    expect(statusWrites()).toHaveLength(1);
+    expect(opened[0]).toContain('destination=');
+    window.removeEventListener('click', onClick);
   });
 
   it("opens the owner's day on their own stops, with everyone's one tap away", async () => {

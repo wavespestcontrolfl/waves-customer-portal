@@ -281,16 +281,17 @@ function streetOf(stop) {
     || shortAddress(stop.address) || stop.address || 'No address on file';
 }
 
-// What the list row said about payment, the rain, the drive and the products, now that the stop shows once.
+// What the list row said about payment, the rain, the drive and the products, now that the visit shows once. Another visit at the same door
+// keeps its own row, with its own actions.
 function PhoneStopFacts({ focus, services, onProtocol }) {
-  const { stop, members } = focus;
+  const { stop } = focus;
   const rain = stop.rainAtStop;
   return (
     <>
-      <div className="route-focus-tags">{members.map((s) => <VisitFactTags key={s.id} service={{ ...s, tier: null }} />)}</div>
+      <div className="route-focus-tags"><VisitFactTags service={{ ...stop, tier: null }} /></div>
       {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
-      <DriveLine service={members.find((s) => s.driveInShown) || stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
-      {members.map((s) => <DispatchReadinessStrip key={s.id} readiness={s.readiness} onOpen={onProtocol ? () => onProtocol(s) : null} className="mt-2" />)}
+      <DriveLine service={stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
+      <DispatchReadinessStrip readiness={stop.readiness} onOpen={onProtocol ? () => onProtocol(stop) : null} className="mt-2" />
     </>
   );
 }

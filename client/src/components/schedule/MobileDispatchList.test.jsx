@@ -39,7 +39,7 @@ it('the week list reports the totals of the week it shows', async () => {
 });
 
 describe('MobileDispatchList technician workflow', () => {
-  it('leaves out the stop the card above already shows, and keeps earlier hours and reminders', () => {
+  it('leaves out the visit the card above already shows, and keeps another at the same door, earlier hours and reminders', () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date('2026-12-18T11:30:00Z'));
@@ -47,10 +47,11 @@ describe('MobileDispatchList technician workflow', () => {
       const next = { ...SERVICE, technicianId: 'tech-1', technicianName: 'Alex Tech', scheduledDate: date,
         windowStart: '10:00', windowEnd: '11:00' };
       const later = { ...next, id: 'svc-2', customerName: 'Lee Later', windowStart: '11:00', windowEnd: '12:00' };
+      const sibling = { ...next, id: 'svc-same-door', serviceType: 'Mosquito' };
       const reminder = { id: 'r1', status: 'active', reminderDate: date, reminderTime: '09:00', title: 'Restock' };
-      const { container } = render(<MobileDispatchList mode="day" date={date} services={[later, next]} reminders={[reminder]}
-        compactDay routeFocus={{ members: [next] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
-      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-2']);
+      const { container } = render(<MobileDispatchList mode="day" date={date} services={[later, sibling, next]} reminders={[reminder]}
+        compactDay routeFocus={{ stop: next, members: [next, sibling] }} onOpenStopMenu={vi.fn()} onCreateSlot={vi.fn()} />);
+      expect([...container.querySelectorAll('[data-place-id]')].map((el) => el.dataset.placeId)).toEqual(['svc-same-door', 'svc-2']);
       const earlier = screen.getByText('Restock');
       expect(screen.getAllByText('Open')[0].compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     } finally {
@@ -1057,7 +1058,7 @@ it('renders consistent icons across compact visit buttons and uniform weight in 
         mode="day"
         date="2026-07-15"
         compactDay
-        routeFocus={{ members: [{ id: 'card-above' }] }}
+        routeFocus={{ stop: { id: 'card-above' } }}
         services={[svc]}
         canAssign
         onEdit={vi.fn()}

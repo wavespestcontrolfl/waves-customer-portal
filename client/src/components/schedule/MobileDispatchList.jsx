@@ -775,10 +775,10 @@ function DayTotals({ doneCount, leftCount, openHours, driveLabel }) {
   );
 }
 
-function DaySegmentHeader({ weekDay, dateStr, rainChance, featuredIds, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
+function DaySegmentHeader({ weekDay, dateStr, rainChance, featuredId, dayWeather, dayPlan, doneCount, leftCount, openHours, driveLabel }) {
   if (!weekDay) {
     return (
-      <header data-route-totals={Boolean(featuredIds)} className="schedule-status-header sticky top-0 z-10">
+      <header data-route-totals={Boolean(featuredId)} className="schedule-status-header sticky top-0 z-10">
         <ScheduleStatusTicker
           weather={dayWeather} plan={dayPlan}
           totals={{ doneCount, leftCount, openHoursCount: openHours.length, driveLabel }}
@@ -812,7 +812,7 @@ function DaySegmentHeader({ weekDay, dateStr, rainChance, featuredIds, dayWeathe
 
 function DaySegment({ dateStr, routeFocus, onlyTechId, compactDay, dayWeather = null, dayPlan, services, reminders, scheduleBlocks, dayDriveMinutes, onReminderStatusChange, onEditReminder, onReassignReminder, reminderBusyId, weekDay, rainChance, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians, canAssign = true, onOpenStopMenu, onRefresh, onCreateSlot, outTechIds, bookingHours }) {
   // The stop the card above the list already shows.
-  const featuredIds = useMemo(() => routeFocus?.members?.map((s) => s.id), [routeFocus]);
+  const featuredId = routeFocus?.stop?.id;
   // One person's day lists their stops; an open hour is still judged against every visit.
   const shown = useMemo(() => (services || []).filter((s) => !onlyTechId || String(s.technicianId ?? '') === onlyTechId), [services, onlyTechId]);
   const sorted = useMemo(() => sortByWindow(shown), [shown]);
@@ -851,8 +851,8 @@ function DaySegment({ dateStr, routeFocus, onlyTechId, compactDay, dayWeather = 
   );
   const displayRows = useMemo(
     () => interleaveMobileRows({ rows, sorted, reminders: displayReminders, dateStr, parseTime: parseHHMM })
-      .filter((entry) => entry.type === 'reminder' || !featuredIds?.includes(entry.item.svc?.id)),
-    [rows, sorted, displayReminders, dateStr, featuredIds],
+      .filter((entry) => entry.type === 'reminder' || !featuredId || entry.item.svc?.id !== featuredId),
+    [rows, sorted, displayReminders, dateStr, featuredId],
   );
   // The one tech free in that hour, if only one is.
   const soleFreeTech = (hour) => {
@@ -872,7 +872,7 @@ function DaySegment({ dateStr, routeFocus, onlyTechId, compactDay, dayWeather = 
   return (
     <section>
       <DaySegmentHeader
-        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} featuredIds={featuredIds} dayWeather={dayWeather} dayPlan={dayPlan}
+        weekDay={weekDay} dateStr={dateStr} rainChance={rainChance} featuredId={featuredId} dayWeather={dayWeather} dayPlan={dayPlan}
         doneCount={doneCount} leftCount={leftCount} openHours={openHours} driveLabel={driveLabel}
       />
       {displayRows.length === 0 ? (
@@ -880,7 +880,7 @@ function DaySegment({ dateStr, routeFocus, onlyTechId, compactDay, dayWeather = 
           className="text-ink-tertiary italic"
           style={{ padding: '14px', fontSize: 14 }}
         >
-          {featuredIds ? 'No other stops' : 'No appointments'}
+          {featuredId ? 'No other stops' : 'No appointments'}
         </div>
       ) : (
         displayRows.map((entry) => (
