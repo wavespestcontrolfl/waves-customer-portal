@@ -44,7 +44,7 @@ postgres('truck day', () => {
     const id = await insert('scheduled_services', {
       customer_id: customerId, property_id: propertyId, technician_id: technicianId, service_type: serviceType, scheduled_date: etDateString(now), window_start: '09:00:00', status,
     });
-    return { id, customerId };
+    return { id, customerId, propertyId };
   }
 
   beforeAll(() => {
@@ -113,6 +113,34 @@ postgres('truck day', () => {
     const inCommunity = await visit(sam, { neighborhoodId });
     expect(await missing()).toEqual([inCommunity.id]);
     await trx('neighborhood_access').insert({ neighborhood_id: neighborhoodId, access_type: 'keypad', code: '#5678', status: 'active', source: 'office' });
+    expect(await missing()).toEqual([]);
+  });
+
+  test('a code for another home or another visit is not a code for this one', async () => {
+    const missing = async () => (await truckDay({ technicianId: sam, conn: trx, now })).missingGateCodes;
+    const today = await visit(sam, { neighborhoodId: await community() });
+    const home = (label, primary) => insert('customer_properties', {
+      customer_id: today.customerId, label, occupancy_type: 'owner_occupied', is_primary: primary, address_line1: `${label} Synthetic Way`, city: 'Bradenton', zip: '34211', active: true, address_key: randomUUID(),
+    });
+    const otherHome = await home('300', false);
+    const code = (row) => insert('customer_access_codes', { customer_id: today.customerId, kind: 'neighborhood_gate', code: '#1234', life: 'standing', status: 'active', source_type: 'staff', value_hash: randomUUID(), ...row });
+    await code({ property_id: otherHome });
+    expect(await missing()).toEqual([today.id]);
+    const later = await insert('scheduled_services', { customer_id: today.customerId, property_id: today.propertyId, technician_id: alex, service_type: 'Quarterly Pest Control Service', scheduled_date: etDateString(now), window_start: '15:00:00', status: 'confirmed' });
+    await code({ property_id: today.propertyId, life: 'visit', scheduled_service_id: later });
+    expect(await missing()).toEqual([today.id]);
+    await code({ property_id: today.propertyId });
+    expect(await missing()).toEqual([]);
+  });
+
+  test('the profile code is the main home\'s; a second home needs its own', async () => {
+    const missing = async () => (await truckDay({ technicianId: sam, conn: trx, now })).missingGateCodes;
+    const today = await visit(sam, { neighborhoodId: await community() });
+    await trx('customer_properties').where({ id: today.propertyId }).update({ is_primary: false, label: 'Second' });
+    await insert('customer_properties', { customer_id: today.customerId, label: 'Main', occupancy_type: 'owner_occupied', is_primary: true, address_line1: '400 Synthetic Way', city: 'Bradenton', zip: '34211', active: true, address_key: randomUUID() });
+    await trx('property_preferences').insert({ customer_id: today.customerId, neighborhood_gate_code: '#1234' });
+    expect(await missing()).toEqual([today.id]);
+    await trx('property_preference_overrides').insert({ customer_id: today.customerId, property_id: today.propertyId, overrides: JSON.stringify({ neighborhood_gate_code: '#5678' }) });
     expect(await missing()).toEqual([]);
   });
 

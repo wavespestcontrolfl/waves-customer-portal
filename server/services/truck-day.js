@@ -10,6 +10,8 @@ const bouncie = require('./bouncie');
 const truckKit = require('./truck-kit');
 const communityGates = require('./community-gates');
 const { neighborhoodGateEntriesForVisits } = require('./neighborhood-access');
+const accessCodes = require('./access-code-capture');
+const { readEffectivePreferences } = require('./property-preferences-store');
 const { etDateString } = require('../utils/datetime-et');
 
 const DONE_STATUSES = ['completed', 'skipped', 'cancelled', 'canceled', 'no_show', 'rescheduled'];
@@ -51,28 +53,36 @@ async function gasByTechnician(technicianIds, { conn, now }) {
   return Object.fromEntries(rows.map((row) => [row.id, gasOf(byImei.get(String(row.bouncie_imei).trim()), now)]).filter(([, gas]) => gas));
 }
 
+// A gate code this visit's technician would be shown: one saved for this home, by the visit card's own two readers. A code
+// for another home, or for another visit, is none. A visit that moved while it was read answers next time, so it is not named.
+async function visitHasGateCode(visit, conn) {
+  const saved = await accessCodes.listForVisit(conn, { techRole: 'admin' }, visit.id);
+  if (!saved.ok || saved.codes.some((row) => row.kind === 'neighborhood_gate')) return true;
+  const { error, prefs, isSecondary, explicitOverrides } = await readEffectivePreferences(conn, visit.customer_id, visit.property_id || null);
+  return Boolean(error) || hasText((isSecondary ? explicitOverrides : prefs)?.neighborhood_gate_code);
+}
+
 /**
  * Visits whose way in is a keypad gate the office confirmed, with no code for
- * it anywhere: not in the neighborhood's list, not on the customer. A home
- * with no gate on file is not named, since nothing says it has one.
+ * it: not in the neighborhood's list, not saved for that home. A home with no
+ * gate on file is not named, since nothing says it has one.
  */
 async function visitsMissingGateCode(visits, conn = db) {
   const guidance = await communityGates.gateGuidanceForVisits(conn, visits);
   const behindKeypad = visits.filter((visit) => guidance.get(visit.id)?.entryGate?.accessKind === 'keypad');
   if (!behindKeypad.length) return [];
-  const customerIds = [...new Set(behindKeypad.map((visit) => visit.customer_id))];
-  const [entries, communityCodes, prefs, saved] = await Promise.all([
+  const [entries, communityCodes] = await Promise.all([
     neighborhoodGateEntriesForVisits(conn, behindKeypad),
     conn('neighborhood_access').whereIn('neighborhood_id', [...new Set(behindKeypad.map((visit) => guidance.get(visit.id).neighborhoodId))])
       .whereNot('status', 'retired').pluck('neighborhood_id'),
-    conn('property_preferences').whereIn('customer_id', customerIds).select('customer_id', 'neighborhood_gate_code'),
-    conn('customer_access_codes').whereIn('customer_id', customerIds).where({ kind: 'neighborhood_gate' }).whereIn('status', ['active', 'found']).pluck('customer_id'),
   ]);
-  const known = new Set([...saved, ...prefs.filter((row) => hasText(row.neighborhood_gate_code)).map((row) => row.customer_id)]);
   const communities = new Set(communityCodes);
-  return behindKeypad
-    .filter((visit) => !entries.has(visit.id) && !communities.has(guidance.get(visit.id).neighborhoodId) && !known.has(visit.customer_id))
-    .map((visit) => visit.id);
+  const missing = [];
+  for (const visit of behindKeypad) {
+    if (entries.has(visit.id) || communities.has(guidance.get(visit.id).neighborhoodId)) continue;
+    if (!await visitHasGateCode(visit, conn)) missing.push(visit.id);
+  }
+  return missing;
 }
 
 async function truckRow(truck, { conn, now }) {
