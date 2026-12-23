@@ -40,6 +40,7 @@ import { getAdminUser } from '../../lib/adminAuth';
 import { buildTimedGridReminders, mergeCallbackBlockReminders, parseReminderMinutes, reminderDurationMinutes } from './inlineReminders';
 import { TimeGridReminderBlock } from './InlineReminderCard';
 
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
 // A lane takes new work (a visit from another lane or the rail, a
@@ -1868,16 +1869,16 @@ export default function TimeGridDay({
         showScheduleSaveNotice(
           failed.length === results.length
             ? `Bulk reschedule failed for all ${results.length} appointments.`
-            : `Bulk reschedule partially completed: ${results.length - failed.length} moved, ${failed.length} failed. The schedule has been refreshed.`,
+            : `${results.length - failed.length} moved, ${failed.length} failed.`,
         );
       }
-      // Advisory schedule-overlap notes from the moves that committed —
-      // conflicts no longer block staff saves; say how many now stack.
-      const overlapCount = results.filter(
-        (result) => result.status === 'fulfilled' && Array.isArray(result.value?.warnings) && result.value.warnings.length,
-      ).length;
-      if (overlapCount > 0) {
-        showScheduleSaveNotice(`${overlapCount} moved visit(s) now overlap another appointment on the schedule — all are kept on the calendar.`);
+      // Advisory notes from the moves that committed (an overlap, the route
+      // check, a technician's day off): show the server's own words, one line
+      // per distinct warning.
+      const warned = results.map((result) => result.value?.warnings).filter((list) => Array.isArray(list) && list.length);
+      if (warned.length > 0) {
+        const texts = [...new Set(warned.flat())];
+        showScheduleSaveNotice([`Moved. ${plural(warned.length, 'visit has', 'visits have')} warnings:`, ...texts.slice(0, 8)].join('\n\n'));
       }
       clearSelection();
     } catch (err) {
@@ -1908,7 +1909,7 @@ export default function TimeGridDay({
         showScheduleSaveNotice(
           failed.length === results.length
             ? `Bulk unassign failed for all ${results.length} appointments.`
-            : `Bulk unassign partially completed: ${results.length - failed.length} unassigned, ${failed.length} failed. The schedule has been refreshed.`,
+            : `${results.length - failed.length} unassigned, ${failed.length} failed.`,
         );
       }
       clearSelection();
