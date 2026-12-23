@@ -825,14 +825,14 @@ means the field is legal on a primary OR a companion submission.
 
 | fact | label | type | applicability | when missing | also read by name in |
 |---|---|---|---|---|---|
-| `target_termite` | Target termite / WDO | select | both | required | — |
+| `target_termite` | Target termite / WDO | select | both | hidden | — |
 | `termite_evidence` | Evidence observed | chips | both | hidden | — |
 | `areas_treated` | Areas treated | chips | both | hidden | Areas treated (TYPED_AREA_FIELD_KEYS) (report-data.js) |
 | `treatment_method` | Treatment method | select | both | required | — |
 | `products_used` | Products used | textarea | both | required | — |
 | `percent_solution` | % solution | text | both | hidden | — |
 | `epa_registration` | EPA reg. no. | text | both | required | — |
-| `linear_feet_or_stations` | Linear feet / stations | textarea | both | required | — |
+| `linear_feet_or_stations` | Linear feet / stations | textarea | both | hidden | — |
 | `gallons_or_amount` | Gallons / amount applied | textarea | both | required | — |
 | `posted_notice` | Posted notice placed (exterior / perimeter applications) | select | both | required | — |
 | `followup_plan` | Follow-up / warranty plan | textarea | both | hidden | — |

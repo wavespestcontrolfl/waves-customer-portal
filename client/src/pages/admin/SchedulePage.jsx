@@ -152,6 +152,7 @@ import {
   isPercentDiscountType,
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
+import { normalizeApplicationMethod } from "@application-method";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -168,7 +169,6 @@ import {
   followTank,
   clearTankOnUnitChange,
   joinTankOnUnitChange,
-  normalizeApplicationMethod,
   resolveRatePrefill,
 } from "../../lib/product-rate-prefill";
 import FERTILIZER_EVIDENCE from "../../../../shared/tree-shrub-fertilizer-evidence.json";
@@ -8416,7 +8416,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null, onLawnS
           cardPending ? (
             <div style={{ padding: 40, textAlign: "center", color: D.muted, fontSize: 14 }}>Checking the amounts…</div>
           ) : (
-            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} onJobCard={() => setActiveSection("job_card")} />
+            <VisitProtocol key={jobCard.serviceId} card={jobCard} D={D} />
           )
         ) : loading ? (
           <div style={{ padding: 40, textAlign: "center", color: D.muted }}>

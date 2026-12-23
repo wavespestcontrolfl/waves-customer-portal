@@ -22,6 +22,7 @@
 const {
   TERMITE_LIQUID_DILUTION_METHODS,
   TERMITE_NON_DILUTION_METHODS,
+  TERMITE_NO_LENGTH_METHODS,
   TERMITE_PERIMETER_METHODS,
 } = require('../../shared/termite-treatment-methods.json');
 
@@ -1024,7 +1025,8 @@ const PROJECT_TYPES = {
       // is a liquid-dilution one.
       { key: 'percent_solution', label: '% solution', type: 'text', placeholder: 'e.g. 0.06%', requiredUnless: { field: 'treatment_method', values: TERMITE_NON_DILUTION_METHODS } },
       { key: 'epa_registration', label: 'EPA reg. no.', type: 'text', placeholder: 'e.g. 100-1503' },
-      { key: 'linear_feet_or_stations', label: 'Linear feet / stations', type: 'textarea' },
+      // Foam, spot, drilled and wood work has no run of soil to measure (owner 2026-12-23).
+      { key: 'linear_feet_or_stations', label: 'Linear feet / stations', type: 'textarea', requiredUnless: { field: 'treatment_method', values: TERMITE_NO_LENGTH_METHODS } },
       { key: 'gallons_or_amount', label: 'Gallons / amount applied', type: 'textarea' },
       // FS 482.2265 posted-notice duty on exterior/perimeter applications —
       // the report asserts field practice was followed (owner Q2 answer).
@@ -1536,6 +1538,7 @@ module.exports = {
   WDO_CONSTRUCTION_OPTIONS,
   TERMITE_LIQUID_DILUTION_METHODS,
   TERMITE_NON_DILUTION_METHODS,
+  TERMITE_NO_LENGTH_METHODS,
   TERMITE_PERIMETER_METHODS,
   getProjectType,
   isValidProjectType,

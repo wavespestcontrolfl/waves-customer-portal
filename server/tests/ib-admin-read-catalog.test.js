@@ -71,7 +71,9 @@ test('regenerating the catalog gives the committed file byte for byte', () => {
 test('the drift message names the stale endpoints, the reason and the one command', () => {
   const { victim, result: { output, excluded } } = getStaleFirstCatalog();
   expect(serialize(output)).not.toBe(fs.readFileSync(OUT_FILE, 'utf8'));
-  const message = catalogDriftMessage(excluded);
+  // Rows already waiting for a re-review are not this test's edit.
+  const waiting = new Set(getDefaultCatalog().excluded.review.map(item => item.endpoint));
+  const message = catalogDriftMessage({ ...excluded, review: excluded.review.filter(item => !waiting.has(item.endpoint)) });
   expect(message).toBe(`A reviewed Intelligence Bar read went stale because its code changed: ${victim} (the handler chain changed). `
     + 'Run `npm run ib:read-catalog` and commit the result: CI then passes, and the endpoint leaves the bar\'s read list until someone re-reviews it (server/services/intelligence-bar/README.md).');
 });
