@@ -25,7 +25,7 @@ function useDb(rows) {
   global.__scaleDb = (table) => {
     const ops = [];
     const b = {};
-    for (const m of ['distinct', 'where', 'andWhere', 'orWhere', 'whereIn', 'select', 'orderBy', 'join']) {
+    for (const m of ['distinct', 'where', 'andWhere', 'orWhere', 'whereIn', 'select', 'orderBy', 'join', 'limit']) {
       b[m] = (...args) => { ops.push([m, args]); if (typeof args[0] === 'function') args[0].call(b); return b; };
     }
     b.leftJoin = (name, on) => { ops.push(['leftJoin', [name]]); const j = { on: () => j, andOnVal: () => j }; if (typeof on === 'function') on.call(j); return b; };
@@ -95,7 +95,14 @@ describe('neighbor benchmarks', () => {
   });
 });
 
+test('customers without a score do not count toward a benchmark\'s minimum of 3', async () => {
+  const lawn = (id, overall) => ({ id, zip: '34202', grass_type: 'st_augustine', overall_score: overall, service_date: '2026-12-23' });
+  const inserts = useDb((table) => (table === 'customers as c' ? [lawn('c1', 70), lawn('c2', null), lawn('c3', null)] : []));
+  await analytics.computeNeighborhoodBenchmarks();
+  expect(inserts).toEqual([]);
+});
+
 test('a latest visit without a score gives no health signal from older scores', async () => {
   useDb((table) => (table === 'lawn_assessments' ? [visit('a', '2026-12-23', null), visit('a', '2026-11-01', 90), visit('a', '2026-09-01', 60)] : []));
-  expect(await analytics.getLawnHealthSignal('a')).toMatchObject({ signal: 'neutral', score: 0 });
+  expect(await analytics.getLawnHealthSignal('a')).toEqual({ signal: 'neutral', score: 0, reason: 'insufficient_data' });
 });

@@ -556,7 +556,8 @@ async function computeNeighborhoodBenchmarks() {
     // here matches the one getCustomerBenchmark() builds on the read path —
     // otherwise legacy profile-less customers can't retrieve their benchmark.
     const segments = {};
-    for (const c of customers) {
+    // Visits since 2026-12-22 carry no score: nothing to rank, and no customer toward the minimum of 3.
+    for (const c of customers.filter((row) => row.overall_score != null)) {
       const zip = c.zip || 'unknown';
       const grass = c.grass_type || normalizeGrassType(c.lawn_type) || 'unknown';
       // One segment per score scale: a scale-2 overall never ranks in a scale-1 pool.
@@ -571,8 +572,6 @@ async function computeNeighborhoodBenchmarks() {
       }
 
       segments[key].customers.add(c.id);
-      // Visits since 2026-12-22 carry no score: nothing to rank or compare.
-      if (c.overall_score == null) continue;
       segments[key].scores.push(c.overall_score);
 
       // Track per-customer first/last for improvement calc

@@ -5516,7 +5516,7 @@ router.get('/:lawnFastServiceId/lawn-fast/treatment-guide', async (req, res, nex
 // Starts the completion's lawn recommendation call before the Complete tap, so the completion does not wait on it (report
 // speed plan step 4, owner 2026-11-19). Answers 202 once the call is running; the answer stays in the server's memory and
 // the completion uses it only when the saved visit matches. Writes nothing, sends nothing; one paid model call unless an
-// answer for the same scores and products is already held. Dark behind GATE_LAWN_REC_PREPARE (404 {enabled:false} while
+// answer for the same observations and products is already held. Dark behind GATE_LAWN_REC_PREPARE (404 {enabled:false} while
 // off, nothing read). See services/lawn-fast-complete.js prepareLawnRecommendations.
 const PREPARE_RECOMMENDATIONS_STATUS = { invalid_assessment: 400, invalid_products: 400, not_found: 404, not_eligible: 409, not_confirmed: 409, not_usable: 409 };
 router.post('/:lawnFastServiceId/lawn-fast/prepare-recommendations', async (req, res, next) => {

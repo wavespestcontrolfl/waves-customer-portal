@@ -546,7 +546,7 @@ const guideCardOk = (card) => !!card && GUIDE_KINDS.includes(card.kind) && typeo
 const guideMatches = (state, assessmentId, planKey, nymphs) => state.for === assessmentId && state.plan === planKey && state.nymphs === nymphs;
 // `planKey` counts the plan re-reads the sheet rebuilt from (the rooted tick): an answer read for an earlier plan is never kept.
 // `weeds` are the weed keys the technician's note names (never its words). A changed set reads the guide again behind the
-// answer on screen: typing never puts the sheet on hold.
+// answer on screen, so typing never puts the sheet on hold; an answer for other weeds keeps every card but the weed one.
 function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 0, planKey = 0, idsRef = null, weeds = '' }) {
   const { confirmed: confirmedChinchNymphs } = useContext(ChinchNymphsContext);
   const [state, setState] = useState({ for: null, status: 'idle', guide: null, nymphs: false });
@@ -561,20 +561,21 @@ function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 
       .then((data) => {
         if (!active) return;
         if (data?.v === 1 && Array.isArray(data.cards)) {
-          setState({ for: assessmentId, status: 'answered', plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
+          setState({ for: assessmentId, status: 'answered', weeds, plan: planKey, nymphs: confirmedChinchNymphs, guide: { assessmentId, takeAllProductIds: Array.isArray(data.takeAllProductIds) ? data.takeAllProductIds : undefined, placeBlocked: freshPlaceBlocked(data), placeBlockedTypes: freshPlaceTypes(data), cards: data.cards.filter(guideCardOk), weedMix: freshWeedMix(data), chinch: freshChinch(data), blockedProductIds: Array.isArray(data.blockedProductIds) ? data.blockedProductIds : [], limitWarned: freshLimitWarned(data), unreadableProductIds: Array.isArray(data.unreadableProductIds) ? data.unreadableProductIds : [], unreadableNote: typeof data.unreadableNote === 'string' ? data.unreadableNote : '' } });
         } else failed();
       })
       .catch(() => { if (active) failed(); });
     return () => { active = false; };
   }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs, weeds]);
+  const guide = useMemo(() => (state.guide && state.weeds !== weeds ? { ...state.guide, cards: state.guide.cards.filter((card) => card.kind !== 'weeds') } : state.guide), [state, weeds]);
   if (!enabled || !assessmentId) return { guide: null, status: 'idle' };
   // An answer for an earlier plan or nymph confirmation is not shown while the new read is on its way: the guide is pending until it settles.
-  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide: state.guide, status: state.status } : { guide: null, status: 'pending' };
+  return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide, status: state.status } : { guide: null, status: 'pending' };
 }
 
 // GATE_LAWN_REC_PREPARE (the context's `recPrepare`; report speed plan step 4, owner 2026-11-19): once the sheet can be
 // completed, name the products on it to the server, so the completion's lawn recommendation call runs before the Complete
-// tap. The server keeps the answer in memory and the completion uses it only when the saved visit has the same scores and
+// tap. The server keeps the answer in memory and the completion uses it only when the saved visit has the same notes and
 // products; else it makes the call itself, as it always did. Sent again when the product list changes, each time after
 // the list has stood still for PREPARE_SETTLE_MS, and never while the sheet is locked (a completion is being sent). A
 // failed request shows nothing: only the head start is lost.

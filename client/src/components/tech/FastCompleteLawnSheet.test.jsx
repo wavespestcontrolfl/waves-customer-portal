@@ -2801,6 +2801,19 @@ describe('suggested from this lawn', () => {
     expect(guideCalls().map((call) => call.path.split('?')[1])).toEqual(['assessmentId=assessment-1', 'assessmentId=assessment-1&weeds=dollarweed']);
   });
 
+  test('a weed taken out of the note takes its card away, even when the new read fails; the other cards stay', async () => {
+    answer([CARDS.weeds(), CARDS.fungus()]);
+    await open();
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Dollarweed by the driveway' } });
+    await analyze();
+    await screen.findByText('Your note names dollarweed.');
+    guideAnswer = refusal(500, 'boom', 'Internal error');
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'No dollarweed' } });
+    await waitFor(() => expect(guideCalls()).toHaveLength(2));
+    expect(screen.queryByText('Your note names dollarweed.')).toBeNull();
+    expect(screen.getByText('Photos show minor fungus activity.')).toBeTruthy();
+  });
+
   test('a confirmed lawn with no findings says so in one line', async () => {
     answer([]);
     await open();

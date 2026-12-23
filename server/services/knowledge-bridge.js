@@ -708,7 +708,7 @@ Return a JSON object with:
 // nowhere, so no report, send or reader can see it. The completion's grounded
 // run takes it only when its own prompt, built from the saved rows and the
 // reference pages as they are then, has that same promptKey. A restart, another
-// instance, a changed score, a changed product list, a reference page changed
+// instance, a changed observation, a changed product list, a reference page changed
 // or withdrawn, or an answer older than 30 minutes all end in an ordinary call.
 // One assessment holds an answer for each prompt it asked (a product added and
 // then removed asks the first prompt again: no second call for it).

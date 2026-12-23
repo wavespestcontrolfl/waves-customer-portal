@@ -31,19 +31,28 @@ const DOUBT = new RegExp([
   /\b(?:last|previous|prior|next)\s+(?:visit|time|week|month|year|service)\b/, // another visit
   /\b(?:prevent\w*|pre-?\s?emerge\w*|barrier)\b|\bweed\s*-?\s*(?:control|spray|killer|eat|whack|wack|trimm|mix|treatment|product)/, // a product or tool
 ].map((part) => part.source).join('|'));
-const CLAUSE_END = /[.;:,!?\n]+|\bbut\b|\bhowever\b|\bexcept\b/;
+// A doubt covers the rest of its sentence, so "No dollarweed, crabgrass or sedge" and
+// "Last visit: clover" name nothing; "but" starts over.
+const SENTENCE_END = /[.;!?\n]+|\bbut\b|\bhowever\b|\bexcept\b/;
 // "Asked about dollarweed, none found": the next clause takes it back.
-const TAKEN_BACK = /^\s*(?:but\s+)?(?:none|not|nothing|gone|cleared|no longer|no sign|all (?:gone|dead|clear)|did(?:n['’]t| not))\b/;
+const TAKEN_BACK = /^\s*(?:none|not|nothing|gone|cleared|no longer|no sign|all (?:gone|dead|clear)|did(?:n['’]t| not))\b/;
+// Grasses the Weed spots products are not offered for: "Weeds: torpedograss" is not a weed-spot find.
+const NOT_OFFERED = /\b(?:goose|torpedo|cogon|guinea|vasey|bermuda|bahia)[\s-]?grass\b|\bbermuda\b|\bbahia\b/;
 
 function namedWeedKeys(note) {
+  const text = String(note || '').toLowerCase();
   const found = new Set();
-  const clauses = String(note || '').toLowerCase().split(CLAUSE_END);
-  clauses.forEach((clause, index) => {
-    if (DOUBT.test(clause) || TAKEN_BACK.test(clauses[index + 1] || '')) return;
-    for (const [key, , pattern] of WEEDS) if (pattern.test(clause)) found.add(key);
-  });
-  // A named weed says more than the bare word.
-  if (found.size > 1) found.delete('weeds');
+  for (const sentence of text.split(SENTENCE_END)) {
+    const clauses = sentence.split(/[,:]+/);
+    const doubtAt = clauses.findIndex((clause) => DOUBT.test(clause));
+    const sure = clauses.slice(0, doubtAt === -1 ? clauses.length : doubtAt);
+    sure.forEach((clause, index) => {
+      if (TAKEN_BACK.test(clauses[index + 1] || '')) return;
+      for (const [key, , pattern] of WEEDS) if (pattern.test(clause)) found.add(key);
+    });
+  }
+  // The bare word gives way to a named weed, and names nothing beside a grass left out above.
+  if (found.size > 1 || NOT_OFFERED.test(text)) found.delete('weeds');
   return WEEDS.map(([key]) => key).filter((key) => found.has(key));
 }
 

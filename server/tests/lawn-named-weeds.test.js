@@ -17,6 +17,8 @@ describe('namedWeedKeys: the weeds a technician names in the visit note', () => 
     ['Dollarweed is dead', 'Sedge gone', 'The seaweed smell is from the canal'],
     ['Crabgrass preventer applied', 'Dollarweed treated last visit', 'Dollarweed cleared'],
     ['Customer asked about dollarweed, none found', 'Dollar weed, not seen today', 'Torpedograss by the pond'],
+    ['No dollarweed, crabgrass or sedge', 'Last visit: clover', 'No weeds: dollarweed, sedge'],
+    ['Weeds: torpedograss', 'Goosegrass weeds only', 'Weeds are mostly bermuda'],
   ])('names nothing: %s / %s / %s', (...notes) => notes.forEach((note) => expect(namedWeedKeys(note)).toEqual([])));
 });
 
