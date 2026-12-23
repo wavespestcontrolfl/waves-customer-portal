@@ -19,6 +19,16 @@ import { everyoneElse, replyAddress } from "./replyAddress";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
+// What the AI wrote replaces the text in the box, so words typed before it can come back.
+function DraftLoaded({ draft: { check, replyId, typed }, editor }) {
+  return <>
+    <ActionFeedback className="mt-2">
+      AI draft loaded. {check?.length > 0 ? `Check before sending, not in this conversation or our records: ${check.join(", ")}.` : "Review and edit it before sending."}
+    </ActionFeedback>
+    {typed?.trim() && <Button className="mt-2" onClick={() => { editor.setReplyDraft(replyId, typed); editor.clearDraftResult(); }}>Undo AI draft</Button>}
+  </>;
+}
+
 function ReplyStatus({ email, editor }) {
   const attemptKey = `reply:${email.id}`, feedback = editor.sendFeedback.reply;
   return <>
@@ -26,7 +36,7 @@ function ReplyStatus({ email, editor }) {
     {feedback?.messageId === email.id && <ActionFeedback error={feedback.error} className="mt-2">{feedback.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={email.id} className="mt-2" />
     {editor.draftError?.messageId === email.id && <ActionFeedback error className="mt-2">Could not create an AI draft. Your text is still here.</ActionFeedback>}
-    {editor.draftResult && <ActionFeedback className="mt-2">AI draft loaded. Review and edit it before sending.</ActionFeedback>}
+    {editor.draftResult && <DraftLoaded draft={editor.draftResult} editor={editor} />}
   </>;
 }
 

@@ -499,4 +499,4 @@ async function assembleEmailReplyContext(email, options = {}) {
   };
 }
 
-module.exports = { assembleEmailReplyContext, LIMITS, VERSION };
+module.exports = { assembleEmailReplyContext, emailBody, LIMITS, VERSION };

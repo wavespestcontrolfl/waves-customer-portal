@@ -98,6 +98,28 @@ describe('draft_email_reply (email-tools.js)', () => {
     expect(mockCreate).not.toHaveBeenCalled();
   });
 
+  test('the AI reads an HTML-only email almost whole, with its subject, beside the company facts', async () => {
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, subject: 'Lawn quote', body_html: `<p>${'We have weeds. '.repeat(200)}</p><p>Can you treat the back yard?</p>` }] : []);
+    mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks.' }] });
+    await draftEmailReply('email-1', null, null, 'Be brief', []);
+    const { system, messages: [{ content }] } = mockCreate.mock.calls[0][0];
+    expect(content).toContain('SUBJECT: Lawn quote');
+    expect(content).toContain('Can you treat the back yard?');
+    expect(content).toContain('STAFF INSTRUCTIONS: Be brief');
+    expect(system).toContain('Never invent a price');
+    expect(system).toMatch(/COMPANY FACTS/i);
+  });
+
+  test('prices, days and times nobody mentioned are listed for the writer to check', async () => {
+    db.__rows = (q) => (q.sql.includes('from "emails"') ? [{ ...EMAIL, body_text: 'You quoted $45.00. Is December 29th at 10:00 AM fine, or Tuesday?' }] : []);
+    const answer = async (text) => {
+      mockCreate.mockResolvedValue({ content: [{ type: 'text', text }] });
+      return (await draftEmailReply('email-1', null, null, null, [])).check;
+    };
+    expect(await answer('Yes, $45.00 stands. See you Tuesday, Dec 29 at 10 am.')).toEqual([]);
+    expect(await answer('It is $39 a month. See you Friday, Jan 2 at 9am.')).toEqual(['$39', 'Jan 2', '9am']);
+  });
+
   test('a usable answer is not flagged', async () => {
     wire();
     mockCreate.mockResolvedValue({ content: [{ type: 'text', text: 'Thanks for reaching out — we will follow up shortly.' }] });

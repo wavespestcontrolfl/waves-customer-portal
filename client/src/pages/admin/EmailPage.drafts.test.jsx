@@ -596,6 +596,22 @@ describe("Email draft and navigation preservation", () => {
     expect(other).toBeEnabled();
   });
 
+  it("words typed before an AI draft can come back, and details nobody mentioned are named", async () => {
+    draftResponse = async () => response({ reply_draft: "It is $39 a month.", check: ["$39"] });
+    mount(); const reply = await open(a);
+    fireEvent.change(reply, { target: { value: "My own words" } });
+    fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+    expect(await screen.findByText(/Check before sending, not in this conversation or our records: \$39\./)).toBeInTheDocument();
+    expect(reply).toHaveValue("It is $39 a month.");
+    fireEvent.click(screen.getByRole("button", { name: "Undo AI draft" }));
+    expect(reply).toHaveValue("My own words");
+    expect(screen.queryByText(/AI draft loaded/)).toBeNull();
+    fireEvent.change(reply, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "AI draft" }));
+    expect(await screen.findByText(/AI draft loaded/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo AI draft" })).toBeNull();
+  });
+
   it("does not restore a discarded reply when an AI draft returns late", async () => {
     let finish;
     draftResponse = () => new Promise((resolve) => { finish = resolve; });
