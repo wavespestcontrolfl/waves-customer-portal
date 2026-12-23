@@ -17,7 +17,7 @@ it('counts grouped stops without labeling skipped members completed and opens th
   expect(screen.getByText(/0 of 2 stops complete · 3 services/)).toBeInTheDocument();
   expect(screen.getByText('Current visit')).toBeInTheDocument();
   expect(stopStatusLabel(stops[0])).toBe('mixed');
-  fireEvent.click(screen.getByRole('button', { name: 'Open visit' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Open' }));
   expect(onOpen).toHaveBeenCalledWith(stops[1]);
   expect(serviceWindowLabel({ windowStart: '13:00', windowEnd: '14:00' })).toBe('1:00 PM–2:00 PM');
 });
@@ -49,7 +49,7 @@ it('keeps a failed route distinct from an empty route and offers retry', () => {
   expect(screen.getByRole('alert')).toHaveTextContent('Route unavailable');
   expect(screen.queryByText('No stops scheduled today')).not.toBeInTheDocument();
   expect(screen.queryByText(/stops complete/)).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Retry route' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(onRetry).toHaveBeenCalledTimes(1);
 });
 

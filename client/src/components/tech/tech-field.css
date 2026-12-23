@@ -597,7 +597,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tech-sales-sheet .tf-sales-success { margin: auto; text-align: center; padding: 28px 16px; color: var(--tf-ink, #1b2c5b); }
 .tech-sales-sheet .tf-sales-check { font-size: 40px; line-height: 1; margin-bottom: 8px; color: var(--tf-ocean, #065a8c); }
 .tech-sales-sheet .tf-sales-done { font-size: 16px; font-weight: 700; }
-/* What waits for the technician, above the scoreboard and the schedule. Takes no space when nothing waits. */
+/* The technician's score and what waits for them, above their route. Takes no space when nothing waits. */
 .tf-landing-notices { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; background: transparent; }
 .tf-landing-notices:not(:empty) { padding: 12px 0 16px; }
 .tf-landing-notices > * { margin: 0 !important; }
@@ -614,10 +614,12 @@ html[data-keyboard-open] .tf-office-float { opacity: 0; pointer-events: none; }
 .tf-drawer-body > [aria-label="Office answered"] > .tf-button { margin-top: 12px; }
 .tf-ask-words { margin: 6px 0; color: var(--tf-ink); font-size: 18px; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* The alerts above the scoreboard, as one line that opens them. */
-.tf-notice-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; cursor: pointer; }
+/* The score, and the alerts, each as one line that opens them. */
+.tf-notice-line { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 14px; border: 1px solid var(--tf-line); border-radius: 14px; background: var(--tf-surface); color: var(--tf-ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; text-decoration: none; cursor: pointer; }
 .tf-notice-line > .tf-notice-late { color: var(--tfx-red); }
-.tf-notice-line > svg { width: 20px; height: 20px; margin-left: auto; color: var(--tf-muted); }
+.tf-notice-line > svg { flex-shrink: 0; width: 20px; height: 20px; color: var(--tf-muted); }
+.tf-notice-line > svg:last-child { margin-left: auto; }
+.tf-notice-line > .tf-score-reviews { color: var(--tf-muted); font-weight: 500; }
 .tf-notice-line[aria-expanded="true"] > svg { transform: rotate(180deg); }
 
 /* One layout for every technician alert (TechNoticeCards.jsx). */

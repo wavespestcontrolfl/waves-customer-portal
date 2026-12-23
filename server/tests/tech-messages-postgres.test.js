@@ -29,7 +29,8 @@ jest.mock('../services/call-bridge', () => ({ ...jest.requireActual('../services
 afterAll(async () => { if (!SKIP) await require('../models/db').destroy(); });
 
 maybeDescribe('a technician in Messages (live Postgres)', () => {
-  const RUN = randomUUID().slice(0, 8);
+  // Letters only: a tag of eight digits reads as a card number, and every text it is on is hidden as billing.
+  const RUN = randomUUID().slice(0, 8).replace(/\d/g, (digit) => 'ghijklmnop'[digit]);
   const made = []; // [table, id], removed newest first
   const at = {};
   let db;

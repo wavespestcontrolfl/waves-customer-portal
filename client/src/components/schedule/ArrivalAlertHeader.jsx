@@ -63,7 +63,7 @@ export function CustomerCallAction({ callAction, hidden = false }) {
 function PrimaryAlertButtons({ onQuickMove, onMessage, callAction, disabled }) {
   return (
     <div className="flex gap-2" data-testid="arrival-alert-primary-actions">
-      {onQuickMove && <button type="button" disabled={disabled} onClick={onQuickMove} className={BTN_PRIMARY} style={ALERT_BTN_STYLE}>Quick Move</button>}
+      {onQuickMove && <button type="button" disabled={disabled} onClick={onQuickMove} className={BTN_PRIMARY} style={ALERT_BTN_STYLE}>Move</button>}
       {onMessage && <button type="button" disabled={disabled} onClick={onMessage} className={BTN_SECONDARY} style={ALERT_BTN_STYLE}>Message</button>}
       {callAction?.canCall && (
         <button type="button" data-testid="arrival-alert-call-btn" onClick={callAction.onCall} disabled={disabled || callAction.busy}

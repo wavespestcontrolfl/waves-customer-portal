@@ -169,9 +169,9 @@ it('refreshes a rejected visit snapshot before another photo can be selected', a
   const input = screen.getByLabelText('Choose service photo');
   fireEvent.change(input, { target: { files: [new File(['one'], 'one.png', { type: 'image/png' })] } });
   await screen.findByText(/This visit changed since the photo was selected/);
-  expect(screen.getByRole('button', { name: /Add Photo/ })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Add \(/ })).toBeDisabled();
   await waitFor(() => expect(reads).toBe(2));
-  fireEvent.click(screen.getByRole('button', { name: 'Discard selected photo' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
   await waitFor(() => expect(input).toBeEnabled());
   fireEvent.change(input, { target: { files: [new File(['two'], 'two.png', { type: 'image/png' })] } });
   await waitFor(() => expect(writes).toHaveLength(2));
