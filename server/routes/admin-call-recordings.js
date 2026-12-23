@@ -73,8 +73,9 @@ async function ownsCall(req, callLogId) {
 }
 async function ownsProposal(req, proposalId) {
   if (!techPrivacyOn(req)) return true;
-  const card = await db('triage_items as t').join('call_log as cl', 'cl.id', 't.call_log_id').where('t.id', proposalId).first('cl.customer_id');
-  return Boolean(card?.customer_id) && require('../services/technician-visit-scope').technicianServicesCustomer(req, card.customer_id);
+  const card = await db('triage_items').where({ id: proposalId }).first('call_log_id');
+  const call = card?.call_log_id && await db('call_log').where({ id: card.call_log_id }).first('customer_id');
+  return Boolean(call?.customer_id) && require('../services/technician-visit-scope').technicianServicesCustomer(req, call.customer_id);
 }
 
 function maskSid(sid) {
