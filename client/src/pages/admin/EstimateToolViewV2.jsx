@@ -2157,6 +2157,15 @@ function hydratedTermitePlanFields(d) {
   return { termitePlan: d.result?.results?.tmBait?.plan || "quarterly" };
 }
 
+// A quote saved without a treatment depth reopens at the depth its trench line priced, not a new quote's 1 ft. A line with no depth
+// multiplier predates the depth price: 6 in, as the server replays it (trenchingRenewalSignalForReplay).
+function hydratedTrenchDepth({ inputs, result }) {
+  if (!inputs?.svcTrenching || inputs.trenchingDepthFt) return {};
+  const { items, specItems } = result?.oneTime || {};
+  const line = [items, specItems].flat().find((item) => item?.service === "trenching");
+  return { trenchingDepthFt: line?.trenchDepthPriceMultiplier ? String(Number(line.trenchDepthFt)) : "0.5" };
+}
+
 function savedRecurringAddonCount(opts, mqAddOns, inputs, field, flatMetaKey, nestedMetaKey) {
   const fromOpts = opts[field];
   if (fromOpts !== undefined && fromOpts !== null) return parsePositiveCount(fromOpts);
@@ -3110,7 +3119,7 @@ function EstimateToolViewV2({
           ...hydratedDraftServicePrefillFields(d),
           ...(d.inputs || {}),
           // Preserve legacy quarterly cadence on saved drafts that predate termitePlan.
-          ...hydratedTermitePlanFields(d),
+          ...hydratedTermitePlanFields(d), ...hydratedTrenchDepth(d),
           // Preserve legacy recurring mosquito add-on counts when reopening an older quote.
           ...hydratedRecurringMosquitoAddonFields(d),
           palmLabTestMode: hydratedPalmLabTestMode(d),
