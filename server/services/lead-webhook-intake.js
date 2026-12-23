@@ -117,6 +117,15 @@ async function resolveWalkupTech(techId, { database = db } = {}) {
   }
 }
 
+// The technician behind a form: the one whose code was scanned, else, on the walk-up page only, the one whose phone
+// texted this number the link. A scanned code always wins, also an unreadable one, one of someone who left, or an office
+// login's, which names nobody (the form then only says it came from a QR).
+async function resolveFormTech({ walkupCode, walkupTechId, formSource, utmMedium, rawPhone }, { database = db, receivedAt } = {}) {
+  if (walkupCode) return resolveWalkupTech(walkupTechId, { database });
+  if (formSource !== 'astro-walkup' || utmMedium === 'qr') return null;
+  return require('./walkup-link-text').technicianOfLinkText(normalizeLeadWebhookPhone(rawPhone)?.phoneFormatted, { database, receivedAt });
+}
+
 async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fallbackId, database = db }) {
   const isWalkup = Boolean(walkupTech) || String(utmSource || '').trim().toLowerCase() === 'tech_walkup';
   const sourceKey = leadSource?.source;
@@ -138,7 +147,7 @@ function walkupBellSource({ walkupTech, quiz, leadSource }) {
   if (qName) return qName;
   if (walkupTech) {
     const first = String(walkupTech.name || '').trim().split(/\s+/)[0] || 'tech';
-    return `Walk-up QR (${first})`;
+    return `${walkupTech.via === 'text' ? 'Texted quote link' : 'Walk-up QR'} (${first})`;
   }
   return leadSource.detail || leadSource.source;
 }
@@ -305,6 +314,7 @@ module.exports = {
   formatSmsUnavailableSentence,
   normalizeWalkupTechId,
   resolveWalkupTech,
+  resolveFormTech,
   resolveWalkupLeadSourceId,
   walkupBellSource,
   resolveLeadCityAndLocation,
