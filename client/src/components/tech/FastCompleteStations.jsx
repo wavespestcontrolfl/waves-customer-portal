@@ -17,18 +17,19 @@
 // The completion posts `termiteStations` as the full form does (an entry per
 // pinned station, `touched` on exceptions) and the typed station counts from
 // the one shared rule (lib/station-checks.js stationAutoCounts).
-// Adding, moving or retiring a station stays on the full form, and so does a
-// visit this section cannot judge: a registry that failed to load, no station
-// on record, or a station with no pin (hold: "Use the Full form").
+// "Edit map" adds, moves or retires a station (FastCompleteStationMap.jsx), and is
+// how a property with no station on record, or a station with no pin, is put right.
 // Scope: termite_bait_station and rodent_bait_station only; a rodent trap
 // check (rodent_trapping) keeps the full form, its setup and serviced rules
 // differ.
 import React, { useId, useState } from 'react';
-import { Button } from '../ui';
+import { ActionFeedback, Button } from '../ui';
 import { Chip } from './FastCompleteParts';
 import useStationRegistry, { registryHold } from '../../hooks/useStationRegistry';
 import useStationReadState from '../../hooks/useStationReadState';
 import useStationMarks from '../../hooks/useStationMarks';
+import useStationMapEdits from '../../hooks/useStationMapEdits';
+import StationMapEditor from './FastCompleteStationMap';
 import { READ_FAILED_MESSAGES, READ_VIEW, stationSummary } from '../../lib/station-read-state';
 import {
   rodentConsumptionHold, stationCheckEntry, stationSheetProgram, stationStatusLabel,
@@ -44,13 +45,23 @@ const settlement = (ok, detail, note) => (ok ? { type: 'readSucceeded', note } :
 // What a visit with no stations allows: nothing held.
 export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
+// The map on the visit step of a visit with no stations: none.
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, mapCard: () => null });
+// The map as the sheet uses it: whether it is open with edits to save (the sheet
+// waits, as for the tracer), and its card on the visit step.
+export const stationMapOf = (checks) => ({
+  stationMapOpen: checks.map.open,
+  mapCard: (locked) => <StationMapCard checks={checks} locked={locked} />,
+});
+
 // The station state for one visit, composed from the registry (the property's
 // stations), the note's read (a state machine) and the tech's marks. `enabled` is
 // the schedule's routing (service.stationsFlow); off, every part answers as absent.
 export function useStationChecks({ service, request, enabled = false, note = '' }) {
+  const serviceId = service?.id;
   const program = enabled ? stationSheetProgram(service?.typedType) : null;
   const active = enabled && program != null;
-  const { registry, registryRef, reload } = useStationRegistry({ serviceId: service?.id, request, program, active });
+  const { registry, registryRef, reload } = useStationRegistry({ serviceId, request, program, active });
   const read = useStationReadState(note);
   const marks = useStationMarks({ program, registry, registryRef });
   // The property's stations changed under the sheet (the server said so while
@@ -64,7 +75,9 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     reload();
   };
 
-  const hold = active ? registryHold(registry) : '';
+  const map = useStationMapEdits({ serviceId, request, program, registry, onRosterChanged: rosterChanged, onMoved: reload });
+
+  const hold = active ? registryHold(registry, map.open) : '';
   const ready = active && registry.state === 'ready' && !hold;
   const pinned = registry.stations.filter((station) => station.pinned);
   const view = READ_VIEW[read.status];
@@ -100,6 +113,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     hold,
     pinned,
     marks: marks.marks,
+    map,
     readStatus: read.status,
     byHand: read.status === 'hand',
     // The card shows before a report exists when the read failed or was done by hand.
@@ -208,6 +222,46 @@ function ReadActions({ checks, view, locked }) {
   );
 }
 
+// The way into the map, or the map itself. Nothing while there is no image to draw on.
+function StationMapPart({ checks, locked }) {
+  const { map, state } = checks;
+  if (state !== 'ready' || !map.image) return null;
+  if (map.open) return <StationMapEditor map={map} locked={locked} />;
+  return (
+    <>
+      {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}
+      <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={map.start}>
+        {map.stations.length ? 'Edit map' : 'Add stations'}
+      </Button>
+    </>
+  );
+}
+
+const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
+  ? <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Load the stations again</Button>
+  : null);
+
+// The stations before the report: how many are on the map, what stops the sheet, and
+// the map. Their statuses come with the report (StationCard).
+export function StationMapCard({ checks, locked = false }) {
+  const titleId = useId();
+  if (!checks?.active) return null;
+  const count = checks.pinned.length;
+  const warn = checks.hold && checks.state !== 'loading';
+  return (
+    <section className="tech-visit-card" aria-labelledby={titleId}>
+      <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
+      {!checks.map.open && (
+        <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">
+          {checks.hold || `${count} station${count === 1 ? '' : 's'} on the map`}
+        </p>
+      )}
+      <LoadAgain checks={checks} locked={locked} />
+      <StationMapPart checks={checks} locked={locked} />
+    </section>
+  );
+}
+
 // The stations card: "N stations, all OK" (said only when the stations are
 // known), a chip for each exception (tap to change it), and "Flag a station".
 // Rendered by the report step whenever present; `shown` is whether the report is
@@ -227,13 +281,12 @@ export function StationCard({ checks, locked = false, shown = true }) {
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">Bait stations</h3>
-      <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">{summary}</p>
-      {checks.state === 'failed' && (
-        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Load the stations again</Button>
-      )}
+      {!checks.map.open && <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">{summary}</p>}
+      <LoadAgain checks={checks} locked={locked} />
       {usable && flagged.length > 0 && <FlaggedStations checks={checks} flagged={flagged} locked={locked} />}
       {usable && <ReadActions checks={checks} view={view} locked={locked} />}
       {usable && <FlagPicker checks={checks} unflagged={unflagged} locked={locked} />}
+      <StationMapPart checks={checks} locked={locked} />
     </section>
   );
 }
