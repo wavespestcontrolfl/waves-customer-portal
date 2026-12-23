@@ -24,6 +24,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { renderRequiredSmsTemplate } = require('./sms-template-renderer');
 const visitRuns = require('./lawn-visit-runs');
 const { resolvePropertyCoordinates } = require('./property-coordinates');
+const { withoutScoreSentences } = require('./service-report/report-without-scores');
 
 // Structured-output contract for the photo-quality gate (llm/call.js
 // jsonSchema). The weighted score and the usable flag decide the verdict.
@@ -274,6 +275,13 @@ async function runBeforeSend(beforeSend) {
   if (beforeSend) return beforeSend();
 }
 
+// The saved between-visit tip, without any sentence that quotes a score.
+function customerTipOf(assessment) {
+  let recs = assessment.recommendations;
+  try { recs = typeof recs === 'string' ? JSON.parse(recs) : recs; } catch { return ''; }
+  return recs?.customerTip ? withoutScoreSentences(String(recs.customerTip)).trim() : '';
+}
+
 const LawnIntelligence = {
 
   fetchFawnWeather,
@@ -297,52 +305,12 @@ const LawnIntelligence = {
     return weather;
   },
 
-  // ── 7. Assessment score parts (shared) ──────────────────────
-  // Overall score + delta vs the previous confirmed assessment + customer tip.
-  // Shared by the completion-time report SMS (score folded into the single
-  // service-report text) and the legacy standalone notification below.
-  async computeAssessmentScoreParts(assessment) {
-    if (!assessment) return { overall: 0, delta: null, deltaStr: '', tip: '' };
-    const scoreOf = (a) => a.overall_score || Math.round(
-      (a.turf_density + a.weed_suppression + a.fungus_control +
-        (a.color_health || 0) + (a.thatch_level || 0)) / 5
-    );
-    // Get previous assessment for delta
-    const propertyHistoryEnabled = require('../config/feature-gates').gateEnvValue('GATE_LAWN_PROPERTY_HISTORY');
-    const scopedHistory = propertyHistoryEnabled ? await require('./lawn-assessment-history').historyForAssessment(assessment, { knex: db }) : null;
-    if (propertyHistoryEnabled) {
-      if (!scopedHistory.current) return { overall: 0, delta: null, deltaStr: '', tip: '' };
-      assessment = scopedHistory.current;
-    }
-    const overall = (propertyHistoryEnabled ? scopedHistory.progress.score : scoreOf(assessment)) ?? 0;
-    const previous = propertyHistoryEnabled ? scopedHistory.previous : await db('lawn_assessments')
-      .where({ customer_id: assessment.customer_id, confirmed_by_tech: true })
-      .where('service_date', '<', assessment.service_date)
-      .orderBy('service_date', 'desc')
-      .first();
-    const delta = propertyHistoryEnabled ? scopedHistory.progress.previousDelta : previous ? overall - scoreOf(previous) : null;
-
-    // Parse recommendations for customer tip
-    let tip = '';
-    try {
-      const recs = typeof assessment.recommendations === 'string'
-        ? JSON.parse(assessment.recommendations) : assessment.recommendations;
-      tip = recs?.customerTip ? String(recs.customerTip).trim() : '';
-    } catch {}
-
-    const deltaStr = delta != null && delta !== 0
-      ? `, ${delta > 0 ? 'up' : 'down'} ${Math.abs(delta)} from last visit` : '';
-    return { overall, delta, deltaStr, tip };
-  },
-
   // ── 7b. Assessment notification (legacy standalone) ─────────
-  // SUPERSEDED, twice over: the lawn score was folded into the single
-  // completion service-report SMS, and that fold-in was itself retired
-  // 2026-08-01 (owner ruling — the completion text is a short link to the
-  // report; the score lives ON the report). Still sent for STANDALONE
-  // assessments only (service_id null — no completion text ever follows), by
-  // the confirm route and by delivery recovery (lawn-visit-delivery.js); never
-  // for a service-linked assessment. options.beforeSend runs right before the
+  // The completion text is a short link to the report (owner 2026-08-01), so
+  // this is sent for STANDALONE assessments only (service_id null — no
+  // completion text ever follows), by the confirm route and by delivery
+  // recovery (lawn-visit-delivery.js); never for a service-linked assessment.
+  // It names no score (owner 2026-12-22). options.beforeSend runs right before the
   // claim and at the provider handoff; recovery passes its lease/copy check
   // so provider preparation cannot outlive ownership and still send.
   async sendAssessmentNotification(assessmentId, { beforeSend, scheduledSmsLogId } = {}) {
@@ -357,15 +325,11 @@ const LawnIntelligence = {
       const customer = await db('customers').where({ id: assessment.customer_id }).first();
       if (!customer) return null;
 
-      const { overall, deltaStr, tip: customerTip } =
-        await LawnIntelligence.computeAssessmentScoreParts(assessment);
-      const tip = customerTip ? `\nTip: ${customerTip}` : '';
+      const customerTip = customerTipOf(assessment);
 
       const smsMessage = await renderRequiredSmsTemplate('lawn_health_report_ready', {
         first_name: customer.first_name || 'there',
-        overall_score: String(overall),
-        delta_line: deltaStr,
-        tip_line: tip,
+        tip_line: customerTip ? `\nTip: ${customerTip}` : '',
         portal_url: 'portal.wavespestcontrol.com',
       }, {
         workflow: 'lawn_health_report_ready',
@@ -384,7 +348,7 @@ const LawnIntelligence = {
       const NotificationDispatcher = require('./notification-dispatcher');
       const result = await NotificationDispatcher.notify(customer.id, 'service_complete', {
         smsMessage,
-        emailSubject: `Your Lawn Health Report — Score: ${overall}/100`,
+        emailSubject: 'Your Lawn Health Report',
         emailBody: smsMessage,
         ...(beforeSend ? {
           preSendCheck: async () => {
@@ -431,16 +395,6 @@ const LawnIntelligence = {
       // A replay must retain provider evidence even when its local settlement
       // write fails. Its queue row can settle without sending a second copy.
       return scheduledSmsLogId ? dispatchResult : null;
-    }
-  },
-
-  // ── Get customer's percentile in their neighborhood ─────────
-  async getCustomerPercentile(customerId) {
-    try {
-      return await assessmentAnalytics().getCustomerBenchmark(customerId);
-    } catch (err) {
-      logger.error(`[lawn-intel] getCustomerPercentile failed: ${err.message}`);
-      return null;
     }
   },
 

@@ -398,7 +398,7 @@ async function executeExpandedTool(toolName, input, contextCustomerId, context =
       if (!customerId) return { error: 'customer_id required' };
 
       const assessments = await db('lawn_assessments')
-        .where({ customer_id: customerId })
+        .where({ customer_id: customerId, confirmed_by_tech: true })
         .orderBy('service_date', 'asc');
 
       if (!assessments.length) {
