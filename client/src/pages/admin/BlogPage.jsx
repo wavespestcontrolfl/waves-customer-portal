@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PostList from "./blog/PostList";
+import { PostBasics, PostContent } from "./blog/PostDetails";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -26,8 +27,6 @@ const D = {
   teal: "var(--waves-ocean, #065a8c)",
   green: "var(--waves-ring-quality, #047857)",
   amber: "var(--waves-tint-warn-ink, #92400e)",
-  amberBg: "var(--waves-tint-warn-bg, #fffbeb)",
-  amberBorder: "var(--waves-tint-warn-border, #fde68a)",
   red: "var(--waves-ring-alert, #c8312f)",
   redBg: "var(--waves-tint-alert-bg, #fef2f2)",
   redBorder: "var(--waves-tint-alert-border, #fecaca)",
@@ -186,11 +185,6 @@ function Card({ children, style }) {
   );
 }
 
-function seoColor(score) {
-  if (!score) return D.muted;
-  return score < 50 ? D.red : D.text;
-}
-
 // =========================================================================
 // POST EDITOR / DETAIL VIEW
 // =========================================================================
@@ -243,6 +237,7 @@ function PostEditor({ post, onBack, onUpdate }) {
     return Number.isNaN(d.getTime()) ? "" : d.toISOString().slice(0, 10);
   };
 
+  const patch = (fields) => setEditing((prev) => ({ ...prev, ...fields }));
   const toggleServiceArea = (city) => {
     const next = serviceAreaTags.includes(city)
       ? serviceAreaTags.filter((c) => c !== city)
@@ -461,241 +456,7 @@ function PostEditor({ post, onBack, onUpdate }) {
       >
         {"←"} Back
       </button>
-      {/* Header */}
-      <Card>
-        {" "}
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          {" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Title
-            </label>{" "}
-            <input
-              value={editing.title || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({ ...prev, title: e.target.value }))
-              }
-              style={{
-                width: "100%",
-                padding: "10px 12px",
-                borderRadius: 8,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.heading,
-                fontSize: 15,
-                fontWeight: 500,
-              }}
-            />{" "}
-          </div>{" "}
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: isMobile
-                ? "repeat(2, 1fr)"
-                : "1fr 1fr 1fr 1fr",
-              gap: 10,
-            }}
-          >
-            {" "}
-            <div>
-              {" "}
-              <label
-                style={{
-                  fontSize: 14,
-                  color: D.muted,
-                  display: "block",
-                  marginBottom: 4,
-                }}
-              >
-                Keyword
-              </label>{" "}
-              <input
-                value={editing.keyword || ""}
-                onChange={(e) =>
-                  setEditing((prev) => ({ ...prev, keyword: e.target.value }))
-                }
-                style={{
-                  width: "100%",
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  border: `1px solid ${D.border}`,
-                  background: D.bg,
-                  color: D.text,
-                  fontSize: 14,
-                }}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label
-                style={{
-                  fontSize: 14,
-                  color: D.muted,
-                  display: "block",
-                  marginBottom: 4,
-                }}
-              >
-                City
-              </label>{" "}
-              <input
-                value={editing.city || ""}
-                readOnly
-                style={{
-                  width: "100%",
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  border: `1px solid ${D.border}`,
-                  background: D.bg,
-                  color: D.muted,
-                  fontSize: 14,
-                }}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label
-                style={{
-                  fontSize: 14,
-                  color: D.muted,
-                  display: "block",
-                  marginBottom: 4,
-                }}
-              >
-                Tag
-              </label>{" "}
-              <select
-                value={editing.tag || ""}
-                onChange={(e) =>
-                  setEditing((prev) => ({ ...prev, tag: e.target.value }))
-                }
-                style={{
-                  width: "100%",
-                  padding: "6px 10px",
-                  borderRadius: 6,
-                  border: `1px solid ${D.border}`,
-                  background: D.bg,
-                  color: D.text,
-                  fontSize: 14,
-                  cursor: "pointer",
-                }}
-              >
-                {" "}
-                <option value="">Select tag...</option>
-                {[
-                  "Ants",
-                  "Bed Bugs",
-                  "Cockroaches",
-                  "Fleas",
-                  "Flying Insects",
-                  "Insects",
-                  "Lawn Care",
-                  "Lawn Pests",
-                  "Mosquitoes",
-                  "Pest Control",
-                  "Rodents",
-                  "Spiders",
-                  "Termites",
-                ].map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label
-                style={{
-                  fontSize: 14,
-                  color: D.muted,
-                  display: "block",
-                  marginBottom: 4,
-                }}
-              >
-                Status
-              </label>{" "}
-              <div
-                style={{
-                  padding: "6px 10px",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                  fontSize: 14,
-                  color: D.text,
-                  textTransform: "uppercase",
-                  letterSpacing: "0.06em",
-                }}
-              >
-                <span
-                  aria-hidden="true"
-                  data-qa="blog-status-dot"
-                  style={{
-                    width: 5,
-                    height: 5,
-                    boxSizing: "border-box",
-                    borderRadius: "50%",
-                    border: `1px solid ${D.text}`,
-                  }}
-                />
-                {editing.status}
-              </div>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label
-              style={{
-                fontSize: 14,
-                color: D.muted,
-                display: "block",
-                marginBottom: 4,
-              }}
-            >
-              Meta Description
-            </label>{" "}
-            <input
-              value={editing.meta_description || ""}
-              onChange={(e) =>
-                setEditing((prev) => ({
-                  ...prev,
-                  meta_description: e.target.value,
-                }))
-              }
-              style={{
-                width: "100%",
-                padding: "6px 10px",
-                borderRadius: 6,
-                border: `1px solid ${D.border}`,
-                background: D.bg,
-                color: D.text,
-                fontSize: 14,
-              }}
-            />{" "}
-            <div
-              style={{
-                fontSize: 14,
-                color:
-                  (editing.meta_description || "").length > 0 &&
-                  ((editing.meta_description || "").length < 115 ||
-                    (editing.meta_description || "").length > 160)
-                    ? D.red
-                    : D.muted,
-                marginTop: 2,
-              }}
-            >
-              {(editing.meta_description || "").length}/115-160 chars
-            </div>{" "}
-          </div>{" "}
-        </div>{" "}
-      </Card>
+      <PostBasics post={editing} onChange={patch} />
       {/* v2 Byline + Taxonomy — drives the Astro frontmatter */}
       <Card>
         {" "}
@@ -1035,129 +796,7 @@ function PostEditor({ post, onBack, onUpdate }) {
           </div>
         </div>{" "}
       </Card>
-      {/* Content */}
-      <Card>
-        {" "}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            marginBottom: 12,
-          }}
-        >
-          {" "}
-          <div style={{ fontSize: 15, fontWeight: 500, color: D.heading }}>
-            Content
-          </div>{" "}
-        </div>
-        {/* Featured Image */}
-        <div style={{ marginBottom: 12 }}>
-          {" "}
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              marginBottom: 6,
-            }}
-          >
-            {" "}
-            <label style={{ fontSize: 14, color: D.muted }}>
-              Featured Image
-            </label>{" "}
-          </div>
-          {editing.featured_image_url ? (
-            <img
-              src={editing.featured_image_url}
-              alt="Featured"
-              style={{
-                width: "100%",
-                maxHeight: 300,
-                objectFit: "cover",
-                borderRadius: 10,
-                border: `1px solid ${D.border}`,
-              }}
-            />
-          ) : (
-            <div
-              style={{
-                padding: "16px 14px",
-                borderRadius: 10,
-                background: D.amberBg,
-                border: `1px solid ${D.amberBorder}`,
-                color: D.amber,
-                fontSize: 14,
-                lineHeight: 1.5,
-              }}
-            >
-              No hero image on file. Attach a real field photo or licensed pest photo in a site PR.
-            </div>
-          )}
-        </div>
-        {editing.content ? (
-          <textarea
-            value={editing.content}
-            onChange={(e) =>
-              setEditing((prev) => ({ ...prev, content: e.target.value }))
-            }
-            style={{
-              width: "100%",
-              minHeight: 400,
-              padding: 16,
-              borderRadius: 8,
-              border: `1px solid ${D.border}`,
-              background: D.bg,
-              color: D.text,
-              fontSize: 14,
-              lineHeight: 1.7,
-              fontFamily: "'Roboto', Arial, sans-serif",
-              resize: "vertical",
-            }}
-          />
-        ) : (
-          <div
-            style={{
-              padding: 40,
-              textAlign: "center",
-              color: D.muted,
-              fontSize: 14,
-            }}
-          >
-            No content yet. New posts come from Autopilot; this one has no body
-            to edit or publish.
-          </div>
-        )}
-        {editing.content && (
-          <div
-            style={{
-              display: "flex",
-              gap: 16,
-              marginTop: 8,
-              fontSize: 14,
-              color: D.muted,
-            }}
-          >
-            {" "}
-            <span>
-              {(editing.content || "").split(/\s+/).filter(Boolean).length}{" "}
-              words
-            </span>{" "}
-            <span>
-              {Math.ceil(
-                (editing.content || "").split(/\s+/).filter(Boolean).length /
-                  250,
-              )}{" "}
-              min read
-            </span>
-            {editing.seo_score != null && (
-              <span style={{ color: seoColor(editing.seo_score) }}>
-                SEO: {editing.seo_score}/100
-              </span>
-            )}
-          </div>
-        )}
-      </Card>
+      <PostContent post={editing} onChange={patch} />
       {/* Optimization Suggestions */}
       {optimization && !optimization.parse_error && (
         <Card>
