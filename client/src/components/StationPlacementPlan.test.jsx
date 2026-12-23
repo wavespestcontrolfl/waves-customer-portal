@@ -76,14 +76,22 @@ describe('termite station placement plan on the marking map', () => {
     expect(spots()).toHaveLength(0);
   });
 
-  it('shows nothing when the plan is off or the program is rodent', async () => {
+  it('suggests 4 rodent stations and never shows the termite gap line', async () => {
+    const onAdd = vi.fn();
+    render(<Harness program="rodent" onAdd={onAdd} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'All 4 are in where shown' }));
+    expect(onAdd).toHaveBeenCalledTimes(4);
+    expect(screen.queryByText(/Longest gap/)).toBeNull();
+  });
+
+  it('shows nothing when the plan is off or the map is for traps', async () => {
     adminFetch.mockResolvedValue({ available: false, reason: 'disabled' });
     const { unmount } = render(<Harness />);
     await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: /are in where shown/ })).toBeNull();
     unmount();
     adminFetch.mockClear();
-    render(<Harness program="rodent" />);
+    render(<Harness program="trapping" />);
     expect(adminFetch).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-// Suggested termite station spots on the marking map
+// Suggested termite and rodent station spots on the marking map
 // (GATE_STATION_PLACEMENT_PLAN). A spot is only a suggestion: it becomes a
 // station when the technician taps it or says all of them are in, so a visit
 // never records a check for a station nobody installed.
@@ -7,14 +7,14 @@ import { adminFetch } from '../utils/admin-fetch';
 import { buildStationPlan, longestGapFt, openSpots } from '../lib/stationPlacement';
 import { STATION_FRAME_H, STATION_FRAME_W, findNearestPin } from './stationPinGeometry';
 
-// No outline, the gate off, or not a termite map: the map works as before.
+// No outline, the gate off, or not a bait station map: the map works as before.
 const NO_PLAN = Object.freeze({ spots: [], gapFt: null, takeAt: () => false });
 
 export function useStationPlacementPlan({ map, program, stations, maxStations, disabled, onAddStation }) {
   const [outline, setOutline] = useState(null);
   const { lat, lng } = map?.image?.center || {};
   const zoom = map?.image?.zoom;
-  const wanted = program === 'termite' && Number.isFinite(lat) && Number.isFinite(lng) && Number.isFinite(zoom);
+  const wanted = ['termite', 'rodent'].includes(program) && [lat, lng, zoom].every(Number.isFinite);
   useEffect(() => {
     setOutline(null);
     if (!wanted) return undefined;
@@ -25,7 +25,7 @@ export function useStationPlacementPlan({ map, program, stations, maxStations, d
     return () => { cancelled = true; };
   }, [wanted, lat, lng, zoom]);
 
-  const plan = useMemo(() => buildStationPlan(outline), [outline]);
+  const plan = useMemo(() => buildStationPlan(outline, program), [outline, program]);
   if (!plan) return NO_PLAN;
   const shapes = stations.map((station) => station.shape).filter(Boolean);
   // A property with stations on record is already placed: check its gaps, suggest nothing.
@@ -36,7 +36,8 @@ export function useStationPlacementPlan({ map, program, stations, maxStations, d
     placed: shapes.length,
     total: shapes.length + spots.length,
     maxSpacingFt: plan.maxSpacingFt,
-    gapFt: shapes.length === stations.length ? longestGapFt(plan, shapes) : null,
+    // Only the termite label sets a maximum gap.
+    gapFt: plan.maxSpacingFt && shapes.length === stations.length ? longestGapFt(plan, shapes) : null,
     // The suggested spot under a tap, unless a real pin is closer.
     takeAt: (pt, opts) => {
       const candidates = [
@@ -85,7 +86,7 @@ export function StationPlanBar({ plan, dark }) {
   return (
     <div style={{ marginTop: 8 }}>
       <div role="status" style={{ fontSize: 14, color: ink }}>
-        {`${plan.placed} of ${plan.total} stations in. Tap a dashed spot once its station is in the ground, then drag it if you used another spot.`}
+        {`${plan.placed} of ${plan.total} stations in. Tap a dashed spot once its station is in place, then drag it if you used another spot.`}
       </div>
       <button
         type="button"

@@ -43,6 +43,30 @@ describe('station placement plan', () => {
     expect(buildStationPlan(outline(HOME, { feetPerNormX: FX * 6, feetPerNormY: FY * 6 }))).toBeNull();
   });
 
+  it('puts 4 rodent stations at the corners of the house, against the wall, with no gap limit', () => {
+    const plan = buildStationPlan(outline(HOME), 'rodent');
+    expect(plan.spots).toHaveLength(4);
+    expect(plan.maxSpacingFt).toBeNull();
+    [[0, 0], [62, 0], [62, 34], [0, 42]].forEach(([x, y]) => {
+      expect(Math.min(...plan.spots.map((s) => Math.hypot(feet(s)[0] - x, feet(s)[1] - y)))).toBeLessThan(1.5);
+    });
+    // The size of the house does not change the count.
+    const small = [[0, 0], [30, 0], [30, 25], [0, 25], [0, 0]];
+    const large = [[0, 0], [90, 0], [90, 70], [0, 70], [0, 0]];
+    [small, large].forEach((home) => expect(buildStationPlan(outline(home), 'rodent').spots).toHaveLength(4));
+  });
+
+  it('finds 4 separate corners on a house at any angle', () => {
+    for (let deg = 0; deg < 180; deg += 5) {
+      const a = (deg * Math.PI) / 180;
+      const turned = HOME.map(([x, y]) => [31 + (x - 31) * Math.cos(a) - (y - 21) * Math.sin(a), 31 + (x - 31) * Math.sin(a) + (y - 21) * Math.cos(a)]);
+      const { spots } = buildStationPlan(outline(turned), 'rodent');
+      spots.forEach((s, i) => spots.slice(i + 1).forEach((o) => {
+        expect(Math.hypot((s.cx - o.cx) * FX, (s.cy - o.cy) * FY)).toBeGreaterThan(20);
+      }));
+    }
+  });
+
   it('reports a gap over the maximum when a station is removed or moved away', () => {
     const plan = buildStationPlan(outline(HOME));
     expect(longestGapFt(plan, plan.spots.slice(1))).toBeGreaterThan(35);

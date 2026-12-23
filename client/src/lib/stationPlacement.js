@@ -1,11 +1,13 @@
-// Where the termite stations go: suggested spots on a ring around the building
-// outline, and the longest gap between the stations actually marked. Pure
+// Where the bait stations go: suggested spots on a ring around the building
+// outline, and for termite the longest gap between the stations actually marked. Pure
 // geometry in feet; the outline and its limits come from
 // GET /admin/dispatch/maps/station-outline (server/services/station-outline.js).
 
 // Stations sit out from the wall, so spacing is measured on this outer ring.
 // Measured on the wall itself, a 20 ft plan leaves gaps over 20 ft.
 const RING_OFFSET_FT = 3;
+// Rodent boxes sit against the wall, where rats run.
+const RODENT_OFFSET_FT = 1;
 // Jogs smaller than this are drawn straight, so the ring cannot fold on itself.
 const SIMPLIFY_FT = 3;
 // More than this is not a house (a condo block, a wrong building): no plan.
@@ -36,7 +38,7 @@ const signedArea = (ring) => ring.reduce((sum, p, i) => {
   return sum + (p.x * q.y - q.x * p.y) / 2;
 }, 0);
 
-function offsetRing(ring) {
+function offsetRing(ring, offsetFt) {
   const out = signedArea(ring) > 0 ? 1 : -1;
   const normals = ring.map((p, i) => {
     const q = ring[(i + 1) % ring.length];
@@ -47,7 +49,7 @@ function offsetRing(ring) {
     const a = normals[(i + ring.length - 1) % ring.length];
     const b = normals[i];
     // Miter join, limited so a sharp corner cannot throw a station far out.
-    const k = RING_OFFSET_FT / Math.max(0.5, 1 + a.x * b.x + a.y * b.y);
+    const k = offsetFt / Math.max(0.5, 1 + a.x * b.x + a.y * b.y);
     return { x: p.x + (a.x + b.x) * k, y: p.y + (a.y + b.y) * k };
   });
 }
@@ -80,23 +82,39 @@ function positionOn({ edges }, p) {
 
 const wallDistance = (ring, p) => Math.min(...ring.map((a, i) => nearestOnSegment(p, a, ring[(i + 1) % ring.length]).d));
 
+// The house's four outer corners, squared to its longest wall so a home that sits
+// at an angle on the lot still gets its own corners.
+function cornerSpots(ring) {
+  const wall = walk(ring).edges.reduce((a, b) => (b.length > a.length ? b : a));
+  const ux = (wall.b.x - wall.a.x) / wall.length;
+  const uy = (wall.b.y - wall.a.y) / wall.length;
+  const reach = (p, [along, across]) => along * (p.x * ux + p.y * uy) + across * (p.y * ux - p.x * uy);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+    .map((corner) => ring.reduce((best, p) => (reach(p, corner) > reach(best, corner) ? p : best)));
+}
+
+const evenSpots = (path, count) => Array.from({ length: count }, (_, i) => pointAt(path, (path.length * i) / count));
+
 // The plan for one outline, or null when it cannot be trusted (then the
 // technician marks the stations by hand, as without a plan).
-export function buildStationPlan(outline) {
+export function buildStationPlan(outline, program = 'termite') {
   if (!outline?.available || !(outline.feetPerNormX > 0) || !(outline.feetPerNormY > 0)) return null;
   const toFeet = (p) => ({ x: p.x * outline.feetPerNormX, y: p.y * outline.feetPerNormY });
   const building = outline.points.map(toFeet);
   const wall = simplify(building);
   if (wall.length < 4) return null;
-  const path = walk(offsetRing(wall));
+  const rodent = program === 'rodent';
+  const offsetFt = rodent ? RODENT_OFFSET_FT : RING_OFFSET_FT;
+  const ring = offsetRing(wall, offsetFt);
+  const path = walk(ring);
   const count = Math.max(outline.minStations, Math.ceil(path.length / outline.maxSpacingFt));
   if (count > MAX_SUGGESTED) return null;
-  const feet = Array.from({ length: count }, (_, i) => pointAt(path, (path.length * i) / count));
+  const feet = rodent ? cornerSpots(ring) : evenSpots(path, count);
   const spots = feet.map((p) => ({ cx: p.x / outline.feetPerNormX, cy: p.y / outline.feetPerNormY }));
   // A spot off the photo or against the building means the outline folded.
   const usable = spots.every((s) => s.cx > 0 && s.cx < 1 && s.cy > 0 && s.cy < 1)
-    && feet.every((p) => wallDistance(building, p) > RING_OFFSET_FT / 2);
-  return usable ? { spots, path, toFeet, maxSpacingFt: outline.maxSpacingFt } : null;
+    && feet.every((p) => wallDistance(building, p) > offsetFt / 2);
+  return usable ? { spots, path, toFeet, maxSpacingFt: rodent ? null : outline.maxSpacingFt } : null;
 }
 
 const stationFeet = (plan, shape) => plan.toFeet({ x: shape.cx, y: shape.cy });

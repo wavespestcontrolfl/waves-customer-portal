@@ -1,6 +1,6 @@
 'use strict';
 
-// Building outline for the termite station placement plan (GATE_STATION_PLACEMENT_PLAN):
+// Building outline for the bait station placement plan (GATE_STATION_PLACEMENT_PLAN):
 // the free public footprint around a point, in the same 0..1 frame as the
 // property-map satellite image, with the feet each axis covers. The client
 // (client/src/lib/stationPlacement.js) places the suggested spots and measures
