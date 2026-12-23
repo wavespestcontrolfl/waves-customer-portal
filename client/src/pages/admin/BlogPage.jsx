@@ -9,6 +9,8 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import PostList from "./blog/PostList";
 import PostByline from "./blog/PostByline";
+import PostSuggestions from "./blog/PostSuggestions";
+import PostPending from "./blog/PostPending";
 import { PostBasics, PostContent } from "./blog/PostDetails";
 import { EditorActions, PublishPanel } from "./blog/PostPublish";
 
@@ -33,46 +35,10 @@ const D = {
   orange: "var(--waves-ring-reports, #b45309)",
   text: "var(--text-primary, #1b2c5b)",
   muted: "var(--text-secondary, #475569)",
-  white: "var(--surface-primary, #ffffff)",
-  purple: "var(--waves-ocean, #065a8c)",
   heading: "var(--waves-navy, #1b2c5b)",
-  inputBorder: "var(--border-strong, #bfd2e2)",
-  gold: "var(--waves-gold, #ffd700)",
-  goldBorder: "var(--waves-gold-border, #e0bd00)",
-  goldInk: "var(--waves-gold-ink, #04395e)",
-  ice: "var(--waves-ice, #e3f5fd)",
-  iceBorder: "var(--waves-ice-border, #b8e3fa)",
 };
-const btnAction = { padding: "10px 18px", minHeight: 44, borderRadius: 10, border: `1px solid ${D.goldBorder}`, background: D.gold, color: D.goldInk, fontSize: 14, fontWeight: 600, cursor: "pointer" };
-const btnQuiet = { padding: "8px 14px", minHeight: 44, borderRadius: 10, border: "1px solid transparent", background: "transparent", color: D.muted, fontSize: 14, fontWeight: 500, cursor: "pointer" };
-const btnChoice = (active) => ({ padding: "6px 14px", minHeight: 44, borderRadius: 10, fontSize: 14, fontWeight: active ? 600 : 500, cursor: "pointer", border: `1px solid ${active ? D.iceBorder : D.inputBorder}`, background: active ? D.ice : D.card, color: D.teal });
 const MONO = "'JetBrains Mono', monospace";
 const HUB_BLOG_TARGET_SITES = ["wavespestcontrol.com"];
-const BLOG_TOKEN_STYLES = `
-  .admin-blog-token-scope button {
-    font-weight: 500;
-    font-size: 14px;
-  }
-  .admin-blog-token-scope button:disabled { opacity: 0.55; cursor: not-allowed; }
-  .admin-blog-token-scope .admin-blog-generate:disabled {
-    border-color: ${D.border} !important;
-    background: ${D.bg} !important;
-    color: ${D.text} !important;
-  }
-  @media (max-width: 639px) {
-    .admin-blog-token-scope button,
-    .admin-blog-token-scope input,
-    .admin-blog-token-scope select {
-      min-height: 44px;
-    }
-  }
-`;
-const TOKEN_SCOPED_TABS = new Set(["audit"]);
-
-function blogTokenScopeClass(tab) {
-  return TOKEN_SCOPED_TABS.has(tab) ? "admin-blog-token-scope" : undefined;
-}
-
 async function parseAdminResponse(response) {
   const text = await response.text();
   let data = {};
@@ -168,7 +134,7 @@ const toArray = (v) => {
   return [];
 };
 
-function PostEditor({ post, onBack, onUpdate }) {
+function PostEditor({ post, onUpdate }) {
   const { ask, dialog, inform } = useAdminDialogs();
   const [editing, setEditing] = useState(post);
   const [astroPublishing, setAstroPublishing] = useState(false);
@@ -404,13 +370,6 @@ function PostEditor({ post, onBack, onUpdate }) {
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {dialog}
-      {" "}
-      <button
-        onClick={onBack}
-        style={{ ...btnQuiet, alignSelf: "flex-start" }}
-      >
-        {"←"} Back
-      </button>
       <PostBasics post={editing} onChange={patch} />
       <PostByline
         post={editing}
@@ -420,141 +379,7 @@ function PostEditor({ post, onBack, onUpdate }) {
         onChange={patch}
       />
       <PostContent post={editing} onChange={patch} />
-      {/* Optimization Suggestions */}
-      {optimization && !optimization.parse_error && (
-        <Card>
-          {" "}
-          <div
-            style={{
-              fontSize: 15,
-              fontWeight: 500,
-              color: D.amber,
-              marginBottom: 12,
-            }}
-          >
-            Optimization Suggestions
-          </div>
-          {optimization.suggested_title && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                Suggested Title
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.heading }}>
-                {optimization.suggested_title}
-              </div>{" "}
-            </div>
-          )}
-          {optimization.suggested_meta && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                Suggested Meta
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.text }}>
-                {optimization.suggested_meta}
-              </div>{" "}
-            </div>
-          )}
-          {optimization.suggested_keyword && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted }}>
-                Suggested Keyword
-              </div>{" "}
-              <div style={{ fontSize: 14, color: D.teal }}>
-                {optimization.suggested_keyword}
-              </div>{" "}
-            </div>
-          )}
-          {(optimization.seo_improvements || []).length > 0 && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                SEO Improvements
-              </div>
-              {optimization.seo_improvements.map((s, i) => (
-                <div
-                  key={i}
-                  style={{ fontSize: 14, color: D.text, marginBottom: 2 }}
-                >
-                  {"•"} {s}
-                </div>
-              ))}
-            </div>
-          )}
-          {(optimization.missing_internal_links || []).length > 0 && (
-            <div
-              style={{
-                padding: "8px 12px",
-                background: D.bg,
-                borderRadius: 6,
-                marginBottom: 8,
-              }}
-            >
-              {" "}
-              <div style={{ fontSize: 14, color: D.muted, marginBottom: 4 }}>
-                Add Internal Links
-              </div>
-              {optimization.missing_internal_links.map((l, i) => (
-                <div
-                  key={i}
-                  style={{ fontSize: 14, color: D.text, marginBottom: 2 }}
-                >
-                  "<span style={{ color: D.teal }}>{l.anchor_text}</span>" →{" "}
-                  {l.url}
-                </div>
-              ))}
-            </div>
-          )}
-          {optimization.estimated_new_score && (
-            <div
-              style={{
-                fontSize: 14,
-                color: D.green,
-                marginTop: 8,
-                fontWeight: 500,
-              }}
-            >
-              Estimated new SEO score: {optimization.estimated_new_score}/100
-            </div>
-          )}
-          <button
-            onClick={applyOptimization}
-            style={{ ...btnAction, marginTop: 12 }}
-          >
-            Apply Meta + Keyword to Draft
-          </button>{" "}
-        </Card>
-      )}
+      <PostSuggestions suggestions={optimization} onApply={applyOptimization} />
       {/* Astro publish state + actions */}
       {editing.content && (
         <PublishPanel
@@ -997,6 +822,12 @@ const LEGACY_POST_TAB = {
   ideas: "draft",
 };
 
+const statusSections = (counts) =>
+  POST_STATUSES.map(({ key, label }) => ({
+    key,
+    label: counts[key] == null ? label : `${label} (${counts[key]})`,
+  }));
+
 // The calendar is the same one Social › Posts shows, so an old ?tab=calendar link opens it there.
 export default function BlogRoute() {
   const [searchParams] = useSearchParams();
@@ -1131,53 +962,32 @@ function BlogPage() {
   }, [tab]);
 
   if (postId) {
+    const ready = selectedPost && String(selectedPost.id).toLowerCase() === postId.toLowerCase();
     return (
-      <div className="admin-blog-token-scope">
-        <style>{BLOG_TOKEN_STYLES}</style>
-        <AdminCommandHeader title="Content editor" icon={Newspaper} />
-        {postError ? (
-          <div role="alert" style={{ padding: 20, fontSize: 14, color: D.red }}>
-            <p>Couldn't load this post — {postError}</p>
-            <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-              <button
-                type="button"
-                onClick={() => setPostRetry((value) => value + 1)}
-                style={btnAction}
-              >
-                Retry
-              </button>
-              <button
-                type="button"
-                onClick={() => openPost(null)}
-                style={btnQuiet}
-              >
-                Back
-              </button>
-            </div>
-          </div>
-        ) : selectedPost &&
-          String(selectedPost.id).toLowerCase() === postId.toLowerCase() ? (
+      <>
+        <AdminCommandHeader
+          title="Content editor"
+          icon={Newspaper}
+          action={{ label: "Back", variant: "ghost", onClick: () => openPost(null) }}
+        />
+        {ready && !postError ? (
           <PostEditor
             key={postId}
             post={selectedPost}
-            onBack={() => openPost(null)}
             onUpdate={() => openPost(null)}
           />
         ) : (
-          <p
-            role="status"
-            style={{ padding: 20, fontSize: 14, color: D.muted }}
-          >
-            Loading post…
-          </p>
+          <PostPending
+            error={postError}
+            onRetry={() => setPostRetry((value) => value + 1)}
+          />
         )}
-      </div>
+      </>
     );
   }
 
   return (
-    <div className={blogTokenScopeClass(tab)}>
-      <style>{BLOG_TOKEN_STYLES}</style>{" "}
+    <>
       <AdminCommandHeader
         title="Blog"
         icon={Newspaper}
@@ -1186,50 +996,29 @@ function BlogPage() {
         onSectionChange={setTab}
         ariaLabel="Blog section"
         navGridClassName="grid-cols-2"
+        secondarySections={tab === "posts" ? statusSections(counts) : []}
+        secondaryActiveKey={postStatus}
+        onSecondaryChange={setPostStatus}
+        secondaryAriaLabel="Post status"
+        secondaryNavGridClassName="grid-cols-2"
       />
       {tab === "audit" ? (
         <AuditTab />
       ) : tab === "autopilot" ? (
         <Suspense
           fallback={
-            <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-              Loading autopilot...
-            </div>
+            <p className="m-0 py-8 text-center text-14 text-ink-secondary">Loading autopilot...</p>
           }
         >
           <AutonomousContentReviewPage embedded />
         </Suspense>
       ) : (
-        <>
-          <div
-            className="u-mobile-slider flex flex-wrap"
-            style={{
-              gap: 8,
-              marginBottom: 16,
-            }}
-          >
-            {POST_STATUSES.map((s) => {
-              const active = postStatus === s.key;
-              return (
-                <button
-                  key={s.key}
-                  type="button"
-                  onClick={() => setPostStatus(s.key)}
-                  style={btnChoice(active)}
-                >
-                  {s.label}
-                  {counts[s.key] != null ? ` (${counts[s.key]})` : ""}
-                </button>
-              );
-            })}
-          </div>
-          <PostList
-            key={postStatus}
-            status={postStatus}
-            onSelectPost={openPost}
-          />
-        </>
+        <PostList
+          key={postStatus}
+          status={postStatus}
+          onSelectPost={openPost}
+        />
       )}
-    </div>
+    </>
   );
 }

@@ -324,7 +324,7 @@ describe("Blog workspace foundation", () => {
     );
 
     expect(await screen.findByText("Autopilot workspace")).toBeVisible();
-    expect(document.querySelector(".admin-blog-token-scope")).toBeNull();
+    expect(screen.queryByRole("navigation", { name: "Post status" })).not.toBeInTheDocument();
   });
 
   it("opens bookmarked posts directly and keeps list parameters on close", async () => {
