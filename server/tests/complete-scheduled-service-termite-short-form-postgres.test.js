@@ -1,5 +1,5 @@
 /**
- * The termite treatment short form's body through the real completeScheduledService transaction: a foam visit
+ * The termite and trapping short forms' bodies through the real completeScheduledService transaction: a foam visit
  * with no termite type, no feet and no activity score completes, writes no activity point, and keeps its typed
  * findings; a trench visit still needs its feet and the posted notice; an inspection completes from its four taps. Runs against a migrated, private Postgres.
  *
@@ -99,11 +99,11 @@ async function cleanup(f) {
   await mockPg('customers').where({ id: f.customerId }).del().catch(() => {});
 }
 
-const complete = (f, values, products = [], type = 'termite_treatment', quoted = undefined) => require('../services/complete-scheduled-service').completeScheduledService({
+const complete = (f, values, products = [], type = 'termite_treatment', quoted = undefined, extra = {}) => require('../services/complete-scheduled-service').completeScheduledService({
   serviceId: f.serviceId, idempotencyKey: randomUUID(), actor: { techRole: 'admin', technicianId: f.techId, technician: null },
   body: {
     visitOutcome: 'completed', technicianNotes: 'Foamed the void.', products, completionPhotos: [], customerInteraction: 'not_home', techTips: [],
-    structuredFindings: { type, values, quoted }, sendCompletionSms: false, requestReview: false,
+    structuredFindings: { type, values, quoted }, sendCompletionSms: false, requestReview: false, ...extra,
   },
 });
 
@@ -159,6 +159,25 @@ postgres('the termite short forms, through the real completion', () => {
       const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
       expect(JSON.stringify(record)).toContain('Garage, Attic');
       expect(await mockPg('service_products').where({ service_record_id: record.id })).toEqual([]);
+    } finally { await cleanup(f); }
+  });
+
+  test('a trapping check keeps its counts, score and quoted lines; a refused recommendation stops it', async () => {
+    const f = await seedVisit('rodent_trapping');
+    const values = { species: 'Roof rat', trap_visit_type: 'Follow-up check', traps_checked: '8', captures: '2', trap_actions: 'Traps reset', trap_activity_locations: 'Two caught in the attic.' };
+    const send = (recommendations) => complete(f, values, [], 'rodent_trapping', ['trap_activity_locations', 'recommendations'], { activityScore: 2, recommendations });
+    try {
+      const refused = await send(['Recommend sealing the gap to stop the infestation.']);
+      expect([refused.status, refused.body.code]).toEqual([422, 'typed_recommendations_banned_copy']);
+      expect(await mockPg('service_records').where({ scheduled_service_id: f.serviceId })).toEqual([]);
+      const out = await send(['Recommend sealing the roof gap.']);
+      expect(out.body).not.toHaveProperty('code');
+      expect(out.status).toBe(200);
+      const record = await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).first();
+      const notes = typeof record.structured_notes === 'string' ? JSON.parse(record.structured_notes) : record.structured_notes;
+      expect(notes.formRecommendations).toEqual(['Recommend sealing the roof gap.']);
+      expect(JSON.stringify(record)).toContain('Two caught in the attic.');
+      expect((await mockPg('service_activity_scores').where({ customer_id: f.customerId })).map((row) => Number(row.score))).toEqual([2]);
     } finally { await cleanup(f); }
   });
 });

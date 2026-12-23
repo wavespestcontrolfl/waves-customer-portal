@@ -11,13 +11,16 @@
  * keep the full form, with WDO and the slab certificate (owner 2026-12-23).
  *
  * An inspection stays a typed termite_inspection completion the same way. It
- * applies nothing, so it loads no catalog.
+ * applies nothing, so it loads no catalog. Neither does a rodent trapping visit
+ * (/rodent-trapping/fast-context, owner 2026-12-23), whose combined visits with
+ * sealing or cleanup are other types here.
  */
 const db = require('../models/db');
 const logger = require('./logger');
 const { resolveEligibility, recapServiceIdentity, loadRecapCatalogProducts } = require('./pest-recap');
 const { getTreatmentZoneMapForScheduledService } = require('./treatment-zone-maps');
 const { serviceKeys: BOOKED_WORK } = require('../../shared/termite-short-form.json');
+const { serviceKeys: TRAPPING_KEYS } = require('../../shared/rodent-trapping-short-form.json');
 
 const FINDINGS_TYPE = 'termite_treatment';
 const INSPECTION_TYPE = 'termite_inspection';
@@ -75,6 +78,11 @@ function buildTermiteInspectionFastContext(serviceId, knex = db) {
   return buildFastContext(serviceId, knex, { isOwnType: (profile) => profile.findingsType === INSPECTION_TYPE, otherType: 'not_termite_inspection', load: async () => ({}) });
 }
 
+function buildRodentTrappingFastContext(serviceId, knex = db) {
+  const isOwnType = (profile) => profile.findingsType === 'rodent_trapping' && TRAPPING_KEYS.includes(profile.serviceKey);
+  return buildFastContext(serviceId, knex, { isOwnType, otherType: 'not_rodent_trapping', load: async () => ({}) });
+}
+
 async function loadTreatment(serviceId, profile, knex) {
   // With no catalog the sheet has nothing to pick from (a failed read: the tech can try again).
   const products = await loadRecapCatalogProducts(knex).catch(() => []);
@@ -82,4 +90,4 @@ async function loadTreatment(serviceId, profile, knex) {
   return { products, bookedWork: BOOKED_WORK[profile.serviceKey], tracedFeet: await loadTracedFeet(serviceId, knex) };
 }
 
-module.exports = { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, isTermiteShortFormProfile };
+module.exports = { buildTermiteTreatmentFastContext, buildTermiteInspectionFastContext, buildRodentTrappingFastContext, isTermiteShortFormProfile };
