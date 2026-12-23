@@ -25,7 +25,7 @@
 //   leak focus.
 
 import VisitSheet from './VisitSheet';
-import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../ui';
+import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Textarea } from '../ui';
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
@@ -161,7 +161,7 @@ function ServicePriceDialog({ item, onCancel, onAdd }) {
 
 // Keep the draft inside the eligible visit's Add Service control. A new
 // visit, a role change or an attached invoice unmounts any unfinished entry.
-function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
+function AddCheckoutService({ visitId, desktopVisible, onAdd }) {
   const [picking, setPicking] = useState(false);
   const [item, setItem] = useState(null);
   const choose = (service) => {
@@ -186,7 +186,7 @@ function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
       {picking && (
         <MobileServicePickerSheet
           desktopVisible={desktopVisible}
-          customerId={customerId}
+          visitId={visitId}
           onClose={() => setPicking(false)}
           onSelect={choose}
         />
@@ -204,13 +204,12 @@ function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
 
 function CheckoutFooterActions({
   visitId,
-  customerId,
   desktopVisible,
   invoicePreview,
   processingVisitInvoice,
   attachedInvoiceRefusedForFeeAtCompletion,
   feeOnlyPerApplicationPreview,
-  isAdmin,
+  canAdd,
   onAddService,
   onAddItem,
 }) {
@@ -236,12 +235,12 @@ function CheckoutFooterActions({
       </div>
     );
   }
-  if (!isAdmin) return null;
+  if (!canAdd) return null;
   return (
     <div className="mt-4 grid grid-cols-2 gap-2">
       <AddCheckoutService
         key={visitId}
-        customerId={customerId}
+        visitId={visitId}
         desktopVisible={desktopVisible}
         onAdd={onAddService}
       />
@@ -257,6 +256,19 @@ function CheckoutFooterActions({
   );
 }
 
+// A technician says why they added an item or discount; the office does not have to. `text` rides the charge.
+function useExtrasReason(isAdmin, extras) {
+  const [text, setText] = useState('');
+  const needed = !isAdmin && extras.length > 0;
+  useEffect(() => { if (!needed) setText(''); }, [needed]);
+  const field = needed ? (
+    <Field label="Reason" help="The office is told about each item or discount." className="mt-4">
+      <Textarea rows={2} maxLength={200} value={text} onChange={(e) => setText(e.target.value)} />
+    </Field>
+  ) : null;
+  return { field, text: needed ? text.trim() : undefined };
+}
+
 function hasAuthoritativePrimary(service) {
   return service.primaryLinePrice != null && Number(service.primaryLinePrice) > 0;
 }
@@ -267,7 +279,7 @@ export default function MobileCheckoutSheet({
   onChargeSuccess,
   onEditServiceLine,
   desktopVisible = false,
-  // canEditPrice (GATE_TECH_PRICE_CHANGES): a technician may change the visit's price.
+  // canEditPrice (GATE_TECH_PRICE_CHANGES): a technician may change the visit's price and add items or discounts.
   isAdmin: isAdminProp, canEditPrice,
 }) {
   const [minting, setMinting] = useState(false);
@@ -286,9 +298,9 @@ export default function MobileCheckoutSheet({
     setExtras([]);
     setShowItemPicker(false);
   }, [service?.id]);
-  // Owner ruling 2026-11-27: technicians cannot add services or custom
-  // discounts — fail closed unless admin.
   const isAdmin = isAdminProp !== undefined ? !!isAdminProp : getAdminUser()?.role === 'admin';
+  const canChangePrice = [isAdmin, canEditPrice].includes(true);
+  const extrasReason = useExtrasReason(isAdmin, extras);
   // Saved payment methods — shown under the Charge button so the tech knows
   // whether a card is on file before picking a tender. null = unknown
   // (loading / fetch failed) and renders nothing: a false "No card on file"
@@ -830,7 +842,7 @@ export default function MobileCheckoutSheet({
         // with the regime, so there's nothing to bind (round 3: this is no
         // longer just "0-1 discounts" — a single discount whose base never
         // moved also has nothing to bind).
-        ...(discountRegimeDependent ? { expected_discount_stacking: confirmedStackingRegime } : {}),
+        ...(discountRegimeDependent ? { expected_discount_stacking: confirmedStackingRegime } : {}), reason: extrasReason.text,
       };
       const data = await holdReloadWhileSending('checkout-invoice-mint', async () => {
         const r = await fetch(`${API_BASE}/admin/schedule/${service.id}/invoice`, {
@@ -1005,8 +1017,7 @@ export default function MobileCheckoutSheet({
           <>
           {/* Base appointment service: the office edits it, a technician its price */}
           <CheckoutPrimaryServiceRow
-            canEdit={[isAdmin, canEditPrice].includes(true)}
-            onEditServiceLine={onEditServiceLine}
+            canEdit={canChangePrice} onEditServiceLine={onEditServiceLine}
             service={service}
             baseServiceLabel={baseServiceLabel}
             billingSubtitle={billingSubtitle}
@@ -1108,15 +1119,13 @@ export default function MobileCheckoutSheet({
             lookup would find it and never re-run the fee decision at all).
             Offering the pickers here would let the tech add an extra the
             server then 409s. */}
+        {extrasReason.field}
         <CheckoutFooterActions
           invoicePreview={invoicePreview}
           processingVisitInvoice={processingVisitInvoice}
           attachedInvoiceRefusedForFeeAtCompletion={attachedInvoiceRefusedForFeeAtCompletion}
           feeOnlyPerApplicationPreview={feeOnlyPerApplicationPreview}
-          isAdmin={isAdmin}
-          visitId={service.id}
-          customerId={service.customerId || service.customer_id || null}
-          desktopVisible={desktopVisible}
+          canAdd={canChangePrice} visitId={service.id} desktopVisible={desktopVisible}
           onAddService={handleAddService}
           onAddItem={() => setShowItemPicker(true)}
         />

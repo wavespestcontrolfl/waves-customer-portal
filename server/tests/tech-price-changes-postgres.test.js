@@ -60,15 +60,18 @@ postgres('a technician changes a visit price against migrated PostgreSQL', () =>
     }).returning('*');
     return row;
   }
-  async function change(id, body) {
+  const change = (id, body) => call('PUT', `/${id}/price`, body);
+  const offered = (id) => call('GET', `/${id}/checkout-services`);
+  const checkout = (id, body) => call('POST', `/${id}/invoice`, body);
+  async function call(method, path, body) {
     const app = express();
     app.use(express.json());
     app.use('/schedule', require('../routes/admin-schedule'));
     app.use((err, _req, res, _next) => res.status(err.statusCode || err.status || 500).json({ error: err.message }));
     const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     try {
-      const res = await fetch(`http://127.0.0.1:${server.address().port}/schedule/${id}/price`, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/schedule${path}`, {
+        method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       });
       return { status: res.status, body: await res.json() };
     } finally {
@@ -158,6 +161,71 @@ postgres('a technician changes a visit price against migrated PostgreSQL', () =>
     const req = { params: { id: row.id }, body: ask(), technician: mockStaff, technicianId: mockStaff.id, techRole: 'technician' };
     await expect(require('../services/tech-price-changes').changeVisitPrice(req, movedFirst)).rejects.toMatchObject({ statusCode: 409 });
     expect([await priceOf(row.id), await bells(row.id)]).toEqual([135, []]);
+  });
+
+  const extra = (description, amount) => ({ description, quantity: 1, unit_price: amount, amount });
+  const invoicesOf = (id) => trx('invoices').where({ scheduled_service_id: id });
+
+  test('an item and a discount added at checkout land on the invoice, and the admins are told why', async () => {
+    const row = await visit();
+    const lines = [extra('Wasp nest', 45), extra('Custom Discount', -20)];
+    const { status, body } = await checkout(row.id, { extraLineItems: lines, reason: 'Nest by the door, took a little off' });
+    expect([status, Number(body.total)]).toEqual([200, 160]);
+    const [invoice] = await invoicesOf(row.id);
+    expect(JSON.stringify(invoice.line_items)).toContain('Wasp nest');
+
+    const [bell, ...more] = await bells(row.id);
+    expect(more).toEqual([]);
+    expect(bell.title).toBe('Billing — check Synthetic Payer\'s checkout');
+    expect(bell.body).toMatch(/^Synthetic Tech added \$45\.00 to and took \$20\.00 off the \w{3} \d+ visit/);
+    expect(bell.detail).toContain('Wasp nest $45.00, Custom Discount -$20.00.\nReason: Nest by the door, took a little off');
+    const audit = await trx('audit_log').where({ action: 'visit.checkout_extras_added', resource_id: row.id }).first();
+    expect(audit.metadata).toMatchObject({ invoice_id: invoice.id, reason: 'Nest by the door, took a little off', lines: [{ amount: 45 }, { amount: -20 }] });
+
+    // Charging again returns the same invoice and rings nothing.
+    expect((await checkout(row.id, { extraLineItems: lines, reason: 'Nest by the door' })).body.invoiceId).toBe(invoice.id);
+    expect([(await invoicesOf(row.id)).length, (await bells(row.id)).length]).toEqual([1, 1]);
+  });
+
+  test('Add Service offers the same list to the office and the visit\'s own technician, with no costs or office notes', async () => {
+    const mine = await visit();
+    const theirs = await visit({ technician_id: (await staff('technician')).id });
+    const catalog = (name, fields) => trx('services').insert({ id: randomUUID(), service_key: `fixture_${randomUUID().slice(0, 8)}`, name, category: 'other', billing_type: 'one_time', pricing_type: 'fixed', base_price: 40, is_active: true, typical_materials_cost: 12, internal_notes: 'office only', ...fields });
+    await catalog('Synthetic Nest Removal', {});
+    await catalog('Synthetic Retired', { is_active: false });
+    const tech = await offered(mine.id);
+    expect(tech.status).toBe(200);
+    const names = tech.body.services.map((service) => service.name);
+    expect(names).toContain('Synthetic Nest Removal');
+    expect(names).not.toContain('Synthetic Retired');
+    const nest = tech.body.services.find((service) => service.name === 'Synthetic Nest Removal');
+    expect([nest.pricing_type, Number(nest.base_price)]).toEqual(['fixed', 40]);
+    expect(Object.keys(nest).filter((key) => /cost|notes|margin|products/.test(key))).toEqual([]);
+    expect((await offered(theirs.id)).status).toBe(404);
+    delete process.env.GATE_TECH_PRICE_CHANGES;
+    expect((await offered(mine.id)).status).toBe(403);
+    mockStaff = await staff('admin');
+    expect((await offered(theirs.id)).body).toEqual(tech.body);
+  });
+
+  test('extras with no reason, on another route, or with the gate off make no invoice; a plain charge needs no reason', async () => {
+    const row = await visit();
+    const notMine = await visit({ technician_id: (await staff('technician')).id });
+    const body = { extraLineItems: [extra('Wasp nest', 45)], reason: 'Nest by the door' };
+    expect(await checkout(row.id, { ...body, reason: '' })).toEqual({ status: 422, body: { error: 'Say why you added this.' } });
+    expect((await checkout(notMine.id, body)).status).toBe(404);
+    delete process.env.GATE_TECH_PRICE_CHANGES;
+    expect((await checkout(row.id, body)).status).toBe(403);
+    expect([await invoicesOf(row.id), await invoicesOf(notMine.id)]).toEqual([[], []]);
+    const plain = await checkout(row.id, { extraLineItems: [] });
+    expect([plain.status, Number(plain.body.total), await bells(row.id)]).toEqual([200, 135, []]);
+  });
+
+  test('the office adds an item with no reason and rings no bell', async () => {
+    const row = await visit();
+    mockStaff = await staff('admin');
+    const { status, body } = await checkout(row.id, { extraLineItems: [extra('Wasp nest', 45)] });
+    expect([status, Number(body.total), await bells(row.id)]).toEqual([200, 180, []]);
   });
 
   test('a price and a reason are required, and only a technician with the gate on uses this route', async () => {
