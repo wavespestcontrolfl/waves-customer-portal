@@ -51,6 +51,7 @@ const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../../constants/business');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
 const { isWateringRecommendation, wateringRestricted } = require('./report-assistant');
 const { writerRulesRejection } = require('./report-writer-rules');
+const { statesARating } = require('./report-without-scores');
 const { weekPlanOnCard, rainSensorLineOnCard } = require('../../../shared/lawn-water-card.cjs');
 const RAIN_COPY = require('../../../shared/lawn-water-rain-copy.json');
 
@@ -2331,6 +2332,8 @@ const ASK_CHECKS = [
   ['ingredient_claim', statesUnknownIngredient],
   ['unrecorded_product', namesUnrecordedProduct],
   ['unstated_number', statesUnknownNumber],
+  // No score, rating or grade of a lawn or plants, with or without a number (owner 2026-12-22).
+  ['states_a_rating', (text, { data }) => ['lawn', 'tree_shrub'].includes(data?.serviceLine) && statesARating(text)],
   // While the aftercare holds watering, no sentence of the model's own may
   // tell the customer to water (Codex P1 #5964 r7): a required line states
   // the hold itself.

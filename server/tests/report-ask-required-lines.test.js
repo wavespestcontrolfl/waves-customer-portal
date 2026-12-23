@@ -2864,3 +2864,28 @@ describe('answer screen, Codex rounds 86 and 87', () => {
     expect(ask('Alpine WSG was applied outside.')).toBeNull();
   });
 });
+
+describe('no rating or grade of a lawn or plants, with or without a number (owner 2026-12-22)', () => {
+  const lawn = lawnData({ reportV2: null });
+  const screen = (answer, data = lawn) => screenAskAnswer(answer, { question: 'How is my lawn?', data, facts: buildReportAskFacts({ data }) });
+
+  test.each([
+    'Your lawn gets an A.', 'Your lawn earned a solid B+ this visit.', 'We would give the grass a B minus.', 'That is a passing grade.',
+    'Your lawn is a four out of five.', 'Your turf gets five stars.', 'The lawn gets top marks.', 'The lawn is rated highly.',
+    'Your lawn has a strong health score.',
+  ])('rejects: %s', (answer) => {
+    expect(screen(answer)).not.toBeNull();
+  });
+
+  test('tree & shrub reports too; a pest report keeps its own words', () => {
+    const answer = 'It gets an A.';
+    expect(screen(answer, { ...lawn, serviceLine: 'tree_shrub' })).toBe('states_a_rating');
+    expect(screen(answer, { ...lawn, serviceLine: 'pest' })).not.toBe('states_a_rating');
+  });
+
+  test.each([
+    'A few thin spots near the fence are the area to watch.', 'We will keep a close eye on the thin spots near the fence.',
+  ])('passes plain findings: %s', (answer) => {
+    expect(screen(answer)).toBeNull();
+  });
+});

@@ -29,6 +29,11 @@ const PLAIN_QUANTITY = new RegExp([
   `${NUMBER}(?:\\s?(?:-|–|to|or)\\s?${NUMBER})?\\s?(?:["″°]|%\\s(?:shade|sun|humidity)\\b|(?:-\\s?)?(?:degrees?|minutes?|hours?|days?|weeks?|months?|years?|inch(?:es)?|in\\.|feet|foot|ft|yards?|square|sq|pounds?|lbs?|ounces?|oz|gallons?|times?|visits?|applications?|treatments?|plants?|spots?|areas?|am|pm|a\\.m|p\\.m)\\b)`,
 ].join('|'), 'gi');
 
+// A score said without a number: a letter grade, stars, "four out of five", top marks (Ask Waves answers).
+const GRADE_TALK = /(?<!-)\bgrad(?:e|es|ed)\b|\bstars?\b|\b(?:top|high|full|good|low|passing) marks\b|\bout of (?:five|ten|a hundred|one hundred|5|10)\b|\b\d{1,3}\s?\/\s?(?:5|10)\b/i;
+const LETTER_GRADE = /\b(?:[Aa]n?|gets?|got|earn(?:s|ed)?|deserves?|is|at) (?:solid |strong |clear )?[ABCDF](?:[+-]|[- ](?:plus|minus))?(?![\w'’-])|\b[ABCDF](?:\+|[- ](?:plus|minus)\b)/;
+const statesARating = (text) => SCORE_TALK.test(text) || GRADE_TALK.test(text) || LETTER_GRADE.test(text);
+
 const quotesAScore = (sentence) => SCORE_TALK.test(sentence)
   || (SCORED_THING.test(sentence) && /\d/.test(sentence.replace(PLAIN_QUANTITY, '')));
 
@@ -66,4 +71,4 @@ function dropLawnScores(lawnAssessment) {
   delete lawnAssessment.trend;
 }
 
-module.exports = { withoutScoreSentences, withoutScoreText, dropLawnScores };
+module.exports = { statesARating, withoutScoreSentences, withoutScoreText, dropLawnScores };
