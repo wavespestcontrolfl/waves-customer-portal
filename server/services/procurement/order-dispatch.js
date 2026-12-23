@@ -93,7 +93,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { gateEnvValue, fullAutoInventoryLive } = require('../../config/feature-gates');
+const { gateEnvValue, fullAutoInventoryLive, techCartOrdersLive } = require('../../config/feature-gates');
 const { startOfETMonth, addETDays, etDateString } = require('../../utils/datetime-et');
 const { getVendorLoginCredentials } = require('../vendor-credentials');
 const { auditVendorOrder } = require('../audit-log');
@@ -124,7 +124,9 @@ const {
 
 const GATE = 'GATE_AUTO_ORDER';
 const SOURCE_AUTO_INVENTORY = 'auto_inventory';
-const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY];
+// A technician's cart, inside the weekly limit or approved by the office (tech-cart.js).
+const SOURCE_CART_ORDER = 'cart_order';
+const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY, SOURCE_CART_ORDER];
 const RESTOCK_TAB = '/admin/inventory?tab=restock';
 // The DB policy key: an injected test env may override it; prod always reads POLICY_KEY.
 const policyKey = (env) => (env && env !== process.env && env.AUTO_ORDER_HISTORY_POLICY_KEY) || POLICY_KEY;
@@ -990,6 +992,8 @@ function autoInventoryIneligibility({ product, request, vendor, env = process.en
 }
 function claimIneligibility({ product, request, vendor, env = process.env }) {
   if (request.source === SOURCE_AUTO_INVENTORY) return autoInventoryIneligibility({ product, request, vendor, env });
+  // A person asked for this one: the stock count and the reorder settings do not decide it.
+  if (request.source === SOURCE_CART_ORDER) return product.active === false ? 'product_inactive' : null;
   const onHand = num(product.inventory_on_hand);
   const threshold = num(product.low_stock_threshold);
   if (product.active === false) return 'product_inactive';
@@ -1020,6 +1024,8 @@ function macRunnerSkip(adapter, m) {
 }
 
 function autoInventoryVendorSkip({ request, adapterKey, registry, env }) {
+  // Switched off with a line still waiting: the office gets the "order manually" bell.
+  if (request.source === SOURCE_CART_ORDER) return techCartOrdersLive(env) ? null : 'vendor_gated';
   if (request.source !== SOURCE_AUTO_INVENTORY) return adapterKey === 'siteone' && fullAutoInventoryLive(env) ? 'siteone_full_auto_only' : null;
   if (!fullAutoInventoryLive(env)) return 'auto_inventory_gated';
   if (adapterKey !== 'siteone' || !siteoneRunsOnMac(env) || !registry[adapterKey] || registry[adapterKey].remoteRunner) return 'auto_inventory_mac_only';
@@ -1847,7 +1853,16 @@ async function parkMissingFinalTotal(conn, { ctx, vendor, ledger, placed, quoteC
   return park(conn, { ...ctx, markRequestOrdered: true, reason: 'no_final_total', message: `${vendor.name} order ${placed.externalOrderNumber || '?'} was placed but no positive total was confirmed or reserved — verify the charge with the vendor and record it.${counted}`, amountCents, evidence: placed.evidence || null, placed });
 }
 
-const defaultOrderCaps = (request) => (request.source === SOURCE_AUTO_INVENTORY ? require('./auto-inventory-shadow').AUTO_INVENTORY_CAPS : null);
+// A cart line keeps the shared caps, and checkout may never come to more than what was approved for it.
+function cartOrderCaps(request, env) {
+  const limits = caps(env);
+  const approved = num(meta(request.metadata).cart?.maxCents) || 0;
+  return limits.perOrder == null ? limits : { ...limits, perOrder: Math.min(limits.perOrder, approved) };
+}
+function defaultOrderCaps(request, env) {
+  if (request.source === SOURCE_CART_ORDER) return cartOrderCaps(request, env);
+  return request.source === SOURCE_AUTO_INVENTORY ? require('./auto-inventory-shadow').AUTO_INVENTORY_CAPS : null;
+}
 
 async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   const { request, vendor, adapterKey, product, ledger, pricing, order, credentials } = claim;
@@ -1860,7 +1875,7 @@ async function dispatchClaimed(conn, claim, { registry, notify, now, env }) {
   let placed = null;
   let quoteCents = null;
   let historyCents = null; // last identical order's total (history adapters); quoteCents is then the cap hold
-  let orderCaps = defaultOrderCaps(request);
+  let orderCaps = defaultOrderCaps(request, env);
   let delivery = null;
   try {
     const unpriced = await parkIfUnpriced(conn, { ctx, pricing, order, vendor, product });
@@ -2294,6 +2309,7 @@ module.exports = {
   assertManualActionAllowed,
   orderedQuantityFor,
   DISPATCHABLE_SOURCES,
+  SOURCE_CART_ORDER,
   AUTO_ORDER_GATE: GATE,
   _internals: { siteoneRunsOnMac, macWatchdog, macStaleMs, poNumberFor, requestAdapterKey, adapterKeyFor, caps, parseCents, VENDOR_GATE, ADAPTER_BY_CODE, CAPS_LOCK_KEY, POLICY_KEY, POST_SUBMIT_REASONS, STALE_PLACING_MS, HEARTBEAT_MS, startClaimHeartbeat, bellAlertParts, deliveryEvidence, autoInventoryPackMismatch },
 };

@@ -358,3 +358,18 @@ describe('the Mac run', () => {
     await expect(macRun({ adapters: { siteone: {} }, runExclusive: exclusive, dispatch: jest.fn() })).rejects.toThrow(/lease_held/);
   });
 });
+
+describe("a technician's cart line (source cart_order)", () => {
+  afterEach(() => { delete process.env.GATE_TECH_CART_ORDERS; });
+  const cartRequest = () => request({ source: 'cart_order', requested_quantity: '1', metadata: { vendorId: 'v-siteone', cart: { state: 'approved', maxCents: 24000 } } });
+  const claim = async (state, env) => {
+    const registry = { siteone: { configured: () => true, quotesAtPlace: true, packagedQuantity: true, place: jest.fn() } };
+    return dispatch.dispatchRestockOrder('r1', { conn: fakeConn(state), adapters: registry, now: NOW, env });
+  };
+  test('switched off, nothing is claimed and the office gets the order manually bell', async () => {
+    const state = baseState({ request: cartRequest() });
+    const out = await claim(state, {});
+    expect(out).toMatchObject({ skipped: 'vendor_gated' });
+    expect(state.inserts.filter((i) => i.table === 'vendor_orders')).toEqual([]);
+  });
+});

@@ -1,0 +1,167 @@
+// A technician's cart on the migrated PostgreSQL: what goes through on their own tap, what waits for the office, and what
+// counts toward the week. Everything is written in one transaction that is rolled back; nothing is ever sent to a store.
+const { randomUUID } = require('crypto');
+const knex = require('knex');
+
+let mockTrx;
+const mockStores = new Set();
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../models/db', () => new Proxy(function db() {}, {
+  apply: (_target, _this, args) => mockTrx(...args),
+  get: (_target, key) => mockTrx[key],
+}));
+jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: jest.fn() }));
+jest.mock('../services/procurement/order-dispatch', () => ({
+  ...jest.requireActual('../services/procurement/order-dispatch'), canAutoOrder: jest.fn(async ({ vendorId }) => mockStores.has(vendorId)),
+}));
+const { raiseAdminAlert } = require('../services/admin-alert-compose');
+const techCart = require('../services/procurement/tech-cart');
+const { buildOrderCart } = require('../services/procurement/order-cart');
+
+jest.setTimeout(60000);
+const SKIP = !process.env.DATABASE_URL;
+(SKIP ? describe.skip : describe)('the technician cart, on PostgreSQL', () => {
+  let conn;
+  const tech = randomUUID();
+  const other = randomUUID();
+  const auto = randomUUID();
+  const byHand = randomUUID();
+  const put = async (price, { store = auto, by = tech, containers = 1 } = {}) => {
+    const productId = randomUUID();
+    const id = randomUUID();
+    await mockTrx('products_catalog').insert({ id: productId, name: `Synthetic ${productId}`, active: true, tech_selectable: true, category: 'Synthetic', inventory_unit: 'fl_oz', container_size: '10 fl oz', inventory_on_hand: 1 });
+    if (price) await mockTrx('vendor_pricing').insert({ id: randomUUID(), product_id: productId, vendor_id: store, price, price_amount: price, shipping_cost: 0, tax_rate: 0, quantity: '10 fl oz', is_best_price: true, is_active: true, approval_status: 'approved' });
+    await mockTrx('product_restock_requests').insert({ id, product_id: productId, status: 'open', source: 'tech_cart', requested_quantity: 10 * containers, unit: 'fl_oz', created_by: by, created_by_name: 'Sam Example' });
+    return id;
+  };
+  const row = (id) => mockTrx('product_restock_requests').where({ id }).first();
+  const spentBy = async (id) => (await techCart.readOfficeApprovals()).spent.find((s) => s.techId === id)?.cents;
+  const order = (...requestIds) => techCart.orderCart({ requestIds, techId: tech, techName: 'Sam Example' });
+
+  beforeAll(async () => { conn = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } }); });
+  beforeEach(async () => {
+    raiseAdminAlert.mockClear();
+    mockTrx = await conn.transaction();
+    mockStores.clear();
+    mockStores.add(auto);
+    await mockTrx('technicians').insert([{ id: tech, name: 'Sam Example' }, { id: other, name: 'Jo Example' }]);
+    await mockTrx('vendors').insert([{ id: auto, name: 'Synthetic Auto', active: true }, { id: byHand, name: 'Synthetic Hand', active: true }]);
+  });
+  afterEach(() => mockTrx.rollback());
+  afterAll(() => conn?.destroy());
+
+  test('inside the limit it goes to the order robot, with the store and the most it may cost', async () => {
+    const id = await put(100, { containers: 2 });
+    expect(await order(id)).toEqual({ state: 'approved', why: null });
+    expect(await row(id)).toMatchObject({ source: 'cart_order', status: 'open', metadata: { vendorId: auto, cart: { state: 'approved', cents: 20000, maxCents: 24000, by: tech } } });
+    expect(raiseAdminAlert).not.toHaveBeenCalled();
+    expect(await techCart.readTechCart({ techId: tech })).toMatchObject({ lines: [{ requestId: id, state: 'approved' }] });
+    expect(await spentBy(tech)).toBe(20000);
+  });
+
+  test('exactly $500 goes through; one more dollar waits for the office with one alert', async () => {
+    expect((await order(await put(300))).state).toBe('approved');
+    expect((await order(await put(200))).state).toBe('approved');
+    const over = await put(1);
+    expect(await order(over)).toEqual({ state: 'asked', why: 'over_limit' });
+    expect(await row(over)).toMatchObject({ source: 'tech_cart', metadata: { cart: { state: 'asked' } } });
+    expect(raiseAdminAlert).toHaveBeenCalledTimes(1);
+  });
+
+  test('no price, or a store the portal cannot order from, waits for the office', async () => {
+    expect((await order(await put(null))).why).toBe('no_price');
+    expect((await order(await put(20, { store: byHand }))).why).toBe('store_by_hand');
+  });
+
+  test('last week, a declined line and another technician do not use up the limit; a placed order counts what it cost', async () => {
+    const lastWeek = await put(400);
+    await order(lastWeek);
+    await mockTrx.raw("update product_restock_requests set metadata = jsonb_set(metadata, '{cart,at}', to_jsonb((now() - interval '8 days')::text)) where id = ?", [lastWeek]);
+    const placed = await put(100);
+    await order(placed);
+    await mockTrx('vendor_orders').insert({ restock_request_id: placed, vendor_id: auto, adapter: 'siteone', status: 'placed', amount_cents: 10700, placed_at: new Date() });
+    await techCart.orderCart({ requestIds: [await put(450, { by: other })], techId: other, techName: 'Jo Example' });
+    expect(await spentBy(tech)).toBe(10700);
+  });
+
+  test('the technician sees why a store says Ask, and never a price', async () => {
+    const lineFor = async (id) => (await techCart.readTechCart({ techId: tech })).lines.find((l) => l.requestId === id);
+    const [cheap, hand] = [await put(100), await put(20, { store: byHand })];
+    expect([(await lineFor(cheap)).why, (await lineFor(hand)).why]).toEqual([null, 'store_by_hand']);
+    await put(450);
+    expect((await lineFor(cheap)).why).toBe('over_limit');
+    expect(JSON.stringify(await techCart.readTechCart({ techId: tech }))).not.toMatch(/cents|cost|price|shipping/i);
+  });
+
+  test('approve sends it on, or to the office cart when the store is bought by hand; decline takes it off', async () => {
+    const [big, hand, no] = [await put(600), await put(20, { store: byHand }), await put(700)];
+    for (const id of [big, hand, no]) await order(id);
+    expect((await buildOrderCart()).lines.filter((l) => [big, hand, no].includes(l.requestId))).toEqual([]);
+    expect((await techCart.readOfficeApprovals()).asked.map((l) => l.requestId).sort()).toEqual([big, hand, no].sort());
+    await techCart.decideCart({ requestIds: [big], approve: true, adminId: other });
+    await techCart.decideCart({ requestIds: [hand], approve: true, adminId: other });
+    await techCart.decideCart({ requestIds: [no], approve: false, adminId: other });
+    expect([(await row(big)).source, (await row(hand)).source, (await row(no)).status]).toEqual(['cart_order', 'tech_order_ask', 'cancelled']);
+    expect((await buildOrderCart()).lines.map((l) => l.requestId)).toContain(hand);
+    expect((await techCart.readOfficeApprovals()).spent).toEqual([{ techId: tech, name: 'Sam Example', cents: 62000 }]);
+  });
+
+  test("a second tap, someone else's line, or a mix of stores is refused", async () => {
+    const id = await put(50);
+    await order(id);
+    await expect(order(id)).rejects.toMatchObject({ code: 'cart_changed' });
+    await expect(order(await put(50, { by: other }))).rejects.toMatchObject({ code: 'cart_changed' });
+    await expect(order(await put(50), await put(50, { store: byHand }))).rejects.toMatchObject({ code: 'one_store' });
+  });
+
+  test('a technician steps and removes only a line still in their own cart', async () => {
+    const id = await put(50);
+    const change = (fields) => techCart.changeTechLine({ requestId: id, techId: tech, sizeKey: 'pack:10:fl_oz', expectedQuantity: 10, ...fields });
+    await expect(change({ techId: other, count: 2 })).rejects.toMatchObject({ code: 'cart_changed' });
+    await change({ count: 2 });
+    expect(Number((await row(id)).requested_quantity)).toBe(20);
+    await change({ count: 0, expectedQuantity: 20 });
+    expect((await row(id)).status).toBe('cancelled');
+  });
+
+  // The real dispatcher with a stand-in store: how the order is placed once the lines left the cart.
+  describe('placing it', () => {
+    const env = { GATE_TECH_CART_ORDERS: 'true', AUTO_ORDER_MAX_PER_ORDER_CENTS: '40000', AUTO_ORDER_MAX_MONTHLY_CENTS: '90000' };
+    const gates = ['GATE_AUTO_ORDER', 'GATE_AUTO_ORDER_SITEONE'];
+    beforeEach(() => gates.forEach((gate) => { process.env[gate] = 'true'; }));
+    afterEach(() => gates.forEach((gate) => { delete process.env[gate]; }));
+    const checkout = async (totalCents) => {
+      const { dispatchRestockOrder, _internals: { adapterKeyFor } } = require('../services/procurement/order-dispatch');
+      const siteOne = (await mockTrx('vendors').select('id', 'name', 'code')).find((vendor) => adapterKeyFor(vendor) === 'siteone');
+      mockStores.add(siteOne.id);
+      const id = await put(100, { store: siteOne.id, containers: 2 });
+      await mockTrx('vendor_pricing').where({ vendor_id: siteOne.id, product_id: (await row(id)).product_id }).update({ vendor_sku: 'SKU1' });
+      await order(id);
+      const place = jest.fn(async ({ quantity, beforeSubmit }) => {
+        const verdict = await beforeSubmit(totalCents);
+        if (!verdict.ok) throw Object.assign(new Error(verdict.message), { refuse: verdict.reason });
+        return { externalOrderNumber: 'TEST-1', amountCents: totalCents, evidence: { quantity } };
+      });
+      const adapters = { siteone: { key: 'siteone', configured: () => true, quotesAtPlace: true, packagedQuantity: true, preSubmitTotal: 'vendor', place } };
+      const result = await dispatchRestockOrder(id, { conn: mockTrx, adapters, env, notify: jest.fn(async () => ({ id: randomUUID() })) });
+      return { id, place, result, ledger: await mockTrx('vendor_orders').where({ restock_request_id: id }).first() };
+    };
+
+    test('two containers are ordered once, and the store total counts toward the week', async () => {
+      const { id, place, result, ledger } = await checkout(21400);
+      expect(result.status).toBe('placed');
+      expect(place).toHaveBeenCalledTimes(1);
+      expect(place.mock.calls[0][0]).toMatchObject({ vendorSku: 'SKU1', quantity: 2 });
+      expect(ledger).toMatchObject({ status: 'placed', external_order_number: 'TEST-1', amount_cents: 21400 });
+      expect((await row(id)).status).toBe('ordered');
+      expect(await spentBy(tech)).toBe(21400);
+    });
+
+    test('checkout above what was approved places nothing and goes to the office', async () => {
+      const { id, ledger } = await checkout(24100);
+      expect(ledger).toMatchObject({ status: 'needs_review', placed_at: null });
+      expect(ledger.error).toContain('over_per_order_cap');
+      expect((await row(id)).status).toBe('open');
+    });
+  });
+});

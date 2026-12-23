@@ -46,7 +46,7 @@ const { LIVE_RESTOCK_STATUSES } = require('../procurement/live-restock-request')
 const { restockMeta } = require('../inventory-restock-queue');
 const { convertInventoryQuantity } = require('../inventory-units');
 
-const ROBOT_SOURCES = new Set(['auto_reorder', 'auto_inventory']);
+const ROBOT_SOURCES = new Set(['auto_reorder', 'auto_inventory', 'cart_order']);
 const ROBOT_ADAPTER = 'siteone';
 // Postgres lock_not_available: what FOR UPDATE NOWAIT raises on a held row.
 const LOCK_NOT_AVAILABLE = '55P03';
