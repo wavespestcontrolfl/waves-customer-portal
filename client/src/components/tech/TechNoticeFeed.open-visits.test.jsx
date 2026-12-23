@@ -110,6 +110,26 @@ describe('TechNoticeFeed — open visits card', () => {
     expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/api/tech/timetracking/report-missed-time'))).toBe(true);
   });
 
+  it('keeps a missed-time report being written, and then its sent note, when the notices fold', async () => {
+    const calls = stubFeed([{
+      id: 'n-auto-out', type: 'tech_auto_clock_out', created_at: '2026-12-16T22:20:00Z',
+      message: 'Your shift ended automatically at 5:05 PM after your last stop.',
+      payload: { headline: 'Clocked out after your last stop', work_date: '2026-12-16' },
+    }]);
+    const { rerender } = render(<TechNoticeFeed collapsed={false} />, { wrapper: MemoryRouter });
+    fireEvent.click(await screen.findByRole('button', { name: 'Report' }));
+    fireEvent.change(screen.getByPlaceholderText(/What did you work on/i), { target: { value: 'Fueled truck' } });
+    rerender(<TechNoticeFeed collapsed />);
+    expect(screen.getByPlaceholderText(/What did you work on/i)).toHaveValue('Fueled truck');
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    expect(await screen.findByTestId('missed-time-sent')).toBeInTheDocument();
+    rerender(<TechNoticeFeed collapsed={false} />);
+    rerender(<TechNoticeFeed collapsed />);
+    expect(screen.getByTestId('missed-time-sent')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report' })).not.toBeInTheDocument();
+    expect(calls.filter((c) => c.url.endsWith('/report-missed-time'))).toHaveLength(1);
+  });
+
   it('renders the one series_handover summary card the same way', async () => {
     stubFeed([{
       id: 'n-handover', type: 'series_handover', created_at: '2026-11-01T23:00:00Z',

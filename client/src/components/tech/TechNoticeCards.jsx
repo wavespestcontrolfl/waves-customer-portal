@@ -283,11 +283,12 @@ function ClockNotice({ n, view, tools, busy, onDismiss }) {
 // Work after the last stop (fuel, supplies): POST /api/tech/timetracking/report-missed-time logs it and tells the office.
 const makeMissedSubmissionId = () => `mt-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 
-function MissedTimeForm({ workDate, onSent, onCancel }) {
+function MissedTimeForm({ workDate, onSending, onSent, onCancel }) {
   const [form, setForm] = useState({ minutes: '', note: '' });
   const [sending, setSending] = useState(false);
   const [errMsg, setErrMsg] = useState('');
   const submissionId = useRef(makeMissedSubmissionId());
+  useEffect(() => { onSending(sending); return () => onSending(false); }, [sending, onSending]);
   const edit = (field) => (e) => { setForm({ ...form, [field]: e.target.value }); submissionId.current = makeMissedSubmissionId(); };
   const submit = async (e) => {
     e.preventDefault();
@@ -317,12 +318,18 @@ function MissedTimeForm({ workDate, onSent, onCancel }) {
   );
 }
 
-function ShiftClosedNotice({ n, view, busy, onDismiss }) {
+// Like an open Reply, an open or sent report keeps its card on screen: folded away it would lose the words, and a second
+// report would reach payroll as a new one.
+function ShiftClosedNotice({ n, view, tools, busy, onDismiss }) {
+  const { onReplyState } = tools;
   const [step, setStep] = useState('');
+  const [sending, setSending] = useState(false);
+  useEffect(() => { onReplyState(n.id, { open: Boolean(step), sending }); }, [n.id, step, sending, onReplyState]);
+  useEffect(() => () => onReplyState(n.id, { open: false, sending: false }), [n.id, onReplyState]);
   const workDate = n.payload.work_date;
   return (
-    <NoticeCard {...view} lines={step ? [] : view.lines} onDismiss={onDismiss}>
-      {step === 'open' && <MissedTimeForm workDate={workDate} onSent={() => setStep('sent')} onCancel={() => setStep('')} />}
+    <NoticeCard {...view} lines={step ? [] : view.lines} onDismiss={onDismiss} dismissDisabled={sending}>
+      {step === 'open' && <MissedTimeForm workDate={workDate} onSending={setSending} onSent={() => setStep('sent')} onCancel={() => setStep('')} />}
       {step === 'sent' && <p role="status" data-testid="missed-time-sent">Missed time sent to the office for payroll review.</p>}
       {/* An undated card from before work_date was stored would report the wrong day. */}
       <NoticeButtons label={view.kind} busy={busy} actions={[workDate && !step && { key: 'missed', label: 'Report', run: () => setStep('open') }]} />
