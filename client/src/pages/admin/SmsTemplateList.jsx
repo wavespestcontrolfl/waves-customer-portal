@@ -61,7 +61,7 @@ export function SmsTemplateList({ templates, search, onSearch, selectedId, isUns
       {found.length ? null : (
         <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
           No text template matches this search.
-          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear search</Button>
+          <Button variant="ghost" size="sm" onClick={() => onSearch("")}>Clear</Button>
         </div>
       )}
       {byCategory(found).map(([category, rows]) => (

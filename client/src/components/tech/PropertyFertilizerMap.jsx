@@ -75,7 +75,7 @@ function MapDialog({ endpoint, request, close }) {
       </div>}
     </DialogBody>
     <DialogFooter>
-      <Button variant="ghost" disabled={busy} onClick={close}>{dirty ? 'Discard changes' : 'Close'}</Button>
+      <Button variant="ghost" disabled={busy} onClick={close}>{dirty ? 'Discard' : 'Close'}</Button>
       <Button disabled={!dirty || busy || stale || (cells !== blank && !landmarks.trim())} onClick={save}>{busy ? 'Saving…' : 'Save map'}</Button>
     </DialogFooter>
   </Dialog>;

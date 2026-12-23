@@ -182,7 +182,7 @@ function EmailDocumentConfirmDialog({ doc, customer, onClose, onSent }) {
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose} disabled={sending}>Cancel</Button>
-        <Button type="button" variant="primary" onClick={handleConfirm} disabled={sending || !recipient.email}>{sending ? "Sending…" : "Send email"}</Button>
+        <Button type="button" variant="primary" onClick={handleConfirm} disabled={sending || !recipient.email}>{sending ? "Sending…" : "Send"}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -199,7 +199,7 @@ function DeleteDocumentConfirmDialog({ doc, busy, error, onClose, onConfirm }) {
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
-        <Button type="button" variant="primary" onClick={() => onConfirm(doc)} disabled={busy}>{busy ? "Removing…" : "Remove document"}</Button>
+        <Button type="button" variant="primary" onClick={() => onConfirm(doc)} disabled={busy}>{busy ? "Removing…" : "Remove"}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -368,7 +368,7 @@ export default function CustomerDocumentsSection({ customer, adminOnly = false }
           <h3 className="text-16 font-semibold text-ink-primary">Uploaded Documents</h3>
         </div>
         <Button variant="primary" onClick={() => setUploadOpen(true)} className="w-full sm:w-auto shrink-0 sm:self-start">
-          <Upload size={14} className="mr-2" />Upload document
+          <Upload size={14} className="mr-2" />Upload
         </Button>
       </div>
       {notice && <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-ink-primary">{notice}</div>}

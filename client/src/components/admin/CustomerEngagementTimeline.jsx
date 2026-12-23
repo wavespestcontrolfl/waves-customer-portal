@@ -166,7 +166,7 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
               <span className="text-14 text-ink-secondary" role="alert">Could not load older events.</span>
             )}
             <Button variant="primary" className="w-full sm:w-auto" onClick={() => load(state.nextCursor)} disabled={loading}>
-              {loading ? "Loading…" : pageError ? "Retry" : "Load older"}
+              {loading ? "Loading…" : pageError ? "Retry" : "Load"}
             </Button>
           </div>
         )}

@@ -539,7 +539,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
 
     expect(await screen.findByText("Dashboard access requires an admin account.")).toBeInTheDocument();
-    expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0);
     expect(screen.queryByRole("navigation", { name: "Dashboard sections" })).not.toBeInTheDocument();
   });
 
@@ -550,13 +550,13 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByText("Could not load profitability.");
     await act(async () => {});
-    const retry = screen.getAllByRole("button", { name: "Try again" })[0];
+    const retry = screen.getAllByRole("button", { name: "Retry" })[0];
     const completedCalls = adminFetch.mock.calls.length;
     adminFetch.mockImplementation(() => new Promise(() => {}));
 
     fireEvent.click(retry);
 
-    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0));
+    await waitFor(() => expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0));
     expect(screen.queryByRole("button", { name: "Refresh", exact: true })).not.toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledTimes(completedCalls + 4);
     fireEvent.click(retry);
@@ -571,7 +571,7 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByText("Too many requests. The dashboard will retry automatically.");
     await act(async () => {});
-    expect(screen.queryAllByRole("button", { name: "Try again" })).toHaveLength(0);
+    expect(screen.queryAllByRole("button", { name: "Retry" })).toHaveLength(0);
     expect(screen.queryByText(/Some dashboard data could not be refreshed/)).not.toBeInTheDocument();
 
     adminFetch.mockImplementation(fetchFixture);

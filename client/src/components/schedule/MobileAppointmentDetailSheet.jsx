@@ -306,7 +306,7 @@ function AppointmentNoteSection({ service, notesEditable, note, noteDirty, noteS
               className={buttonStyles({ density: 'comfortable' })}
               style={{ minHeight: 44, padding: '8px 18px', fontSize: 14 }}
             >
-              {savingNote ? 'Saving' : noteDirty ? 'Save note' : 'Done'}
+              {savingNote ? 'Saving' : noteDirty ? 'Save' : 'Done'}
             </button>
           </div>
         </>

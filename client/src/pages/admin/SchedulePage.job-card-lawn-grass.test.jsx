@@ -72,7 +72,7 @@ describe("the Job tab's grass type and lawn size", () => {
     const box = await screen.findByRole("region", { name: "Grass type and lawn size" });
     fireEvent.click(within(box).getByRole("button", { name: "Zoysia" }));
     fireEvent.click(within(box).getByRole("button", { name: "Save" }));
-    const retry = await screen.findByRole("button", { name: "Retry loading" });
+    const retry = await screen.findByRole("button", { name: "Retry" });
     expect(screen.getByText(/Job card unavailable right now/)).toBeInTheDocument();
     network.down = false;
     fireEvent.click(retry);

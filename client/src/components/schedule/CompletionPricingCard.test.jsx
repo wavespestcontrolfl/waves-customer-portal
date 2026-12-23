@@ -43,7 +43,7 @@ it('clears a previous job and ignores a late response', async () => {
 it('keeps pricing failures explicit and allows a read retry', async () => {
   const fetch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ completionPricing: data });
   render(<CompletionPricingCard service={service} adminFetch={fetch} onReviewChange={vi.fn()} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry pricing' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('WaveGuard Gold · 15%')).toBeInTheDocument();
 });
 
@@ -123,7 +123,7 @@ it('remains unready during loading and failure, then becomes ready after retry',
   render(<CompletionPricingCard service={service} adminFetch={fetch} onReviewChange={review} />);
   expect(review).toHaveBeenLastCalledWith(null);
   rejectRead(new Error('offline'));
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry pricing' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   expect(review).toHaveBeenLastCalledWith(null);
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, review: { witness: data.witness, applyDiscounts: true } })));
 });
@@ -146,7 +146,7 @@ it('lets a technician retry a failed price review, so the finish button never st
   const fetch = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ completionPricing: technicianAnswer });
   const review = vi.fn();
   render(<CompletionPricingCard service={service} adminFetch={fetch} onReviewChange={review} />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry pricing' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(review).toHaveBeenLastCalledWith(expect.objectContaining({ ready: true, apply: false })));
   expect(screen.queryByLabelText('Estimate and pricing for this service')).not.toBeInTheDocument();
 });

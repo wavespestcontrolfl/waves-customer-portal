@@ -509,7 +509,7 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(await screen.findByTestId('project-detail')).toHaveAttribute('data-fields', '');
 
     reportFieldsStatus = 200;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(screen.getByTestId('project-detail')).toHaveAttribute('data-fields', 'wdo_inspection'));
     expect(screen.queryByText('Could not load the report fields.')).not.toBeInTheDocument();
     expect(screen.getByTestId('project-detail')).toHaveAttribute('data-project-id', 'existing-report');

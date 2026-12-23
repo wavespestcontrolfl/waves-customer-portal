@@ -296,7 +296,7 @@ it.each([
   expect(alert).toHaveTextContent(message);
   expect(mutationCalls()).toHaveLength(1);
 
-  fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
   await waitFor(() => expect(alert).not.toBeInTheDocument());
   expect(mutationCalls()).toHaveLength(1);
 });

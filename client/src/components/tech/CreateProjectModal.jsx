@@ -2267,7 +2267,7 @@ export default function CreateProjectModal({
           )}
           <Button variant="ghost" onClick={leave} disabled={saving}>Cancel</Button>
           <Button onClick={handleSave} disabled={saving || dictationPending || readingPhoto || !projectType || !customerId}>
-            {(saving && 'Saving…') || (readingPhoto && 'Reading photo…') || (isSheet ? saveLabel : 'Save Draft')}
+            {(saving && 'Saving…') || (readingPhoto && 'Reading photo…') || (isSheet ? saveLabel : 'Save')}
           </Button>
         </SheetFooter>
         </>

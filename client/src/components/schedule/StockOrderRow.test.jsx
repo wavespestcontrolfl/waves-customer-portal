@@ -9,7 +9,7 @@ import { StockOrdersProvider } from './StockOrders';
 
 const READ_AT = '2026-12-22T10:00:00.000Z';
 const orderSize = { key: 'pack:78:fl_oz', label: '78 fl oz', unit: 'fl_oz', amountPerUnit: 78, isPack: true };
-const taurus = (order = {}, rest = {}) => ({ productId: 'taurus', name: 'Taurus SC', status: 'low', note: '20 fl oz left', order: { orderSize, onList: null, request: null, ...order }, ...rest });
+const taurus = (order = {}, rest = {}) => ({ productId: 'taurus', name: 'Taurus SC', status: 'low', share: 0.25, note: '20 fl oz left', order: { orderSize, onList: null, request: null, ...order }, ...rest });
 const readiness = (stock, issues = [{ kind: 'stock', status: 'low', label: 'Low stock: Taurus SC, 20 fl oz left' }], ordersReadAt = READ_AT) => ({ issues, stock, ordersReadAt });
 const row = (count, rest = {}) => ({ id: 'req-1', status: 'open', source: 'admin_order_screen', unit: 'fl_oz', requested_quantity: String(78 * count), updated_at: '2026-12-22T10:00:05.000Z', ...rest });
 const sent = () => adminFetch.mock.calls.map(([path, init]) => [path, JSON.parse(init.body)]);
@@ -100,15 +100,25 @@ describe('low-stock row', () => {
     expect(screen.queryByRole('button', { name: /One more/ })).toBeNull();
   });
 
-  it('puts the worst first, keeps the weather beside the products, and the name opens the Job Card', () => {
-    const issues = [{ kind: 'stock', status: 'hold', label: 'Out of stock: Tekko Pro' }, { kind: 'stock', status: 'low', label: 'Low, if needed: Taurus SC' }, { kind: 'weather', status: 'caution', label: 'Rain likely 2 pm' }];
-    render(page([readiness([taurus({}, { productId: 'tekko', name: 'Tekko Pro', status: 'hold', note: 'Out of stock' }), taurus()], issues)]));
-    const text = screen.getByRole('group').textContent;
-    expect(text.indexOf('Tekko Pro')).toBeLessThan(text.indexOf('Rain likely'));
-    expect(text.indexOf('Rain likely')).toBeLessThan(text.indexOf('Taurus SC'));
-    expect(text).not.toContain('Out of stock: Tekko Pro');
-    fireEvent.click(screen.getByRole('button', { name: /^Tekko Pro/ }));
+  it('gives each product a slide with its bar and no red, keeps the weather on its own strip, and the name opens the Job Card', () => {
+    const issues = [{ kind: 'stock', status: 'hold', label: 'Out of stock: Tekko Pro' }, { kind: 'weather', status: 'hold', label: 'Wind hold' }];
+    render(page([readiness([taurus({}, { productId: 'tekko', name: 'Tekko Pro', status: 'hold', share: 0, note: 'Out of stock' }), taurus()], issues)]));
+    const slides = screen.getByRole('group', { name: 'Products to order' });
+    expect([...slides.children].map((slide) => slide.querySelectorAll('[data-segment="filled"]').length)).toEqual([0, 2]);
+    expect(slides.innerHTML).not.toMatch(/alert/);
+    expect(screen.getByRole('button', { name: 'Wind hold. Open Job Card' })).toBeTruthy();
+    expect(screen.queryByText(/Out of stock: Tekko Pro/)).toBeNull();
+    fireEvent.click(within(slides).getByRole('button', { name: /^Tekko Pro/ }));
     expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the slides while the checks are read again, and drops them when the new answer has none', () => {
+    const { rerender } = render(page([readiness([taurus()])]));
+    rerender(page([{ pending: true, issues: [{ kind: 'readiness', status: 'unknown', label: 'Checking readiness…' }] }]));
+    expect(screen.getByRole('button', { name: 'Order Taurus SC' })).toBeTruthy();
+    expect(screen.queryByText('Checking readiness…')).toBeNull();
+    rerender(page([readiness([], [])]));
+    expect(screen.queryByRole('button', { name: 'Order Taurus SC' })).toBeNull();
   });
 
   it('shows the plain strip with no low product, and no button when the order list could not be read', () => {

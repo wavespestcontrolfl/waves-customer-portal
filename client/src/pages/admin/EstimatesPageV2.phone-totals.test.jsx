@@ -182,7 +182,7 @@ it("a failed load says so and retries; a capped load says the totals may be low"
   expect(totals().queryByText("Pipeline value")).toBeNull();
   failTotals = false;
   truncated = true;
-  fireEvent.click(totals().getByRole("button", { name: "Try again" }));
+  fireEvent.click(totals().getByRole("button", { name: "Retry" }));
   await totals().findByText("Pipeline value");
   expect(totals().getByText(/these KPIs may undercount/)).toBeInTheDocument();
 });

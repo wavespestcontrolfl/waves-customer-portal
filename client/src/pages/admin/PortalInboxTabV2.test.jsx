@@ -163,9 +163,9 @@ describe("Portal inbox tab", () => {
     mount(onCount);
     expect(await screen.findByText("Showing 2 of 3.")).toBeInTheDocument();
     await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
-    fireEvent.click(within(screen.getByText("Pat Synthetic").closest("[data-testid]")).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(screen.getByText("Pat Synthetic").closest("[data-testid]")).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Pat Synthetic")).not.toBeInTheDocument());
-    fireEvent.click(within(screen.getByText("Kim Sample").closest("[data-testid]")).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(screen.getByText("Kim Sample").closest("[data-testid]")).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Sam Placeholder")).toBeInTheDocument();
     expect(calls).toBe(2);
     await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(1));
@@ -175,7 +175,7 @@ describe("Portal inbox tab", () => {
     const onCount = vi.fn();
     mount(onCount);
     const row = (await screen.findByText("Pat Synthetic")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Pat Synthetic")).not.toBeInTheDocument());
     expect(adminFetch).toHaveBeenCalledWith("/ai/admin/escalations/esc-1", {
       method: "PUT",
@@ -188,7 +188,7 @@ describe("Portal inbox tab", () => {
   it("marks a request handled through the request route", async () => {
     mount();
     const row = (await screen.findByText("Kim Sample")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Kim Sample")).not.toBeInTheDocument());
     expect(adminFetch).toHaveBeenCalledWith("/admin/requests/req-1", { method: "PATCH", body: JSON.stringify({ status: "resolved", quiet: true }) });
   });
@@ -215,9 +215,9 @@ describe("Portal inbox tab", () => {
     });
     mount(onCount);
     const chatRow = (await screen.findByText("Pat Synthetic")).closest("[data-testid]");
-    fireEvent.click(within(chatRow).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(chatRow).getByRole("button", { name: "Done" }));
     const requestRow = screen.getByText("Kim Sample").closest("[data-testid]");
-    fireEvent.click(within(requestRow).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(requestRow).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Kim Sample")).not.toBeInTheDocument());
     expect(within(chatRow).getByRole("button", { name: "Saving…" })).toBeDisabled();
     fireEvent.click(within(chatRow).getByRole("button", { name: "Saving…" }));
@@ -234,7 +234,7 @@ describe("Portal inbox tab", () => {
       : { request: { id: "req-1", status: "acknowledged" }, statusChanged: false }));
     mount(onCount);
     const row = (await screen.findByText("Kim Sample")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("This changed before you could mark it handled. It is still open.");
     expect(screen.getByText("Kim Sample")).toBeInTheDocument();
     expect(onCount).toHaveBeenLastCalledWith(2);
@@ -255,7 +255,7 @@ describe("Portal inbox tab", () => {
     });
     mount();
     const row = (await screen.findByText("Pat Synthetic")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("Could not mark this handled. Try again.");
     expect(screen.getByText("Pat Synthetic")).toBeInTheDocument();
     expect(screen.getByText("Kim Sample").closest("[data-testid]")).not.toHaveTextContent("Could not mark");
@@ -317,7 +317,7 @@ describe("Portal inbox tab", () => {
     adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox" ? listing({ older: { chats: 1, requests: 1 } }) : updated(url)));
     mount(onCount);
     const row = within(await screen.findByTestId("portal-older-list")).getByText("Dana Backlog").closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Dana Backlog")).not.toBeInTheDocument());
     expect(adminFetch).toHaveBeenCalledWith("/ai/admin/escalations/esc-old", {
       method: "PUT",
@@ -328,7 +328,7 @@ describe("Portal inbox tab", () => {
     expect(screen.getByText("Pat Synthetic")).toBeInTheDocument();
     expect(onCount).toHaveBeenLastCalledWith(2);
 
-    fireEvent.click(within(screen.getByText("Rey Archive").closest("[data-testid]")).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(screen.getByText("Rey Archive").closest("[data-testid]")).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Rey Archive")).not.toBeInTheDocument());
     expect(adminFetch).toHaveBeenCalledWith("/admin/requests/req-old", { method: "PATCH", body: JSON.stringify({ status: "resolved", quiet: true }) });
     // Nothing older left: the Older line goes away.
@@ -347,7 +347,7 @@ describe("Portal inbox tab", () => {
     });
     mount();
     const row = within(await screen.findByTestId("portal-older-list")).getByText("Rey Archive").closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("Next one")).toBeInTheDocument();
     expect(lists).toBe(2);
   });
@@ -358,7 +358,7 @@ describe("Portal inbox tab", () => {
       : { request: { id: "req-old", status: "acknowledged" }, statusChanged: false }));
     mount();
     const row = within(await screen.findByTestId("portal-older-list")).getByText("Rey Archive").closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("It is still open.");
     expect(screen.getByText("Rey Archive")).toBeInTheDocument();
     expect(screen.getByText("Older than 14 days: 3 chat hand-offs and 2 requests")).toBeInTheDocument();
@@ -429,7 +429,7 @@ describe("Portal inbox tab", () => {
     adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox" ? listing({ items: [booking, request], total: 2 }) : updated(url)));
     mount(onCount);
     const row = (await screen.findByText("Jo Visitor")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Jo Visitor")).not.toBeInTheDocument());
     expect(adminFetch).toHaveBeenCalledWith("/admin/notifications/bell-1/done", {
       method: "PUT",
@@ -444,7 +444,7 @@ describe("Portal inbox tab", () => {
     adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox" ? listing({ items: [booking], total: 1 }) : { success: true, updated: false }));
     mount(onCount);
     const row = (await screen.findByText("Jo Visitor")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     expect(await within(row).findByRole("alert")).toHaveTextContent("This changed before you could mark it handled. It is still open.");
     expect(screen.getByText("Jo Visitor")).toBeInTheDocument();
     expect(onCount).toHaveBeenLastCalledWith(1);
@@ -453,7 +453,7 @@ describe("Portal inbox tab", () => {
       if (url === "/admin/portal-inbox") return listing({ items: [booking], total: 1 });
       throw Object.assign(new Error("changed"), { status: 409 });
     });
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(within(row).getByRole("alert")).toHaveTextContent("This changed before you could mark it handled. It is still open."));
     expect(screen.getByText("Jo Visitor")).toBeInTheDocument();
   });
@@ -484,7 +484,7 @@ describe("Portal inbox tab", () => {
       : updated(url)));
     mount();
     const row = (await screen.findByText("Old Dropoff")).closest("[data-testid]");
-    fireEvent.click(within(row).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Old Dropoff")).not.toBeInTheDocument());
     expect(screen.getByText("Other Dropoff")).toBeInTheDocument();
     expect(screen.getByText("Older than 14 days: 0 chat hand-offs and 0 requests and 2 bookings not finished")).toBeInTheDocument();
@@ -685,7 +685,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     mount();
     const row = (await screen.findByText("Lee Sample")).closest("[data-testid]");
     expect(within(row).getByTestId("portal-ai-reply-thread-1")).toHaveTextContent("Waves AI answered: Yes, once it dries it is safe for pets.");
-    expect(within(row).getByRole("button", { name: "Mark handled" })).toBeEnabled();
+    expect(within(row).getByRole("button", { name: "Done" })).toBeEnabled();
     const handOffRow = screen.getByText("Kim Sample").closest("[data-testid]");
     expect(within(handOffRow).getByTestId("portal-ai-reply-thread-2")).toHaveTextContent("Waves AI told them the team will answer after 8 AM.");
     fireEvent.click(within(row).getByRole("button", { name: "Show whole thread" }));
@@ -708,13 +708,13 @@ describe("Portal inbox tab: answers in the portal", () => {
     // The customer writes again after the list loaded.
     listed = { ...message, throughId: "msg-10", customerMessage: "Also, can you come Friday?" };
     const row = () => screen.getByTestId("portal-row-message-thread-1");
-    fireEvent.click(within(row()).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Done" }));
     expect(await screen.findByText("They wrote again after this. Their new words are shown now.")).toBeInTheDocument();
     expect(await screen.findByText(/Also, can you come Friday\?/)).toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledWith("/admin/portal-inbox/messages/thread-1/handled", { method: "POST", body: JSON.stringify({ throughId: "msg-9" }) });
     // The next Mark handled covers the new message.
     open = false;
-    fireEvent.click(within(row()).getByRole("button", { name: "Mark handled" }));
+    fireEvent.click(within(row()).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(screen.queryByText("Lee Sample")).toBeNull());
     expect(adminFetch).toHaveBeenLastCalledWith("/admin/portal-inbox/messages/thread-1/handled", { method: "POST", body: JSON.stringify({ throughId: "msg-10" }) });
   });
@@ -793,7 +793,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     });
     mount();
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load.");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Pat Synthetic")).toBeInTheDocument();
     expect(attempts).toBe(2);
   });

@@ -360,7 +360,7 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
           Reply by text
         </Button>
         <Button type="button" density="comfortable" variant="primary" disabled={busy} onClick={() => onHandled(item)}>
-          {busy ? "Saving…" : "Mark handled"}
+          {busy ? "Saving…" : "Done"}
         </Button>
         {item.kind === "booking" && item.estimateId && (
           <Link className={buttonStyles({ density: "comfortable", className: "no-underline" })} to={`/admin/estimates?estimateId=${encodeURIComponent(item.estimateId)}`}>Open the estimate</Link>

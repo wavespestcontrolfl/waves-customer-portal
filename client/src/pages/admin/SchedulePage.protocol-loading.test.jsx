@@ -233,7 +233,7 @@ describe("ProtocolPanel independent request failures", () => {
     expect(screen.queryByText("Annual Protocol Calendar")).not.toBeInTheDocument();
 
     failProgram = false;
-    fireEvent.click(screen.getByRole("button", { name: "Retry loading" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Annual Protocol Calendar")).toBeVisible();
     expect(screen.getByText("Current mix product")).toBeVisible();
     expect(screen.queryByText("Lawn protocol unavailable")).not.toBeInTheDocument();

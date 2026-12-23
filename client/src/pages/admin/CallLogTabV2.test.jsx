@@ -367,7 +367,7 @@ describe("CallLogTabV2 call history load failure", () => {
 
     callsUp = true;
     const before = callsRequests;
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByRole("button", { name: "Create Lead" })).toBeInTheDocument();
     expect(callsRequests).toBeGreaterThan(before);
     expect(screen.queryByText("Call history could not load.")).not.toBeInTheDocument();
@@ -408,10 +408,10 @@ describe("CallLogTabV2 callback target on a reply-only Waves line", () => {
     vi.unstubAllGlobals();
   });
 
-  it("offers Call back and Text back only for the caller whose number is known", async () => {
+  it("offers Call and Text only for the caller whose number is known", async () => {
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call back" })).toHaveLength(1));
-    expect(screen.getAllByRole("button", { name: "Text back" })).toHaveLength(1);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Call", description: /rings your phone first/ })).toHaveLength(1));
+    expect(screen.getAllByRole("button", { name: "Text" })).toHaveLength(1);
   });
 });
 

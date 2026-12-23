@@ -197,7 +197,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const first = await mount(completion);
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     await act(async () => fireEvent.click(submitButton()));
-    await screen.findByRole('button', { name: 'Retry photo uploads' });
+    await screen.findByRole('button', { name: 'Retry' });
     expect(completionResumeOwed(service.id)).toBe(true);
     first.unmount();
     expect(await getCompletionDraft(service.id)).toMatchObject({
@@ -222,7 +222,7 @@ describe('completion photos in an unsubmitted draft', () => {
     });
     const resubmit = vi.fn();
     const second = await mount(resubmit);
-    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry photo uploads' })));
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry' })));
     expect(resubmit).not.toHaveBeenCalled();
     expect(completionResumeOwed(service.id)).toBe(true);
     expect(await getCompletionDraft(service.id)).toMatchObject({ servicePhotos: [{ data: photos[0].data }] });
@@ -230,7 +230,7 @@ describe('completion photos in an unsubmitted draft', () => {
 
     failUpload = false;
     const third = await mount(resubmit);
-    const retry = await screen.findByRole('button', { name: 'Retry photo uploads' });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
     await act(async () => { fireEvent.click(retry); fireEvent.click(retry); });
     expect(uploads).toHaveLength(2);
     expect(uploads[1].body.get('caption')).toBe(photos[0].caption);
@@ -265,7 +265,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const first = await mount(completion);
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     await act(async () => fireEvent.click(submitButton()));
-    await screen.findByRole('button', { name: 'Retry photo uploads' });
+    await screen.findByRole('button', { name: 'Retry' });
 
     const originalFetch = fetch.getMockImplementation();
     const uploads = [];
@@ -290,7 +290,7 @@ describe('completion photos in an unsubmitted draft', () => {
       return originalFetch(url, options);
     });
 
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry photo uploads' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Retry' })));
     await screen.findByText(/visit changed or is no longer accessible/i);
     expect(completionResumeOwed(service.id)).toBe(true);
     expect(uploads).toHaveLength(1);
@@ -321,7 +321,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const view = await mount(completion);
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     await act(async () => fireEvent.click(submitButton()));
-    const retry = await screen.findByRole('button', { name: 'Retry photo uploads' });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
 
     const originalFetch = fetch.getMockImplementation();
     const reconciles = [];
@@ -363,7 +363,7 @@ describe('completion photos in an unsubmitted draft', () => {
       return originalFetch(url, options);
     });
 
-    const retry = await screen.findByRole('button', { name: 'Retry photo uploads' });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
     fireEvent.click(retry);
     const discard = screen.getByRole('button', { name: 'Discard retained photos' });
     await waitFor(() => expect(discard.disabled).toBe(true));
@@ -386,7 +386,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const first = await mount(completion);
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     await act(async () => fireEvent.click(submitButton()));
-    await screen.findByRole('button', { name: 'Retry photo uploads' });
+    await screen.findByRole('button', { name: 'Retry' });
     first.unmount();
 
     // Model two retained uploads directly in the durable recovery draft. The
@@ -421,7 +421,7 @@ describe('completion photos in an unsubmitted draft', () => {
     });
 
     const view = await mount(vi.fn());
-    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry photo uploads' })));
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry' })));
     expect(uploads).toHaveLength(2);
     expect(reconciles).toHaveLength(0);
     expect(await getCompletionDraft(service.id)).toMatchObject({
@@ -508,7 +508,7 @@ describe('completion photos in an unsubmitted draft', () => {
 
     await mount(vi.fn());
     expect(screen.queryByRole('button', { name: 'Restore', exact: true })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Retry photo uploads' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     await waitFor(async () => expect(await getCompletionDraft(service.id)).toBeNull());
     await waitFor(() => expect(localStorage.getItem(`${key}_discarded`)).toBeNull());
   });
@@ -588,7 +588,7 @@ describe('completion photos in an unsubmitted draft', () => {
     // autosave under its id.
     vi.spyOn(completionStore, 'putCompletionDraft').mockResolvedValue(true);
     await act(async () => fireEvent.click(submitButton()));
-    await screen.findByRole('button', { name: 'Retry photo uploads' });
+    await screen.findByRole('button', { name: 'Retry' });
     expect(JSON.parse(localStorage.getItem(key))).toMatchObject({ draftId: 'draft-one', pendingPhotoCompletion: { serviceRecordId: 'record-1' } });
     first.unmount();
     vi.restoreAllMocks();
@@ -605,7 +605,7 @@ describe('completion photos in an unsubmitted draft', () => {
     await mount(resubmit);
     // Recovery reopens on the stored photos — never a Restore prompt for a
     // visit whose closeout already succeeded.
-    const retry = await screen.findByRole('button', { name: 'Retry photo uploads' });
+    const retry = await screen.findByRole('button', { name: 'Retry' });
     expect(screen.queryByRole('button', { name: 'Restore', exact: true })).toBeNull();
     await act(async () => fireEvent.click(retry));
     expect(resubmit).not.toHaveBeenCalled();
@@ -655,7 +655,7 @@ describe('completion photos in an unsubmitted draft', () => {
     const first = await mount(completion);
     fireEvent.click(screen.getByRole('button', { name: 'Restore', exact: true }));
     await act(async () => fireEvent.click(submitButton()));
-    await screen.findByRole('button', { name: 'Retry photo uploads' });
+    await screen.findByRole('button', { name: 'Retry' });
     first.unmount();
 
     const originalFetch = fetch.getMockImplementation();
@@ -675,7 +675,7 @@ describe('completion photos in an unsubmitted draft', () => {
     });
     const resubmit = vi.fn();
     const second = await mount(resubmit);
-    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry photo uploads' })));
+    await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Retry' })));
     expect(uploads).toHaveLength(1);
     expect(reconciles).toHaveLength(1);
     // Photos are uploaded, so the panel must not offer to upload them again —
@@ -716,7 +716,7 @@ describe('completion photos in an unsubmitted draft', () => {
     await waitFor(() => expect(writingRecovery).toBe(true));
     fireEvent.change(screen.getByPlaceholderText('Notes about this service...'), { target: { value: 'Late edit while closeout settles' } });
     await act(async () => releaseStorage());
-    await screen.findByRole('button', { name: 'Retry photo uploads' });
+    await screen.findByRole('button', { name: 'Retry' });
     view.unmount();
     expect(await getCompletionDraft(service.id)).toMatchObject({ pendingPhotoCompletion: { serviceRecordId: 'record-1' } });
   });

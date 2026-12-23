@@ -45,7 +45,7 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   };
   fetch.mockImplementation(async (url) => reply(String(url).includes("/ai/admin/calls") ? { calls: [call] } : {}));
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
-  fireEvent.click((await screen.findAllByRole("button", { name: "Call back" }))[0]);
+  fireEvent.click((await screen.findAllByRole("button", { name: "Call", description: /rings your phone first/ }))[0]);
   await cancel();
   const wrong = screen.getByRole("button", { name: "Wrong" });
   fireEvent.click(wrong);
@@ -83,7 +83,7 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     // The Voicemail tab reads its own list (?voicemail=1) once it opens.
     if (view === "voicemail") await act(async () => { rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>); });
     const filtered = source === "re-sorted voicemail";
-    const buttons = screen.getAllByRole("button", { name: "Call back" });
+    const buttons = screen.getAllByRole("button", { name: "Call", description: /rings your phone first/ });
     expect(buttons).toHaveLength(1);
     fireEvent.click(buttons[0]);
     expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
@@ -106,7 +106,7 @@ it("warns that a callback may already be ringing after a server timeout", async 
     return reply(String(url).includes("/ai/admin/calls?") ? { calls: [call] } : {});
   });
   render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("button", { name: "Call back" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Call", description: /rings your phone first/ }));
   await act(async () => fireEvent.click(question().getByRole("button", { name: "Call" })));
   expect(writes()).toHaveLength(1);
   expect(screen.getByText(/Check your phone before trying again/)).toBeVisible();

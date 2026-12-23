@@ -72,7 +72,7 @@ const NOWRAP = "whitespace-nowrap";
 // Right-aligned on the desktop grid; on the records layout (≤1100px) every
 // cell is "label · value", so the value reads left like its neighbours.
 const NUM = `${NOWRAP} max-[1100px]:text-left`;
-const RELOAD_FAILED = "The batch could not be reloaded — use Try again.";
+const RELOAD_FAILED = "The batch could not be reloaded — use Retry.";
 // Where a sent owner digest went (the route's channel): the inbox, or the
 // admin bell when ops digests are in-app.
 const DIGEST_SENT = { email: "Batch digest sent to contact@", in_app: "Batch digest posted to the admin bell (ops digests are in-app)" };
@@ -536,7 +536,7 @@ function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false
           <Field label="Cost block text" help="This batch's letters use the cost block as soon as it is saved. The other settings apply from the next build.">
             <Textarea ref={costBlockRef} rows={6} disabled={saving || disabled} value={draft.cost_block} onChange={(e) => onDraft("cost_block", e.target.value)} />
           </Field>
-          <Button className="w-full sm:w-auto" onClick={onSave} loading={saving} disabled={disabled}>Save settings</Button>
+          <Button className="w-full sm:w-auto" onClick={onSave} loading={saving} disabled={disabled}>Save</Button>
           {feedback && <ActionFeedback error={!feedback.ok}>{feedback.text}</ActionFeedback>}
         </div>
       )}

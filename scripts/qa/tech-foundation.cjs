@@ -229,8 +229,8 @@ async function main() {
           await screenshot('photo-pending', dialog.getByText('Uploading photo…', { exact: true }));
           releasePhoto();
           await dialog.getByText('Example photo upload failed.', { exact: true }).waitFor();
-          await screenshot('photo-error', dialog.getByRole('button', { name: 'Retry upload', exact: true }));
-          await dialog.getByRole('button', { name: 'Retry upload', exact: true }).click();
+          await screenshot('photo-error', dialog.getByRole('button', { name: 'Retry', exact: true }));
+          await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
           await dialog.getByText(/Photo saved — it will attach/).waitFor();
           await dialog.getByText('Attached (1)', { exact: true }).waitFor();
           const uploads = state.writes.filter((write) => write.endpoint.endsWith('/photos'));
@@ -248,9 +248,9 @@ async function main() {
           await page.getByRole('button', { name: /Photos/ }).click();
           await dialog.getByText('Example photo list unavailable.', { exact: true }).waitFor();
           assert.equal(await dialog.getByText('No photos yet.', { exact: true }).count(), 0);
-          await screenshot('photo-list-error', dialog.getByRole('button', { name: 'Retry photos', exact: true }));
+          await screenshot('photo-list-error', dialog.getByRole('button', { name: 'Retry', exact: true }));
           failPhotoList = false;
-          await dialog.getByRole('button', { name: 'Retry photos', exact: true }).click();
+          await dialog.getByRole('button', { name: 'Retry', exact: true }).click();
           await dialog.getByText('Attached (1)', { exact: true }).waitFor();
         }
         await page.getByRole('button', { name: /Close|×/, exact: false }).last().click();

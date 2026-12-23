@@ -259,7 +259,7 @@ describe("Blog workspace foundation", () => {
       "post=post-17",
     );
     fireEvent.change(title, { target: { value: "Edited synthetic guide" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Draft" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     await waitFor(() => {
       const request = fetch.mock.calls.find(
@@ -348,7 +348,7 @@ describe("Blog workspace foundation", () => {
       ),
     ).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: /Back to list/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Back$/ }));
     await screen.findByText("Synthetic termite guide");
     expect(screen.getByTestId("location-search")).toHaveTextContent("keep=yes");
     expect(screen.getByTestId("location-search")).toHaveTextContent(
@@ -383,7 +383,7 @@ describe("Blog workspace foundation", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Synthetic read failed",
     );
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(
       await screen.findByDisplayValue("Synthetic termite guide"),
     ).toBeVisible();
@@ -421,7 +421,7 @@ describe("Blog workspace foundation", () => {
       expect(last).toContain("sort=seo_score&order=asc");
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear" }));
     expect(search).toHaveValue("termite");
     expect(screen.getByRole("combobox", { name: "Topic" })).toHaveValue("");
     expect(screen.getByRole("combobox", { name: "City" })).toHaveValue("");

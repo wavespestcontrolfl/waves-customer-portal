@@ -120,6 +120,7 @@ function staffUser(tech) {
     role: tech.role,
     mustChangePassword: Boolean(tech.must_change_password),
     ...(require('../services/tech-billing').techHandlesBilling({ techRole: tech.role, technician: tech }) ? { canManageBilling: true } : {}),
+    ...(tech.role === 'technician' && tech.can_use_office_messages === true ? { canUseOfficeMessages: true } : {}),
     ...staffMfa.twoStepProfile(tech),
   };
 }

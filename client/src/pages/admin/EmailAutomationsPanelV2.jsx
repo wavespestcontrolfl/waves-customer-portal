@@ -928,7 +928,7 @@ function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDelet
             onClick={copyShareLink}
             disabled={!step.preview_token || !htmlBody}
           >
-            {copied ? "Link copied " : "Copy share link"}
+            {copied ? "Link copied " : "Copy"}
           </Button>{" "}
           <Button onClick={() => setAiOpen(true)}>
             Draft with AI

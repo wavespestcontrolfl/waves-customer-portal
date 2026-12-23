@@ -251,7 +251,7 @@ describe("VendorsAndPeriodsTab", () => {
 
     fireEvent.change(within(popup).getByLabelText("W-9 received date"), { target: { value: "2026-12-01" } });
     const readsBefore = read.length;
-    fireEvent.click(within(popup).getByRole("button", { name: "Save vendor" }));
+    fireEvent.click(within(popup).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toEqual({
       method: "PATCH",
@@ -272,7 +272,7 @@ describe("VendorsAndPeriodsTab", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Add vendor" }));
     const popup = await screen.findByRole("dialog");
     fireEvent.change(within(popup).getByLabelText("Display name"), { target: { value: "Sample Fumigation Co" } });
-    fireEvent.click(within(popup).getByRole("button", { name: "Save vendor" }));
+    fireEvent.click(within(popup).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(sent).toHaveLength(1));
     expect(sent[0]).toMatchObject({ method: "POST", path: "/vendors" });
 
@@ -300,7 +300,7 @@ describe("VendorsAndPeriodsTab", () => {
     await waitFor(() => expect(vendorRow("Sample Fumigation Co")).toHaveTextContent("$0.00"));
     expect(dueGroup()).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
     await waitFor(() => expect(downloadCsv).toHaveBeenCalledWith("/reports/1099/export.csv?year=2025", "waves-gl-1099-2025.csv"));
   });
 

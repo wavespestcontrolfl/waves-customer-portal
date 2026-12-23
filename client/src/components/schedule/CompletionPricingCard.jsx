@@ -107,7 +107,7 @@ export default function CompletionPricingCard({ service, adminFetch, onReviewCha
   return <section aria-label="Estimate and pricing for this service" style={{ fontFamily: "Roboto, Arial, sans-serif", fontSize: 14, lineHeight: 1.45, color: ink, background: "var(--cp-card, #fff)", border: `1px solid ${border}`, borderRadius: 12, overflow: "hidden", marginBottom: 20 }}>
     <div style={{ ...rowStyle, padding: "14px 16px" }}><span style={{ fontWeight: 500, fontSize: 16 }}>Estimate & pricing</span></div>
     {loading && <div role="status" style={{ padding: "0 16px 14px", color: muted }}>Loading this service’s price…</div>}
-    {error && <div role="status" style={{ padding: "0 16px 14px" }}>{error}<br /><button type="button" style={buttonStyle} onClick={() => setRetry((n) => n + 1)} disabled={disabled}>Retry pricing</button></div>}
+    {error && <div role="status" style={{ padding: "0 16px 14px" }}>{error}<br /><button type="button" style={buttonStyle} onClick={() => setRetry((n) => n + 1)} disabled={disabled}>Retry</button></div>}
     {data && <>
       {data.estimate && <div style={{ ...rowStyle, padding: "0 16px 12px" }}><div>Accepted estimate · {data.estimate.reference || "Linked estimate"}<div style={{ color: muted, marginTop: 3 }}>Service matches shown below</div></div>
         <button ref={sourceButtonRef} type="button" style={buttonStyle} onClick={() => setSourceOpen(true)}>View estimate</button>

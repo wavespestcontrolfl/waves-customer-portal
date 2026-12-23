@@ -28,10 +28,10 @@ async function openSendDialog({ canText, contact = { first_name: "Dana", email: 
     }));
   });
   render(<PhotoAssessmentDetailSheet open type="lawn" id={ID} onClose={() => {}} onChanged={() => {}} />);
-  fireEvent.click(await screen.findByRole("button", { name: "Send report" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Send" }));
   return within(screen.getByRole("dialog", { name: "Send report to customer" }));
 }
-const submit = (dialog) => act(async () => fireEvent.click(dialog.getByRole("button", { name: "Send report" })));
+const submit = (dialog) => act(async () => fireEvent.click(dialog.getByRole("button", { name: "Send" })));
 const sentBody = () => adminFetch.mock.calls.find(([path]) => path === SEND)[1].body;
 
 describe("switch off (can_text_report false)", () => {
@@ -141,7 +141,7 @@ describe("switch on (can_text_report true)", () => {
     expect(dialog.getByText("Report emailed to dana@example.invalid.")).toBeInTheDocument();
     fireEvent.click(dialog.getByRole("button", { name: "Done" }));
 
-    fireEvent.click(await screen.findByRole("button", { name: "Send report" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Send" }));
     const again = within(screen.getByRole("dialog", { name: "Send report to customer" }));
     expect(again.getByLabelText("Recipient email")).toHaveValue("dana@example.invalid");
     expect(again.queryByText(/Report emailed/)).not.toBeInTheDocument();
@@ -155,7 +155,7 @@ describe("switch on (can_text_report true)", () => {
 
   it("Send waits for every field the chosen method needs", async () => {
     const dialog = await openSendDialog({ canText: true, contact: { first_name: "Dana", email: "dana@example.invalid" } });
-    const send = dialog.getByRole("button", { name: "Send report" });
+    const send = dialog.getByRole("button", { name: "Send" });
     expect(send).toBeEnabled();
     fireEvent.click(dialog.getByRole("radio", { name: "Text message and email" }));
     expect(send).toBeDisabled();
@@ -188,6 +188,6 @@ describe("switch on (can_text_report true)", () => {
     await submit(dialog);
     expect(dialog.getByText("No valid phone number to text — add one to the request or link a contact first")).toBeInTheDocument();
     expect(dialog.queryByText(/Report texted/)).not.toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: "Send report" })).toBeEnabled();
+    expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled();
   });
 });

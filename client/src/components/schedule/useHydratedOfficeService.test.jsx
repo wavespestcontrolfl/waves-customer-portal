@@ -67,7 +67,7 @@ describe('withOfficeFields', () => {
     render(<Wrapped service={{ id: 'v1' }} onClose={vi.fn()} />);
     await screen.findByRole('alert');
     healthy = true;
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await waitFor(() => expect(asText()).toBe('true|-|undefined'));
     expect(fetcher).toHaveBeenCalledTimes(3);
   });

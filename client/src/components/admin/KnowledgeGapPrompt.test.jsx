@@ -70,7 +70,7 @@ describe("KnowledgeGapPrompt", () => {
     // must not change what the retry sends (or what the screen says saved).
     fireEvent.change(box(), { target: { value: "something else" } });
     expect(box()).toHaveValue("chinch bugs");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1]).toEqual(save.mock.calls[0]);
     expect(await screen.findByText(/Added to Monday's knowledge-gaps list: "chinch bugs"/)).toBeInTheDocument();
@@ -89,7 +89,7 @@ describe("KnowledgeGapPrompt", () => {
     togglePalette();
     expect(box()).toHaveValue("chinch bugs");
     expect(box()).toHaveAttribute("readonly");
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(save).toHaveBeenCalledTimes(2));
     expect(save.mock.calls[1]).toEqual(["chinch bugs", save.mock.calls[0][1]]);
     await screen.findByText(/Added to Monday's knowledge-gaps list: "chinch bugs"/);
@@ -111,7 +111,7 @@ describe("KnowledgeGapPrompt", () => {
     fireEvent.click(screen.getByRole("button", { name: "refresh task" }));
     expect(screen.getByText(shown)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add to knowledge gaps" })).toBeNull();
-    const retry = screen.queryByRole("button", { name: "Try again" });
+    const retry = screen.queryByRole("button", { name: "Retry" });
     if (retry) {
       expect(box()).toHaveValue("chinch bugs");
       fireEvent.click(retry);
