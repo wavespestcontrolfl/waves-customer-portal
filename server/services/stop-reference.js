@@ -27,7 +27,7 @@ async function newestHere(visits, here, dbh, caches) {
     if (!key) return { unknown: true };
     if (sameResolvedProperty(here, key)) return { visit };
   }
-  return visits.length === MAX_VISITS ? { unknown: true } : {};
+  return {};
 }
 
 async function readLastProducts({ serviceId, customerId, serviceLine, scheduledDate }, dbh) {
@@ -43,12 +43,14 @@ async function readLastProducts({ serviceId, customerId, serviceLine, scheduledD
     .limit(MAX_VISITS)
     .select('sr.id', 'sr.service_date', 'sr.service_line', 'sr.service_type', 'sr.is_callback', 'sr.structured_notes', ...PROPERTY_SCOPE_COLUMNS.map((column) => `ss.${column}`));
   const visits = rows.filter((row) => (row.service_line || detectServiceLine(row.service_type)) === serviceLine);
-  if (!visits.length) return rows.length === MAX_VISITS ? { unknown: true } : null;
+  // A full read may have left older visits out, so finding none in it is not the same as there being none.
+  const none = rows.length === MAX_VISITS ? { unknown: true } : null;
+  if (!visits.length) return none;
   const caches = { propertyById: new Map(), estimateById: new Map(), onLookupFailure: () => { throw new Error('property not read'); } };
   const own = await dbh('scheduled_services').where({ id: serviceId }).first(...PROPERTY_SCOPE_COLUMNS);
   const here = own ? (await resolveVisitPropertyScope(own, dbh, caches)).key : null;
   const { visit, unknown } = here ? await newestHere(visits, here, dbh, caches) : { unknown: true };
-  if (!visit) return unknown ? { unknown: true } : null;
+  if (!visit) return unknown ? { unknown: true } : none;
   // Products saved together share one time, so the name keeps their order the same on every read.
   const lines = await dbh('service_products').where({ service_record_id: visit.id }).orderBy(['created_at', 'product_name', 'id'])
     .select('id', 'product_id', 'product_name', 'total_amount', 'amount_unit');

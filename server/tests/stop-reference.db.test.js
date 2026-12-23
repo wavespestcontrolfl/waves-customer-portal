@@ -74,6 +74,16 @@ describeDb('the last products used at an address', () => {
     expect(await lastProductsUsed({ serviceId: stop.id }, () => { throw new Error('down'); })).toEqual({ unknown: true });
   });
 
+  test('a history longer than one read is unknown, not none, also when old visits turn out to be another service', async () => {
+    await applied('2026-01-05', [arena]);
+    for (let day = 1; day <= 25; day += 1) {
+      const date = `2026-06-${String(day).padStart(2, '0')}`;
+      await applied(date, [celsius], { at: { property_id: rental.id } });
+      await applied(date, [arena], { record: { service_line: null, service_type: 'Pest Control' } });
+    }
+    expect(await read()).toEqual({ unknown: true });
+  });
+
   test('the stop\'s card carries it, with what to look for; the dispatch board\'s readiness read does not', async () => {
     await trx('scheduled_services').where({ id: stop.id }).update({ service_type: 'Quarterly Pest Control' });
     await applied('2026-09-20', [{ product_name: 'Taurus SC', total_amount: 1.6, amount_unit: 'fl oz' }], { record: { service_line: 'pest', service_type: 'Quarterly Pest Control' } });
