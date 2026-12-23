@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 // Tree & Shrub Fast Complete: suggestion tiles that start off, amounts only
-// from last time, the server's compliance taps (pollinator, IRAC / FRAC), the
-// five photo slots and the Analyze read, and the /complete body contract.
+// from last time, the three photo slots, the photo read on a tap,
+// and the /complete body contract.
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { prepareCompletionPhoto } from '../../lib/completion-photo';
+import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
 import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
 
@@ -22,8 +24,10 @@ vi.mock('../../lib/completion-photo', () => ({
 vi.setConfig({ testTimeout: 30000 });
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
-afterEach(() => {
+afterEach(async () => {
   cleanup();
+  // Photos left on the phone by an unfinished visit come back; not between tests.
+  await clearGuidedPhotoQueue('svc-ts');
   vi.restoreAllMocks();
 });
 
@@ -133,8 +137,9 @@ const addPhoto = async (slot, name) => {
 };
 const addBothPhotos = async () => {
   await addPhoto('Front beds', 'front.jpg');
-  await addPhoto('Back or side landscape', 'back.jpg');
+  await addPhoto('Palm or feature plant', 'palm.jpg');
 };
+const analyze = async () => fireEvent.click(await screen.findByRole('button', { name: 'Analyze photos' }));
 const editorFor = (name) => screen.getByRole('group', { name });
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
 const completeButton = () => screen.getByRole('button', { name: 'Complete tree & shrub' });
@@ -144,11 +149,10 @@ const completeBody = async (request) => {
   return JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
 };
 
-// A visit ready to complete with Iron only (no flags): photos, condition set.
+// A visit ready to complete: the two required photos are on.
 async function readyVisit(request) {
   await openSheet(request);
   await addBothPhotos();
-  fireEvent.click(screen.getByRole('button', { name: 'Good' }));
 }
 
 describe('products', () => {
@@ -160,7 +164,6 @@ describe('products', () => {
     expect(screen.queryByRole('group', { name: 'Merit 2F' })).toBeNull();
     // Nothing on the sheet means an inspection-only visit: no products sent.
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     const body = await completeBody(request);
     expect(body.products).toEqual([]);
   });
@@ -201,52 +204,18 @@ describe('products', () => {
     expect(completeButton().disabled).toBe(false);
   });
 
-  test('manual NutriRoot warns when basis or soil-test reference is missing without blocking Complete', async () => {
+  test('NutriRoot asks for no basis and goes to the office for review', async () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'nutriroot' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /NUTRIROOT/ }));
-    expect(tile('Arborjet NUTRIROOT').getAttribute('aria-pressed')).toBe('false');
     expect(tile('Arborjet NUTRIROOT').textContent).toMatch(/Held:.*soil test documenting phosphorus-deficient soil/);
     fireEvent.click(tile('Arborjet NUTRIROOT'));
     enterAmount('Arborjet NUTRIROOT 1 gal', 3);
-    expect(screen.getByText('Record the NutriRoot application basis (warning only — recorded on visit).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'P-deficient soil documented by soil test' }));
-    expect(screen.getByText('Enter the P-deficient soil-test report date or file reference (warning only — recorded on visit).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    fireEvent.change(screen.getByLabelText('Soil-test report date / file reference'), { target: { value: 'UF report 2026-10-14, customer file' } });
-    expect(screen.queryByText(/warning only — recorded on visit/)).toBeNull();
-    expect(completeButton().disabled).toBe(false);
+    expect(screen.queryByRole('button', { name: /soil test|office review/ })).toBeNull();
     const body = await completeBody(request);
-    expect(body.structuredFindings.values).toMatchObject({
-      nutriroot_application_basis: 'P-deficient soil documented by soil test',
-      nutriroot_soil_test_reference: 'UF report 2026-10-14, customer file',
-    });
+    expect(body.structuredFindings.values).toEqual({ nutriroot_application_basis: 'Already applied — office review' });
     expect(body.products.find((product) => product.productId === 'nutriroot')).toMatchObject({ totalAmount: 3 });
-  });
-
-  test('a restricted-site NutriRoot row offers only the truthful already-applied office-review exception', async () => {
-    const products = CATALOG.map((product) => (product.id === 'nutriroot' ? {
-      ...product,
-      tsFlags: {
-        nutriRoot: true,
-        nutriRootHoldReason: "NutriRoot 2-2-3 has all-soluble nitrogen and does not meet this zone's 50% slow-release nitrogen rule",
-        nutriRootSoilTestEligible: false,
-      },
-    } : product));
-    const request = makeRequest({ context: { ...CONTEXT, products } });
-    await readyVisit(request);
-    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'nutriroot' } });
-    fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /NUTRIROOT/ }));
-    fireEvent.click(tile('Arborjet NUTRIROOT'));
-    enterAmount('Arborjet NUTRIROOT 1 gal', 3);
-    expect(screen.queryByRole('button', { name: 'P-deficient soil documented by soil test' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Already applied — office review' }));
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.nutriroot_application_basis).toBe('Already applied — office review');
-    expect(body.structuredFindings.values.nutriroot_soil_test_reference).toBeUndefined();
   });
 
   test('a tsp amount goes to the server as fl oz, never mL', async () => {
@@ -325,8 +294,6 @@ describe('products', () => {
     fireEvent.click(tile('Merit 2F'));
     expect(within(editorFor('Merit 2F')).getByText('IRAC 4A went down 20 days ago (Zylam Insecticide). Rotate to another group if you can.')).toBeTruthy();
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
-    fireEvent.click(screen.getByRole('button', { name: 'No blooms or no bees' }));
     expect(completeButton().disabled).toBe(false);
   });
 });
@@ -373,183 +340,75 @@ describe('recoverable states', () => {
   });
 });
 
-describe('compliance taps', () => {
-  test('pollinator status warns when missing or bees active without blocking Complete, and omits blank status', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    // A rotation product that is no insect product: no pollinator tap.
-    fireEvent.click(tile('Heritage G'));
-    enterAmount('Heritage G', 6);
-    expect(screen.queryByRole('button', { name: 'No blooms or no bees' })).toBeNull();
-    expect(completeButton().disabled).toBe(false);
-
-    fireEvent.click(tile('Merit 2F'));
-    expect(screen.getByText('Select the flowering / bee status (warning only — recorded on visit).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    // Never offered: the server flags it beside an insect product.
-    expect(screen.queryByRole('button', { name: /No insecticide applied/ })).toBeNull();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Blooming — bees active' }));
-    expect(screen.getByText('Do not complete bee-sensitive insect/contact applications on blooming plants while bees are active.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Blooming — no bees active' }));
-    expect(screen.queryByText(/bees are active/)).toBeNull();
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.pollinator_status).toBe('Blooming — no bees active');
-  });
-
-  test('an unselected pollinator status is omitted from the completion body instead of sending blank', async () => {
+describe('questions the tech is no longer asked (owner 2026-12-22)', () => {
+  test('no condition, plant group, area, bee, rotation, gallons or palm questions, whatever is applied', async () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.click(tile('Merit 2F'));
+    fireEvent.click(tile('Chelated Iron Plus'));
+    for (const text of [/landscape condition/i, /plant groups/i, /areas treated/i, /blooms/i, /rotation (was )?checked/i, /gallons/i, /^Palms/, /watch list/i]) {
+      expect(screen.queryByText(text)).toBeNull();
+      expect(screen.queryByLabelText(text)).toBeNull();
+    }
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
-    expect(body.structuredFindings.values).not.toHaveProperty('pollinator_status');
+    // The app ran the rotation check itself; the bee status is left unanswered, never guessed.
+    expect(body.structuredFindings).toEqual({ type: 'tree_shrub', values: { irac_frac_logged: 'Yes' } });
   });
 
-  test('without an insect product no pollinator status is sent', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    fireEvent.click(tile('Chelated Iron Plus'));
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values).not.toHaveProperty('pollinator_status');
-    expect(body.structuredFindings.values).not.toHaveProperty('irac_frac_logged');
-  });
-
-  test('spray gallons ride the findings only while a product is on the visit (owner 2026-10-21)', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    // No product: the gallons box is not offered at all.
-    expect(screen.queryByLabelText('Spray mix used (gallons, office only)')).toBeNull();
-    fireEvent.click(tile('Chelated Iron Plus'));
-    fireEvent.change(screen.getByLabelText('Spray mix used (gallons, office only)'), { target: { value: '4.5' } });
-    // Deselecting the last product hides the box AND drops the stale value
-    // from the body — spray volume never records against an empty products
-    // array (Codex on #6398).
-    fireEvent.click(tile('Chelated Iron Plus'));
-    expect(screen.queryByLabelText('Spray mix used (gallons, office only)')).toBeNull();
-    const empty = await completeBody(request);
-    expect(empty.products).toEqual([]);
-    expect(empty.structuredFindings.values).not.toHaveProperty('spray_mix_gallons');
-  });
-
-  test('spray gallons are sent as entered when a product is on the visit', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    fireEvent.click(tile('Chelated Iron Plus'));
-    fireEvent.change(screen.getByLabelText('Spray mix used (gallons, office only)'), { target: { value: '4.5' } });
-    const body = await completeBody(request);
-    expect(body.products).toHaveLength(1);
-    expect(body.structuredFindings.values.spray_mix_gallons).toBe('4.5');
-  });
-
-  test('spray gallons are offered and sent only for a LIQUID application — a granular-only visit has no mix (Codex #6398 r11)', async () => {
-    // The month lists the iron as a granular broadcast: no finished mix exists.
-    const context = { ...CONTEXT, monthProducts: CONTEXT.monthProducts.map((mp) => (mp.productId === 'iron' ? { ...mp, method: 'granular_broadcast' } : mp)) };
-    const request = makeRequest({ context });
-    await readyVisit(request);
-    fireEvent.click(tile('Chelated Iron Plus'));
-    expect(screen.queryByLabelText('Spray mix used (gallons, office only)')).toBeNull();
-    const body = await completeBody(request);
-    expect(body.products).toHaveLength(1);
-    expect(body.products[0].applicationMethod).toBe('granular_broadcast');
-    expect(body.structuredFindings.values).not.toHaveProperty('spray_mix_gallons');
-  });
-
-  test('IRAC / FRAC is sent as Yes when the app ran the rotation check, with no tap asked', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    fireEvent.click(tile('Heritage G'));
-    enterAmount('Heritage G', 6);
-    expect(screen.queryByText('IRAC / FRAC rotation checked & logged')).toBeNull();
-    expect(screen.getByText('IRAC / FRAC rotation checked by the app.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.irac_frac_logged).toBe('Yes');
-  });
-
-  test('a rotation product with no resistance group (an oil) warns until confirmed without blocking Complete', async () => {
-    const context = { ...CONTEXT, monthProducts: [...CONTEXT.monthProducts, { productId: 'oil', method: 'foliar_spray' }] };
-    const request = makeRequest({ context });
-    await readyVisit(request);
+  test('the rotation check is never claimed when the app could not run it', async () => {
+    const oil = makeRequest({ context: { ...CONTEXT, monthProducts: [...CONTEXT.monthProducts, { productId: 'oil', method: 'foliar_spray' }] } });
+    await readyVisit(oil);
     fireEvent.click(tile('SuffOil-X'));
     enterAmount('SuffOil-X', 8);
-    fireEvent.click(screen.getByRole('button', { name: 'No blooms or no bees' }));
-    // The app has no group to compare, so it never claims the check.
-    expect(screen.queryByText('IRAC / FRAC rotation checked by the app.')).toBeNull();
-    expect(screen.getByText('Confirm the IRAC / FRAC rotation was checked and logged (warning only — recorded on visit).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'Yes' }));
-    expect(screen.queryByText(/IRAC \/ FRAC rotation was checked and logged/)).toBeNull();
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.irac_frac_logged).toBe('Yes');
-  });
-
-  test('when the rotation check is unavailable, unconfirmed or No warns without blocking and never fabricates Yes', async () => {
-    const request = makeRequest({ context: { ...CONTEXT, warnings: [], warningsUnavailable: true } });
-    await readyVisit(request);
-    fireEvent.click(tile('Heritage G'));
-    enterAmount('Heritage G', 6);
-    expect(screen.getByText('Confirm the IRAC / FRAC rotation was checked and logged (warning only — recorded on visit).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: 'No' }));
-    expect(completeButton().disabled).toBe(false);
-    const noBody = await completeBody(request);
-    expect(noBody.structuredFindings.values.irac_frac_logged).toBe('No');
-
+    expect((await completeBody(oil)).structuredFindings.values).toEqual({});
     cleanup();
-    const blankRequest = makeRequest({ context: { ...CONTEXT, warnings: [], warningsUnavailable: true } });
-    await readyVisit(blankRequest);
+    const down = makeRequest({ context: { ...CONTEXT, warnings: [], warningsUnavailable: true } });
+    await readyVisit(down);
     fireEvent.click(tile('Heritage G'));
     enterAmount('Heritage G', 6);
-    const blankBody = await completeBody(blankRequest);
-    expect(blankBody.structuredFindings.values).not.toHaveProperty('irac_frac_logged');
+    expect((await completeBody(down)).structuredFindings.values).toEqual({});
   });
 });
 
 describe('photos and the photo read', () => {
-  test('five slots show their one-line captions and missing floor photos warn without blocking Complete', async () => {
+  test('three slots; the first two are required and the problem spot is not', async () => {
     const request = await openSheet();
-    for (const label of ['Front beds', 'Back or side landscape', 'Whole palm', 'Oldest fronds', 'Leaf close-up']) {
-      expect(screen.getByLabelText(`${label} photo file`)).toBeTruthy();
-    }
-    expect(screen.getByText('Whole front bed line, same spot as last time.')).toBeTruthy();
-    expect(screen.getByText('The worst palm, top to bottom, from the ground.')).toBeTruthy();
-    expect(screen.getByText('0 added')).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
-    expect(screen.getByText('Add a front beds photo (at least 2 photos recommended).')).toBeTruthy();
-    expect(screen.getByText('Add a back or side landscape photo (at least 2 photos recommended).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
+    const inputs = screen.getAllByLabelText(/ photo file$/).map((el) => el.getAttribute('aria-label'));
+    expect(inputs).toEqual(['Front beds photo file', 'Palm or feature plant photo file', 'Problem spot photo file']);
+    const waiting = () => screen.getByRole('button', { name: 'Add the 2 required photos' });
+    expect(waiting().disabled).toBe(true);
     await addPhoto('Front beds', 'front.jpg');
-    expect(screen.queryByText(/Add a front beds photo/)).toBeNull();
-    expect(screen.getByText('Add a back or side landscape photo (at least 2 photos recommended).')).toBeTruthy();
-    // A palm photo is optional and does not clear the back landscape warning, while Complete stays enabled.
-    await addPhoto('Whole palm', 'palm.jpg');
-    expect(screen.getByText('Add a back or side landscape photo (at least 2 photos recommended).')).toBeTruthy();
-    expect(completeButton().disabled).toBe(false);
-    await addPhoto('Back or side landscape', 'back.jpg');
-    expect(screen.queryByText(/photos recommended/)).toBeNull();
+    await addPhoto('Problem spot', 'spot.jpg');
+    expect(waiting().disabled).toBe(true);
+    await addPhoto('Palm or feature plant', 'palm.jpg');
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.completionPhotos).toHaveLength(3);
   });
 
-  test('Away Watch visit requires 3 distinct photos, credits staged photos, and suppresses the 2-photo recommendation', async () => {
+  test('"Can’t take the photos?" lets the visit finish without them, with a warning', async () => {
+    const request = await openSheet();
+    fireEvent.click(screen.getByRole('button', { name: 'Can’t take the photos?' }));
+    expect(screen.getByText('This visit has fewer than 2 photos.')).toBeTruthy();
+    expect(completeButton().disabled).toBe(false);
+    const body = await completeBody(request);
+    expect(body.completionPhotos || []).toEqual([]);
+    expect(request.calls.some((c) => c.path.endsWith('/assess-preview'))).toBe(false);
+  });
+
+  test('Away Watch visit requires 3 distinct photos, credits staged photos, and shows no 2-photo warning', async () => {
     const request = makeRequest({ context: { ...CONTEXT, awayWatch: { requiredPhotos: 3, stagedPhotoCount: 1 } } });
     await openSheet(request);
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
-    expect(screen.queryByText(/at least 2 photos recommended/)).toBeNull();
+    expect(screen.queryByText(/fewer than 2 photos/)).toBeNull();
     expect(screen.getByText('Away Watch visit: add at least 3 distinct photos of the outside of the home (1 of 3 added).')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
     await addPhoto('Front beds', 'same.jpg');
     // Same image chosen in a second slot still counts as 1 distinct sheet photo.
-    await addPhoto('Back or side landscape', 'same.jpg');
+    await addPhoto('Palm or feature plant', 'same.jpg');
     expect(screen.getByText('Away Watch visit: add at least 3 distinct photos of the outside of the home (2 of 3 added).')).toBeTruthy();
     expect(completeButton().disabled).toBe(true);
-    await addPhoto('Back or side landscape', 'back.jpg');
+    await addPhoto('Palm or feature plant', 'back.jpg');
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.completionPhotos).toHaveLength(2);
@@ -558,34 +417,44 @@ describe('photos and the photo read', () => {
   test('photos go in the body as completionPhotos in slot order, not through the staged photo manager', async () => {
     const request = makeRequest();
     await openSheet(request);
-    await addPhoto('Leaf close-up', 'leaf.jpg');
-    await addPhoto('Back or side landscape', 'back.jpg');
+    await addPhoto('Problem spot', 'leaf.jpg');
+    await addPhoto('Palm or feature plant', 'palm.jpg');
     await addPhoto('Front beds', 'front.jpg');
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     const body = await completeBody(request);
     expect(body.completionPhotos).toEqual([
       { data: 'data:image/jpeg;base64,front.jpg', name: 'front.jpg', photoType: 'after', sortOrder: 0, capturedAt: '2026-10-04T14:00:00.000Z', slot: 'front_beds' },
-      { data: 'data:image/jpeg;base64,back.jpg', name: 'back.jpg', photoType: 'after', sortOrder: 1, capturedAt: '2026-10-04T14:00:00.000Z', slot: 'back_landscape' },
+      { data: 'data:image/jpeg;base64,palm.jpg', name: 'palm.jpg', photoType: 'after', sortOrder: 1, capturedAt: '2026-10-04T14:00:00.000Z', slot: 'whole_palm' },
       { data: 'data:image/jpeg;base64,leaf.jpg', name: 'leaf.jpg', photoType: 'after', sortOrder: 2, capturedAt: '2026-10-04T14:00:00.000Z', slot: 'leaf_close_up' },
     ]);
     expect(request.calls.some((c) => c.path.includes('/tech/services/'))).toBe(false);
   });
 
-  test('each photo carries the slot it was taken for, only the five known keys', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    await addPhoto('Whole palm', 'palm.jpg');
-    await addPhoto('Oldest fronds', 'fronds.jpg');
-    await addPhoto('Back or side landscape', 'back.jpg');
-    await addPhoto('Front beds', 'front.jpg');
-    await addPhoto('Leaf close-up', 'leaf.jpg');
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
-    const body = await completeBody(request);
-    expect(body.completionPhotos.map((photo) => photo.slot)).toEqual(['front_beds', 'back_landscape', 'whole_palm', 'oldest_fronds', 'leaf_close_up']);
+  test('photos taken before the sheet was closed come back', async () => {
+    await openSheet();
+    await addBothPhotos();
+    cleanup();
+    const request = await openSheet();
+    expect(await screen.findByAltText('Front beds photo')).toBeTruthy();
+    expect(await screen.findByAltText('Palm or feature plant photo')).toBeTruthy();
+    expect(request.calls.some((c) => c.path.endsWith('/assess-preview'))).toBe(false);
+    expect((await completeBody(request)).completionPhotos.map((photo) => photo.slot)).toEqual(['front_beds', 'whole_palm']);
   });
 
-  test('the sheet slot list matches the server slot list', () => {
-    expect(serverSlots.TREE_SHRUB_PHOTO_SLOT_KEYS).toEqual(['front_beds', 'back_landscape', 'whole_palm', 'oldest_fronds', 'leaf_close_up']);
+  test('a photo saved on the phone for a retired slot is shown, can be removed, and is sent', async () => {
+    const identity = { customerId: 'cust-1', propertyId: 'prop-1', operatorId: '' };
+    const save = (slot) => saveGuidedPhoto('svc-ts', { id: slot, slot, data: `data:image/jpeg;base64,${slot}`, name: `${slot}.jpg`, capturedAt: null }, identity);
+    await save('back_landscape');
+    await save('oldest_fronds');
+    const request = await openSheet();
+    expect(await screen.findByAltText('Back or side landscape photo')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Oldest fronds photo' }));
+    expect(screen.queryByLabelText('Oldest fronds photo file')).toBeNull();
+    await addBothPhotos();
+    expect((await completeBody(request)).completionPhotos.map((photo) => photo.slot)).toEqual(['front_beds', 'whole_palm', 'back_landscape']);
+  });
+
+  test('every slot the sheet sends is one the server keeps', () => {
+    expect(serverSlots.TREE_SHRUB_PHOTO_SLOT_KEYS).toEqual(expect.arrayContaining(['front_beds', 'whole_palm', 'leaf_close_up']));
   });
 
   test("last visit's photo shows beside its slot with alt text, and only that slot", async () => {
@@ -603,10 +472,9 @@ describe('photos and the photo read', () => {
     const front = screen.getByAltText('Front beds, last visit');
     expect(front.getAttribute('src')).toBe('https://photos.example.test/front.jpg?sig=1');
     expect(screen.getByText('Last time · Sep 4')).toBeTruthy();
-    expect(screen.getByAltText('Whole palm, last visit').getAttribute('src')).toBe('https://photos.example.test/palm.jpg?sig=2');
+    expect(screen.getByAltText('Palm or feature plant, last visit').getAttribute('src')).toBe('https://photos.example.test/palm.jpg?sig=2');
     expect(screen.getAllByText('Last time')).toHaveLength(1);
-    expect(screen.queryByAltText('Leaf close-up, last visit')).toBeNull();
-    expect(screen.queryByAltText('Back or side landscape, last visit')).toBeNull();
+    expect(screen.queryByAltText('Problem spot, last visit')).toBeNull();
     // Today's own photo is separate: it still gets its normal alt text.
     await addPhoto('Front beds', 'front.jpg');
     expect(screen.getByAltText('Front beds, last visit')).toBeTruthy();
@@ -628,19 +496,29 @@ describe('photos and the photo read', () => {
     expect(screen.queryByAltText('Front beds, last visit')).toBeNull();
   });
 
-  test('Analyze reads the current photos in slot order and a rejected finding goes in the body as hidden', async () => {
+  test('Analyze is the only thing that reads the photos, in slot order; a rejected finding goes in the body as hidden', async () => {
     const request = makeRequest();
-    await openSheet(request);
-    await addPhoto('Back or side landscape', 'back.jpg');
+    const { rerender } = render(<FastCompleteTreeShrubSheet service={SERVICE} request={request} onClose={() => {}} />);
+    await screen.findByRole('button', { name: /^Merit 2F/ });
+    const reads = () => request.calls.filter((c) => c.path.endsWith('/assess-preview'));
+    await addPhoto('Palm or feature plant', 'palm.jpg');
     await addPhoto('Front beds', 'front.jpg');
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
+    expect(reads()).toHaveLength(0);
+    await analyze();
     expect(await screen.findByText('Pest-pressure signals')).toBeTruthy();
-    const preview = request.calls.find((c) => c.path.endsWith('/assess-preview'));
-    expect(JSON.parse(preview.options.body)).toEqual({ photos: [{ data: 'data:image/jpeg;base64,front.jpg' }, { data: 'data:image/jpeg;base64,back.jpg' }] });
+    // A parent re-render keeps the read and pays for no other.
+    rerender(<FastCompleteTreeShrubSheet service={{ ...SERVICE }} request={request} onClose={() => {}} />);
+    // Nor does a problem-spot photo that could not be loaded.
+    prepareCompletionPhoto.mockRejectedValueOnce(new Error('Could not open that photo.'));
+    fireEvent.change(screen.getByLabelText('Problem spot photo file'), { target: { files: [new File(['x'], 'bad.jpg', { type: 'image/jpeg' })] } });
+    expect(await screen.findByText('Could not open that photo.')).toBeTruthy();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
+    expect(screen.getByText('Pest-pressure signals')).toBeTruthy();
+    expect(reads()).toHaveLength(1);
+    expect(JSON.parse(reads()[0].options.body)).toEqual({ photos: [{ data: 'data:image/jpeg;base64,front.jpg' }, { data: 'data:image/jpeg;base64,palm.jpg' }] });
 
     fireEvent.click(screen.getByRole('button', { name: 'Reject Pest-pressure signals' }));
     expect(screen.getByRole('button', { name: 'Reject Pest-pressure signals' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     const body = await completeBody(request);
     expect(body.treeShrubReview).toEqual({
       scores: PREVIEW.scores,
@@ -659,9 +537,8 @@ describe('photos and the photo read', () => {
     const request = makeRequest({ preview: { ...PREVIEW, photoLights, lightSignature: 'light-sig-1' } });
     await openSheet(request);
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
+    await analyze();
     expect(await screen.findByText('Pest-pressure signals')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     const body = await completeBody(request);
     expect(body.treeShrubReview).toMatchObject({ signature: 'sig-1', photoLights, lightSignature: 'light-sig-1' });
 
@@ -686,60 +563,64 @@ describe('photos and the photo read', () => {
     const request = makeRequest({ preview: { ...PREVIEW, scoredCount: 1 } });
     await openSheet(request);
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
+    await analyze();
     expect(await screen.findByText(/could not score these photos/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Reject Pest-pressure signals' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
     const body = await completeBody(request);
     expect(body).not.toHaveProperty('treeShrubReview');
   });
 
-  test('a photo change after Analyze drops the read, its tiles and the review from the body', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
-    await screen.findByText('Pest-pressure signals');
-    expect(screen.getByRole('button', { name: 'Fair (photo read)' })).toBeTruthy();
-
-    await addPhoto('Whole palm', 'palm.jpg');
-    expect(screen.queryByText('Pest-pressure signals')).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Fair (photo read)' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Analyze photos' })).toBeTruthy();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
-    const body = await completeBody(request);
-    expect(body).not.toHaveProperty('treeShrubReview');
-    expect(body.completionPhotos).toHaveLength(3);
-  });
-
-  test('a read that comes back after the photos changed is discarded', async () => {
-    let release;
+  test('a photo change drops the old read and can be read again', async () => {
+    const previews = [PREVIEW, { ...PREVIEW, scoredCount: 3, signature: 'sig-2', findings: [] }];
     const request = makeRequest();
     const base = request.getMockImplementation();
     request.mockImplementation(async (path, options) => {
-      if (path.endsWith('/assess-preview')) {
-        await new Promise((resolve) => { release = resolve; });
-      }
+      const answer = await base(path, options);
+      return path.endsWith('/assess-preview') ? previews.shift() : answer;
+    });
+    await openSheet(request);
+    await addBothPhotos();
+    await analyze();
+    await screen.findByText('Pest-pressure signals');
+    await addPhoto('Problem spot', 'spot.jpg');
+    expect(screen.queryByText('Pest-pressure signals')).toBeNull();
+    // Nothing is paid for until the tech asks again.
+    expect(previews).toHaveLength(1);
+    await analyze();
+    await waitFor(() => expect(previews).toHaveLength(0));
+    await screen.findByText('AI flagged 2 items to review.');
+    const body = await completeBody(request);
+    expect(body.completionPhotos).toHaveLength(3);
+    expect(body.treeShrubReview).toMatchObject({ signature: 'sig-2', decisions: [] });
+  });
+
+  test('a read that comes back after the photos changed is discarded, and never holds Complete', async () => {
+    const releases = [];
+    const request = makeRequest();
+    const base = request.getMockImplementation();
+    request.mockImplementation(async (path, options) => {
+      if (path.endsWith('/assess-preview')) await new Promise((resolve) => { releases.push(resolve); });
       return base(path, options);
     });
     await openSheet(request);
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
-    await waitFor(() => expect(release).toBeTruthy());
-    await addPhoto('Leaf close-up', 'leaf.jpg');
-    release();
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Analyze photos' }).disabled).toBe(false));
+    await analyze();
+    await waitFor(() => expect(releases).toHaveLength(1));
+    await addPhoto('Problem spot', 'spot.jpg');
+    releases[0]();
+    await new Promise((resolve) => { setTimeout(resolve, 0); });
     expect(screen.queryByText('Pest-pressure signals')).toBeNull();
+    expect(completeButton().disabled).toBe(false);
+    expect(await completeBody(request)).not.toHaveProperty('treeShrubReview');
   });
 
-  test('a failed Analyze never blocks Complete and sends no review', async () => {
+  test('a failed read offers another try, never blocks Complete and sends no review', async () => {
     const request = makeRequest({ previewError: Object.assign(new Error('Tree & shrub assessment preview failed'), { status: 500 }) });
     await openSheet(request);
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
+    await analyze();
     expect(await screen.findByText(/The photo read is unavailable right now/)).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Good' }));
+    expect(screen.getByRole('button', { name: 'Analyze photos' })).toBeTruthy();
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body).not.toHaveProperty('treeShrubReview');
@@ -747,44 +628,10 @@ describe('photos and the photo read', () => {
 });
 
 describe('findings and the body', () => {
-  test('condition is required; the photo read\'s suggestion is marked but never preselected', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    await addBothPhotos();
-    expect(screen.getByText('Select the overall landscape condition.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Analyze photos' }));
-    const suggested = await screen.findByRole('button', { name: 'Fair (photo read)' });
-    expect(suggested.getAttribute('aria-pressed')).toBe('false');
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Poor' }));
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.landscape_condition).toBe('Poor');
-  });
-
-  test('plant groups start from last visit and are required; areas are optional', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    expect(screen.getByRole('button', { name: 'Palms' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Front landscape' }).getAttribute('aria-pressed')).toBe('true');
-    fireEvent.click(screen.getByRole('button', { name: 'Palms' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Shrubs' }));
-    expect(screen.getByText('Select the plant groups serviced.')).toBeTruthy();
-    expect(completeButton().disabled).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: 'Hedges' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Front landscape' }));
-    expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.plant_groups).toBe('Hedges');
-    expect(body.structuredFindings.values).not.toHaveProperty('areas_treated');
-  });
-
   test('the body carries the full-form comms flags and never treatments_completed', async () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.click(tile('Merit 2F'));
-    fireEvent.click(screen.getByRole('button', { name: 'No blooms or no bees' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Treated the ixora hedge.' } });
     const body = await completeBody(request);
     expect(request.calls.find((c) => c.path.endsWith('/complete')).path).toBe('/admin/dispatch/svc-ts/complete');
@@ -803,17 +650,11 @@ describe('findings and the body', () => {
       serviceType: 'Tree & Shrub Program', scheduledDate: '2026-10-04', address: { line1: '123 Main St' },
     });
     expect(body.products).toEqual([
-      { productId: 'merit', applicationMethod: 'foliar_spray', totalAmount: 2, amountUnit: 'fl_oz', applicationArea: 'Front landscape', targets: [] },
+      { productId: 'merit', applicationMethod: 'foliar_spray', totalAmount: 2, amountUnit: 'fl_oz', applicationArea: '', targets: [] },
     ]);
     expect(body.structuredFindings).toEqual({
       type: 'tree_shrub',
-      values: {
-        plant_groups: 'Palms, Shrubs',
-        areas_treated: 'Front landscape',
-        landscape_condition: 'Good',
-        pollinator_status: 'No blooms or no bees',
-        irac_frac_logged: 'Yes',
-      },
+      values: { irac_frac_logged: 'Yes' },
     });
     const text = JSON.stringify(body);
     expect(text).not.toContain('treatments_completed');
@@ -897,10 +738,9 @@ describe('the lawn screen rulings', () => {
     await openSheet();
     const row = screen.getByLabelText('Tell me about the visit').closest('.tech-visit-note-row');
     expect(row.classList.contains('tech-visit-note-row--inside')).toBe(true);
-    for (const hint of ['Optional', 'Tap what you applied', 'Areas treated (optional)', 'No suggested products this month. Add what you applied.']) {
+    for (const hint of ['Optional', 'Tap what you applied', 'No suggested products this month. Add what you applied.']) {
       expect(screen.queryByText(hint)).toBeNull();
     }
-    expect(screen.getByText('Areas treated')).toBeTruthy();
   });
 });
 
@@ -913,9 +753,7 @@ describe('a visit already invoiced from the payment flow', () => {
     render(<FastCompleteTreeShrubSheet service={service} request={request} onClose={() => {}} />);
     await screen.findByRole('button', { name: /^Merit 2F/ });
     await addBothPhotos();
-    fireEvent.click(screen.getByRole('button', { name: 'Fair' }));
     fireEvent.click(tile('Merit 2F'));
-    fireEvent.click(screen.getByRole('button', { name: 'No blooms or no bees' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Treated the ixora hedge.' } });
     const body = await completeBody(request);
     expect(request.calls.filter((c) => c.path.endsWith('/complete'))).toHaveLength(1);
@@ -1104,140 +942,11 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
   });
 });
 
-describe('optional Palms block (owner 2026-10-23)', () => {
-  const PALM_KEYS = ['palm_count_total', 'palm_count_large', 'palm_types_seen', 'palm_symptoms'];
-  const openPalms = () => fireEvent.click(screen.getByRole('button', { name: /^Palms \(optional\)/ }));
-
-  test('collapsed by default, shown only with the Palms plant group, and Complete is never blocked by it', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    // Palms is on from last time: the block is there but closed.
-    const toggle = screen.getByRole('button', { name: /^Palms \(optional\)/ });
-    expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(screen.queryByLabelText('Palms on property (all sizes)')).toBeNull();
-    // Untouched: complete is enabled and the body carries no palm key.
-    const body = await completeBody(request);
-    for (const key of PALM_KEYS) expect(body.structuredFindings.values).not.toHaveProperty(key);
-  });
-
-  test('no block without the Palms group, and typed palm facts are dropped from the body when it is switched off', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    openPalms();
-    fireEvent.change(screen.getByLabelText('Palms on property (all sizes)'), { target: { value: '7' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Palms' }));
-    expect(screen.queryByRole('button', { name: /^Palms \(optional\)/ })).toBeNull();
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values.plant_groups).toBe('Shrubs');
-    for (const key of PALM_KEYS) expect(body.structuredFindings.values).not.toHaveProperty(key);
-  });
-
-  test('counts and chips ride under the typed form keys, in option order', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    openPalms();
-    expect(screen.getByRole('button', { name: /^Palms \(optional\)/ }).getAttribute('aria-expanded')).toBe('true');
-    fireEvent.change(screen.getByLabelText('Palms on property (all sizes)'), { target: { value: '12' } });
-    fireEvent.change(screen.getByLabelText('Large palms (canopy wider than about 15 ft)'), { target: { value: '3' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Queen palm' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Sabal / cabbage palm' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Browning / bronzing fronds' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Frizzle-top/ }));
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values).toMatchObject({
-      palm_count_total: '12',
-      palm_count_large: '3',
-      palm_types_seen: 'Sabal / cabbage palm, Queen palm',
-      palm_symptoms: 'Frizzle-top (new fronds yellow / small / withered), Browning / bronzing fronds',
-    });
-  });
-
-  test('counts take digits only; a blank count stays absent; a zero is a real answer', async () => {
-    const request = makeRequest();
-    await readyVisit(request);
-    openPalms();
-    const total = screen.getByLabelText('Palms on property (all sizes)');
-    // The counting rule is the field's description: a clump is one palm.
-    expect(document.getElementById(total.getAttribute('aria-describedby')).textContent).toBe('Count a clump or a multi-trunk palm as one palm.');
-    fireEvent.change(total, { target: { value: '4a.5' } });
-    expect(total.value).toBe('45');
-    fireEvent.change(total, { target: { value: '' } });
-    fireEvent.change(screen.getByLabelText('Large palms (canopy wider than about 15 ft)'), { target: { value: '0' } });
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values).not.toHaveProperty('palm_count_total');
-    expect(body.structuredFindings.values.palm_count_large).toBe('0');
-  });
-
-  test('"None seen" clears the other symptoms and any symptom clears "None seen"', async () => {
-    await readyVisit(makeRequest());
-    openPalms();
-    const none = () => screen.getByRole('button', { name: 'None seen' });
-    const spear = () => screen.getByRole('button', { name: 'Spear leaf collapse' });
-    const unsure = () => screen.getByRole('button', { name: 'Unsure (something looks wrong)' });
-    fireEvent.click(spear());
-    fireEvent.click(none());
-    expect(none().getAttribute('aria-pressed')).toBe('true');
-    expect(spear().getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(spear());
-    expect(none().getAttribute('aria-pressed')).toBe('false');
-    expect(spear().getAttribute('aria-pressed')).toBe('true');
-    // "Unsure" is an observation like any symptom: it sits beside a named one
-    // and clears "None seen" (Codex memo review 2026-10-24).
-    fireEvent.click(none());
-    fireEvent.click(unsure());
-    fireEvent.click(spear());
-    expect(none().getAttribute('aria-pressed')).toBe('false');
-    expect(unsure().getAttribute('aria-pressed')).toBe('true');
-    expect(spear().getAttribute('aria-pressed')).toBe('true');
-  });
-
-  // Palm follow-up C (owner 2026-10-24): the next visit shows the last count, and the tech keeps it or types a new one.
-  test('the last count shows on the toggle and in the block; "Same as last visit" fills counts and types, never symptoms', async () => {
-    const lastPalms = { serviceDate: '2026-10-25', count: 8, large: 3, types: ['Queen palm', 'Royal palm', 'Banana palm'] };
-    const request = makeRequest({ context: { ...CONTEXT, lastPalms } });
-    await readyVisit(request);
-    expect(screen.getByRole('button', { name: /^Palms \(optional\) · last count 8/ })).toBeTruthy();
-    openPalms();
-    // A type no longer on the chip list drops out.
-    expect(screen.getByText('Last count (Oct 25): 8 palms, 3 large · Queen palm, Royal palm')).toBeTruthy();
-    // Nothing is filled until the tech taps it.
-    expect(screen.getByLabelText('Palms on property (all sizes)').value).toBe('');
-    fireEvent.click(screen.getByRole('button', { name: 'Spear leaf collapse' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Same as last visit' }));
-    expect(screen.getByLabelText('Palms on property (all sizes)').value).toBe('8');
-    expect(screen.getByLabelText('Large palms (canopy wider than about 15 ft)').value).toBe('3');
-    // The tech can still change a value.
-    fireEvent.change(screen.getByLabelText('Palms on property (all sizes)'), { target: { value: '9' } });
-    const body = await completeBody(request);
-    expect(body.structuredFindings.values).toMatchObject({
-      palm_count_total: '9', palm_count_large: '3', palm_types_seen: 'Queen palm, Royal palm', palm_symptoms: 'Spear leaf collapse',
-    });
-  });
-
-  test('no last count: the toggle keeps its plain name and the block has no keep button', async () => {
-    await readyVisit(makeRequest({ context: { ...CONTEXT, lastPalms: null } }));
-    expect(screen.getByRole('button', { name: /^Palms \(optional\) \+$/ })).toBeTruthy();
-    openPalms();
-    expect(screen.queryByRole('button', { name: 'Same as last visit' })).toBeNull();
-    expect(screen.queryByText(/^Last count/)).toBeNull();
-  });
-
-  test('the option lists equal the typed form fields the server validates against', async () => {
-    const { PROJECT_TYPES } = await import('../../../../server/services/project-types.js');
-    const byKey = Object.fromEntries(PROJECT_TYPES.tree_shrub.findingsFields.map((f) => [f.key, f]));
-    await readyVisit(makeRequest());
-    openPalms();
-    const shown = (title) => within(screen.getByText(title).closest('section')).getAllByRole('button').map((b) => b.textContent);
-    expect(shown('Palm types seen')).toEqual(byKey.palm_types_seen.options);
-    expect(shown('Palm symptoms seen')).toEqual(byKey.palm_symptoms.options);
-  });
-
-  test('GATE_FAST_COMPLETE_PHASE1 off (default): hides Apply this month\'s mix and Spray mix gallon presets', async () => {
+describe('one-tap product helpers', () => {
+  test('GATE_FAST_COMPLETE_PHASE1 off (default): hides Apply this month\'s mix', async () => {
     const request = makeRequest();
     await readyVisit(request);
     expect(screen.queryByRole('button', { name: /Apply this month’s mix:/ })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
-    expect(screen.queryByRole('group', { name: 'Spray mix gallons presets' })).toBeNull();
   });
 
   test('Phase 1A (fastCompletePhase1: true): explicit Apply this month\'s mix button prints eligible names and activates them in 1 tap', async () => {
@@ -1250,14 +959,7 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     expect(screen.getByRole('button', { name: /^Chelated Iron Plus/ }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  test('Phase 1A (fastCompletePhase1: true): Spray mix gallons presets fill the sprayGallons input in 1 tap', async () => {
-    await readyVisit(makeRequest({ context: { ...CONTEXT, fastCompletePhase1: true } }));
-    fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
-    fireEvent.click(screen.getByRole('button', { name: '15 gal' }));
-    expect(screen.getByLabelText('Spray mix used (gallons, office only)').value).toBe('15');
-  });
-
-  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1.5/3 lb chips fill only on tap', async () => {
+  test('Snapshot 3.45 lb/1k, 13-0-13 live 0.75 lb/100 sf cap, and Palm 1/2 lb chips fill only on tap', async () => {
     await readyVisit(makeRequest({
       context: {
         ...CONTEXT,
@@ -1289,14 +991,14 @@ describe('optional Palms block (owner 2026-10-23)', () => {
     const palmGroup = screen.getByRole('group', { name: 'LESCO 8-0-12 Palm & Tropical' });
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose total count'), { target: { value: '5' } });
     fireEvent.change(within(palmGroup).getByLabelText('Palm dose large count'), { target: { value: '2' } });
-    fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 10.5 lb · 5 palms (1.5 lb std / 3 lb lg)' }));
-    expect(within(palmGroup).getByLabelText('How much?').value).toBe('10.5');
+    fireEvent.click(within(palmGroup).getByRole('button', { name: 'Use 7 lb · 5 palms (0.5 lb small / 1 lb medium / 2 lb large)' }));
+    expect(within(palmGroup).getByLabelText('How much?').value).toBe('7');
 
     // Non-granular liquid palm products (Palm-Jet) never get granular lb chips or PalmDoseHelper.
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Palm-Jet' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /Arborjet Palm-Jet Palm Nutrition/ }));
     const palmJetGroup = screen.getByRole('group', { name: 'Arborjet Palm-Jet Palm Nutrition' });
     expect(within(palmJetGroup).queryByLabelText('Palm dose total count')).toBeNull();
-    expect(within(palmJetGroup).queryByRole('button', { name: /10\.5 lb/ })).toBeNull();
+    expect(within(palmJetGroup).queryByRole('button', { name: /Use 7 lb/ })).toBeNull();
   });
 });

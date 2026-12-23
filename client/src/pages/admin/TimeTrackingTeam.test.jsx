@@ -164,19 +164,11 @@ describe('TimeTrackingPage protocol-audit deep-link resolution', () => {
   });
 });
 
-describe('TimeTrackingPage scoreboard deep-link resolution (GATE_TECH_REWARDS_SCOREBOARD)', () => {
-  it('opens only while the gate answers, waits while it is pending, and falls back when off', () => {
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'ready')).toBe('scoreboard');
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'loading')).toBeNull();
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'off')).toBe('dashboard');
-    expect(resolveStaffTab('scoreboard', 'technician', false, 'off', 'error')).toBe('dashboard');
-    expect(resolveStaffTab('scoreboard', 'admin', false, 'off', 'off')).toBe('timesheet');
-    expect(resolveStaffTab('scoreboard', 'technician')).toBe('dashboard');
-  });
+describe('TimeTrackingPage scoreboard preview', () => {
 
   it('the admin preview is an office-only tab that does not depend on the gate', () => {
-    expect(resolveStaffTab('scoreboard-preview', 'admin', false, 'off', 'off')).toBe('scoreboard-preview');
-    expect(resolveStaffTab('scoreboard-preview', 'technician', false, 'off', 'ready')).toBe('dashboard');
+    expect(resolveStaffTab('scoreboard-preview', 'admin')).toBe('scoreboard-preview');
+    expect(resolveStaffTab('scoreboard-preview', 'technician')).toBe('dashboard');
   });
 });
 
@@ -199,8 +191,8 @@ describe('TimeTrackingPage pay stubs deep-link resolution', () => {
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'ready')).toBe('pay-stubs');
     expect(resolveStaffTab('pay-stubs', 'admin', false, 'ready')).toBe('pay-stubs');
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'loading')).toBeNull();
-    expect(resolveStaffTab('pay-stubs', 'admin', false, 'off')).toBe('timesheet');
-    expect(resolveStaffTab('pay-stubs', 'admin', false, 'error')).toBe('timesheet');
+    expect(resolveStaffTab('pay-stubs', 'admin', false, 'off')).toBe('approvals');
+    expect(resolveStaffTab('pay-stubs', 'admin', false, 'error')).toBe('approvals');
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'off')).toBe('dashboard');
     expect(resolveStaffTab('pay-stubs', 'technician', false, 'error')).toBe('dashboard');
     expect(resolveStaffTab('pay-stubs', 'technician')).toBe('dashboard');
@@ -208,8 +200,8 @@ describe('TimeTrackingPage pay stubs deep-link resolution', () => {
 });
 
 describe('TimeTrackingPage office-only leaves', () => {
-  it('opens Dashboard for a technician link to Timesheet, Entries, Approvals, Analytics or Documents and leaves an admin where it asked', () => {
-    for (const leaf of ['timesheet', 'entries', 'approvals', 'analytics', 'documents']) {
+  it('opens Dashboard for a technician link to Entries, Timesheets, Analytics, Documents or Recruiting and leaves an admin where it asked', () => {
+    for (const leaf of ['entries', 'approvals', 'analytics', 'documents', 'recruiting']) {
       expect(resolveStaffTab(leaf, 'technician')).toBe('dashboard');
       expect(resolveStaffTab(leaf)).toBe('dashboard');
       expect(resolveStaffTab(leaf, 'admin')).toBe(leaf);

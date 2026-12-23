@@ -11,6 +11,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 }));
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
+import { clearGuidedPhotoQueue } from '../../lib/photo-local-queue';
 
 vi.mock('../../lib/completion-photo', () => ({
   prepareCompletionPhoto: vi.fn(async (file) => ({
@@ -22,7 +23,7 @@ vi.mock('../../lib/completion-photo', () => ({
 vi.setConfig({ testTimeout: 30000 });
 
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); localStorage.clear(); });
-afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
+afterEach(async () => { cleanup(); await clearGuidedPhotoQueue('svc-ts'); vi.restoreAllMocks(); localStorage.clear(); });
 
 const CATALOG = [
   { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', tsFlags: {} },
@@ -75,9 +76,8 @@ async function openSheet(request, props = {}) {
   await screen.findByRole('button', { name: /^Chelated Iron Plus/ });
   fireEvent.change(screen.getByLabelText('Front beds photo file'), { target: { files: [new File(['x'], 'front.jpg', { type: 'image/jpeg' })] } });
   await screen.findByAltText('Front beds photo');
-  fireEvent.change(screen.getByLabelText('Back or side landscape photo file'), { target: { files: [new File(['x'], 'back.jpg', { type: 'image/jpeg' })] } });
-  await screen.findByAltText('Back or side landscape photo');
-  fireEvent.click(screen.getByRole('button', { name: 'Good' }));
+  fireEvent.change(screen.getByLabelText('Palm or feature plant photo file'), { target: { files: [new File(['x'], 'palm.jpg', { type: 'image/jpeg' })] } });
+  await screen.findByAltText('Palm or feature plant photo');
 }
 const complete = async (request) => {
   fireEvent.click(screen.getByRole('button', { name: 'Complete tree & shrub' }));

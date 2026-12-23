@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Button, Field, Input, Sheet, SheetBody, SheetHeader, TablePagination } from "../../../components/ui";
 import { formatETDateOnly } from "../../../lib/timezone";
@@ -17,7 +18,7 @@ function RegisterRow({ row }) {
   return (
     <li className="flex items-start justify-between gap-3 border-0 border-t border-solid border-[var(--border-subtle)] py-2.5 text-14">
       <span className="min-w-0">
-        <span className="block font-medium text-[var(--text-primary)]">{row.memo}</span>
+        <span className="block font-medium text-[var(--text-primary)]"><PayeeName of={row.vendor_name || row.memo}>{row.memo}</PayeeName></span>
         <span className="block text-[var(--text-secondary)]">{meta.filter(Boolean).join(", ")}</span>
       </span>
       <span className="shrink-0 text-right u-nums">

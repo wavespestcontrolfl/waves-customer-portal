@@ -29,6 +29,7 @@
  * with a job_id gets it for free, not just tech_out_overflow.
  */
 import React, { useState } from 'react';
+import AdminLink from '../admin/AdminLink';
 import { Card, Button, cn } from '../ui';
 import { formatETTime, formatETDate } from '../../lib/timezone';
 
@@ -264,9 +265,9 @@ function RouteQualityBody({ alert }) {
       {issues.map(issue => <p key={issue}>{issue}</p>)}
       {departure && <p className="text-ink-secondary">Timing assumes departure from base at {departure} ET. This is a forecast.</p>}
       {date && (
-        <a className="inline-flex min-h-11 items-center text-ink-primary underline underline-offset-2" href={`/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`}>
+        <AdminLink className="inline-flex min-h-11 items-center text-ink-primary underline underline-offset-2" href={`/admin/dispatch?tab=schedule&date=${encodeURIComponent(date)}`}>
           Review this day
-        </a>
+        </AdminLink>
       )}
     </div>
   );

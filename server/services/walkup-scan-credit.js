@@ -11,6 +11,9 @@
  * payroll-commission.js records a scanned sale only when that check was for this very sale. What an admin confirmed
  * stays earned if the sale changes later (commission_sales is insert-only); the check then takes no further milestone.
  *
+ * A quote link texted from a technician's phone counts as their scan (via: 'text'; walkup-link-text.js finds it by the
+ * number the form came back with). Older than 14 days it is 'late_text', and the office decides.
+ *
  * Like creditCreator, this does not read GATE_COMMISSION_SOLD_BY: Sold by locks when the customer accepts, so a
  * credit that waits for the switch is lost. Paying commission keeps its own switch.
  */
@@ -21,7 +24,11 @@ const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const SAME_SCAN_MS = 24 * 60 * 60 * 1000;
 const STAMP = "leads.extracted_data->'walkup_tech'";
 
-const walkupScanNote = (walkupTech) => (walkupTech ? `Walk-up QR scanned on site with ${walkupTech.name}` : '');
+const walkupScanNote = (walkupTech) => {
+  if (!walkupTech) return '';
+  if (walkupTech.via !== 'text') return `Walk-up QR scanned on site with ${walkupTech.name}`;
+  return `Walk-up quote link texted by ${walkupTech.name}${walkupTech.late ? ' more than 14 days ago' : ''}`;
+};
 
 // 'existing_customer' | 'open_lead' | null: who else this email already belongs to.
 async function whoHasEmail(database, email, customerId) {
@@ -60,7 +67,8 @@ async function readVerdict({ account, leadSource, customerId, phoneFormatted, em
  */
 async function checkWalkupScan({ walkupTech, database = db, ...form }) {
   if (walkupTech?.role !== 'technician') return null;
-  return { walkupTech, verdict: await readVerdict({ ...form, database }) };
+  const verdict = await readVerdict({ ...form, database });
+  return { walkupTech, verdict: verdict === 'new' && walkupTech.late ? 'late_text' : verdict };
 }
 
 /**
@@ -74,6 +82,7 @@ function stampWalkupScan(stage, scan, { customerId, draftEstimateId }) {
     ...stage,
     walkup_tech: {
       id: walkupTech.id, name: walkupTech.name, credit: verdict, customer_id: customerId, estimate_id: draftEstimateId || null,
+      ...(walkupTech.via ? { via: walkupTech.via } : {}),
     },
   };
 }
@@ -105,6 +114,7 @@ async function ringWalkupScanReview(scan, { customerId, firstName, lastName, dat
       hasOpenLead: verdict === 'open_lead',
       hasAdLead: verdict === 'ad_lead',
       hasUnknownAddressMatch: verdict === 'unknown',
+      textedLink: walkupTech.via === 'text' ? { late: walkupTech.late, onlyLate: verdict === 'late_text' } : null,
       dedupe: { dedupeKey: `walkup-scan-match:${customerId}:${walkupTech.id}`, dedupeWindowMs: SAME_SCAN_MS },
     });
   } catch (err) {

@@ -10,6 +10,8 @@ import '../index.css';
 import '../styles/brand-tokens.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { AdminPortalShellContext } from '../components/tech/fieldPortal';
+import '../styles/admin-waves.css';
 import FastCompleteTreeShrubSheet from '../components/tech/FastCompleteTreeShrubSheet';
 
 document.documentElement.classList.add('admin-app');
@@ -55,9 +57,13 @@ const TIPS = {
 };
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-async function request(path) {
+async function request(path, options) {
   if (path.endsWith('/tree-shrub/fast-context')) return CONTEXT;
   if (path.endsWith('/tech-tips')) return TIPS;
+  if (path.endsWith('/tree-shrub/assess-preview')) {
+    await wait(300);
+    return { scores: { overallScore: 74 }, scoredCount: JSON.parse(options.body).photos.length, signature: 'preview', aiSummary: 'AI flagged 1 item to review.', suggestedCondition: 'Good', findings: [{ key: 'leaf_color_vigor', label: 'Leaf color & vigor', detail: 'Some off-color foliage.', defaultAction: 'monitor' }] };
+  }
   if (path.endsWith('/complete')) { await wait(500); return { success: true }; }
   return {};
 }
@@ -66,6 +72,7 @@ function Preview() {
   const [closed, setClosed] = React.useState(null);
   if (closed) return <main style={{ maxWidth: 480, margin: '0 auto', padding: '48px 16px', fontSize: 16 }}><p>{closed}</p></main>;
   return (
+    <AdminPortalShellContext.Provider value="admin-shell-v2">
     <FastCompleteTreeShrubSheet
       service={SERVICE}
       request={request}
@@ -73,6 +80,7 @@ function Preview() {
       onCompleted={() => setClosed('Visit completed (preview: nothing was saved).')}
       onFullForm={() => setClosed('The server would open the full form for this visit.')}
     />
+    </AdminPortalShellContext.Provider>
   );
 }
 

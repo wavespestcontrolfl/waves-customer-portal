@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { MakerName } from "../../components/admin/BrandLogo";
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/ui";
 import { cn } from "../../components/ui/cn";
@@ -1050,17 +1051,19 @@ function ProductLabelsCard({ items }) {
                   {product.name}
                 </div>{" "}
                 <div className="text-11 text-ink-secondary mt-0.5">
-                  {[
-                    product.manufacturer,
-                    product.activeIngredient,
-                    EPA_REG_PATTERN.test(
-                      String(product.epaRegNumber || "").trim(),
-                    )
-                      ? `EPA Reg. No. ${String(product.epaRegNumber).trim()}`
-                      : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ") || "—"}
+                  <MakerName of={product.manufacturer}>
+                    {[
+                      product.manufacturer,
+                      product.activeIngredient,
+                      EPA_REG_PATTERN.test(
+                        String(product.epaRegNumber || "").trim(),
+                      )
+                        ? `EPA Reg. No. ${String(product.epaRegNumber).trim()}`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "—"}
+                  </MakerName>
                 </div>
                 {product.labelSourceNote && (
                   <div className="text-11 text-ink-tertiary mt-1 leading-normal">

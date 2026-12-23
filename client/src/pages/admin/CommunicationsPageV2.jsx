@@ -392,7 +392,6 @@ function EmergencyTabPanel() {
   const outletContext = useOutletContext();
   return (
     <EmergencyContactsView
-      variant="communications"
       active
       reporterId={outletContext?.user?.id || null}
     />
@@ -438,7 +437,7 @@ const TABS = [
   { key: "owed", label: "Promises" },
   // Texts, emails, automations and the email records share one section (messageTemplateViews.js).
   { key: "templates", label: "Templates" },
-  { key: "email_templates", label: "Email templates", hiddenFromNav: true },
+  { key: "email_templates", label: "Emails", hiddenFromNav: true },
   { key: "events", label: "Automations", hiddenFromNav: true },
   { key: "call_routing", label: "Routing" },
   // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.
@@ -711,7 +710,7 @@ function SmsLogItemV2({ msg: m, onReply }) {
         </div>
       </div>
       {expanded && (
-        <div className="mt-2 ml-7 flex flex-wrap gap-2">
+        <div className="u-mobile-slider mt-2 ml-7 flex flex-wrap gap-2">
           {contactPhone && canCall && (
             <Button
               size="sm"

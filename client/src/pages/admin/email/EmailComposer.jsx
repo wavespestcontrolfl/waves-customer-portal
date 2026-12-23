@@ -49,7 +49,7 @@ export default function EmailComposer({ active, editor, onSent }) {
   const [toDropdownOpen, setToDropdownOpen] = useState(false);
   const toFieldRef = useRef(null);
   const scheduleDisabled =
-    composeLocked || Boolean(editor.sendAttempts.compose) || !composeReady(composeForm);
+    composeLocked || Boolean(editor.sendAttempts.compose) || !composeReady(composeForm, editor.uploadsOf());
   // An unconfirmed schedule request blocks plain Send only; scheduling the
   // same email again reuses its key, so the server keeps one row.
   const sendDisabled = scheduleDisabled || editor.scheduleUnconfirmed();
@@ -141,7 +141,7 @@ export default function EmailComposer({ active, editor, onSent }) {
           <Field id="email-compose-subject" label="Subject">
             <Input value={composeForm.subject} onChange={(event) => setComposeForm((form) => ({ ...form, subject: event.target.value }))} />
           </Field>
-          <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to}
+          <MessageEditor active={visible} busy={composeBusy} text={composeForm.body} recipient={composeForm.to} editor={editor}
             setText={(body) => setComposeForm((form) => ({ ...form, body }))}
             onInsertLink={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))}>
             <Field id="email-compose-body" label="Message" required={!composeForm.forward}>

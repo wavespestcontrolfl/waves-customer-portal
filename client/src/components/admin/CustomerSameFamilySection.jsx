@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import { useEffect, useState } from "react";
+import AdminLink from "./AdminLink";
 import { ActionFeedback, Button, SearchInput, useConfirmDialog } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 
@@ -60,9 +61,9 @@ function FamilyMemberRow({ member }) {
   return (
     <div className="py-2" data-testid="same-family-member">
       <div className="text-14 text-zinc-900 break-words">
-        <a href={`/admin/customers/${encodeURIComponent(member.id)}`} className="underline decoration-zinc-300 hover:decoration-zinc-900 text-zinc-900">
+        <AdminLink href={`/admin/customers/${encodeURIComponent(member.id)}`} className="underline decoration-zinc-300 hover:decoration-zinc-900 text-zinc-900">
           {member.name}
-        </a>
+        </AdminLink>
       </div>
       {member.address && <div className="text-14 text-ink-secondary break-words">{member.address}</div>}
       {!member.active && <div className="text-14 text-ink-secondary">Inactive profile (does not count until active)</div>}

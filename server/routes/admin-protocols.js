@@ -2240,6 +2240,20 @@ router.get('/job-card/products', async (req, res, next) => {
   }
 });
 
+// Adds each low product's place on the order list. `ordersReadAt` lets the page keep a change it made after this read. A
+// failed read leaves the warnings without an Order button.
+async function withOrderState(visits, req) {
+  const ids = [...new Set(visits.flatMap((visit) => (visit.stock || []).map((item) => item.productId)))];
+  if (!ids.length) return visits;
+  const ordersReadAt = new Date().toISOString();
+  const { orderStateFor } = require('../services/inventory-restock-queue');
+  const orders = await orderStateFor(ids, { isAdmin: req.techRole === 'admin', actorId: req.technicianId || null }).catch((err) => {
+    logger.warn(`[job-card] order list not read for the schedule: ${err.message}`);
+    return new Map();
+  });
+  return visits.map((visit) => ({ ...visit, ordersReadAt, stock: (visit.stock || []).map((item) => ({ ...item, order: orders.get(item.productId) || null })) }));
+}
+
 // Bounded read-only batch for the Schedule day view. The existing visit scope
 // is checked before and after each build, including a mid-read reassignment.
 router.get('/job-card/readiness', async (req, res, next) => {
@@ -2261,7 +2275,7 @@ router.get('/job-card/readiness', async (req, res, next) => {
       }
     }));
     if (!jobCard.jobCardEnabled()) return res.json({ enabled: false });
-    res.json({ enabled: true, visits });
+    res.json({ enabled: true, visits: await withOrderState(visits, req) });
   } catch (err) { next(err); }
 });
 

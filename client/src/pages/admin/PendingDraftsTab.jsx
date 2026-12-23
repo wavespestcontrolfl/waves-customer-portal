@@ -14,6 +14,7 @@
  * owner-only at the route (requireAdmin) — a 403 here means a
  * technician session.
  */
+import AdminLink from "../../components/admin/AdminLink";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ActionSlider from "../../components/admin/ActionSlider";
@@ -97,9 +98,9 @@ function AssessmentLink({ draft }) {
   if (draft.intent !== "photo_triage" || !ASSESSMENT_TYPES.has(type) || !id) return null;
   const params = new URLSearchParams({ open: `${type}:${id}` });
   return (
-    <a href={`/admin/lawn-assessments?${params.toString()}`} className={LINK_CLASS}>
+    <AdminLink href={`/admin/lawn-assessments?${params.toString()}`} className={LINK_CLASS}>
       View assessment
-    </a>
+    </AdminLink>
   );
 }
 

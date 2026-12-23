@@ -455,7 +455,7 @@ function PricingRiskCard({
           </div>
           <div className="text-22 font-medium u-nums mt-1">{value}</div>
         </Button>
-        <div className="mt-2 flex gap-2 flex-wrap">
+        <div className="u-mobile-slider mt-2 flex gap-2 flex-wrap">
           <Button
             type="button"
             size="sm"
@@ -694,7 +694,7 @@ export default function PipelineAnalytics({
 
   return (
     <div>
-      <div className="flex gap-2 mb-5 flex-wrap items-center">
+      <div className="u-mobile-slider flex gap-2 mb-5 flex-wrap items-center">
         <div className="text-ui-body text-ink-tertiary">
           KPI/ROI range
         </div>

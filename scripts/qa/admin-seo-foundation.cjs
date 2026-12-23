@@ -66,7 +66,6 @@ function seoFixture(api, method) {
     summary: { queriesTracked: 0, platforms: [] }, benchmark: null, entity: null,
     byPlatform: [], trend: [], citedPages: [], competitors: [], grid: [],
   };
-  if (api === '/admin/seo/funnel?days=30') return { stages: [], sources: [], totals: {} };
   if (api.startsWith('/admin/seo/site-rollup?')) return { sites: [], totals: {} };
   if (api.startsWith('/admin/analytics/')) return { data: [], totals: {}, profiles: [], warnings: [], blended: {}, conversions: {} };
   if (api.startsWith('/admin/seo/url-intelligence/indexation-gap?')) return {
@@ -189,8 +188,8 @@ async function main() {
     const workspaces = [
       { label: 'Command', views: ['Dashboard', 'Advisor'] },
       { label: 'Strategy', views: ['Actions', 'Quality', 'Refresh'] },
-      { label: 'Rankings', views: ['Rankings', 'Monitor', 'Funnel', 'Geo-Grid'] },
-      { label: 'Authority', views: ['Links', 'AI'] },
+      { label: 'Rankings', views: ['Monitor', 'Geo-Grid'] },
+      { label: 'Authority', views: ['Links'] },
       { label: 'Technical', views: ['URLs', 'Indexation', 'Health'] },
       { label: 'Measurement', views: ['Analytics', 'Sites'] },
     ];
@@ -214,8 +213,8 @@ async function main() {
       for (const view of workspace.views) {
         console.log(`Checking view: ${label} / ${view}`);
         const viewTab = secondaryNav.getByRole('button', { name: view, exact: true });
-        await viewTab.evaluate((element) => element.click());
-        await desktop.waitForFunction(({ label, view }) => {
+        if (workspace.views.length > 1) await viewTab.evaluate((element) => element.click());
+        if (workspace.views.length > 1) await desktop.waitForFunction(({ label, view }) => {
           const nav = document.querySelector(`nav[aria-label="${label} SEO view"]`);
           return nav && [...nav.querySelectorAll('button')].some((button) => button.textContent.trim() === view && button.getAttribute('aria-current') === 'page');
         }, { label, view });

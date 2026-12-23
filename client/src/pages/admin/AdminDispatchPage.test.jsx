@@ -192,7 +192,7 @@ describe("AdminDispatchPage", () => {
   it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
 
-    for (const label of ["Board", "Schedule", "Protocols", "Gate codes", "Reports"]) {
+    for (const label of ["Board", "Schedule", "Protocols", "Gates", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).not.toHaveClass("hidden");
     }
     for (const retired of ["Scores", "Capacity", "Scorecard"]) {
@@ -215,7 +215,7 @@ describe("AdminDispatchPage", () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");
 
-    for (const label of ["Board", "Gate codes", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
+    for (const label of ["Board", "Gates", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
     for (const label of ["Schedule", "Protocols", "Reports"]) {
@@ -228,7 +228,7 @@ describe("AdminDispatchPage", () => {
     renderSchedule("/admin/dispatch?tab=gate-codes&view=found");
     expect(await screen.findByText("Gate code directory")).toBeInTheDocument();
     expect(screen.getAllByRole("navigation", { name: "Schedule section" })).toHaveLength(1);
-    expect(screen.getByRole("button", { name: "Gate codes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Gates" })).toHaveAttribute("aria-current", "page");
     expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
@@ -244,6 +244,21 @@ describe("AdminDispatchPage", () => {
       expect(screen.getByRole("button", { name: "Schedule" })).toHaveAttribute("aria-current", "page");
       expect(screen.getByText("Field notices")).toBeInTheDocument();
     } finally { mockLock.navigationBusy = false; }
+  });
+
+  it("opens a technician's Schedule on the stops, with the notices on the Scoreboard they land on", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    vi.stubGlobal("fetch", vi.fn(async (url) => ({
+      ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }),
+      json: async () => (String(url).includes("rewards-scoreboard/availability") ? { available: true } : {}),
+    })));
+    try {
+      renderSchedule("/admin/dispatch?tab=scoreboard");
+      expect(await screen.findByText("Field notices")).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Schedule" }));
+      expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
+      expect(screen.queryByText("Field notices")).toBeNull();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("shows the office no field notices", async () => {

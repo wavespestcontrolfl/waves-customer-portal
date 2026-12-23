@@ -605,7 +605,7 @@ const log = require('../services/logger');
     expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
     const [banner] = banners;
     const [, , { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
-    expect(banner.url).toBe('/admin/timetracking?tab=scoreboard');
+    expect(banner.url).toBe('/admin/dispatch?tab=scoreboard');
     await conn('time_entries').update({ status: 'closed' });
     expect(await beforeHandoff()).toBe(false);
     await conn('time_entries').update({ status: 'active' });

@@ -14,7 +14,6 @@ vi.mock("../../components/tech/TechSnapId", () => ({
     ? { kinds: [{ kind: "access_notes", label: "Access notes" }, { kind: "promises", label: "Customer promises" }] }
     : { title: "Access notes", lines: ["Side gate on the left."] })),
 }));
-vi.mock("../../components/tech/TechEmergencySosDrawer", () => ({ default: ({ open }) => (open ? <div>SOS panel</div> : null) }));
 vi.mock("../../components/tech/TechMixCalcDrawer", () => ({ default: ({ open }) => (open ? <div>Mix panel</div> : null) }));
 
 import FieldResourcesPanel from "./FieldResourcesPanel";
@@ -27,13 +26,12 @@ const show = () => render(
 afterEach(() => { cleanup(); documents.available = true; });
 
 describe("Schedule > Resources", () => {
-  it("holds SOS, Mix, photo ID, the field links and staff documents", () => {
+  it("holds Mix, photo ID, the field links and staff documents", () => {
     show();
-    fireEvent.click(screen.getByRole("button", { name: "SOS" }));
-    expect(screen.getByText("SOS panel")).toBeVisible();
+    // Emergency numbers are in Quick Links, as in the office's Messages.
+    expect(screen.queryByRole("button", { name: /^(SOS|Emergency)$/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Mix" }));
     expect(screen.getByText("Mix panel")).toBeVisible();
-    expect(screen.queryByText("SOS panel")).toBeNull();
     expect(screen.getByRole("button", { name: "Identify" })).toBeVisible();
     expect(screen.getByRole("link", { name: "Time clock and truck check" })).toHaveAttribute("href", "/admin/today");
     expect(screen.getByText("Staff document list")).toBeVisible();

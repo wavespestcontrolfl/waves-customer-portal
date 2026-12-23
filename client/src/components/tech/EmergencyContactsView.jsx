@@ -9,16 +9,14 @@ import useEmergencySosOutbox from '../../hooks/useEmergencySosOutbox';
 import { ActionFeedback, Button, buttonStyles, Field, Input, SearchInput, Tab, TabList, Tabs, UiSurface } from '../ui';
 
 const SECTION_CLS = 'rounded-md border border-zinc-200 bg-white p-4 space-y-3';
-// 48 px: this screen is used outdoors, also inside the Today drawer.
+// One layout everywhere: Quick Links, Messages and Today. 48 px: it is used outdoors.
 const LINK = buttonStyles({ density: 'comfortable', className: 'min-h-12 w-full no-underline' });
-// In the drawer 911 is the one strong button; tech-field.css paints the other numbers lighter.
-const QUIET_LINK = buttonStyles({ variant: 'ghost', density: 'comfortable', className: 'min-h-12 w-full no-underline' });
 
-function CoreEmergencySection({ isComms }) {
+function CoreEmergencySection() {
   return (
     <section className="space-y-3" aria-label="Emergency phone numbers">
       <h2 className="m-0 text-16 font-semibold text-zinc-900">Immediate emergency</h2>
-      <div className={isComms ? 'grid grid-cols-1 md:grid-cols-2 gap-3' : 'flex flex-col gap-3'}>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         {CORE_EMERGENCY_CONTACTS.map((item) => (
           <div key={item.id} className="rounded-md border border-zinc-200 bg-white p-4 flex flex-col justify-between gap-3">
             <div className="space-y-1">
@@ -27,9 +25,9 @@ function CoreEmergencySection({ isComms }) {
                 <span className="text-14 font-semibold text-zinc-900 tabular-nums whitespace-nowrap shrink-0">{item.phoneDisplay}</span>
               </div>
               <p className="m-0 text-14 text-zinc-600">{item.whenToCall}</p>
-              {isComms && <p className="m-0 text-14 text-zinc-500"><strong className="font-medium text-zinc-700">Have ready:</strong> {item.haveReady}</p>}
+              <p className="m-0 text-14 text-zinc-500"><strong className="font-medium text-zinc-700">Have ready:</strong> {item.haveReady}</p>
             </div>
-            <a href={item.telHref} aria-label={item.shortLabel} className={isComms || item.primary ? LINK : QUIET_LINK}>
+            <a href={item.telHref} aria-label={item.shortLabel} className={LINK}>
               {item.shortLabel}
             </a>
           </div>
@@ -169,8 +167,7 @@ function ChemicalIndexSection({ sdsList, sdsQuery, setSdsQuery }) {
   );
 }
 
-export default function EmergencyContactsView({ variant = 'communications', active = true, serviceId = null, reporterId = null, outbox = null }) {
-  const isComms = variant === 'communications';
+export default function EmergencyContactsView({ active = true, serviceId = null, reporterId = null, outbox = null }) {
   // The first playbook shows until staff pick one. Only a picked one goes into the alert.
   const [selectedId, setSelectedId] = useState(null);
   const [area, setArea] = useState('All');
@@ -185,21 +182,11 @@ export default function EmergencyContactsView({ variant = 'communications', acti
 
   return (
     <UiSurface density="comfortable" className="space-y-4">
-      <CoreEmergencySection isComms={isComms} />
+      <CoreEmergencySection />
       <WavesEscalationSection fieldLead={fieldLead} note={note} setNote={setNote} sending={sending} status={status} onAlert={handleAlert} onRetry={retryAlert} />
-      {isComms ? (
-        <>
-          <EmergencyRoomsSection area={area} setArea={setArea} />
-          <PlaybooksSection selectedId={selectedId} setSelectedId={setSelectedId} />
-          <ChemicalIndexSection sdsList={sdsList} sdsQuery={sdsQuery} setSdsQuery={setSdsQuery} />
-        </>
-      ) : (
-        <>
-          <PlaybooksSection selectedId={selectedId} setSelectedId={setSelectedId} />
-          <ChemicalIndexSection sdsList={sdsList} sdsQuery={sdsQuery} setSdsQuery={setSdsQuery} />
-          <EmergencyRoomsSection area={area} setArea={setArea} />
-        </>
-      )}
+      <EmergencyRoomsSection area={area} setArea={setArea} />
+      <PlaybooksSection selectedId={selectedId} setSelectedId={setSelectedId} />
+      <ChemicalIndexSection sdsList={sdsList} sdsQuery={sdsQuery} setSdsQuery={setSdsQuery} />
     </UiSurface>
   );
 }

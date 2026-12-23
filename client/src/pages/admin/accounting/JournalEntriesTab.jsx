@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
@@ -47,7 +48,7 @@ function EntryDetails({ entry, onStartReverse }) {
             <tr key={line.id}>
               <td className="py-1 align-top">
                 {line.account_name} <span className="text-[var(--text-secondary)]">{line.account_code}</span>
-                {line.vendor_name ? <span className="block text-[var(--text-secondary)]">{line.vendor_name}</span> : null}
+                {line.vendor_name ? <span className="block text-[var(--text-secondary)]"><PayeeName of={line.vendor_name} /></span> : null}
               </td>
               <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.debit_cents ? formatCents(line.debit_cents) : ""}</td>
               <td className="py-1 pl-2 text-right align-top u-nums whitespace-nowrap">{line.credit_cents ? formatCents(line.credit_cents) : ""}</td>
@@ -374,9 +375,10 @@ export default function JournalEntriesTab({ onChanged }) {
   }, [loadAccounts]);
 
   useEffect(() => {
-    const timer = setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
+    // Only new typing goes back to page one: on opening, this undid a quick tap on Next page.
+    const timer = search.trim() !== term && setTimeout(() => { setOffset(0); setTerm(search.trim()); }, 250);
     return () => clearTimeout(timer);
-  }, [search]);
+  }, [search, term]);
 
   const check = analyzeEntryLines(lines);
 

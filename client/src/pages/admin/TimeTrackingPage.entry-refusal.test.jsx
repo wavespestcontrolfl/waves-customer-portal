@@ -16,7 +16,6 @@ import { EntriesTab } from "./staff/EntriesTab";
 vi.mock("../../hooks/useStaffDocumentsAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/usePayrollAvailable", () => ({ default: () => false }));
 vi.mock("../../hooks/useTechPayStubs", () => ({ default: () => ({ status: "off" }) }));
-vi.mock("../../hooks/useTechScoreboardAvailability", () => ({ default: () => ({ status: "off" }) }));
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), {
@@ -37,7 +36,7 @@ const ENTRY = {
   clock_out: "2026-07-07T20:00:00.000Z",
   duration_minutes: 480,
 };
-const WEEK_LINK = "Open in Approvals";
+const WEEK_LINK = "Open in Timesheets";
 
 beforeEach(() => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
@@ -59,6 +58,7 @@ function stub({ entry = ENTRY, put = () => json(entry), del = () => json(entry) 
     if (options.method === "DELETE") return del();
     if (u.includes("/admin/timetracking/entries?")) return json({ entries: [entry], total: 1 });
     if (u.includes("/admin/timesheets/pending")) return json({ techs: [] });
+    if (u.includes("/admin/timetracking/daily")) return json([]);
     return json({ allTechs: [{ id: "tech-1", name: "Field Tech" }] });
   }));
   return calls;
@@ -123,7 +123,7 @@ describe("entries the server refuses to change", () => {
 
     expect(within(await entryRow()).getByText("Approved week")).toBeInTheDocument();
     const dialog = await openEdit();
-    expect(dialog).toHaveTextContent("This entry's week is approved. Unlock the week in Approvals before you change it.");
+    expect(dialog).toHaveTextContent("This entry's week is approved. Unlock the week in Timesheets before you change it.");
     fireEvent.click(within(dialog).getByRole("button", { name: WEEK_LINK }));
     expect(onOpenApprovals).toHaveBeenCalledWith("2026-07-06");
   });

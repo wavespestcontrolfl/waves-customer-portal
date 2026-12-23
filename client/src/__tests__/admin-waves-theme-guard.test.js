@@ -16,6 +16,8 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'components/tech/TechEmergencySosDrawer.jsx',
+  'components/tech/EmergencyContactsView.jsx',
   'pages/admin/EmailTemplateList.jsx',
   'pages/admin/EmailTemplateEditor.jsx',
   'pages/admin/SmsTemplateEditor.jsx',

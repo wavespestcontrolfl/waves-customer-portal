@@ -54,6 +54,7 @@ function stub({ weekly, entries, dailies = [] }) {
     calls.push([u, options]);
     if (u.includes("/confirm-auto-close")) return json({ success: true });
     if (u.includes("/week-detail")) return json({ dailies, entries });
+    if (u.includes("/timetracking/daily")) return json([]);
     return json({ techs: [weekly].flat() });
   }));
   return calls;
@@ -85,6 +86,7 @@ describe("automatic clock-outs on the approvals tab", () => {
     ];
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       const u = new URL(String(url), "http://localhost");
+      if (u.pathname.endsWith("/daily")) return json([]);
       if (u.pathname.includes("/confirm-auto-close")) {
         return new Promise((resolve) => { finishConfirm = resolve; });
       }
@@ -180,12 +182,41 @@ describe("bulk approval selection", () => {
     expect(screen.getByRole("button", { name: "Approve 1 selected" })).toBeInTheDocument();
   });
 
-  it("keeps the two week actions short and on one swipe row", async () => {
+  it("keeps the week actions short and on one swipe row", async () => {
     stub({ weekly: week({}), entries: [] });
     render(<ApprovalsTab showToast={() => {}} />);
     const row = (await screen.findByRole("button", { name: "Last week" })).parentElement;
     expect(row).toHaveClass("u-scroll-strip");
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Last week", "Export CSV"]);
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Last week", "This week", "Export CSV"]);
+  });
+
+  it("downloads the shown week's payroll CSV, and says why when it fails", async () => {
+    let fail = false;
+    const exports = [];
+    const showToast = vi.fn();
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const u = new URL(String(url), "http://localhost");
+      if (u.pathname.endsWith("/timesheets/export")) {
+        exports.push(u.searchParams.get("weekStart"));
+        return fail ? json({ error: "Week is locked" }, 409) : new Response("Tech,Hours");
+      }
+      return json(u.pathname.endsWith("/daily") ? [] : { techs: [week({})] });
+    }));
+    const saved = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function click() { saved.push(this.download); });
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:x", revokeObjectURL: () => {} }));
+
+    render(<ApprovalsTab showToast={showToast} />);
+    const button = await screen.findByRole("button", { name: "Export CSV" });
+    fireEvent.click(button);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved).toEqual([`payroll_week_${exports[0]}.csv`]);
+
+    fail = true;
+    fireEvent.click(button);
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith("Export failed: Week is locked"));
+    expect(saved).toHaveLength(1);
+    vi.restoreAllMocks();
   });
 
   it("shows each tech's sign-off until the week is approved", async () => {

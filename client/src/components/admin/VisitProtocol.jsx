@@ -14,14 +14,15 @@ function StepText({ text, mutedColor }) {
   return <>{split.product}<span style={{ color: mutedColor }}>{split.genericTag}</span>{split.rest}</>;
 }
 
+// The card shows what to do on this stop. Its source, program name and goal are in the SOP (`full`).
 function ProcedureText({ procedure, D, full = false, products = null }) {
   return <>
-    <p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
-    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3>
-    <p>{procedure.title}</p>
-    {procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
+    {full && <><p style={{ color: D.muted, margin: '0 0 4px' }}>{procedure.source}</p>
+    <h3 style={{ fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.name}</h3></>}
+    <p style={full ? undefined : { fontSize: 18, fontWeight: 500, margin: '0 0 12px' }}>{procedure.title}</p>
+    {full && procedure.objective && <p style={{ padding: 12, background: D.bg }}>{procedure.objective}</p>}
     {procedure.visitNotes.map((note, i) => <p key={i} style={{ padding: 12, background: D.bg }}>{note}</p>)}
-    {!full && procedure.mixRates?.length > 0 && <ProtocolMixTable mixRates={procedure.mixRates} products={products} />}
+    {!full && procedure.mixRates?.length > 0 && <ProtocolMixTable mixRates={procedure.mixRates} products={products} stacked />}
     <ol style={{ paddingLeft: 24 }}>
       {procedure.steps.map((step, i) => <li key={i} style={{ padding: '8px 0 8px 4px' }}><StepText text={step} mutedColor={D.muted} /></li>)}
     </ol>

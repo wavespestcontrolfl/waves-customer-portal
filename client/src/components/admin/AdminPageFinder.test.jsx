@@ -57,7 +57,8 @@ describe('AdminPageFinder customer lookup', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { onClose, onNavigate } = renderFinder();
     const input = screen.getByRole('searchbox', { name: 'Search pages' });
-    expect(input).not.toHaveAttribute('placeholder');
+    // The finder opens focused, so its gray word is already up.
+    expect(input).toHaveAttribute('placeholder', 'Search');
 
     fireEvent.change(input, { target: { value: ' a ' } });
     await act(async () => { vi.advanceTimersByTime(300); });

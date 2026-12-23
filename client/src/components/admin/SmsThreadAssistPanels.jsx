@@ -189,7 +189,7 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
           </div>
         </div>
       ) : (
-        <div className="flex flex-wrap gap-2">
+        <div className="u-mobile-slider flex flex-wrap gap-2">
           <button
             type="button"
             disabled={busy}

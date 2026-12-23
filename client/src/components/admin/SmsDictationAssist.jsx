@@ -517,7 +517,7 @@ function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo })
   if (!undo) return null;
   const locked = busy || tidying;
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="dictation-undo-bar">
+    <div className="u-mobile-slider mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="dictation-undo-bar">
       {showTidy && (
         <Button type="button" size="sm" variant="primary" data-testid="dictation-tidy-btn" loading={tidying || undefined} disabled={locked} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}

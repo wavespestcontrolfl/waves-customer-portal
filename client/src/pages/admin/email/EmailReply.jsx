@@ -33,7 +33,7 @@ function ReplyStatus({ email, editor }) {
 // Send waits for dictated words still on their way, or the email would go out without them.
 function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
   const blocked = wordsPending || Boolean(editor.sendAttempts[`reply:${email.id}`])
-    || !(editor.drafts.replies[email.id] || "").trim() || Boolean(editor.scheduling);
+    || editor.uploadsOf(email.id).length > 0 || !(editor.drafts.replies[email.id] || "").trim() || Boolean(editor.scheduling);
   return <div className="flex min-w-0 gap-px">
     <Button onClick={() => editor.handleReply(email, mailbox.loadThread)} loading={busy} disabled={blocked || editor.scheduleUnconfirmed(email.id)} className="min-w-0 flex-1">
       Send reply
@@ -48,6 +48,7 @@ function ReplyEditor({ active, email, mailbox, editor, busy, wordsPending, rows 
   const setText = (next) => editor.setReplyDraft(email.id, next);
   return <MessageEditor active={active} busy={busy} text={text} setText={setText} customerId={email.customer_id} recipient={replyAddress(email)}
     onInsertLink={(link) => setText(appendStaticLinkClause(text, link))}
+    editor={editor} replyId={email.id}
     tools={<Button onClick={() => editor.handleAiDraft(email, mailbox.isSelected)} loading={editor.drafting === email.id} disabled={busy || wordsPending || Boolean(editor.drafting)}>AI draft</Button>}>
     <Textarea value={text} aria-label="Reply" onChange={(event) => setText(event.target.value)} placeholder="Type your reply, or tap the mic and talk" rows={rows} />
   </MessageEditor>;

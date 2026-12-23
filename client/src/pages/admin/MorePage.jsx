@@ -1,7 +1,8 @@
 // admin-ui-standard: v1
+import { reloadAdmin } from "../../lib/fieldViewRole";
 import { useId, useState, useSyncExternalStore } from "react";
 import { clearStaffDeviceData, getAdminAuthToken, notifyServerLogout, releaseWebPushOnSignOut } from "../../lib/adminAuth";
-import { fieldViewReadiness, subscribeFieldViewReadiness, warmFieldViewLanding } from "../../lib/fieldView";
+import { fieldViewReadiness, subscribeFieldViewReadiness } from "../../lib/fieldView";
 import { Link, Navigate, useNavigate, useOutletContext } from "react-router-dom";
 import {
   LogOut,
@@ -22,6 +23,7 @@ import { clearScheduleSaveNotices } from "../../components/schedule/ScheduleSave
 import { Switch, UiSurface } from "../../components/ui";
 import { PinnedWorkspaceLinks, WorkspaceGroup, WorkspaceLink } from "../../components/admin/AdminWorkspaceNavigation";
 import useAdminNavigation from "../../hooks/useAdminNavigation";
+import useTechScoreboardAvailability from "../../hooks/useTechScoreboardAvailability";
 
 function FieldViewRow({ navigation }) {
   const fieldView = navigation.fieldView === true;
@@ -30,17 +32,23 @@ function FieldViewRow({ navigation }) {
   const change = (on) => {
     const saved = navigation.setFieldView(on);
     setNotSaved(saved === false);
-    if (saved === true && on) void warmFieldViewLanding({ again: true });
+    if (!saved) return;
+    // The whole app reads the switch as it loads: its requests and its screens change together. It opens on that
+    // view's own first page, never on the last page of the other one.
+    clearLastAdminRoutes();
+    reloadAdmin();
   };
+  // A technician login already has this view.
+  if (!fieldView && navigation.role !== "admin") return null;
   return (
     <section className="mt-3">
       <ul className="admin-waves-panel overflow-hidden list-none pl-0 my-0 divide-y divide-zinc-200/70">
         <li className="flex items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <div id="field-view-label" className="text-14 text-zinc-900">Field view</div>
-            <div id="field-view-hint" className="text-14 text-zinc-500">Opens on Today. Today replaces Quotes on the bottom bar.</div>
+            <div id="field-view-hint" className="text-14 text-zinc-500">See Waves as a technician does: their screens and menu, with your own stops.</div>
             {notSaved && <div role="alert" className="text-14 text-alert-fg">Not saved on this phone: its storage is full or blocked. Field view stays {fieldView ? "on" : "off"}.</div>}
-            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Today is not ready for no signal yet. Open Today once with signal.</div>}
+            {fieldView && readiness === false && <div role="status" className="text-14 text-zinc-700">Not saved on this phone for no signal yet. Open Time clock and truck check once with signal.</div>}
           </div>
           <Switch checked={fieldView} onChange={change} aria-labelledby="field-view-label" aria-describedby="field-view-hint" />
         </li>
@@ -84,7 +92,10 @@ function MenuItemRow({ item }) {
   );
 }
 
-function MenuDirectory({ menu, office }) {
+function MenuDirectory({ role }) {
+  const office = role === "admin";
+  const scoreboard = useTechScoreboardAvailability(role === "technician").status === "ready";
+  const menu = getAdminMobileMenu(role, { scoreboard });
   return (
     <div className={office ? "office-menu" : undefined}>
       <UiSurface className={office ? "admin-waves-panel p-1.5" : "admin-waves-panel space-y-1 p-2.5"} density="comfortable">
@@ -135,16 +146,13 @@ export default function MorePage() {
   };
 
   const fieldView = navigation?.fieldView === true;
-  const office = currentRole === "admin" && !fieldView;
-  const menu = navigation ? getAdminMobileMenu(currentRole, { fieldView }) : null;
+  const office = currentRole === "admin";
 
   return (
     <div className="md:hidden pb-4">
       <AdminCommandHeader title="Menu" icon={Menu} sticky={false} variant="workspace" className={office ? "!mb-0" : undefined} />
 
-      {navigation && menu && (
-        <MenuDirectory menu={menu} office={office} />
-      )}
+      {navigation && <MenuDirectory role={currentRole} />}
 
       {!navigation && (
         <section className="mt-2">
@@ -167,7 +175,7 @@ export default function MorePage() {
         </section>
       )}
 
-      {navigation && currentRole === "admin" && <FieldViewRow navigation={navigation} />}
+      {navigation && <FieldViewRow navigation={navigation} />}
       {navigation && <DarkModeRow navigation={navigation} />}
 
       <section className="mt-4">
@@ -178,7 +186,7 @@ export default function MorePage() {
               <span className="min-w-0 flex-1 truncate">
                 Signed in as <span className="font-medium text-zinc-900">{outletContext.user.name}</span>
               </span>
-              <span>{currentRole === "admin" ? "Admin" : "Technician"}</span>
+              <span>{fieldView ? "Admin, in Field view" : office ? "Admin" : "Technician"}</span>
             </li>
           )}
           <li>

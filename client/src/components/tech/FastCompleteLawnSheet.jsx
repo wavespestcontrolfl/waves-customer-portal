@@ -106,6 +106,7 @@
 // form button only when the server refused a saved attempt's retry there
 // (HandoffHeldView).
 import React, { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
+import AdminLink from '../admin/AdminLink';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -159,6 +160,7 @@ import { directionsHref } from '../../lib/directionsHref';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { useAdminPortalShellClass } from './fieldPortal';
 import { customerMessagesFromContext } from './CustomerMessages';
+import { VisitDetailsAction } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock, { visitCustomerId } from './CompleteServiceContactBlock';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -1529,25 +1531,20 @@ function completionBody({ newSod = null, form, rows, ctx, assessmentId, gaugeHei
 const INERT = { 'aria-hidden': true, inert: '' };
 
 // The top bar of the full form's mobile Complete service page (SchedulePage,
-// the sticky bar): a round back arrow, the centred title, and the Details pill.
-// Details opens the appointment details sheet (price edit, reschedule, cancel),
-// the same one the full form's button opens; it is shown when the parent passes
-// onViewDetails.
-function LawnSheetHeader({ titleId, title, showDetails, detailsDisabled, onDetails, backDisabled, onBack }) {
+// the sticky bar): a round back arrow, and the centred title.
+function LawnSheetHeader({ titleId, title, backDisabled, onBack }) {
   return (
     <header className="tech-lawn-header">
       <button type="button" className="tech-lawn-back" aria-label="Back" disabled={backDisabled} onClick={onBack}>←</button>
       <h2 id={titleId} className="tech-lawn-title">{title}</h2>
-      {showDetails
-        ? <button type="button" className="tech-lawn-details" disabled={detailsDisabled} onClick={onDetails}>Details</button>
-        : <span className="tech-lawn-details-spacer" aria-hidden="true" />}
+      <span className="tech-lawn-header-spacer" aria-hidden="true" />
     </header>
   );
 }
 
 // The lawn contexts omit email. Both admin lawn forms use this existing
 // customer read. Ignore a previous customer's result during a visit change.
-export function CustomerContact({ service, visit, request, onViewDetails }) {
+export function CustomerContact({ service, visit, request }) {
   const isAdminV2 = useAdminPortalShellClass();
   const svc = service || {};
   const customerId = visitCustomerId(visit, svc);
@@ -1565,10 +1562,10 @@ export function CustomerContact({ service, visit, request, onViewDetails }) {
   if (isAdminV2) {
     return <CompleteServiceContactBlock service={service} visit={visit} contact={contact} />;
   }
-  return <FieldCustomerContact svc={svc} visit={visit} customerId={customerId} email={contact?.email} onViewDetails={onViewDetails} />;
+  return <FieldCustomerContact svc={svc} visit={visit} customerId={customerId} email={contact?.email} />;
 }
 
-function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) {
+function FieldCustomerContact({ svc, visit, customerId, email }) {
   const canCall = useCanAccessCalls();
   const name = visit?.customerName || svc.customerName || 'Customer';
   const serviceType = visit?.serviceType || svc.serviceType;
@@ -1576,12 +1573,10 @@ function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) 
   return (
     <div className="tech-lawn-contact">
       {customerId
-        ? <a className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</a>
+        ? <AdminLink className="tech-lawn-name" href={`/admin/customers?customerId=${encodeURIComponent(customerId)}`}>{name}</AdminLink>
         : <div className="tech-lawn-name">{name}</div>}
       {serviceType ? (
-        onViewDetails
-          ? <button type="button" className="tech-visit-header-link" onClick={onViewDetails}>{serviceType}</button>
-          : <div className="tech-visit-muted">{serviceType}</div>
+        <VisitDetailsAction fallback={<div className="tech-visit-muted">{serviceType}</div>}>{serviceType}</VisitDetailsAction>
       ) : null}
       {address ? <a href={directionsHref(address, svc.gateWaypoint)} target="_blank" rel="noopener noreferrer">{address}</a> : null}
       {svc.customerPhone
@@ -1590,6 +1585,7 @@ function FieldCustomerContact({ svc, visit, customerId, email, onViewDetails }) 
           : <a href={`tel:${svc.customerPhone}`}>{svc.customerPhone}</a>)
         : null}
       {email ? <a href={`mailto:${email}`} style={{ wordBreak: 'break-word' }}>{email}</a> : null}
+      <VisitDetailsAction />
     </div>
   );
 }
@@ -1671,11 +1667,11 @@ export default function FastCompleteLawnSheet({ service, request, operatorId, ca
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
-      <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} showDetails={!done && !!onViewDetails} detailsDisabled={submitting || wrapChecking || dictationPending} onDetails={() => onViewDetails?.()} backDisabled={submitting || wrapChecking} onBack={close} />
+    <FastCompleteFrame isMobile={isMobile} details={{ open: done ? undefined : onViewDetails, disabled: submitting || wrapChecking || dictationPending }} dialogRef={dialogRef} titleId={titleId} dialogClassName="tech-lawn-sheet" onDismiss={close} hiddenProps={overlay ? INERT : undefined} overlay={overlay} suspended={sheetSuspended} {...frameProps}>
+      <LawnSheetHeader titleId={titleId} title={done ? 'Service complete' : 'Complete service'} backDisabled={submitting || wrapChecking} onBack={close} />
       <ChinchNymphsProvider month={ctx.addOnsMonth}>
         <NoteOutcomeContext.Provider value={noteOutcome}>
-          <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+          <SheetBody service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog} catalogError={catalogError} ctx={ctx} propertyAreas={propertyAreas} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onOverlay={setOverlay} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
         </NoteOutcomeContext.Provider>
       </ChinchNymphsProvider>
     </FastCompleteFrame>
@@ -1746,7 +1742,7 @@ function waitingView(ctx, catalog, catalogError) {
   return null;
 }
 
-function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx, propertyAreas, submission, locked, dictationPending, onDictationPending, onOverlay, onCompleted, onFullForm, isMobile, refreshPlaces, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   const savedRef = useClearLawnDraftOnSave(service, submission);
   if (submission.done) {
     return (
@@ -1778,7 +1774,7 @@ function SheetBody({ service, request, troubleAnchor, catalog, catalogError, ctx
   return (
     <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
       <DrivewayProgressStrip driveway={service?.driveway} />
-      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} onViewDetails={onViewDetails} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
+      <LawnFastForm service={service} request={request} troubleAnchor={troubleAnchor} catalog={catalog} ctx={ctx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} onFullForm={onFullForm} isMobile={isMobile} refreshPlaces={refreshPlaces} onWrapChecking={onWrapChecking} />
     </StagedSheetBody>
   );
 }
@@ -2068,7 +2064,7 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
   };
 }
 
-function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, onViewDetails, isMobile, refreshPlaces, onWrapChecking }) {
+function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, refreshPlaces, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
@@ -2295,7 +2291,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
-        contact={<CustomerContact service={service} visit={ctx.visit} request={request} onViewDetails={onViewDetails} />}>
+        contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <ClockHeader enabled={phase1} since={onSiteAt} service={service} standardMinutes={20}><TimeOnSite since={onSiteAt} /></ClockHeader>
         <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />

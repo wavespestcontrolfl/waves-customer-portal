@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
-import { isAdminPath, routerPath } from '../lib/adminBookmarkMeta';
-import { adminNavigationPreferenceKey as preferenceKey, warmFieldViewLanding } from '../lib/fieldView';
+import { isAdminShellPath } from '../lib/adminBookmarkMeta';
+import { warmFieldViewLanding } from '../lib/fieldView';
+import { adminNavigationPreferenceKey as preferenceKey } from '../lib/fieldViewRole';
 import { ADMIN_WORKSPACE_DESTINATIONS, ADMIN_WORKSPACE_GROUP_IDS, getAdminWorkspaceGroups, getAdminWorkspaceSelection } from '../config/adminNavigation';
 
 export const AdminNavigationContext = createContext(null);
@@ -10,11 +11,8 @@ export const AdminNavigationContext = createContext(null);
 // are dropped once; retired group IDs are filtered out by ADMIN_WORKSPACE_GROUP_IDS.
 const PREFERENCE_VERSION = 2;
 const destinationIds = new Set(ADMIN_WORKSPACE_DESTINATIONS.map(({ id }) => id));
-// Standalone /admin/* routes outside AdminLayoutV2 (auth, two-step, report preview);
-// never carry dark mode onto them on logout, redirect, or navigation.
-const isStandaloneAdminPath = (path) => /^\/admin\/(login|change-password|two-step|forgot-password|reset-password|report-preview)(\/|$)/.test(routerPath(path));
 // In-memory per-account fallback when device storage is full or blocked so
-// toggling dark mode survives pathname-keyed AdminNavigationProvider remounts.
+// toggling dark mode survives an AdminNavigationProvider remount (a new sign-in check).
 const unsavedDarkModeByAccount = new Map();
 
 // This account's saved menu settings on this phone, or null when storage
@@ -102,9 +100,8 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
   // settings (an added pin joins while there is room for 3), until a write
   // succeeds or another tab's save arrives. Only what this tab changed stays:
   // it never writes back an old copy of another tab's switch, pins or groups.
-  // The Field view switch never changes unsaved (onlyIfSaved): the shell
-  // remounts on every page change and a cold open reads storage, so an
-  // unsaved switch would turn itself off. The read and the write stay outside
+  // The Field view switch never changes unsaved (onlyIfSaved): a cold open
+  // reads storage, so an unsaved switch would turn itself off. The read and the write stay outside
   // the state update: StrictMode runs a queued update twice in development,
   // and a second pin toggle would undo the first. Returns true when the
   // change reached storage.
@@ -158,10 +155,10 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     return visiblePins.length < 3 ? { ...current, pins: [...visiblePins, id] } : current;
   });
 
-  // Only an admin login has Field view; any other role never sees it applied.
+  // On only for an admin login whose switch was on when this page loaded (applyFieldView); a change loads the page again.
   // The switch moves only when this phone saved it; false tells the Settings
   // row the save failed, so the row can say why the switch did not move.
-  const fieldView = user?.role === 'admin' && preferences.fieldView === true;
+  const fieldView = user?.fieldView === true;
   const setFieldView = (on) => updatePreferences((current) => ({ ...current, fieldView: on === true }), { onlyIfSaved: true });
   // Dark mode is per-account on this browser/device and applies for all staff
   // roles (both admin and technician). Cleaned up on unmount so customer routes
@@ -173,24 +170,21 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
     if (typeof document === 'undefined') return undefined;
     const root = document.documentElement;
     if (!enabled) {
-      if (isStandaloneAdminPath(window.location.pathname)) delete root.dataset.adminTheme;
+      if (!isAdminShellPath(window.location.pathname)) delete root.dataset.adminTheme;
     } else if (darkMode) {
       root.dataset.adminTheme = 'dark';
     } else {
       delete root.dataset.adminTheme;
     }
     return () => {
-      const path = window.location.pathname;
-      if (!isAdminPath(path) || isStandaloneAdminPath(path)) {
-        delete root.dataset.adminTheme;
-      }
+      if (!isAdminShellPath(window.location.pathname)) delete root.dataset.adminTheme;
     };
   }, [enabled, darkMode]);
 
-  // A verified session whose offline landing is Today (admin with Field view
-  // on, or any technician) warms Today's code so a reopen with no signal lands
+  // A verified session whose offline landing is Today (a technician, or an
+  // admin in Field view) warms Today's code so a reopen with no signal lands
   // on Today even after a deploy.
-  const warmsToday = fieldView || user?.role === 'technician';
+  const warmsToday = user?.role === 'technician';
   useEffect(() => {
     if (!enabled || !warmsToday) return undefined;
     const warm = () => { void warmFieldViewLanding(); };
@@ -203,7 +197,8 @@ export function AdminNavigationProvider({ user, enabled, agentEstimateEnabled, c
       window.removeEventListener('online', warmAgain);
       worker?.removeEventListener?.('controllerchange', warmAgain);
     };
-  }, [enabled, warmsToday]);
+    // Every page asks again, so a try that failed runs again on a later page.
+  }, [enabled, warmsToday, location.pathname]);
 
   return <AdminNavigationContext.Provider value={enabled ? { accountId: user?.id, role: user?.role, groups, expanded, toggleGroup, selection, publishView, pinnedItems, togglePin, fieldView, setFieldView, darkMode, setDarkMode } : null}>
     {children}

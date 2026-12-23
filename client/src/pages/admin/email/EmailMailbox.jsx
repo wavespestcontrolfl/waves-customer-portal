@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { PayeeName } from "../../../components/admin/BrandLogo";
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
@@ -137,7 +138,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <span className="block truncate text-ink-secondary">{decodeHtmlEntities(email.snippet)}</span>
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
             {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
-            {extractedData?.vendor_name && <span>{extractedData.vendor_name}</span>}
+            {extractedData?.vendor_name && <span><PayeeName of={extractedData.vendor_name} /></span>}
           </span>}
           {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
         </span>
@@ -209,7 +210,7 @@ function ThreadMessage({ message, onDownload, onForward }) {
       && <p key={label} className="m-0 mb-1 break-words text-ui-caption text-ink-secondary last-of-type:mb-3">{label}: {line}</p>)}
     <EmailBody html={message.body_html} text={message.body_text} />
     {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
-      {message.attachments.map((attachment) => <button type="button" key={attachment.id}
+      {message.attachments.map((attachment) => <button type="button" key={attachment.id} disabled={String(message.id).startsWith("sent:")}
         onClick={() => onDownload(message, attachment)}
         className={buttonStyles({ density: "comfortable", className: "max-w-full whitespace-normal break-words text-left" })}>
         <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>

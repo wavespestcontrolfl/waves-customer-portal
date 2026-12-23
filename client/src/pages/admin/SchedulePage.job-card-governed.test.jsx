@@ -83,8 +83,8 @@ describe("two cards of one product (a host and a sold add-on)", () => {
     // The add-on's card opens with its governed text; the host's stays closed and carries none.
     expect(screen.getByText("Sold: up to 2,000 sq ft of bed")).toBeInTheDocument();
     expect(screen.getByText("Application 1 of 4 in 12 months.")).toBeInTheDocument();
-    expect(screen.getAllByText("Snapshot 2.5TG · Bed Pre-Emergent Treatment")).toHaveLength(2); // its title and its spray check row
-    expect(screen.getAllByText("Snapshot 2.5TG").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("Snapshot 2.5TG · Bed Pre-Emergent Treatment")).toHaveLength(1); // no spray check row: both are ok
+    expect(screen.getAllByText("Snapshot 2.5TG").length).toBeGreaterThanOrEqual(1);
     expect(warn.mock.calls.flat().join(" ")).not.toMatch(/same key|unique "key"/);
     warn.mockRestore();
   });
@@ -131,6 +131,37 @@ describe("a weather warning on the job card", () => {
   });
 });
 
+// Owner 2026-12-22: "spray check only needs to show if there's an issue".
+describe("the spray check box", () => {
+  const theme = { ...D, card: "#fff", border: "#ddd", input: "#fff", inputBorder: "#ccc", white: "#fff" };
+  const product = (name, change) => ({ id: name, rowId: name, name, verdict: "ok", verdictReason: null, planned: null, onHand: null, ...change });
+  const show = (window, ...products) => render(<JobCardTab card={{ serviceId: "visit-1", strip: { name: "Synthetic Customer" }, tank: { calibrated: true, rigs: [] }, sprayCheck: { window, windowHours: 4, forecast: null }, products, addons: [] }} D={theme} />);
+  const gap = { verdict: "unknown", verdictReason: "No forecast", forecastGap: true };
+
+  it("is absent, with no OK tags, when every product is fine or its forecast is not due yet", () => {
+    show("not_today", product("Celsius WG"), product("Dismiss NXT", gap));
+    expect(screen.queryByText("Spray check")).toBeNull();
+    expect(screen.queryByText("OK")).toBeNull();
+    expect(screen.queryByText("Unknown")).toBeNull();
+  });
+
+  it("lists only the product with an issue", () => {
+    show("today", product("Celsius WG"), product("Dismiss NXT", { verdict: "caution", verdictReason: "wind 14 mph" }));
+    expect(screen.getByRole("button", { name: /Spray check/ })).toBeInTheDocument();
+    expect(screen.getAllByText("Celsius WG")).toHaveLength(1);
+    expect(screen.getAllByText("Dismiss NXT")).toHaveLength(2);
+    expect(screen.getByText("wind 14 mph")).toBeInTheDocument();
+  });
+
+  it("shows on the visit day when the check could not be made, and before it for a label that could not be read", () => {
+    show("today", product("Dismiss NXT", gap));
+    expect(screen.getByText("No forecast")).toBeInTheDocument();
+    cleanup();
+    show("not_today", product("Dismiss NXT", { verdict: "unknown", verdictReason: "Label limits not verified" }));
+    expect(screen.getByText("Label limits not verified")).toBeInTheDocument();
+  });
+});
+
 // Owner 2026-10-31: a heat index line for the tech, beside the weather line. It is not a verdict, a chip or a hold.
 describe("the heat safety line on the job card", () => {
   const theme = { ...D, card: "#fff", border: "#ddd", input: "#fff", inputBorder: "#ccc", white: "#fff" };
@@ -144,7 +175,7 @@ describe("the heat safety line on the job card", () => {
     const text = "Heat index 106°F at 2 pm. Drink water every 15 minutes. Rest in the shade.";
     render(<JobCardTab card={cardWith({ heatIndexF: 106, at: "2 pm", level: "high", text })} D={theme} />);
     expect(screen.getByTestId("job-card-heat-safety")).toHaveTextContent(text);
-    expect(screen.getByText(/Next 4 h:/)).toBeInTheDocument();
+    expect(screen.queryByText("Spray check")).toBeNull();
     expect(screen.queryByText("Hold")).toBeNull();
     expect(screen.queryByText("Warning")).toBeNull();
   });

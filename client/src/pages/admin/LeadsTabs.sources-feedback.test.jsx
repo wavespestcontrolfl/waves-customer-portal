@@ -107,6 +107,8 @@ describe("lead source read feedback", () => {
       vi.fn((url) => {
         const path = String(url);
         calls.push(path);
+        // The comparison panels under the table read for themselves.
+        if (path.includes("/analytics/quote-paths")) return Promise.resolve(response({ rows: [] }));
         return route(path);
       }),
     );
@@ -163,6 +165,23 @@ describe("lead source read feedback", () => {
       expect(screen.getByText("25.0%")).toBeInTheDocument();
     });
     expect(roiAttempt).toBe(2);
+  });
+
+  it("says source ROI failed to load, not that there is no data, without the feedback flag", async () => {
+    let fail = true;
+    route = async (path) => {
+      if (path.includes("/analytics/by-source") && fail) throw new Error("synthetic ROI failure");
+      return path.endsWith("/admin/leads/sources")
+        ? response({ sources: [SOURCE_A] })
+        : response({ leads: [], total: 0, sources: [] });
+    };
+    mount("?leadsTab=sources");
+    expect(await screen.findByText(/Source ROI is unavailable/)).toBeInTheDocument();
+    expect(screen.queryByText("No source data with leads yet")).not.toBeInTheDocument();
+    expect(screen.getByText("Synthetic Search")).toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("No source data with leads yet")).toBeInTheDocument();
   });
 
   it("retries the expanded source in the same scope and renders recovered totals", async () => {
@@ -356,7 +375,7 @@ describe("lead source read feedback", () => {
   });
 
   it.each(["", "?feedback=0", "?feedback=true", "?feedback=01"])(
-    "keeps the legacy silent failure behavior for %s",
+    "shows a failed ROI read but keeps loading and detail reads silent for %s",
     async (query) => {
       route = async (path) => {
         if (path.includes("/analytics/by-source?include_inactive=1")) {
@@ -388,9 +407,7 @@ describe("lead source read feedback", () => {
         ).toBe(true);
       });
 
-      expect(
-        screen.queryByText(/Source ROI is unavailable/),
-      ).not.toBeInTheDocument();
+      expect(await screen.findByText(/Source ROI is unavailable/)).toBeInTheDocument();
       expect(
         screen.queryByText(/Source funnel and ROI details are unavailable/),
       ).not.toBeInTheDocument();

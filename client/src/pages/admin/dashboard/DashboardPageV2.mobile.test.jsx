@@ -234,9 +234,9 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     cleanup();
     render(<MemoryRouter initialEntries={["/admin/dashboard?tab=nope"]}><DashboardPageV2 /></MemoryRouter>);
     expect(await screen.findByRole("list", { name: "Key numbers" })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "All reports" }));
+    fireEvent.click(screen.getByRole("button", { name: "Reports" }));
     await waitFor(() => expect(document.getElementById("today")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Key numbers" }));
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
     expect(document.getElementById("today")).not.toBeInTheDocument();
   });
 

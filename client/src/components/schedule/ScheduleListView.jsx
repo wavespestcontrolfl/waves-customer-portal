@@ -11,6 +11,7 @@ import { fetchSeriesMovePreview, isCollectivePreview } from './seriesMove';
 import { getAdminUser } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -562,7 +563,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
           const collective = previews.filter((p) => isCollectivePreview(p.value)).length;
           if (collective > 0) {
             showScheduleSaveNotice(
-              `${collective} selected visit${collective === 1 ? ' is' : 's are'} part of a recurring plan — with collective moves on, each moves with its later visits, which this list can't do. Nothing was moved. Move ${collective === 1 ? 'it' : 'them'} from the Day/Week grid or the Edit appointment modal, then bulk-move the rest.`,
+              `Nothing was moved. ${collective === 1 ? '1 visit is in a recurring plan. Move that one' : `${collective} visits are in recurring plans. Move those`} from the Day/Week grid or Edit appointment, then move the rest here.`,
             );
             setBulkBusy(false);
             return;
@@ -582,27 +583,25 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
       // The batch itself committed, but some requested texts didn't go out —
       // tell the operator before the selection (and its context) is cleared.
       if (bulkNotify === 'text' && Array.isArray(res?.notificationFailures) && res.notificationFailures.length > 0) {
-        const lines = res.notificationFailures.slice(0, 8).map(f => `• ${f.reason}`);
+        const lines = res.notificationFailures.slice(0, 8).map((f) => f.reason);
         showScheduleSaveNotice(
-          `${bulkAction === 'cancel' ? 'Cancelled' : 'Rescheduled'}, but ${res.notificationFailures.length} customer(s) were not texted:\n${lines.join('\n')}`,
+          [`${bulkAction === 'cancel' ? 'Cancelled' : 'Rescheduled'}. ${plural(res.notificationFailures.length, 'customer was', 'customers were')} not texted:`, ...lines].join('\n\n'),
         );
       }
       // Rows the server refused (a recurring plan under the collective gate,
       // a terminal row, …) — say so before the selection is cleared instead
       // of reading the HTTP 200 as a full success.
       if (Array.isArray(res?.failed) && res.failed.length > 0) {
-        const lines = res.failed.slice(0, 8).map((f) => `• ${f.reason}`);
+        const lines = res.failed.slice(0, 8).map((f) => f.reason);
         showScheduleSaveNotice(
-          `${res.updatedCount ?? 0} updated, ${res.failed.length} not updated:\n${lines.join('\n')}`,
+          [`${res.updatedCount ?? 0} updated, ${res.failed.length} not updated:`, ...lines].join('\n\n'),
         );
       }
       // Advisory schedule-overlap notes — the moves committed (conflicts no
       // longer block staff saves); say which rows now stack before the
       // selection is cleared.
       if (Array.isArray(res?.overlapWarnings) && res.overlapWarnings.length > 0) {
-        showScheduleSaveNotice(
-          `Moved. ${res.overlapWarnings.length} visit(s) now overlap another appointment on the schedule — all are kept on the calendar.`,
-        );
+        showScheduleSaveNotice(`Moved. ${plural(res.overlapWarnings.length, 'visit overlaps', 'visits overlap')} another appointment.`);
       }
       // Route-check notes: the arrival-window
       // check's own text per visit, apart from the overlap count above. One
@@ -612,7 +611,7 @@ export default function ScheduleListView({ technicians = [], onEdit, onViewCusto
         const visits = new Set(res.routeWarnings.map((w) => String(w?.id)));
         const texts = [...new Set(res.routeWarnings.map((w) => w?.warning).filter(Boolean))];
         showScheduleSaveNotice(
-          `Moved. The route check flagged ${visits.size} visit(s) — all are kept on the calendar:\n${texts.slice(0, 8).map((t) => `• ${t}`).join('\n')}`,
+          [`Moved. ${plural(visits.size, 'visit has', 'visits have')} route warnings:`, ...texts.slice(0, 8)].join('\n\n'),
         );
       }
       setSelected(new Set());
