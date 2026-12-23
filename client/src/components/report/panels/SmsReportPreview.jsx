@@ -118,15 +118,13 @@ export default function SmsReportPreview({ data }) {
           {body && <p>{body}</p>}
         </div>
         <div className="sms-preview-grid">
-          <div className="sms-preview-tile">
-            <div className="sms-preview-eyebrow">{isLawn ? 'Lawn health' : 'Pressure trend'}</div>
-            <strong>
-              {isLawn
-                ? `${data.lawnAssessment.scores.overallScore ?? '-'}% overall`
-                : dynamicContext.pressureTrend?.customerSummary || `${formatPressureIndex(data.pressureIndex)} pressure index`}
-            </strong>
-            {!isLawn && <span>Lower is better</span>}
-          </div>
+          {!isLawn && (
+            <div className="sms-preview-tile">
+              <div className="sms-preview-eyebrow">Pressure trend</div>
+              <strong>{dynamicContext.pressureTrend?.customerSummary || `${formatPressureIndex(data.pressureIndex)} pressure index`}</strong>
+              <span>Lower is better</span>
+            </div>
+          )}
           <div className="sms-preview-tile">
             <div className="sms-preview-eyebrow">Ready to re-enter</div>
             <strong>{dynamicContext.reentry?.customerSummary || 'See report'}</strong>
