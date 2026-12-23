@@ -110,6 +110,20 @@ async function changeVisitPrice(req, updateVisitDetails) {
   return { status: 200, json: { success: true, price } };
 }
 
+/** GET /admin/schedule/:id/checkout-services: what Add Service offers at this visit's checkout, office and technician alike. */
+async function checkoutServices(req) {
+  if (isTechnicianRequest(req) && !techPriceChangesLive()) refuse(403, 'Only admins can add extra items or discounts during checkout.');
+  const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ 'scheduled_services.id': req.params.id })).first('customer_id');
+  if (!visit) refuse(404, 'Service not found');
+  // A service no longer sold is offered only to a customer already on that plan.
+  const { services } = await require('./service-library').getServices({ isActive: true, sellable: true, sellableCustomerId: visit.customer_id, limit: 500 });
+  // Named fields only: the catalog rows carry costs and office notes.
+  return { services: services.map((s) => ({
+    id: s.id, service_key: s.service_key, name: s.name, short_name: s.short_name, category: s.category, sort_order: s.sort_order,
+    color: s.color, default_duration_minutes: s.default_duration_minutes, pricing_type: s.pricing_type, base_price: s.base_price,
+  })) };
+}
+
 /** Why a technician added these items or discounts at checkout; null for the office, whose extras need no reason. */
 function checkoutExtrasReason(req) {
   if (!isTechnicianRequest(req)) return null;
@@ -132,4 +146,4 @@ async function recordCheckoutExtras(req, visit, { lines, reason, invoiceId }) {
   }, 'visit.checkout_extras_added', { invoice_id: invoiceId, lines: lines.map(({ description, amount }) => ({ description, amount })), reason });
 }
 
-module.exports = { changeVisitPrice, checkoutExtrasReason, recordCheckoutExtras };
+module.exports = { changeVisitPrice, checkoutServices, checkoutExtrasReason, recordCheckoutExtras };

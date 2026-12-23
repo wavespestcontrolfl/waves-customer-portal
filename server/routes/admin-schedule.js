@@ -15444,6 +15444,11 @@ router.put('/:id/price', async (req, res, next) => {
     res.status(status).json(json);
   } catch (err) { next(err); }
 });
+router.get('/:id/checkout-services', async (req, res, next) => {
+  try {
+    res.json(await require('../services/tech-price-changes').checkoutServices(req));
+  } catch (err) { next(err); }
+});
 async function scheduleUpdateDetailsHandler(req, res, next) {
   try {
     // First statement, before any read: see negativePricePosted.

@@ -61,6 +61,7 @@ postgres('a technician changes a visit price against migrated PostgreSQL', () =>
     return row;
   }
   const change = (id, body) => call('PUT', `/${id}/price`, body);
+  const offered = (id) => call('GET', `/${id}/checkout-services`);
   const checkout = (id, body) => call('POST', `/${id}/invoice`, body);
   async function call(method, path, body) {
     const app = express();
@@ -184,6 +185,27 @@ postgres('a technician changes a visit price against migrated PostgreSQL', () =>
     // Charging again returns the same invoice and rings nothing.
     expect((await checkout(row.id, { extraLineItems: lines, reason: 'Nest by the door' })).body.invoiceId).toBe(invoice.id);
     expect([(await invoicesOf(row.id)).length, (await bells(row.id)).length]).toEqual([1, 1]);
+  });
+
+  test('Add Service offers the same list to the office and the visit\'s own technician, with no costs or office notes', async () => {
+    const mine = await visit();
+    const theirs = await visit({ technician_id: (await staff('technician')).id });
+    const catalog = (name, fields) => trx('services').insert({ id: randomUUID(), service_key: `fixture_${randomUUID().slice(0, 8)}`, name, category: 'other', billing_type: 'one_time', pricing_type: 'fixed', base_price: 40, is_active: true, typical_materials_cost: 12, internal_notes: 'office only', ...fields });
+    await catalog('Synthetic Nest Removal', {});
+    await catalog('Synthetic Retired', { is_active: false });
+    const tech = await offered(mine.id);
+    expect(tech.status).toBe(200);
+    const names = tech.body.services.map((service) => service.name);
+    expect(names).toContain('Synthetic Nest Removal');
+    expect(names).not.toContain('Synthetic Retired');
+    const nest = tech.body.services.find((service) => service.name === 'Synthetic Nest Removal');
+    expect([nest.pricing_type, Number(nest.base_price)]).toEqual(['fixed', 40]);
+    expect(Object.keys(nest).filter((key) => /cost|notes|margin|products/.test(key))).toEqual([]);
+    expect((await offered(theirs.id)).status).toBe(404);
+    delete process.env.GATE_TECH_PRICE_CHANGES;
+    expect((await offered(mine.id)).status).toBe(403);
+    mockStaff = await staff('admin');
+    expect((await offered(theirs.id)).body).toEqual(tech.body);
   });
 
   test('extras with no reason, on another route, or with the gate off make no invoice; a plain charge needs no reason', async () => {

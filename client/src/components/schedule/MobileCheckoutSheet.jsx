@@ -161,7 +161,7 @@ function ServicePriceDialog({ item, onCancel, onAdd }) {
 
 // Keep the draft inside the eligible visit's Add Service control. A new
 // visit, a role change or an attached invoice unmounts any unfinished entry.
-function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
+function AddCheckoutService({ visitId, desktopVisible, onAdd }) {
   const [picking, setPicking] = useState(false);
   const [item, setItem] = useState(null);
   const choose = (service) => {
@@ -186,7 +186,7 @@ function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
       {picking && (
         <MobileServicePickerSheet
           desktopVisible={desktopVisible}
-          customerId={customerId}
+          visitId={visitId}
           onClose={() => setPicking(false)}
           onSelect={choose}
         />
@@ -204,7 +204,6 @@ function AddCheckoutService({ customerId, desktopVisible, onAdd }) {
 
 function CheckoutFooterActions({
   visitId,
-  customerId,
   desktopVisible,
   invoicePreview,
   processingVisitInvoice,
@@ -241,7 +240,7 @@ function CheckoutFooterActions({
     <div className="mt-4 grid grid-cols-2 gap-2">
       <AddCheckoutService
         key={visitId}
-        customerId={customerId}
+        visitId={visitId}
         desktopVisible={desktopVisible}
         onAdd={onAddService}
       />
@@ -1127,7 +1126,6 @@ export default function MobileCheckoutSheet({
           attachedInvoiceRefusedForFeeAtCompletion={attachedInvoiceRefusedForFeeAtCompletion}
           feeOnlyPerApplicationPreview={feeOnlyPerApplicationPreview}
           canAdd={canChangePrice} visitId={service.id} desktopVisible={desktopVisible}
-          customerId={service.customerId || service.customer_id || null}
           onAddService={handleAddService}
           onAddItem={() => setShowItemPicker(true)}
         />

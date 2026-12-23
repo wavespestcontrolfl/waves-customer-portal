@@ -22,6 +22,7 @@ beforeEach(() => {
   invoiceReply = () => new Response(JSON.stringify({ invoiceId: 'inv-1', total: 160 }), { status: 200 });
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     if (String(url).endsWith('/invoice')) { sent.push(JSON.parse(options.body)); return invoiceReply(); }
+    if (String(url).endsWith('/admin/schedule/svc-1/checkout-services')) return new Response(JSON.stringify({ services: [{ id: 's1', name: 'Nest removal', pricing_type: 'fixed', base_price: 45 }] }), { status: 200 });
     return new Response(JSON.stringify({ discounts: [{ id: 'd1', name: 'Neighbor', discount_type: 'fixed_amount', amount: 15 }] }), { status: 200 });
   }));
 });
@@ -50,6 +51,14 @@ it('a technician adds a custom item and a saved discount, and the reason goes wi
   await waitFor(() => expect(onChargeSuccess).toHaveBeenCalledTimes(1));
   expect(sent[0].reason).toBe('Nest by the door');
   expect(sent[0].extraLineItems.map((line) => [line.description, line.amount])).toEqual([['Wasp nest', 60], ['Neighbor', -15]]);
+});
+
+it('a technician adds a service from the visit\'s own list', async () => {
+  open();
+  fireEvent.click(screen.getByRole('button', { name: 'Add Service' }));
+  fireEvent.click(await screen.findByRole('button', { name: /^Nest removal/ }));
+  expect(await screen.findByRole('button', { name: 'Charge $160.00' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Reason')).toBeInTheDocument();
 });
 
 it('says so when the reason is missing, and keeps the added lines', async () => {

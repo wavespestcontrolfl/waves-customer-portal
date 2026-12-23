@@ -276,7 +276,7 @@ describe('Checkout service price entry', () => {
     expectOnlyCheckout();
     expect(charge()).toHaveTextContent('$160.50');
     expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(fetcher.mock.calls[0][0]).toContain('/admin/services?');
+    expect(fetcher.mock.calls[0][0]).toMatch(/\/admin\/schedule\/[^/]+\/checkout-services$/);
   });
 
   it('keeps the fixed line when staff cancel or escape from a price', async () => {
