@@ -2823,6 +2823,17 @@ describe('suggested from this lawn', () => {
     expect(within(group).queryByRole('button')).toBeNull();
   });
 
+  test('a weed added to the note whose read fails: the empty line speaks for the photos only', async () => {
+    answer([]);
+    await open();
+    await analyze();
+    await screen.findByText('Nothing extra suggested from the photos or your note.');
+    guideAnswer = refusal(500, 'boom', 'Internal error');
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Dollarweed by the driveway' } });
+    await waitFor(() => expect(guideCalls()).toHaveLength(2));
+    expect(screen.getByText('Nothing extra suggested from the photos.')).toBeTruthy();
+  });
+
   test('a guide that cannot be read leaves the sheet as it was', async () => {
     guideAnswer = refusal(500, 'boom', 'Internal error');
     await open();

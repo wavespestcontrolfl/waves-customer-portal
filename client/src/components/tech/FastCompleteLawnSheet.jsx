@@ -567,7 +567,7 @@ function useTreatmentGuide({ base, request, enabled, assessmentId, refreshKey = 
       .catch(() => { if (active) failed(); });
     return () => { active = false; };
   }, [base, request, enabled, assessmentId, refreshKey, planKey, confirmedChinchNymphs, weeds]);
-  const guide = useMemo(() => (state.guide && state.weeds !== weeds ? { ...state.guide, cards: state.guide.cards.filter((card) => card.kind !== 'weeds') } : state.guide), [state, weeds]);
+  const guide = useMemo(() => (state.guide && state.weeds !== weeds ? { ...state.guide, noteUnread: true, cards: state.guide.cards.filter((card) => card.kind !== 'weeds') } : state.guide), [state, weeds]);
   if (!enabled || !assessmentId) return { guide: null, status: 'idle' };
   // An answer for an earlier plan or nymph confirmation is not shown while the new read is on its way: the guide is pending until it settles.
   return guideMatches(state, assessmentId, planKey, confirmedChinchNymphs) ? { guide, status: state.status } : { guide: null, status: 'pending' };
@@ -2723,7 +2723,7 @@ function TreatmentGuide({ newSod = null, guide, checks, onCheck, rows, catalog, 
         <h4 id={titleId} className="tech-protocol-addons-title">Suggested from this lawn</h4>
         <p className="tech-visit-muted">From the photos you confirmed. Tap what you applied.</p>
       </div>
-      {!cards.length && <p className="tech-guide-empty tech-visit-muted" role="status">Nothing extra suggested from the photos or your note.</p>}
+      {!cards.length && <p className="tech-guide-empty tech-visit-muted" role="status">{guide.noteUnread ? 'Nothing extra suggested from the photos.' : 'Nothing extra suggested from the photos or your note.'}</p>}
       {visible.map((card) => {
         const onSheet = cardOnSheet(card, on);
         return (
