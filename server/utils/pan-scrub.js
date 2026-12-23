@@ -379,9 +379,10 @@ function joinPausedCards(tracker) {
   for (const { 1: card, index } of tracker.text.matchAll(PAUSED_CARD_RE)) {
     const digits = card.replace(/\D/g, '');
     if (index < joinedTo || !panCandidateValid(digits) || restartedPhone(digits)) continue;
+    const code = tracker.text.slice(index + card.length, index + card.length + 80).match(PAUSED_CODE_RE);
+    if (!/[a-z]|\.\./i.test(card + (code ? code[0] : ''))) continue; // no pause: nothing to take out
     joinedTo = index + card.length;
     edits.push({ start: index, end: joinedTo, text: card.replace(/\D+/g, ' ') });
-    const code = tracker.text.slice(joinedTo, joinedTo + 80).match(PAUSED_CODE_RE);
     if (!code) continue;
     edits.push({ start: joinedTo, end: joinedTo + code[0].length, text: ` ${code[1].padStart(2, '0')}/${code[2].slice(-2)} ${code[3].replace(/\D/g, '')}` });
     joinedTo += code[0].length;
@@ -737,9 +738,21 @@ function scrubCvvContext(tracker) {
  * Scrub PANs + context-flagged CVVs from the text held by an edit tracker (see createEditTracker).
  * Returns { tracker, count }; trackedEditList(tracker) is what was replaced, in input coordinates.
  */
+const digitsLeft = ({ tracker }) => tracker.text.replace(/\[card ending \d{4}\]/g, '').replace(/\D/g, '').length;
+
+// The joined reading is kept only when it hides at least as much as the text read as it stands, so
+// joinPausedCards can add a mask and never lose one.
 function scrubPansTracked(tracker) {
+  const asIs = scrubTracked(tracker);
+  const joined = joinPausedCards(tracker);
+  if (joined === tracker) return asIs;
+  const paused = scrubTracked(joined);
+  return paused.count >= asIs.count && digitsLeft(paused) <= digitsLeft(asIs) ? paused : asIs;
+}
+
+function scrubTracked(tracker) {
   let count = 0;
-  let t = joinPausedCards(tracker);
+  let t = tracker;
   const numeric = [];
   for (const match of t.text.matchAll(NUMERIC_RUN_RE)) {
     const r = scrubNumericRun(match[0]);

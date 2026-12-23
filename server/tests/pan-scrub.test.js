@@ -245,6 +245,9 @@ describe('scrubPans — spoken-digit form', () => {
       // Phone corrections (these join to a number that passes the card check), phones and addresses stay:
       // a hit here would delete the recording.
       expect(scrubPansDetailed('3782 uh 822463 10005 1/2028 1 2 3 4').text).toBe('[card ending 0005] [code removed]');
+      // Never hides less than the text read as it stands (a false start right before the card).
+      for (const said of ['411 111, 5387-2176-9447-3630, 12/28 1 2 3', '4242, um, 4242-4242 4242-4242123']) expect(scrubPansDetailed(said).count).toBe(1);
+      expect(scrubPansDetailed('4242, um, 4242-4242 4242-4242123').text).toBe('4242, um, [card ending 4242] [code removed]');
       // A phone number after the card is not its expiry and code.
       for (const phone of ['941 555 0142', '239 555 0142', '9415550142']) expect(scrubPansDetailed(`4242 4242 uh 4242 4242 um ${phone}`).text).toBe(`[card ending 4242] um ${phone}`);
       for (const kept of ['4075 5501 uh 4075550100', '4075 5501 uh 4075 5501 00', 'My phone and ZIP are 3475550104, um, 34293', '40755501, uh, 4075550100', 'My number is 40755501, uh, 40755501 00', '4 0 7 5 5 5 0 1, uh, 4 0 7 5 5 5 0 1 0 0', 'My number is 407555, um, 4075550101', '407 555, um, 407 555 0101', '239 555 uh 239 555 0142', '5 6 1 3 9 8 6 2 4 9 uh 5 6 1 3 9 8 6 2 4 9', '2-3-9-1-3-0-0-3-7-0 um 2-3-9-1-3-0-0-3-7-0']) {
