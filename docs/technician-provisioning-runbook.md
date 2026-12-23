@@ -40,9 +40,11 @@ brand-new row and returns 409 once the placeholder owns the email, and
    field eligibility are separate on purpose: an office admin stays active
    without ever becoming dispatchable, and a trainee can sign in before they
    take work.
-5. Team tab → **Capabilities**: every hire starts with all five dispatch
-   categories (general pest, mosquito, lawn/tree & shrub, rodent,
-   termite/WDO) at *Needs review* — auto-dispatch may still place them there
+5. Team tab → **Capabilities**: a hire starts with all six dispatch
+   categories (general pest, mosquito, lawn/tree & shrub, rodent trapping and
+   bait, rodent exclusion, termite/WDO) at *Needs review*, except that a job
+   title with "Pest" and no lawn or tree word starts lawn and exclusion at
+   *Off*. At *Needs review* auto-dispatch may still place them there
    but scores those stops lower. Mark a category *Qualified* once you have
    seen them do it; *Off* stops auto-dispatch from offering them that work
    (visits already assigned are listed for manual reassignment, never
@@ -232,7 +234,11 @@ the schedule save, board drag and assign go through and show a warning line
 ("<Name> does not work on Fridays."). The open-visit nudge still reaches a
 tech who really holds a visit on an off day. Gate off: the setting is ignored.
 
-## Service lines (`GATE_SERVICE_LINE_MAP=shadow`)
+## Service lines (`GATE_SERVICE_LINE_MAP`, not in use)
+
+Not part of the Tech #2 setup: he covers pest, lawn, and tree & shrub (owner 2026-12-04), and the gate was
+removed from production on 2026-12-14. Do not set it to `live` while the card names only one technician: new
+bookings would then be offered only that technician. The rest of this section applies only if it is turned back on.
 
 With the gate on `shadow`, the Team tab shows a "Service lines" card (admin only): a
 Home tech and a Gap tech for each of General pest, Mosquito, Lawn / tree & shrub, Rodent
