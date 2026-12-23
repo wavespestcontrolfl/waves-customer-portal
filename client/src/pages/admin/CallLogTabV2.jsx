@@ -104,7 +104,8 @@ function useScrollToLinkedCall(active, focusCallId) {
   });
 }
 import { PhoneSectionDisclosure } from "./calls/CallLogPhoneControls";
-import CallRow, { CallContact, CallSection, CallWords } from "./calls/CallRow";
+import CallRow, { CallContact, CallWords } from "./calls/CallRow";
+import CallSections from "./calls/CallSections";
 import { splitCalls, useWaitingCalls } from "./calls/useWaitingCalls";
 import VoicemailQueue, { useCallDone } from "./calls/VoicemailQueue";
 import { DisclosureRow } from "./accounting/LedgerRows";
@@ -1404,31 +1405,16 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
         <>
           <SearchInput aria-label="Search calls by name or phone" value={callLogSearch} onChange={(e) => setCallLogSearch(e.target.value)} />
           {callDone.feedback}
-          {waiting.error && !callsError && <ActionFeedback error onRetry={waiting.retry}>Could not load every call to return. Some may be under Other calls.</ActionFeedback>}
-          {callBack.length > 0 && (
-            <CallSection title="Call back" rows={callBack}
-              renderRow={(c) => renderCall(c, { promise: waiting.promised.get(c.id), doneAction: waiting.rows.some((w) => w.id === c.id) && callDone.doneAction(c, getCallDisplayName(c)) })} />
-          )}
-          {historyError && (
-            <ActionFeedback error onRetry={loadCalls}>
-              {historyRows.length === 0
-                ? "Call history could not load."
-                : "Call history could not refresh. The list below may be out of date."}
-            </ActionFeedback>
-          )}
-          <CallSection title={callBack.length > 0 ? "Other calls" : ""} rows={others} renderRow={(c) => renderCall(c, { quiet: true })}
-            aside={(
-              <div className="hidden gap-4 md:flex">
-                <CallSortHeading field="received" label="Received" sort={historySort} onChange={setHistorySort} />
-                <CallSortHeading field="source" label="Source" sort={historySort} onChange={setHistorySort} />
-              </div>
-            )}>
-            {historyPending && <div role="status" className="p-5 text-center text-14 text-ink-secondary">Loading call history…</div>}
-            {!historyPending && !historyError && callBack.length + others.length === 0 && <p className="m-0 p-5 text-center text-14 text-ink-secondary">No calls found.</p>}
-          </CallSection>
-          {!loadedSearch && historyRows.length >= callLimit && (
-            <Button variant="primary" density="comfortable" className="w-full" onClick={() => setCallLimit((n) => n + CALL_PAGE)}>Load</Button>
-          )}
+          <CallSections
+            callBack={callBack} others={others} waiting={waiting} pending={historyPending} failed={historyError} onRetry={loadCalls}
+            renderCallBack={(c) => renderCall(c, { promise: waiting.promised.get(c.id), doneAction: waiting.rows.some((w) => w.id === c.id) && callDone.doneAction(c, getCallDisplayName(c)) })}
+            renderOther={(c) => renderCall(c, { quiet: true })}
+            onLoadMore={!loadedSearch && historyRows.length >= callLimit ? () => setCallLimit((n) => n + CALL_PAGE) : null}
+            sorting={<>
+              <CallSortHeading field="received" label="Received" sort={historySort} onChange={setHistorySort} />
+              <CallSortHeading field="source" label="Source" sort={historySort} onChange={setHistorySort} />
+            </>}
+          />
         </>
       )}
       <CallLogCustomerDrawer active={active} customerId={selected360Id} onClose={() => setSelected360Id(null)} />
