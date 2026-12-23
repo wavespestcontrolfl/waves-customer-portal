@@ -62,11 +62,11 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    expect(await screen.findByRole('button', { name: /Taurus SC — 1¾ tsp/ })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: /Taurus SC — ¾ gal · 1¾ tsp/ })).toBeTruthy();
     // A liquid's bare "oz" is a fluid ounce, and a dose under 1 fl oz reads in
     // measuring spoons (0.125 fl oz = ¾ tsp) — never in mL.
-    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 1.25 fl oz/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — ¾ tsp/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus — 2 gal · 1.25 fl oz/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant — 2 gal · ¾ tsp/ })).toBeTruthy();
   });
 
   test('tapping a prefilled tile strikes it through (off) instead of removing it; tapping again restores it', async () => {
@@ -215,8 +215,8 @@ describe('FastCompleteSheet', () => {
 
     // Done view.
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
-    // The done card names the visit (the header also shows its live address).
-    expect(screen.getByText('123 Main St · 2:00 PM')).toBeTruthy();
+    // The header names the visit, so no card repeats its address and time.
+    expect(screen.queryByText('123 Main St · 2:00 PM')).toBeNull();
     // The saved sheet can simply be dismissed, not only moved on from, and
     // dismissing it refreshes the schedule the same way Next stop does.
     expect(screen.getByRole('button', { name: 'Close' }).disabled).toBe(false);
@@ -463,7 +463,7 @@ describe('FastCompleteSheet', () => {
     await screen.findByRole('button', { name: /Taurus SC/ });
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     // The house default is the mix's 0.292 oz in the tank, not Taurus's 0.2-0.8
     // fl oz per gallon label, so there is no label maximum to be over.
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.292');
@@ -475,7 +475,7 @@ describe('FastCompleteSheet', () => {
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
     await screen.findByRole('button', { name: /Taurus SC/ });
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     // Spot treatment resolves Taurus's label band 0.2-0.8 fl oz/gal; the house
     // row opens at the house mix's 0.4 fl oz/gal.
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
@@ -621,28 +621,12 @@ describe('FastCompleteSheet', () => {
     expect(body.products.find((p) => p.productId === 'taurus').applicationMethod).toBe('spot_treatment');
   });
 
-  test('recap gate on: shows the exact text the server sent after Complete', async () => {
-    const sent = 'Your re-service at 123 Main St is done. We treated inside for ants. Keep kids and pets off treated areas until dry. Details: https://example.test/r/abc';
-    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: sent, reason: null } } });
+  test('recap gate on: a text that went out needs no line on the done view (owner 2026-12-23)', async () => {
+    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, body: 'Your re-service is done.', reason: null } } });
     await completeRe({ ...SERVICE, recapEnabled: true }, request);
-
     expect(await screen.findByText('Re-service complete')).toBeTruthy();
-    expect(screen.getByText('Text sent to the customer:')).toBeTruthy();
-    expect(screen.getByTestId('fast-complete-text-body').textContent).toBe(sent);
+    expect(screen.queryByTestId('fast-complete-text-result')).toBeNull();
   });
-
-  test('recap gate on: the recorded channel decides the wording (app vs text)', async () => {
-    const body = 'Your re-service is done. Details: x.test/r/1';
-    const request = makeRequest({ completeResponse: { success: true, customerText: { sent: true, channel: 'push', body, reason: null } } });
-    await completeRe({ ...SERVICE, recapEnabled: true }, request);
-    expect(await screen.findByText("Sent to the customer's app:")).toBeTruthy();
-    expect(screen.queryByText('Text sent to the customer:')).toBeNull();
-    expect(screen.getByTestId('fast-complete-text-body').textContent).toBe(body);
-    cleanup();
-    const sms = makeRequest({ completeResponse: { success: true, customerText: { sent: true, channel: 'sms', body, reason: null } } });
-    await completeRe({ ...SERVICE, recapEnabled: true }, sms);
-    expect(await screen.findByText('Text sent to the customer:')).toBeTruthy();
-  }, 20000);
 
   test('recap gate on: says why no text went (no phone, opted out, gate off)', async () => {
     for (const reason of ['no phone number on file', "the customer can't be texted (opted out or blocked)", 'the customer text is turned off for this visit']) {

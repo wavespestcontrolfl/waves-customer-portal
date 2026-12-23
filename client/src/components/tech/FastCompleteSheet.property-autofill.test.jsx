@@ -82,7 +82,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       const request = mockSheetRequest({ service: svc, propertySizedAutofill, dosageHints: { homeSqft: 3200, homeSqftSource: 'lookup' } });
       render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
       fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-      fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
       expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('2.15');
       expect(screen.getByRole('button', { name: '400 ft' }).getAttribute('aria-pressed')).toBe('true');
     } finally {
@@ -104,13 +104,13 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Sized for Home 3,200 sq ft · about 250 ft around');
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Sized for Home 3,200 sq ft · about 250 ft around · check the size if two-story');
     expect(screen.getByText('Tank').closest('li').textContent).toBe('TankTaurus ¾ gal, then Crosscheck 2¼ gal');
     // Must NOT falsely warn over-limit because rateInput='0.4' classifies the tank as 0.03%.
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('1.75');
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('0.4');
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.4');
@@ -129,7 +129,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     fireEvent.change(screen.getByLabelText('Unit for Taurus SC'), { target: { value: 'gal' } });
     expect(screen.getByLabelText('Taurus SC rate').value).toBe('');
     expect(await screen.findByText(/Over the label's yearly Taurus limit/i)).toBeTruthy();
-    expect(screen.getByTestId('product-sizing-badge').textContent).toBe('Custom · Home 3,200 sq ft · about 250 ft around');
+    expect(screen.getByTestId('product-sizing-badge').textContent).toBe('Custom · Home 3,200 sq ft · about 250 ft around · check the size if two-story');
 
     fireEvent.click(screen.getByRole('button', { name: 'This home, 250 ft' }));
     expect(screen.getByLabelText('Taurus SC').value).toBe('0.292');
@@ -164,7 +164,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 3,200 sq ft · about 250 ft around');
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 3,200 sq ft · about 250 ft around · check the size if two-story');
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
     // Even under perimeter_spray (where catalog prefill falls back to bare 'oz'), 0.4 fl_oz/gal MUST hold (no false over-limit warning).
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
@@ -207,9 +207,9 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
       })(path, opts);
     });
     render(<FastCompleteSheet service={svc} request={editReq} onClose={() => {}} onCompleted={() => {}} />);
-    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 3,200 sq ft · about 250 ft around');
+    expect((await screen.findByTestId('product-sizing-badge')).textContent).toBe('Auto · Taurus ¾ gal, then Crosscheck 2¼ gal · Home 3,200 sq ft · about 250 ft around · check the size if two-story');
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Taurus SC rate'), { target: { value: '0.8' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -242,7 +242,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     // Picking 300 ft still scales Crosscheck & Surfactant cleanly without re-adding capped Taurus SC.
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     fireEvent.click(screen.getByRole('button', { name: '300 ft' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit amounts' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.queryByLabelText('Taurus SC')).toBeNull();
     expect(screen.getByLabelText('LESCO Crosscheck Plus').value).toBe('1.55');
     expect(screen.getByLabelText('LESCO 90/10 Nonionic Surfactant').value).toBe('0.875');

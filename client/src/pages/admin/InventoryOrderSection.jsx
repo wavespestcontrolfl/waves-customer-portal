@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 // The Order tab's "add" half: search, then the products people usually need. The office adds; a technician asks.
+import { ProductPhotoById } from "../../components/ProductPhoto";
 import { useEffect, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { ActionFeedback, Button, Card, Input, SearchInput, cn } from "../../components/ui";
@@ -70,9 +71,12 @@ function OrderProductRow({ product, canAuthor, onAdded, showToast }) {
   else if (count !== null) action = <Button variant="ghost" disabled={sending} onClick={() => { setCount(null); setError(""); }}>Cancel</Button>;
   return (
     <li className="inv-line items-center" data-testid={`order-product-${product.id}`}>
-      <div className="min-w-0">
-        <div className="font-semibold line-clamp-2">{product.name}</div>
-        <StockLeft product={product} />
+      <div className="flex min-w-0 items-center gap-3">
+        <div className="w-11 shrink-0"><ProductPhotoById productId={product.id} size={44} /></div>
+        <div className="min-w-0">
+          <div className="font-semibold line-clamp-2">{product.name}</div>
+          <StockLeft product={product} />
+        </div>
       </div>
       {action}
       {count !== null && !product.onList && (

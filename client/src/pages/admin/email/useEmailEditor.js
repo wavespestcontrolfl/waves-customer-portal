@@ -645,7 +645,7 @@ export default function useEmailEditor(userId) {
     try {
       const r = await adminFetch(
         `/api/admin/email/message/${email.id}/ai-draft`,
-        { method: "POST" },
+        { method: "POST", body: JSON.stringify({ useReady: !typed }) },
       );
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();

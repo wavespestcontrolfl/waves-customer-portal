@@ -59,14 +59,14 @@ describe('completionInvoicePrediction, branch by branch', () => {
     expect(isCallbackVisit({ serviceType: 'Pest' })).toBeFalsy();
   });
 
-  test('technician sanitized row using checkoutPrepaidCredit preserves fully prepaid prediction', () => {
-    const sanitizedTechRow = {
+  test('a fully prepaid visit is not invoiced, from the row or from the facts a sheet gets', () => {
+    const prepaidRow = {
       estimatedPrice: 120,
       createInvoiceOnComplete: true,
-      checkoutPrepaidCredit: 120,
+      prepaidAmount: 120,
     };
-    expect(predict(sanitizedTechRow)).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
-    expect(predict(completionBillingFacts(sanitizedTechRow))).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
+    expect(predict(prepaidRow)).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
+    expect(predict(completionBillingFacts(prepaidRow))).toEqual({ willInvoice: false, reviewAwaitsPayment: false });
   });
 });
 

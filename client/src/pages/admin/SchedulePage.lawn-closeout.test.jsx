@@ -509,7 +509,7 @@ it('prefills the engine mix and submits findings and inspection actions once, wi
   const statement = 'Leaf spotting consistent with gray leaf spot was observed.';
   fireEvent.change(screen.getByLabelText('Finding', { exact: true }), { target: { value: statement } });
   fireEvent.change(screen.getByLabelText('Location', { exact: true }), { target: { value: 'Back yard' } });
-  fireEvent.click(screen.getByText('Add finding to report'));
+  fireEvent.click(screen.getByRole('button', { name: 'Add finding to report' }));
   fireEvent.change(screen.getByText('Add protocol action...').parentElement, { target: { value: 'lawn-field-3' } });
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
   await waitFor(() => expect(submit).toHaveBeenCalledOnce());
@@ -1393,6 +1393,8 @@ it('a withdrawn suggestion requires actual units and method instead of displayin
 
 it.each([false, true])('method changes clear suggested rates and preserve manually entered rates: manual=%s', async (manual) => {
   enableDefaults();
+  // Spot treatment set on the product in the catalog, so the list offers it beside the feed's broadcast.
+  catalog = catalog.map((p, i) => (i === 0 ? { ...p, application_method: 'spot_treatment' } : p));
   mount();
   await waitFor(() => expect(totals()).toHaveLength(2));
   const rate = screen.getAllByPlaceholderText('Rate')[0];

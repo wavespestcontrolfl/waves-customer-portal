@@ -66,14 +66,18 @@
 // every Fast Complete sheet (FastCompleteParts.jsx), as is the /complete
 // submit (hooks/useFastCompleteSubmit.js); products, photos, pests and the
 // completion body are this sheet's own.
+import { ProductPhotoById } from '../ProductPhoto';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
+import { gallonsOf } from '../../lib/lawn-weed-gallons';
+import { mixRateFor, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
 import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
+import { methodsForProduct } from '@application-method';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
@@ -83,7 +87,7 @@ import {
   servicedOrActiveStationCount, suggestedSpecialtyDose, suggestedStationBaitDose,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, SprayGallons, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
 import {
@@ -132,7 +136,7 @@ import {
 } from '../../lib/typed-findings-rules';
 import {
   AmountEntry, AmountRow, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, ProductTileButton,
-  SavedView, VisitBody, SheetHeader, TipSection, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
+  SavedView, VisitBody, SheetHeader, TipSection, fittingChoices, VisitNote, customerNameOf, isSendableRateUnit, methodLabel, techTipsOf, toggleInSet, useFastCompleteCloseGuard, usePhotoManager,
   useDictationSources, useProductPicker, useTipLibrary, visitChangedSinceSchedule, withFreshStock, detailsHandler,
   SEND_LABEL,
 } from './FastCompleteParts';
@@ -295,9 +299,25 @@ function catalogMethodOf(product, serviceType, lane = null) {
   const resolved = defaultApplicationMethodForLine(product, serviceLine, { serviceType, interiorLane });
   if (product.application_method || product.method || !SPRAY_METHODS.has(resolved)) return resolved;
   const form = `${product.name || ''} ${product.category || ''} ${product.formulation || ''}`;
-  if (SPRAYED_DRY_FORM.test(form)) return resolved;
-  if (PLACED_FORM.test(form)) return 'bait_placement';
-  return BROADCAST_FORM.test(form) ? 'granular_broadcast' : resolved;
+  if (!SPRAYED_DRY_FORM.test(form)) {
+    if (PLACED_FORM.test(form)) return 'bait_placement';
+    if (BROADCAST_FORM.test(form)) return 'granular_broadcast';
+  }
+  // The product's usual way, when the resolver's is not one of its ways (Celsius is no perimeter spray).
+  const fit = methodsForProduct(product, methodLineOf(lane));
+  return fit && !fit.includes(resolved) ? fit[0] : resolved;
+}
+
+// The work a row's ways are read for: a lane visit's own, else general pest.
+function methodLineOf(lane) {
+  if (!lane) return 'pest';
+  return lane === 'mosquito' ? 'mosquito' : 'specialty';
+}
+
+// The way the visit's How puts a spray down, or the product's usual way when the How is not one of its ways.
+function followedMethod(row, sprayMethod) {
+  const fit = methodsForProduct(row.product, methodLineOf(row.lane));
+  return !fit || fit.includes(sprayMethod) ? sprayMethod : row.catalogMethod;
 }
 
 // A spray with no way picked for it goes down the way the How row says.
@@ -305,7 +325,7 @@ const followsVisitMethod = (row) => !row.methodInput && SPRAY_METHODS.has(row.ca
 
 function rowMethod(row, sprayMethod) {
   if (row.methodInput) return row.methodInput;
-  return SPRAY_METHODS.has(row.catalogMethod) ? sprayMethod : row.catalogMethod;
+  return SPRAY_METHODS.has(row.catalogMethod) ? followedMethod(row, sprayMethod) : row.catalogMethod;
 }
 
 // The row's rate at its submitted method, plus the label ceiling the recap
@@ -420,6 +440,7 @@ function completionBody(form, rows, { visitIdentity, ratingAllowed, tipsAvailabl
         totalAmount,
         amountUnit,
         applicationArea,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(Number(rate) > 0 && rateUnit ? { rate: Number(rate), rateUnit } : {}),
         // Linear feet are optional (owner 2026-10-22): an empty box sends no length, never 0.
         ...(applicationMethod === 'perimeter_spray' ? { areaValue: Number(form.linearFt) > 0 ? Number(form.linearFt) : null, areaUnit: 'linear_ft' } : {}),
@@ -631,6 +652,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     taurusYearly,
     topchoiceYearly: autofill.topchoiceYearly,
     houseMix,
+    cardDefaults,
     noCard: cardDefaults?.matchedVisit?.reason === 'no_protocol',
     visitIdentity: sheetVisitIdentity(visit, reportFlow, oneTapGateOf(data)),
     traceOnReport: data?.traceOnReport !== false,
@@ -838,7 +860,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
   // tech marked shows there.
   if (submission.done && (!reportFlow || submission.restored)) {
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         {reportFlow ? <>
           <SentSummary result={submission.done.response} base={`/admin/dispatch/${service.id}`} request={request} followupBooking={ctx.followupBooking} />
           <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
@@ -894,10 +916,10 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
   const addProduct = useCallback((product, visitMethod) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev : [
       ...prev,
-      productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }),
+      { ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod, added: true, lane }), mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx) },
     ]));
     setEditingId(product.id);
-  }, [serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane]);
   const addProtocolPickerProduct = useCallback((pickerItem, visitMethod) => {
     const product = ctx.products.find((row) => String(row.id) === String(pickerItem?.id));
     if (!product) return;
@@ -909,10 +931,11 @@ function useProductRows(ctx, serviceType, lane = null, restoredFromUndo = null) 
         ...productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane }),
         ...(method && { methodInput: method }),
         ...(rate != null && { rateInput: rate, rateMethod: null }),
+        mixRate: mixRateFor(product, ctx), sprayers: sprayersFor(product, ctx),
       },
     ]));
     setEditingId(product.id);
-  }, [ctx.products, serviceType, commonById, lane]);
+  }, [ctx, serviceType, commonById, lane]);
   const autoAddBaitRow = useCallback((stationBait) => {
     if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
     const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
@@ -1333,6 +1356,7 @@ function reportCompletionBody({
         ...application,
         totalAmount,
         amountUnit,
+        ...(gallonsOf(row) ? { sprayedGallons: gallonsOf(row) } : {}),
         ...(application.applicationMethod === 'perimeter_spray' ? { areaValue: perimeterFeet, areaUnit: 'linear_ft' } : {}),
       };
     }),
@@ -1657,7 +1681,7 @@ function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = 
 // again once the visit changed (a fresh draft); null while it is current.
 function writeAction(draft, stale, writeError) {
   if (!draft) return { label: writeError ? 'Retry' : 'Generate AI report', fresh: false };
-  return stale ? { label: 'Write it again', fresh: true } : null;
+  return stale ? { label: 'Rewrite', fresh: true } : null;
 }
 
 function writerSources({ productCount, photoCount, marked, rated }) {
@@ -2462,7 +2486,7 @@ function ReportFlowForm({
       description: visitPromises.promises.find((promise) => promise.id === mark.id)?.description || '',
     }));
     return (
-      <SavedView service={service} summary={submission.done.summary} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <SentSummary result={submission.done.response} doneMarks={doneMarks} base={base} request={request} followupBooking={ctx.followupBooking} />
         <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />
       </SavedView>
@@ -2647,7 +2671,7 @@ function ReportStep({
         {stationBaitCard}
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
-        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} plain={keepsClassicCompleteSheet(service)} /></fieldset>}
+        {wrapUp.enabled && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
         {fullFormLink}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
@@ -2831,7 +2855,7 @@ function VisitStep({
             locked={locked}
             onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }}
           />
-          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]} promises={openPromisesOf(visitPromises)} marks={form.promiseMarks} plain={keepsClassicCompleteSheet(service)}>
+          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost, openPromisesOf(visitPromises).length]}>
             <VisitPromisesSlot visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
             <VisitTipAndBlogSection
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
@@ -2862,16 +2886,13 @@ function queuedLabel(channel) {
 }
 
 function CustomerTextResult({ outcome }) {
-  if (!outcome) return null;
-  const { sent, queued, unverified, body, reason, channel } = outcome;
-  // The recorded channel decides the words: a text is not an app message.
-  const app = channel === 'push';
+  if (!outcome || outcome.sent) return null; // only a text that did not go is worth a line
+  const { queued, unverified, body, reason, channel } = outcome;
   return (
     <div data-testid="fast-complete-text-result">
-      {sent && <p className="tech-visit-muted">{app ? 'Sent to the customer\'s app:' : 'Text sent to the customer:'}</p>}
-      {!sent && queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
-      {!sent && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
-      {!sent && !queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
+      {queued && <p className="tech-visit-muted">{queuedLabel(channel)}: {reason}.</p>}
+      {!queued && unverified && <p className="tech-visit-muted">Delivery not confirmed: {reason}.</p>}
+      {!queued && !unverified && <p className="tech-visit-muted">No text sent: {reason}.</p>}
       {body && <blockquote data-testid="fast-complete-text-body">{body}</blockquote>}
     </div>
   );
@@ -2924,7 +2945,7 @@ function ProductsSection({
   };
   const editAmountsButton = (
     <Button type="button" variant="ghost" className="tech-visit-action" aria-pressed={editAmounts} onClick={onToggleEdit}>
-      {editAmounts ? 'Done' : 'Edit amounts'}
+      {editAmounts ? 'Done' : 'Edit'}
     </Button>
   );
   return (
@@ -2991,7 +3012,6 @@ function ProductsSection({
 // tracked stock at zero shows on the tile; Complete holds for it when the
 // server would refuse the amount against that stock (stockHolds).
 function ProductTile({ tileRef, row, editorId, locked, onClick }) {
-  const amount = hasAmount(row) ? amountText(row.totalAmount, row.amountUnit) : 'How much?';
   const state = row.added
     ? { 'aria-expanded': !!editorId, 'aria-controls': editorId || undefined }
     : { 'aria-pressed': row.active };
@@ -2999,7 +3019,7 @@ function ProductTile({ tileRef, row, editorId, locked, onClick }) {
     <ProductTileButton
       tileRef={tileRef}
       row={row}
-      detail={amount}
+      detail={rowAmountText(row)}
       off={!row.active}
       added={row.added}
       editing={!!editorId}
@@ -3023,9 +3043,11 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
   return (
     <div id={id} role="group" aria-labelledby={nameId} className="tech-product-editor">
       <div className="tech-product-editor-head">
+        <ProductPhotoById productId={row.productId} size={44} />
         <h4 id={nameId} className="tech-product-editor-name">{row.name}</h4>
         <span className="tech-visit-muted">{[categoryLabel(row.product), 'added by you'].filter(Boolean).join(' · ')}</span>
       </div>
+      <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
       <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={onChange} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
@@ -3053,10 +3075,9 @@ function followHint(row, sticky) {
 function RowMethodPicker({ row, method, sticky = false, locked, onChange }) {
   const labelId = useId();
   const current = rowMethod(row, method);
-  const standard = SPRAY_METHODS.has(row.catalogMethod) ? method : row.catalogMethod;
+  const standard = rowMethod({ ...row, methodInput: null }, method);
   const ways = row.lane ? LANE_METHOD_CHOICES : ROW_METHOD_CHOICES;
-  const ownMethod = row.catalogMethod && !ways.some((choice) => choice.value === row.catalogMethod);
-  const choices = ownMethod ? [...ways, { value: row.catalogMethod, label: methodLabel(row.catalogMethod) }] : ways;
+  const choices = fittingChoices(LANE_METHOD_CHOICES, row.product, methodLineOf(row.lane), [row.catalogMethod, current], ways);
   const pick = (value) => onChange({
     // the tech's own pick, even when it is the row's standard way (voice fill never replaces it)
     methodPicked: true,
@@ -3145,7 +3166,7 @@ function PhotosSection({ serviceId, request, photos, locked }) {
         <span className="tech-visit-muted">{count ? `${count} added` : 'Optional'}</span>
       </div>
       <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={photos.open} disabled={locked}>
-        {count ? 'Add or view photos' : 'Add photos'}
+        Photos
       </Button>
     </section>
   );

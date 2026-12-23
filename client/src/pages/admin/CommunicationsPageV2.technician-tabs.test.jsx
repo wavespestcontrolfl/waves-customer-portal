@@ -10,7 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../hooks/useRenderedTabBeacon", () => ({ default: () => {} }));
 
-import CommunicationsPageV2, { customerLinkRows } from "./CommunicationsPageV2";
+import CommunicationsPageV2 from "./CommunicationsPageV2";
+import { customerLinkRows } from "../../lib/customerComposerLinks";
 import { codeTitle } from "../../lib/quickLinkCodes";
 
 const line = "+19415550199";
@@ -169,10 +170,10 @@ describe("customer rows in Quick Links by role", () => {
   const made = (more) => customerLinkRows({ ...all, ...more }).filter((row) => row.dynamic);
   const PRICE = ["estimate", "receipt", "statement", "contract", "card_request"];
 
-  it("a technician never sees a link whose page shows prices; the office keeps them, with no code", () => {
-    const tech = made({ isAdmin: false }).map((row) => row.key);
-    expect(tech).toEqual(expect.arrayContaining(["review_request", "pay_balance", "service_report", "reschedule", "moving"]));
-    for (const key of PRICE) expect(tech).not.toContain(key);
+  it("a technician has the office's rows while texting is on; pages with prices have no code, so they go with it", () => {
+    const keys = (more) => made(more).map((row) => row.key);
+    expect(keys({ isAdmin: false })).toEqual(keys({ isAdmin: true }));
+    expect(keys({ isAdmin: false, techTexts: false })).toEqual(keys({ isAdmin: true }).filter((key) => !PRICE.includes(key)));
     expect(made({ isAdmin: true }).filter((row) => row.noCode).map((row) => row.key).sort()).toEqual([...PRICE].sort());
   });
 

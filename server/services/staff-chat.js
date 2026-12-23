@@ -189,7 +189,7 @@ async function askOwner({ login, stopKey, ...message }) {
   if (isNew) {
     void ownerIds().then((ids) => alertStaff(ids, {
       title: [login.name || 'Technician', customerName(row)].filter(Boolean).join(' · '),
-      body: pushBody(row), tag: `staff-chat:${row.id}`, url: `/admin/communications#tab=sms&staff=${technicianId}`,
+      body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: `/admin/communications#tab=sms&staff=${technicianId}`,
     })).catch((err) => logger.warn(`[staff-chat] owner lookup failed: ${err.code || err.name}`));
   }
   return (await shapeForTechnician(technicianId, [row]))[0];
@@ -203,7 +203,7 @@ async function answerTechnician({ technicianId, ownerId, replyToId, ...message }
   const { row, isNew } = await writeMessage({ ...message, technicianId, replyToId, sender: 'owner', senderId: ownerId });
   if (isNew) {
     void alertStaff([technicianId], {
-      title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, url: '/admin/today',
+      title: 'Office answered', body: pushBody(row), tag: `staff-chat:${row.id}`, alertRef: require('./shown-alerts').alertRef('chat', row.id), url: '/admin/today',
     });
   }
   return shape(row);

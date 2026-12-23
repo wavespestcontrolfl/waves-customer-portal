@@ -1020,6 +1020,11 @@ async function runNightlyRetentionSweeps() {
   } catch (err) {
     logger.error(`[email-files-purge] ${err.message}`);
   }
+  try {
+    await require('./email/agent-drafts').sweepAgentDrafts();
+  } catch (err) {
+    logger.error(`[agent-drafts] ${err.message}`);
+  }
 }
 
 // The dictation pilot's clips and words are kept 7 days at most, so this runs every hour whatever the
@@ -1462,7 +1467,7 @@ function initScheduledJobs() {
 
   cron.schedule('* * * * *', async () => {
     try {
-      await require('./tech-visit-notifications').flushBundledPushes();
+      await Promise.all([require('./tech-visit-notifications').flushBundledPushes(), require('./truck-left-stop').askAboutLeftStops(), require('./shown-alerts').clearHandledAlerts()]);
     } catch (err) {
       logger.error(`[tech-push-bundle] sweep failed: ${err.message}`);
     }

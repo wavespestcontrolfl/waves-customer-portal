@@ -1881,7 +1881,7 @@
       "reviewedFingerprint": "ev2-y4phAs1tN_KlQhozVZtE--XlgEeUrBIgibivQmI",
       "exception": {
         "review": "PR #4725: admin Communications “Analyze photos” dialog (AnalyzePhotosDialog inside CommunicationsPageV2.jsx) pulls inbound MMS photos from the open SMS thread and posts them to the existing admin-created photo-assessment endpoint via the new message_photos request shape.",
-        "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js, requireAdmin) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second admin-only UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
+        "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js; a technician for customers they may text, services/tech-photo-assessments.js) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
       }
     },
     {
@@ -3057,13 +3057,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "6Dl6uCndZNyjR5sYsJ2RNtLxVEURMsJ7i89tEfeHdXQ",
+      "reviewedFingerprint": "ZClOvv_c2ZxeHwog5tan9VBGNVwDyFpdFM1D8aVknqU",
       "evidence": [
         "client/src/native/wavesAdminPush.test.js",
         "server/tests/admin-push-native-subscribe.test.js"
       ],
       "exception": {
-        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused).",
+        "review": "Waves Admin staff alerts (branch feat/waves-admin-staff-push): source review plus wavesAdminPush.test.js (no-op in a browser, registerPush message, token and sign-up id registered under the page sign-in, retried when the connection returns, stops on a refusal) and admin-push-native-subscribe.test.js (session binding, bundle, environment and sign-up id stored, stale session and bad input refused). Reviewed again 2026-12-23: the body also says whether the app can clear handled alerts (clearsAlerts).",
         "reason": "App-internal POST that registers the Waves Admin iOS app's APNs device token for the signed-in staff member, so staff alerts reach the app the way web push reaches the home-screen web app. It runs only inside the Waves Admin web view after the app returns a token, sends nothing to a customer, and changes no customer or billing data. Not an Intelligence Bar action; parity remains unsupported and unverified."
       }
     },
@@ -15518,7 +15518,7 @@
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS). The IB executor refuses technician tokens.",
       "approval": "Portal inserts on tap (no send). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "Customer UUID and kind; the executor supplies the customer's own phone. Effects are the per-kind builder's (a tracked short link, a referral code, a card request row, a prepared contract link); no messages or money movement.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -15586,7 +15586,7 @@
       "tools": [
         "create_customer_link"
       ],
-      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS, pages with prices are refused). The IB executor refuses technician tokens.",
+      "permission": "admin, and a technician only for a customer on their own route (technicianLinkStep; texts need GATE_TECH_QUICK_LINK_TEXTS). The IB executor refuses technician tokens.",
       "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send (email review requests were turned off by owner ruling 2026-12-21, so review_request is 1-tap SMS only). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
       "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), channel sms for review_request, and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row for SMS only.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
@@ -24823,7 +24823,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "yTAo7I2CDzkoWj4TphxfLZfuH9pOfQvOpZuZ6WWV6VE",
+      "reviewedFingerprint": "Gb2v3Bujp647JtjIlICR-XYMA5VhWhBjBw6fv8-SYrY",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -32913,7 +32913,7 @@
         "resolution": "unresolved"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "gBdqu02HEWjMZ1PYytTjx16r8kQvK3HIeXGVdsRsBFo",
+      "reviewedFingerprint": "EOvb9SBT6KWHVShH0X4Z_ihd7o9VyGvxK6Uny5qkV-k",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
         "client/src/components/admin/customer360/CustomerSmsPanel.test.jsx",
@@ -37578,8 +37578,13 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "z14Zs7et45TLBpz-0dihsIpWd_8hzWqI-j-jzJkk6F8",
-      "status": "unmapped",
-      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
+      "status": "reviewed_unmapped",
+      "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
+      "reviewedFingerprint": "0ERTzvesu4T0zzSA3aF7mTHgoEiRVHI9WFUvEod0zqs",
+      "exception": {
+        "review": "2026-12-23 agent drafts in the portal; EmailPage.drafts.test.jsx and intelligence-bar-draft-empty-ledger.test.js",
+        "reason": "The AI draft button now also asks for the draft the email agent already saved. It fills the reply box and sends nothing; the bar keeps its own draft_email_reply."
+      }
     },
     {
       "id": "def15e44d94b65892017f3fe",

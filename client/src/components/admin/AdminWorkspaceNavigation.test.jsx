@@ -47,7 +47,7 @@ describe('workspace navigation (5 flat groups)', () => {
   it('renders Daily as flat one-click rows and closes a same-page tap', () => {
     const onClose = vi.fn();
     render(<Fixture onClose={onClose} />);
-    for (const label of ['Today', 'Schedule', 'Quotes', 'Customers', 'Dashboard']) {
+    for (const label of ['Schedule', 'Quotes', 'Customers', 'Dashboard']) {
       expect(screen.getByRole('link', { name: label })).toBeVisible();
     }
     fireEvent.click(screen.getByRole('button', { name: 'Money' }));

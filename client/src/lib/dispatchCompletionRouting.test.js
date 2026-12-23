@@ -251,7 +251,8 @@ describe("the invoiced-visit gate on every sheet rule", () => {
   FIXTURES.termite_treatment = { ...base, completionProfile: { category: "termite", serviceKey: "termite_trenching", findingsType: "termite_treatment" } };
   FIXTURES.termite_inspection = { ...base, completionProfile: { category: "termite", serviceKey: "termite_inspection", findingsType: "termite_inspection" } };
   FIXTURES.rodent_trapping = { ...base, completionProfile: { category: "rodent", serviceKey: "rodent_trapping", findingsType: "rodent_trapping" } };
-  const SHEET = { rodent_trapping: "rodent_trapping", termite_inspection: "termite_inspection", termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
+  FIXTURES.mosquito = { ...base, completionProfile: { category: "mosquito", serviceKey: "mosquito_monthly", findingsType: null } };
+  const SHEET = { mosquito: "mosquito", rodent_trapping: "rodent_trapping", termite_inspection: "termite_inspection", termite_treatment: "termite_treatment", pest: "pest", specialty_typed: "pest", specialty_lane: "pest", lawn: "lawn", lawn_reservice: "lawn_reservice", tree_shrub: "tree_shrub" };
   const MARKERS = {
     completionInvoiceAlreadySent: true,
     checkoutInvoiceId: "inv-fixture",
@@ -324,6 +325,19 @@ describe("the termite short forms (owner 2026-12-23)", () => {
     }
     expect(fastCompleteSheetFor(trapping("rodent_trapping", { visitId: "v1" }))).toBe("pest");
     expect(fastCompleteSheetFor(trapping("rodent_trapping", { status: "completed" }))).toBeNull();
+  });
+
+  it("takes the mosquito plans and the one-time spray; a misting system or a grouped visit keeps what it had", () => {
+    const mosquito = (serviceKey, findingsType = null, row = {}) => termite(
+      { laneVoiceFillEnabled: true, typedReportFlowEnabled: true, fastCompleteReportEnabled: true, serviceType: "Mosquito Control", ...row }, { category: "mosquito", serviceKey, findingsType },
+    );
+    for (const row of [mosquito("mosquito_monthly"), mosquito("mosquito_seasonal"), mosquito("mosquito_one_time", "mosquito_event")]) {
+      expect(fastCompleteSheetFor(row), row.completionProfile.serviceKey).toBe("mosquito");
+      expect(shortFormKindOf(row)).toBe("mosquito");
+    }
+    expect(fastCompleteSheetFor(mosquito("mosquito_misting_service"))).not.toBe("mosquito");
+    expect(fastCompleteSheetFor(mosquito("mosquito_monthly", null, { visitId: "v1" }))).not.toBe("mosquito");
+    expect(fastCompleteSheetFor(mosquito("mosquito_monthly", null, { status: "completed" }))).toBeNull();
   });
 
   it("leaves pre-treats, WDO, the slab certificate and grouped, project or companion visits on the full form", () => {

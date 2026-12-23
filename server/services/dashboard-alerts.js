@@ -838,6 +838,32 @@ async function collectEstimatesExpiringAlert(alerts, failures) {
   } catch (err) { failures.push({ id: 'estimates_expiring' }); logger.error(`[dashboard-alerts] estimates_expiring: ${err.message}`); }
 }
 
+// Quotes that are written and not sent (also the list between stops, services/between-stops.js).
+async function unsentEstimateDraftIds() {
+  const draftQuery = db('estimates as d')
+    .leftJoin('customers as c', 'd.customer_id', 'c.id')
+    .whereNull('d.archived_at')
+    .where('d.status', 'draft')
+    .where('d.source', 'estimator_engine')
+    .whereRaw('(d.expires_at IS NULL OR d.expires_at > NOW())');
+  if (INTERNAL_TEST_CUSTOMERS.length) {
+    draftQuery
+      .whereNotIn(db.raw("LOWER(COALESCE(d.customer_name, ''))"), INTERNAL_TEST_CUSTOMERS)
+      .whereNotIn(
+        db.raw("LOWER(COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, ''))"),
+        INTERNAL_TEST_CUSTOMERS,
+      );
+  }
+  // Soonest deadline first (NULLs sort last in ASC): the link opens the
+  // draft that expires next.
+  const draftRows = (await draftQuery
+    .orderBy('d.expires_at', 'asc')
+    .select('d.id')) || [];
+  const { loadStaleDraftsBucket } = require('./lead-followup-queue');
+  const waiting = withoutInternalTests(await loadStaleDraftsBucket(db, new Date()));
+  return [...new Set([...draftRows.map((r) => r.id), ...waiting.map((r) => r.estimateId)])];
+}
+
 async function collectEstimateDraftsUnsentAlert(alerts, failures) {
   // 9b. Estimator drafts waiting to be sent (owner 2026-10-26, "B"). The
   //     estimator engine drafts quotes from calls and texts, but its admin
@@ -850,28 +876,7 @@ async function collectEstimateDraftsUnsentAlert(alerts, failures) {
   //     replacing the Quotes Follow-Up tab); the rest are mostly months-old
   //     intake shells (lead_webhook, quote_wizard) that would bury the count.
   try {
-    const draftQuery = db('estimates as d')
-      .leftJoin('customers as c', 'd.customer_id', 'c.id')
-      .whereNull('d.archived_at')
-      .where('d.status', 'draft')
-      .where('d.source', 'estimator_engine')
-      .whereRaw('(d.expires_at IS NULL OR d.expires_at > NOW())');
-    if (INTERNAL_TEST_CUSTOMERS.length) {
-      draftQuery
-        .whereNotIn(db.raw("LOWER(COALESCE(d.customer_name, ''))"), INTERNAL_TEST_CUSTOMERS)
-        .whereNotIn(
-          db.raw("LOWER(COALESCE(c.first_name, '') || ' ' || COALESCE(c.last_name, ''))"),
-          INTERNAL_TEST_CUSTOMERS,
-        );
-    }
-    // Soonest deadline first (NULLs sort last in ASC): the link opens the
-    // draft that expires next.
-    const draftRows = (await draftQuery
-      .orderBy('d.expires_at', 'asc')
-      .select('d.id')) || [];
-    const { loadStaleDraftsBucket } = require('./lead-followup-queue');
-    const waiting = withoutInternalTests(await loadStaleDraftsBucket(db, new Date()));
-    const draftIds = [...new Set([...draftRows.map((r) => r.id), ...waiting.map((r) => r.estimateId)])];
+    const draftIds = await unsentEstimateDraftIds();
     const count = draftIds.length;
     if (count > 0) {
       alerts.push({
@@ -1189,6 +1194,7 @@ function toNotifications(alerts) {
 module.exports = {
   computeDashboardAlerts,
   computeDashboardAlertsUncached,
+  unsentEstimateDraftIds,
   toNotifications,
   __private: { resetCloseoutCarry: () => { closeoutGapCarry = { date: null, issueCounts: new Map() }; } },
   // Shared with routes/admin-leads.js so the bell's builder-warranty count

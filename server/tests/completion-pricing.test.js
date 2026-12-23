@@ -368,14 +368,14 @@ describe('what a login may read of a completion price review', () => {
     estimate: { id: 'est-1', reference: 'EST-SYNTHETIC-1', pdfUrl: '/api/estimates/tok_synthetic_bearer/pdf' },
     lines: [{ jobLineId: 'primary', scheduledAmount: 137.5, quote: { base: 137.5, amount: 116.88 } }],
     appointmentDiscount: { name: 'Synthetic discount', dollars: 20.62 } };
-  test('a technician is answered with the witness only: no prices, no discount offer and no estimate link', () => {
+  test('a technician is answered with the prices, without the estimate link or the discount offer', () => {
     const answer = completionPricingAnswer(view, 'technician');
-    expect(answer).toEqual({ serviceId: 'job-1', witness: view.witness, canApply: false, lines: [], pricesHidden: true });
-    expect(JSON.stringify(answer)).not.toMatch(/tok_synthetic_bearer|137|116|20\.62|Gold/);
+    expect(answer).toEqual({ ...view, canApply: false, estimate: { ...view.estimate, pdfUrl: null } });
+    expect(JSON.stringify(answer)).not.toMatch(/tok_synthetic_bearer/);
   });
-  test('any login that is not an admin gets the technician answer', () => {
-    expect(completionPricingAnswer(view, undefined).pricesHidden).toBe(true);
-    expect(completionPricingAnswer(view, 'office').estimate).toBeUndefined();
+  test('a visit with no estimate has none for a technician, and any login that is not an admin gets that answer', () => {
+    expect(completionPricingAnswer({ ...view, estimate: null }, 'technician').estimate).toBeNull();
+    expect(completionPricingAnswer(view, undefined).canApply).toBe(false);
   });
   test('an admin is answered with the whole review, unchanged', () => {
     expect(completionPricingAnswer(view, 'admin')).toBe(view);
