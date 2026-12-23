@@ -1,7 +1,7 @@
 /**
- * GET /admin/dispatch/:serviceId/termite-treatment/fast-context and termite-inspection/fast-context: a technician only
+ * GET /admin/dispatch/:serviceId/{termite-treatment,termite-inspection,rodent-trapping}/fast-context: a technician only
  * reads their own visit, a missing visit is 404, a visit that is not a short-form
- * termite visit of that type is a 409, and an ineligible one is a 200 with its reason.
+ * visit of that type is a 409, and an ineligible one is a 200 with its reason.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
 
@@ -25,7 +25,7 @@ jest.mock('../services/job-costing', () => ({
   resolveServiceRecord: jest.requireActual('../services/job-costing').resolveServiceRecord,
 }));
 jest.mock('../services/time-tracking', () => ({ adminEditEntry: jest.fn(async () => ({})) }));
-jest.mock('../services/termite-treatment-fast-context', () => ({ buildTermiteTreatmentFastContext: jest.fn(), buildTermiteInspectionFastContext: jest.fn() }));
+jest.mock('../services/termite-treatment-fast-context', () => ({ buildTermiteTreatmentFastContext: jest.fn(), buildTermiteInspectionFastContext: jest.fn(), buildRodentTrappingFastContext: jest.fn() }));
 
 const router = require('../routes/admin-dispatch');
 const contexts = require('../services/termite-treatment-fast-context');
@@ -64,6 +64,7 @@ const dbWithOwner = (technician_id, calls = []) => (table) => {
 describe.each([
   ['termite-treatment', 'buildTermiteTreatmentFastContext', 'not_termite_treatment'],
   ['termite-inspection', 'buildTermiteInspectionFastContext', 'not_termite_inspection'],
+  ['rodent-trapping', 'buildRodentTrappingFastContext', 'not_rodent_trapping'],
 ])('GET %s/fast-context', (segment, builder, otherType) => {
   const FAST = `/:serviceId/${segment}/fast-context`;
   const build = contexts[builder];
