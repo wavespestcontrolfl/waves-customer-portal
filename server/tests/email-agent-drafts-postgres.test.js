@@ -72,7 +72,7 @@ const daysAgo = (days) => new Date(Date.now() - days * 24 * 60 * 60 * 1000);
   test('our answer ends Draft ready; a forward to a colleague does not', async () => {
     const answered = await drafted(); await wrote(answered, 'Pat <PAT@sender.example>');
     const relayed = await drafted({ from_address: 'form@relay.example', reply_to: 'lee@home.example' }); await wrote(relayed, 'lee@home.example');
-    const forwarded = await drafted(); await wrote(forwarded, 'office@waves.example');
+    const forwarded = await drafted({ from_address: 'ann@home.example', reply_to: '' }); await wrote(forwarded, 'Jo Ann <joann@home.example>, ');
     expect([await ready(answered), await ready(relayed), await ready(forwarded)]).toEqual([false, false, true]);
     await sweepAgentDrafts();
     expect([await stateOf(answered), await stateOf(relayed), await stateOf(forwarded)]).toEqual(['draft_removed', 'draft_removed', forwarded.draft_gmail_id]);

@@ -51,7 +51,7 @@ function ReplySend({ email, mailbox, editor, busy, wordsPending, opensDown }) {
       Send
     </Button>
     {editor.scheduleEnabled && <ScheduleSendMenu label="Schedule reply options" opensDown={opensDown} disabled={busy || blocked}
-      onSchedule={(sendAt) => editor.handleReplySchedule(email, sendAt, editor.onScheduled)} />}
+      onSchedule={(sendAt) => editor.handleReplySchedule(email, sendAt, () => Promise.all([editor.onScheduled(), mailbox.refreshEmail(email.id)]))} />}
   </div>;
 }
 

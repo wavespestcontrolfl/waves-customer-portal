@@ -13,12 +13,11 @@ const { hasLabelSql } = require('./label-sql');
 const { htmlToPlainText } = require('../../utils/html-to-plain-text');
 
 const KEEP_DAYS = 30;
-const SWEEP_LIMIT = 200;
 const IN_GMAIL_SQL = "emails.draft_gmail_id !~ '^(pending|reconciled_|refused_|auto_sent:|draft_)'";
 // We wrote back to this sender after their email. A forward to a colleague is no answer.
 const ANSWERED_SQL = `EXISTS (SELECT 1 FROM emails AS sent WHERE sent.gmail_thread_id = emails.gmail_thread_id
   AND sent.received_at > emails.received_at AND ${hasLabelSql('SENT').replace('label_ids', 'sent.label_ids')}
-  AND (strpos(lower(sent.to_address), lower(emails.from_address)) > 0 OR strpos(lower(sent.to_address), lower(emails.reply_to)) > 0))`;
+  AND ARRAY[NULLIF(lower(emails.from_address), ''), NULLIF(lower(emails.reply_to), '')] && regexp_split_to_array(lower(sent.to_address), '[\\s<>,;"()]+'))`;
 const OLD_SQL = `emails.draft_claimed_at < now() - interval '${KEEP_DAYS} days'`;
 const QUEUED_SQL = "EXISTS (SELECT 1 FROM scheduled_emails AS queued WHERE queued.reply_email_id = emails.id AND queued.status IN ('scheduled', 'sending'))";
 const DRAFT_READY_SQL = `COALESCE(${IN_GMAIL_SQL} AND NOT ${OLD_SQL} AND NOT ${ANSWERED_SQL} AND NOT ${QUEUED_SQL}, false)`;
@@ -71,7 +70,7 @@ async function sweepDraft(row) {
 // email was answered, or that waited 30 days, is also deleted from Gmail if nobody edited it.
 async function sweepAgentDrafts() {
   const mayDelete = require('../../config/feature-gates').emailDraftCleanupLive();
-  const rows = await db('emails').whereRaw(mayDelete ? IN_GMAIL_SQL : DRAFT_READY_SQL).orderBy('draft_claimed_at', 'desc').limit(SWEEP_LIMIT)
+  const rows = await db('emails').whereRaw(mayDelete ? IN_GMAIL_SQL : DRAFT_READY_SQL).orderBy('draft_claimed_at')
     .select('id', 'draft_gmail_id', 'draft_message_id', 'draft_claimed_at', db.raw(`COALESCE(${ANSWERED_SQL} OR ${OLD_SQL}, false) AS finished`));
   const counts = { draft_gone: 0, draft_removed: 0, draft_kept: 0, failed: 0 };
   for (const row of rows) {

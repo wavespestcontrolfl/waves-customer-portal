@@ -520,7 +520,7 @@ export default function useEmailInbox(active, clearDraftResult) {
   return {
     statusState, inboxState, statsState, digestState, blockedState, threadState, messageState,
     actionFeedback, pendingAction,
-    loadStatus, loadEmails, loadBlocked, loadDigest,
+    loadStatus, loadEmails, loadBlocked, loadDigest, refreshEmail,
     retrySelection: () => setSelectionRetry((current) => current + 1),
     // A retry after a failed check drops the stale status first, so the
     // workspace does not reappear on old data while the new check is pending.
