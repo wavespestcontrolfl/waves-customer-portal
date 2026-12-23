@@ -120,3 +120,16 @@ button.route-focus-team-row { cursor: pointer; }
 .route-shortcuts span, .route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 .route-focus-access .visit-notes { flex: 1 1 260px; margin-top: 0; }
+
+.route-focus-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+html.admin-app .route-focus .route-focus-tags .ui-tag { color: #ffffff; }
+
+.route-focus-tags:empty {
+  display: none;
+}

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Button, buttonStyles } from '../ui';
 import { CalendarDays, Check, ChevronRight, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
 import { formatETDateOnly, formatETTime, isETToday } from '../../lib/timezone';
-import { DriveLine, formatWindow, RainCloud, sortByWindow } from './MobileDispatchList';
+import { DriveLine, formatWindow, RainCloud, sortByWindow, VisitFactTags } from './MobileDispatchList';
 import { onSiteTimeOf } from '../../lib/on-site-time';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { stopDirectionsHref } from '../../lib/directionsHref';
@@ -63,6 +63,9 @@ function membersOf(stop, services) {
   return [stop, ...live];
 }
 
+// When a visit got its current status. One just tapped may not have its time yet, so no time counts as now.
+const activeSince = (s) => Date.parse(normStatus(s) === 'en_route' ? s.enRouteAt : onSiteTimeOf(s)) || Infinity;
+
 export function selectRouteFocus(params) {
   if (!isSafeTodayFeed(params)) return null;
   const sorted = sortByWindow(Array.isArray(params.services) ? params.services : []);
@@ -76,9 +79,9 @@ export function selectRouteFocus(params) {
     const team = teamRows(sorted);
     if (team.length > 1) return { kind: 'team', team, activeCount: activeStops.length, ...counts };
   }
-  // A tech who drove on before closing the last stop is at the later one; the earlier stays under Needs attention.
+  // A tech who drove on before closing the last stop is at the one tapped last; the others stay under Needs attention.
   if (activeStops.length === 1 || (params.isMobile && oneTech && activeStops.length)) {
-    const stop = activeStops.find((s) => normStatus(s) === 'en_route') || activeStops[activeStops.length - 1];
+    const stop = activeStops.reduce((a, b) => (activeSince(b) >= activeSince(a) ? b : a));
     const members = membersOf(stop, sorted);
     return { kind: 'active', stop, members, unclosed: activeStops.filter((s) => !members.includes(s)), ...counts };
   }
@@ -278,12 +281,13 @@ function streetOf(stop) {
     || shortAddress(stop.address) || stop.address || 'No address on file';
 }
 
-// What the list row said about the drive, the rain and the products, now that the stop shows once.
+// What the list row said about payment, the rain, the drive and the products, now that the stop shows once.
 function PhoneStopFacts({ focus, services, onProtocol }) {
   const { stop, members } = focus;
   const rain = stop.rainAtStop;
   return (
     <>
+      <div className="route-focus-tags">{members.map((s) => <VisitFactTags key={s.id} service={{ ...s, tier: null }} />)}</div>
       {Number.isFinite(rain) && rain >= 40 && <div className="route-focus-sub">{rain}% rain<RainCloud rain={rain} /></div>}
       <DriveLine service={members.find((s) => s.driveInShown) || stop} statusById={new Map(services.map((s) => [s.id, s.status]))} />
       {members.map((s) => <DispatchReadinessStrip key={s.id} readiness={s.readiness} onOpen={onProtocol ? () => onProtocol(s) : null} className="mt-2" />)}

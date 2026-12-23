@@ -141,6 +141,27 @@ describe('RouteFocus selection rules', () => {
     expect(screen.queryByRole('button', { name: 'Close out' })).toBeNull();
   });
 
+  it.each([
+    ['both en route', { enRouteAt: `${TODAY}T14:00:00Z` }, { enRouteAt: `${TODAY}T15:00:00Z` }],
+    ['the later one on site by now', { enRouteAt: `${TODAY}T14:00:00Z` }, { status: 'on_site', checkInTime: `${TODAY}T15:30:00Z` }],
+    ['the later one just tapped, its time not here yet', { enRouteAt: `${TODAY}T14:00:00Z` }, {}],
+  ])('shows the stop tapped last, wherever it is in the route: %s', (_, first, last) => {
+    const older = { ...BASE_STOP, id: 'older', status: 'en_route', ...first };
+    const current = { ...BASE_STOP, id: 'current', customerId: 'c2', address: '9 Elm St, Parrish, FL', status: 'en_route', ...last };
+    for (const [early, late] of [[older, current], [current, older]]) {
+      const services = [{ ...early, windowStart: '08:00' }, { ...late, windowStart: '13:00' }];
+      expect(selectRouteFocus({ ...BASE_PROPS, services })).toMatchObject({ stop: { id: 'current' }, unclosed: [{ id: 'older' }] });
+    }
+  });
+
+  it('keeps what the list row said about payment', () => {
+    render(<RouteFocus {...BASE_PROPS} services={[{ ...BASE_STOP, tier: 'Gold', reportAfterPayHeld: true, prepaidAmount: 80 }]} />);
+    const card = screen.getByTestId('route-focus');
+    expect(card).toHaveTextContent('Paid, report not sent');
+    expect(card).toHaveTextContent('Prepaid');
+    expect(card).not.toHaveTextContent('Gold');
+  });
+
   it('follows a tech who drove on, and keeps the unclosed stop under Needs attention', () => {
     const onReviewVisit = vi.fn();
     const ahead = { ...BASE_STOP, id: 's2', customerId: 'c2', customerName: 'Lee Grant', status: 'en_route', windowStart: '11:00' };
