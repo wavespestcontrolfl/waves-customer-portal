@@ -1,5 +1,10 @@
 # Waves Pest Control — Style Guide
 
+> **Superseded. Do not build from this file.** It is an old copy of the marketing site's guide and has drifted from it.
+> - Marketing site: `docs/STYLE_GUIDE.md` in `wavespestcontrol-astro`
+> - Customer pages here: [customer page style guide](design/customer-doc-style-guide.md)
+> - Staff admin: [admin UI contract](design/admin-ui-consistency-contract.md)
+
 **Source:** Van-wrap spec (Pantone-sampled, 2026-04-17). Site tokens updated to match.
 **Stack:** Astro + Tailwind v4 (tokens live in `src/styles/global.css` @theme block).
 **Headings:** Anton (Google Fonts) for H1/H2, Montserrat for H3/H4, Inter for body and H5/H6.
@@ -422,8 +427,7 @@ The customer-facing portal (for example LoginPage, EstimateViewPage, PortalPage,
 | `--font-sans` | `FONTS.body` / `FONTS.ui` | `'Inter', system-ui, sans-serif` |
 
 **Admin portal (`/admin/*`) is out of scope.** Follow the current admin UI
-consistency contract: Tier 1 uses the light Square theme and the admin shell
-forces Roboto. Do not apply the customer brand palette to admin pages. The
+consistency contract: Waves Admin V2 in light and dark, with Roboto. Do not apply the customer brand palette to admin pages. The
 shared `<Button surface="admin">` styles described in §8 remain a legacy
 dark/DM Sans compatibility surface; they do not define the styling of the
 whole admin shell.

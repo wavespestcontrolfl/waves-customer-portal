@@ -1,6 +1,6 @@
 # Admin UI consistency contract
 
-**Current standard • December 20, 2026**
+**Current standard • December 23, 2026**
 
 Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason as a new file in [the decisions folder](decisions/README.md).
 
@@ -16,12 +16,12 @@ Migrate one page or shared component at a time. Leave the surrounding style inta
 6. **Show only the Waves face in a search box at rest.** Use `SearchInput`, which draws it (`WavesFace`, owner 2026-12-22) and shows a gray "Search" once the box is tapped. Add no visible label or placeholder of your own. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
 7. **Put search first.** Replace redundant filters only after proving search finds the same records. Show work queues as sections. Put any remaining phone list filters behind one Filters button beside search. Keep a useful sort order and preserve typed queries.
 8. **Use shared typography and spacing.** Follow [Typography](#typography) and [Page geometry and spacing](#page-geometry-and-spacing). Use the shared Waves theme and 14px card corners.
-9. **Show sections directly.** Use one text-only swipe row per level. Add the smaller second row only for genuine subsections of the selected section. Preserve deep links, keyboard access and the current selection.
+9. **Show sections directly.** Use one text-only swipe row per level. Name each section and tab in one word (owner 2026-12-22). Add the smaller second row only for genuine subsections of the selected section. Preserve deep links, keyboard access and the current selection.
 10. **Prove a control is unused before retiring it.** Check callers, routes, history and available usage evidence. Preserve data.
 11. **Verify the workflow.** Trace every changed action through its handler, route, service, storage and response where applicable. Exercise the result with synthetic data, including secondary screens and errors.
 12. **Reduce taps.** Prefer safe defaults, prefilled values and direct actions. Keep permissions, confirmations and existing safeguards.
 13. **Look at the other sections first.** Before designing, mocking up or building a screen, open at least two finished admin sections and the catalog at `/admin/_design-system`. Reuse their header, sections, buttons, rows, search and icons. Add no icon, pill, chip, menu, color or control that no other section has. Where the portal uses words for an action, use words. If nothing existing fits, show the owner the new piece beside the closest existing one and get a yes first, then add it as a shared part. This covers mockups: build them from the real components, never lookalikes. Name the sections you matched in the PR body.
-14. **Make every row readable at a glance.** Lead with the name, then the one fact that decides what to do next. Show at most three facts; put the rest in the record that opens on a tap. Show a status only when it needs attention: leave out "active" and "good", name "service due" or "lost". Keep the same fact in the same place on every row.
+14. **Make every row readable at a glance.** Lead with the name, then the one fact that decides what to do next. Show at most three facts; put the rest in the record that opens on a tap. Show a status only when it needs attention: leave out "active" and "good", name "service due" or "lost". The Customer 360 tier and stage badges are the one exception. Keep the same fact in the same place on every row.
 15. **Show each fact once.** Leave out what the page title, section name, row name or badge already says. Do not repeat a section's name in the row of tabs under it.
 16. **Use one word for one thing on every screen.** Use the words staff say. Never show a database field name, such as "Tank capacity gal".
 17. **Drop counts, times and labels nobody acts on.** Keep amounts, deadlines, safety text and anything a decision needs. Do not move needed text into a hover tooltip, because phones have no hover.
@@ -67,7 +67,7 @@ These promotions cover presentation and component structure only. Existing data,
 
 ## Safety rules
 
-1. Keep information-architecture, visual, content, and endpoint changes in separate pull requests. One exception: a phone-first standard pass on one section (rules 2 to 9 above) is a single visual change and ships as one pull request. Endpoint, data and behavior changes still ship separately.
+1. Keep information-architecture, visual, content, and endpoint changes in separate pull requests. One exception: a phone-first standard pass on one section (rules 2 to 9 and 14 to 20 above) is a single change and ships as one pull request, including the words and facts those rules remove from the screen. Endpoint, data and behavior changes still ship separately.
 2. A visual migration must preserve data, requests, actions, permissions, URL state, and responsive behavior.
 3. Do not mix the Tier-1 component system with a page-local `D` palette in the same file.
 4. Do not replace legacy inline styles globally. Move a page only when that page is the declared scope.
@@ -120,6 +120,20 @@ Avoid negative margins and page-specific viewport-width calculations unless the 
 - Use 14px corners on shared cards and panels. Let each shared control own its radius and focus ring. Avoid page-specific overrides, hardcoded light backgrounds and decorative borders or shadows.
 - Keep Customers health, tier and stage indicators, Autopilot green, Schedule route colors and the Messages unread badge.
 
+## Visual polish
+
+These add to the phone-first standard. If one seems to conflict with it, the standard wins.
+
+1. **Let one thing stand out.** Make the name, amount or status that decides the next step the strongest text on the screen. Quiet the rest with weight and color before reaching for another size. Two weights and three text sizes are usually enough.
+2. **Use space to group.** Keep 4 to 8px inside a group, 12 to 16px between items and 20 to 24px between sections. Try more space before adding a line or a box.
+3. **Line things up.** Keep one left edge down the page. In tables with aligned columns, right-align money and quantities with their headings (`align="right"` on `TH` and `TD`).
+4. **Keep most of the screen neutral.** Use color only for the meanings under [Surfaces](#surfaces-borders-radius-and-color). If everything is colored, nothing stands out.
+5. **Check contrast in both themes.** Text needs 4.5:1. Large text and icons that carry meaning need 3:1. Use `--text-secondary` for supporting text on the page background, because `--text-tertiary` reaches only 4.4:1 there in light mode. Never use bright blue `#009CDE` for text on white (3.1:1); use `--waves-ocean`.
+6. **Keep the page still.** Give a loading placeholder the size of what replaces it. Nothing that arrives late may move a button someone is about to tap.
+7. **Answer every tap.** Show the press at once and progress while waiting. Then show the result beside the action. An error says what went wrong and what to do next.
+8. **Move only to explain a change.** Use 120 to 200ms on color, opacity or transform. Loop only for progress or a live status, and stop for reduced motion.
+9. **Wrap, never cut.** Let names and addresses wrap. Never cut off an amount, date or status. Shorten only a preview that opens in full.
+
 ## Shared component contract
 
 Use the existing Tier-1 primitives instead of restyling local copies:
@@ -129,13 +143,13 @@ Use the existing Tier-1 primitives instead of restyling local copies:
 
 - Surface density: `UiSurface`. Context carries the density through React portals; `Dialog` and `Sheet` also carry its CSS tokens on their portal roots. A custom portal must carry `data-ui-density={useUiDensity()}` on its root.
 - Buttons: `Button`; navigation links with the same treatment use `buttonStyles` and keep their native `href` behavior. `ui-record-actions` wraps and spaces header/footer actions; `ui-action-menu` and `ui-menu-action` present existing disclosures without changing their interaction ownership.
-- Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. Search inputs are the exception: no visible label and no placeholder (phone-first standard, rule 6). An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
+- Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. Search inputs are the exception: no visible label, and `SearchInput` supplies the only hint (phone-first standard, rule 6). An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
 - Cards: `Card`, `CardHeader`, `CardBody`, and `CardFooter`.
 - Tables: `Table`, `THead`, `TBody`, `TR`, `TH`, and `TD`. `Table layout="records"` presents the same semantic rows with visible `TD data-label` captions at widths of 1100px and below. Use the default scrolling layout when columns must remain aligned; sorting, data, permissions, and row actions stay with the caller.
 - Keep money, short dates, counts, and short status labels intact. Scrolling tables must retain readable column widths; do not use `overflow-wrap: anywhere` to force every column into the viewport. Long descriptions may wrap at word boundaries. Each nested table chooses its own scrolling or record layout.
 - An overflowing table exposes a named, focusable scroll region with horizontal arrow-key access. Tables that fit their container do not add a scroll-region tab stop.
 - List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls that remain after rule 7 of the phone-first standard use visible `Field` labels. Pagination shows the result range and total. Page number and Previous/Next actions appear only when there is more than one page, with the unavailable one disabled; the rows-per-page choice shows from 768px up.
-- The [customer directory](customer-360-workspace-notes.md) uses one set of list controls for all links. Customer Map loads 500 records per request. Bid Desk still supports `?tableControls=0` for its legacy controls and `?tableControls=1` for the default controls.
+- The [customer directory](customer-360-workspace-notes.md) uses one set of list controls for all links. Bid Desk still supports `?tableControls=0` for its legacy controls and `?tableControls=1` for the default controls.
 - Column selection always retains record identity and row actions. Hidden columns must disappear from both headings and cells, including mobile records; expanded rows span the visible columns. Column choices apply within the current page session until a separate persistence workflow is adopted.
 - A server-paged list uses server totals and sorting. A capped local list describes its results as loaded records and calls out the cap when reached; it must not imply that search or sorting covers records the API did not return.
 - Record lists prioritize the record identity and next action on phones. Banking payouts use a compact amount/date/status summary; Bid Desk gives the project action the full record width. Supporting values remain labeled and expanded details retain their existing actions.
