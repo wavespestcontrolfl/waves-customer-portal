@@ -1157,7 +1157,7 @@ async function priceLikeOnlineAccept(estimate, lines) {
   return lines.map((line) => {
     if (line.source !== 'recurring') return line;
     const price = prices.get(keyOf(line)) ?? null;
-    return { ...line, price, perApplicationPrice: price };
+    return { ...line, price, perApplicationPrice: price, priceRequired: true };
   });
 }
 

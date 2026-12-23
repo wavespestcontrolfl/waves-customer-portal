@@ -2932,7 +2932,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         duration: line.duration ?? 30,
         default_duration_minutes: line.duration ?? 30,
         estimatedOnSiteMinutes: line.estimatedOnSiteMinutes || null,
-        multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit,
+        multiDay: line.multiDay === true, officeFourVisit: line.officeFourVisit, priceRequired: line.priceRequired,
         priceMin: line.price,
         priceMax: line.price,
         base_price: line.price,
@@ -5385,10 +5385,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
     if (dialog || discountEntry.open) return;
-    if (services.some((s) => s.officeFourVisit) && services.some((s) => s.sourceEstimateId && !lineHasEnteredPrice(s))) {
-      setToast('Enter a price for every service on this quote');
-      return;
-    }
+    // An office 4x quote leaves a price blank when it is not certain; the mark stays on its other lines if shrubs are removed.
+    if (services.some((s) => s.priceRequired && !lineHasEnteredPrice(s))) return void setToast('Enter a price for every service on this quote');
     clearError();
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live

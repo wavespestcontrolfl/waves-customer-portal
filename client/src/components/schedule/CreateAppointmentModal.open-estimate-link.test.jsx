@@ -189,11 +189,11 @@ describe('the New Appointment form for a customer with an open estimate', () => 
   });
 
   // Owner 2026-12-22: the office 4x shrub program.
-  const officeFourVisitQuote = (shrubPrice) => quote({
+  const officeFourVisitQuote = (shrubPrice, lawnPrice = 66) => quote({
     lines: [
-      { name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week', serviceId: 'svc-lawn', price: 66, cadence: 'custom', intervalDays: 42, duration: 30 },
+      { name: 'Every 6 Weeks Lawn Care Service', serviceKey: 'lawn_care_6week', serviceId: 'svc-lawn', price: lawnPrice, priceRequired: true, cadence: 'custom', intervalDays: 42, duration: 30 },
       { name: 'Quarterly Pest Control Service', serviceKey: 'pest_quarterly', serviceId: 'svc-pestq', price: 95.2, cadence: 'quarterly', duration: 30 },
-      { name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', serviceId: 'svc-4x', price: shrubPrice, cadence: 'quarterly', duration: 30, officeFourVisit: true },
+      { name: 'Quarterly Tree & Shrub Care Service', serviceKey: 'tree_shrub_quarterly', serviceId: 'svc-4x', price: shrubPrice, priceRequired: true, cadence: 'quarterly', duration: 30, officeFourVisit: true },
     ],
   });
   async function linkAndSubmit(estimates) {
@@ -216,8 +216,8 @@ describe('the New Appointment form for a customer with an open estimate', () => 
     expect(shrubs.serviceAddons || []).toEqual([]);
   });
 
-  it('an office 4x quote with a blank price is not booked until staff enter it', async () => {
-    const fetcher = await linkAndSubmit([officeFourVisitQuote(null)]);
+  it.each([['shrub', null, 66], ['lawn', 103.91, null]])('an office 4x quote with a blank %s price is not booked until staff enter it', async (_line, shrubPrice, lawnPrice) => {
+    const fetcher = await linkAndSubmit([officeFourVisitQuote(shrubPrice, lawnPrice)]);
     expect(await screen.findByText('Enter a price for every service on this quote')).toBeTruthy();
     expect(posts(fetcher)).toHaveLength(0);
   });
