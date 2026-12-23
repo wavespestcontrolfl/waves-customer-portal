@@ -546,7 +546,7 @@ const TYPE_PANELS = {
   },
 };
 
-export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, onChanged }) {
+export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, onChanged, readOnly }) {
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [tab, setTab] = useState("report");
@@ -577,9 +577,7 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
   // and a type that has a customer report page — never tree & shrub yet).
   const canRelease = assessment?.can_release === true;
   const panels = TYPE_PANELS[type] ?? TYPE_PANELS.lawn;
-  const contactName = assessment
-    ? [assessment.contact?.first_name, assessment.contact?.last_name].filter(Boolean).join(" ")
-    : "";
+  const contactName = assessment ? [assessment.contact?.first_name, assessment.contact?.last_name].filter(Boolean).join(" ") : "";
 
   const copyLink = async () => {
     if (!assessment?.report_url) return;
@@ -620,14 +618,16 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
           <div className="flex items-start justify-between gap-2 min-w-0">
             <div className="min-w-0">
               <div className="text-[16px] font-semibold text-zinc-900">{TYPE_LABELS[type] || "Assessment"}{contactName ? ` — ${contactName}` : ""}</div>
-              <div className="flex items-center gap-2 mt-1 flex-wrap">
-                {assessment ? <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge> : null}
-                {assessment ? <span className="text-[14px] text-zinc-500">{assessment.headline}</span> : null}
-              </div>
+              {assessment ? (
+                <div className="flex items-center gap-2 mt-1 flex-wrap">
+                  <Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge>
+                  <span className="text-[14px] text-zinc-500">{assessment.headline}</span>
+                </div>
+              ) : null}
             </div>
             <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close" className="shrink-0">Close</Button>
           </div>
-          {assessment ? (
+          {assessment && !readOnly ? (
             <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row" role="group" aria-label="Assessment actions">
               {canRelease ? <Button onClick={() => setShowSend(true)}>Send</Button> : null}
               {assessment.report_url

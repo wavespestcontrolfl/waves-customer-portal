@@ -211,15 +211,16 @@ function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCust
   );
 }
 
-// Analyze photos — the button and its dialog, shared by every text message box. It renders nothing for a technician (the
-// endpoint is requireAdmin — a tech would get a 403) or for a thread with no inbound photos. `customer` ({ id, name }) is
+// Analyze photos — the button and its dialog, shared by every text message box. It renders nothing for a thread with no
+// inbound photos. A technician may analyze only a customer's photos, so an unknown sender's are left out for them. `customer` ({ id, name }) is
 // set only where the box itself is that customer's: a thread keyed by phone can hold messages from more than one customer
 // (a shared or reassigned number), so there the dialog derives the customer from the photos picked. `layer` raises the
 // dialog over the screen the box is on.
 export default function AnalyzePhotosAction({ active = true, isAdmin, messages, customer, layer, onCreated }) {
   const [open, setOpen] = useState(false);
-  const photos = useMemo(() => collectAnalyzablePhotos(messages, ANALYZE_PHOTOS_ALLOWED_MIME), [messages]);
-  if (!isAdmin || photos.length === 0) return null;
+  const photos = useMemo(() => collectAnalyzablePhotos(messages, ANALYZE_PHOTOS_ALLOWED_MIME)
+    .filter((photo) => isAdmin || customer?.id || photo.customerId), [messages, isAdmin, customer?.id]);
+  if (photos.length === 0) return null;
   return (
     <>
       <button

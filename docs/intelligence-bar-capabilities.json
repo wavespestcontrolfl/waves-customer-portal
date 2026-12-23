@@ -1881,7 +1881,7 @@
       "reviewedFingerprint": "ev2-y4phAs1tN_KlQhozVZtE--XlgEeUrBIgibivQmI",
       "exception": {
         "review": "PR #4725: admin Communications “Analyze photos” dialog (AnalyzePhotosDialog inside CommunicationsPageV2.jsx) pulls inbound MMS photos from the open SMS thread and posts them to the existing admin-created photo-assessment endpoint via the new message_photos request shape.",
-        "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js, requireAdmin) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second admin-only UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
+        "reason": "Same POST /admin/photo-assessments/:type endpoint (server/routes/admin-photo-assessments.js; a technician for customers they may text, services/tech-photo-assessments.js) an existing NewAssessmentDialog call (PhotoAssessmentsPage.jsx) already posts to, reached from a second UI entry point. No new Intelligence Bar tool or verified capability is introduced; this site remains unsupported/unverified."
       }
     },
     {

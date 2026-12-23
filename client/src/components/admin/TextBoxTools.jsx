@@ -149,7 +149,7 @@ function useRewrite({ audience, phone, customerId, onSiteVisitId, messages = [],
  * audience: "customer", "lead", "onsite" or "line" (a customer, from the technician's own line). getBody / setBody: the draft now, and
  * replacing it. links / setLinks: the made links of the draft by kind, kept by the
  * box. report(null | { ok, text }): the box's result line. messages: oldest first;
- * onAnalyzed(type, id): the office ran an assessment on photos from them.
+ * onAnalyzed(type, id): an assessment was made from photos they texted.
  * Returns `buttons` for SmsTalkComposer's `extra`, and `below` to draw under the box.
  */
 export default function useTextBoxTools({ joinConsultation, disabled = false, layer, onAnalyzed, ...box }) {
