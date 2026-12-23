@@ -121,7 +121,7 @@ describe('stale auto-block removal (sender became a customer)', () => {
         return chain;
       }
       if (table === 'emails') {
-        const chain = { where: jest.fn(() => chain), whereRaw: jest.fn(() => chain), select: jest.fn(async () => syncTrashed) };
+        const chain = { where: jest.fn(() => chain), whereRaw: jest.fn(() => chain), select: jest.fn(async () => syncTrashed), first: jest.fn(async () => undefined), update: jest.fn(async () => 1) };
         return chain;
       }
       if (table === 'customers') {
