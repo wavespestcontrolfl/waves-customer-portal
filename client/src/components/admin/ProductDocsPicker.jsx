@@ -19,7 +19,7 @@ function matchesSearch(product, query) {
   return hay.includes(query);
 }
 
-function ProductDocRow({ product, selectedKeys, atCap, disabled, onToggle }) {
+function ProductDocRow({ product, suggested, selectedKeys, atCap, disabled, onToggle }) {
   const labelChecked = selectedKeys.has(docKey(product.id, "label"));
   const sdsChecked = selectedKeys.has(docKey(product.id, "sds"));
   const subParts = [
@@ -32,7 +32,7 @@ function ProductDocRow({ product, selectedKeys, atCap, disabled, onToggle }) {
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{product.name}</span>
-          {product.suggested && (
+          {suggested && (
             <span className="inline-flex items-center px-2 py-0.5 rounded-sm text-14 font-medium bg-zinc-100 text-ink-primary border border-zinc-300 shrink-0">
               Suggested
             </span>
@@ -83,7 +83,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
   const [loadError, setLoadError] = useState("");
   const [retryKey, setRetryKey] = useState(0);
   const [search, setSearch] = useState("");
-  const [expanded, setExpanded] = useState(true);
+  const [expanded, setExpanded] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -150,7 +150,8 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
 
   const maxDocs = catalog.maxDocs;
   const atCap = selected.length >= maxDocs;
-  const suggestedCount = catalog.products.filter((p) => p.suggested).length;
+  // A mark on every row tells staff nothing.
+  const markSuggested = catalog.products.some((p) => !p.suggested);
 
   function toggleDoc(product, docType) {
     if (disabled) return;
@@ -179,15 +180,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
           className="min-h-11 w-full text-left flex flex-wrap items-center justify-between gap-2 font-medium text-14 text-ink-primary bg-transparent border-0 p-0 shadow-none u-focus-ring"
         >
           <span className="inline-flex flex-wrap items-center gap-2 min-w-0">
-            <span>Product labels &amp; SDS (optional)</span>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-white border border-zinc-200 text-14 text-ink-secondary">
-              {selected.length}/{maxDocs} selected
-            </span>
-            {suggestedCount > 0 && (
-              <span className="inline-flex items-center px-2 py-0.5 rounded-sm bg-zinc-100 border border-zinc-300 text-14 text-ink-primary">
-                {suggestedCount} suggested
-              </span>
-            )}
+            <span>Product labels &amp; SDS</span>
           </span>
           <span className="text-14 font-normal text-ink-secondary">{expanded ? "Hide" : "Show"}</span>
         </button>
@@ -238,6 +231,7 @@ export default function ProductDocsPicker({ estimateId, selected = [], onChange,
                 <ProductDocRow
                   key={product.id}
                   product={product}
+                  suggested={markSuggested && product.suggested}
                   selectedKeys={selectedKeys}
                   atCap={atCap}
                   disabled={disabled}
