@@ -1,6 +1,6 @@
 /**
  * Starter pictures for the products we use (owner 2026-12-22: "add the photos for all"), for staff screens only.
- * Shop photos of the containers, from solutionsstores.com, kept small in assets/product-thumbs. A photo the office takes
+ * Shop photos of the containers, from solutionsstores.com or the maker (us.envu.com), kept small in assets/product-thumbs. A photo the office takes
  * (product-photos.js) always wins. Customer pages use the in-house renders (assets/product-images), never these.
  *
  * A file is named for the product: `headway-g.webp` is Headway G. A catalog name gets it only when what follows is a
@@ -15,6 +15,7 @@ const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 't
 // Catalog names that start another way than the file's own name.
 const ALSO = {
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
+  in2care: ['in2care mosquito station'],
   'strobe-pro-sc': ['quali pro strobe pro sc'],
   'advance-station': ['advance termite bait station'],
   'gentrol-complete': ['gentrol complete ec3'],

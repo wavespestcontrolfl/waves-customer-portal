@@ -11,6 +11,7 @@ test.each([
   ['Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide', 'sedgehammer'],
   ['Sedgehammer Plus Halosulfuron-Methyl 5% Post Emergent Soluble Herbicide', 'sedgehammer-plus'],
   ['Suspend PolyZone', 'suspend-polyzone'], ['Summit Mosquito Dunk Tablets', 'mosquito-dunks'], ['Bifen I/T', 'bifen-it'],
+  ['Kontos Insecticide/Miticide', 'kontos'], ['In2Care Mosquito Station', 'in2care'],
   ['Dylox 6.2 G Granular Insecticide', 'dylox-6-2'], ['Taurus SC', 'taurus-sc'], ['Quali-Pro Strobe Pro SC', 'strobe-pro-sc'],
 ])('%s shows %s', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 

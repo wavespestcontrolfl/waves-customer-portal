@@ -1,3 +1,4 @@
+import { ProductPhotoById } from "../ProductPhoto";
 import React, { useState } from "react";
 import { Button, Input, UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
@@ -16,10 +17,12 @@ const countText = (n) => `${Math.floor(n) || ""}${n % 1 ? "½" : ""}`;
 const scoopText = (n) => `${countText(n)} scoop${n > 1 ? "s" : ""}`;
 const inScoops = ({ lb, scoops }) => scoops > 0 && lb <= SCOOP_MAX_LB;
 
-export function Line({ label, value, big = false }) {
+const WITH_PHOTO = { display: "inline-flex", alignItems: "center", gap: 10 };
+
+export function Line({ label, value, productId, big = false }) {
   return (
-    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12, marginTop: 4 }}>
-      <span style={big ? { fontWeight: 500 } : undefined}>{label}</span>
+    <div style={{ display: "flex", justifyContent: "space-between", alignItems: productId ? "center" : "baseline", gap: 12, marginTop: 4 }}>
+      <span style={{ ...(productId && WITH_PHOTO), ...(big && { fontWeight: 500 }) }}><ProductPhotoById productId={productId} size={40} />{label}</span>
       <span style={big ? BIG : { fontWeight: 600, textAlign: "right" }}>{value}</span>
     </div>
   );
@@ -53,7 +56,7 @@ function PutDownRow({ product, dose, plan }) {
   const palms = dose.basis === "palms";
   return (
     <Row>
-      <Line big label={product.name} value={dose.lb ? amountText(dose) : ""} />
+      <Line big productId={product.id} label={product.name} value={dose.lb ? amountText(dose) : ""} />
       <div style={{ ...MUTED, display: "flex", justifyContent: "space-between", gap: 12 }}>
         <span>{palms ? "Spread under the whole canopy, not at the trunk. Under 8 ft wide: half a small." : "Spread over all the beds, then water in."}</span>
         <span style={{ whiteSpace: "nowrap" }}>{poundsBeside(dose)}</span>
@@ -77,7 +80,7 @@ export function IfSeenRow({ product, dose, protocol, gallons }) {
   const warnings = [product.amountNote, ...rates.flatMap((rate) => [rate.warning, ...neverLines(rate.detail)])].filter(Boolean);
   return (
     <Row>
-      <div style={{ fontWeight: 500 }}>{condition || product.name}</div>
+      <div style={{ ...WITH_PHOTO, fontWeight: 500 }}><ProductPhotoById productId={product.id} size={40} />{condition || product.name}</div>
       <div style={MUTED}>{condition ? product.name : product.line}</div>
       {dose?.lb > 0 && <Line label="All the beds" value={[amountText(dose), poundsBeside(dose)].filter(Boolean).join(" · ")} />}
       {rates.map((rate, i) => (
