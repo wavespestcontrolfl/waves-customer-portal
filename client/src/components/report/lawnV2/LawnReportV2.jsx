@@ -626,15 +626,16 @@ const sameText = (a, b) => {
   return Boolean(x && y && (x === y || x.includes(y) || y.includes(x)));
 };
 
-export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
+// Every finding prints: no other part of the report lists the ones past the third (owner 2026-12-22).
+// `intro` is the root-cause sentence, for a page with no lead card to print it.
+export function LawnInsightCards({ insights = [], intro = null, lead = null }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
   const printRequested = usePrintRequested();
   const printOpen = print || printRequested;
   const top = [...insights.filter(Boolean)]
-    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99))
-    .slice(0, limit);
+    .sort((a, b) => (a.priority ?? 99) - (b.priority ?? 99));
   if (!top.length) return null;
   // Lead mode: a healthy report's only card is the 'overall' reassurance, which
   // the lead's headline already says, so the whole card is left out.
@@ -642,6 +643,7 @@ export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
   return (
     <Card>
       <CardTitle sub={lead ? null : 'Your technician’s key findings from today’s inspection, ranked by priority — what we found, why it matters, and the treatment plan for each.'}>{lead ? 'Priority findings' : 'Priority Findings & Action Plan'}</CardTitle>
+      {intro ? <p className="sr-v2-body" style={{ margin: '0 0 12px', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{intro}</p> : null}
       {/* minmax(0, 1fr) for the same reason as the diagnosis rows: an auto track
           sized to the headline's longest word + the status pill blew past the
           card on a 320px phone. */}

@@ -234,7 +234,7 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
       {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
       {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
-      {insights.length ? <LawnInsightCards insights={insights} lead={lead} /> : null}
+      {insights.length ? <LawnInsightCards insights={insights} intro={lead.why} lead={lead} /> : null}
       {slots.markedPhotos}
       {slots.highlights}
       {slots.recommendations}

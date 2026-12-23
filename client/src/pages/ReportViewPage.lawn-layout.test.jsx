@@ -174,6 +174,18 @@ describe('gate on: the phone order (the story order)', () => {
     expect(screen.queryByTestId('lawn-lead-watching')).toBeNull();
   });
 
+  it('the root cause and every finding print, with no score (owner 2026-12-22)', async () => {
+    const payload = clone(spotOn);
+    const why = 'Uneven sprinkler coverage and short mowing are stressing the driveway edge.';
+    payload.reportV2.lead.why = why;
+    payload.reportV2.insights = [1, 2, 3, 4, 5].map((n) => ({ priority: n, status: 'watch', category: 'coverage', headline: `Finding ${n}`, whatWeSaw: `Seen ${n}.` }));
+    const { container } = renderReport(payload);
+    await waitForReport();
+    expect(count(container, why)).toBe(1);
+    [1, 2, 3, 4, 5].forEach((n) => expect(text(container)).toContain(`Seen ${n}.`));
+    expect(text(container)).not.toMatch(/\d+\s*\/\s*100|Score details/);
+  });
+
   it('the Visit Summary starts collapsed', async () => {
     const { container } = renderReport(clone(spotOn));
     await waitForReport();
