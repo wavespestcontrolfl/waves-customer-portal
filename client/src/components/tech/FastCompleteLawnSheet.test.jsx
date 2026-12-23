@@ -856,10 +856,11 @@ describe('products', () => {
     expect(screen.queryByLabelText(/label max/)).toBeNull();
   });
 
-  test('the method is one dropdown from the context\'s list, the common three first, no chips and no More methods box', async () => {
+  test('the method is one dropdown of the ways that fit the product, no chips and no More methods box', async () => {
     await openSheet();
     const talak = editorFor('Talak 7.9%');
-    expect([...methodSelect(talak).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray', 'Granular broadcast', 'Soil drench']);
+    expect([...methodSelect(talak).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray']);
+    expect([...methodSelect(editorFor('Iron Plus')).options].map((o) => o.textContent)).toEqual(['Broadcast spray', 'Spot treatment']);
     expect(within(talak).queryByRole('group', { name: 'How' })).toBeNull();
     expect(within(talak).queryByLabelText('More methods for Talak 7.9%')).toBeNull();
     expect(within(talak).queryByText('Perimeter spray? Use Full form.')).toBeNull();
@@ -888,9 +889,9 @@ describe('products', () => {
     });
   });
 
-  test('an older context with no methods still offers the common three', async () => {
+  test('an older context with no methods still offers the common ones that fit', async () => {
     await openSheet({ request: makeRequest({ ctx: context({ methods: undefined }) }) });
-    expect([...methodSelect(editorFor('Talak 7.9%')).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray', 'Granular broadcast']);
+    expect([...methodSelect(editorFor('Talak 7.9%')).options].map((o) => o.textContent)).toEqual(['Spot treatment', 'Broadcast spray']);
   });
 
   test('moving a planned broadcast row to Spot treatment drops its area and the plan\'s rate; the amount stays', async () => {
@@ -1113,8 +1114,8 @@ describe('products', () => {
     expect(within(editorFor('Talak 7.9%')).getByText('No amount entered. It is recorded without one.')).toBeTruthy();
   });
 
-  test('a method past the common three is sent as is', async () => {
-    await openSheet();
+  test('a method past the common three is sent as is (a drench the catalog sets on the product)', async () => {
+    await openSheet({ props: { catalog: [{ ...CATALOG[0], application_method: 'soil_drench' }, ...CATALOG.slice(1)] } });
     const talak = editorFor('Talak 7.9%');
     pickMethod(talak, 'Soil drench');
     expect(pressedMethod(talak)).toBe('Soil drench');

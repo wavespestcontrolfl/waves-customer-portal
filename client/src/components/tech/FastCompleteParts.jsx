@@ -14,7 +14,7 @@ import { rankTechTips, techTipSubtext, techTipSentLabel } from '../../lib/tech-t
 import { UNIT_CHOICES, isOutOfStock } from '../../lib/fast-complete-products';
 import { elapsedSince } from '../../lib/on-site-time';
 import { isMlUnit } from '../../lib/measure-units';
-import { normalizeApplicationMethod } from '@application-method';
+import { methodsForProduct, normalizeApplicationMethod } from '@application-method';
 import { accessLinesOf } from '../../lib/schedule-access';
 import { getAdminUser } from '../../lib/adminAuth';
 import { onStopPhotosChanged } from '../../lib/glasses-stop-photos';
@@ -663,7 +663,25 @@ const SPRAY_METHODS = new Set(['broadcast_spray', 'foliar_spray', 'perimeter_spr
  * picks another method is changing it, not taking a default.
  */
 export function startMethodFor(product, method) {
+  if (!method) {
+    // One way to go down (a granule, a liquid feed): it starts there, with nothing to pick.
+    const ways = methodsForProduct(product, 'lawn');
+    return ways?.length === 1 ? ways[0] : method;
+  }
   return isGranularProduct(product) && SPRAY_METHODS.has(normalizeApplicationMethod(method)) ? 'granular_broadcast' : method;
+}
+
+/**
+ * The screen's ways that fit this product (shared/application-method.cjs), or all of them when the
+ * catalog does not say what it is. `keep` are the row's own ways (the plan's, the one recorded or
+ * picked), which always show.
+ */
+export function fittingChoices(choices, product, line, keep = [], unknown = choices) {
+  const fit = methodsForProduct(product, line);
+  const fitting = fit ? choices.filter((choice) => fit.includes(choice.value)) : [];
+  const shown = fitting.length ? fitting : unknown;
+  const extra = [...new Set(keep.filter(Boolean))].filter((value) => !shown.some((choice) => choice.value === value));
+  return [...shown, ...extra.map((value) => choices.find((choice) => choice.value === value) || { value, label: methodLabel(value) })];
 }
 
 /** The context's method list, or the common three when it has none. */

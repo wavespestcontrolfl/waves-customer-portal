@@ -1393,6 +1393,8 @@ it('a withdrawn suggestion requires actual units and method instead of displayin
 
 it.each([false, true])('method changes clear suggested rates and preserve manually entered rates: manual=%s', async (manual) => {
   enableDefaults();
+  // Spot treatment set on the product in the catalog, so the list offers it beside the feed's broadcast.
+  catalog = catalog.map((p, i) => (i === 0 ? { ...p, application_method: 'spot_treatment' } : p));
   mount();
   await waitFor(() => expect(totals()).toHaveLength(2));
   const rate = screen.getAllByPlaceholderText('Rate')[0];

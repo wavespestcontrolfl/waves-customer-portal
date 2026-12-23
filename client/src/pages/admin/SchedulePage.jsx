@@ -157,6 +157,7 @@ import {
 } from "../../lib/discountStack";
 import { useDiscountStackingState, ensureStackingFresh } from "../../hooks/useDiscountStacking";
 import { normalizeApplicationMethod } from "@application-method";
+import { fullFormMethods } from "../../lib/full-form-methods";
 import {
   defaultApplicationMethodForLine,
   isPerBasisUnit,
@@ -10441,6 +10442,12 @@ function productApplicationMethod(product = {}, serviceType = "") {
   if (product.lawnPlanDefaults && product.applicationMethod === "") return "";
   return normalizeApplicationMethod(product.applicationMethod) ||
     defaultApplicationMethod(product, serviceType);
+}
+
+// The ways this product can go down on the full form (lib/full-form-methods.js), read from its catalog row (none: every way).
+function fullFormMethodChoices(row, serviceType, products) {
+  const product = (products || []).find((p) => String(p.id) === String(row.productId));
+  return fullFormMethods(product, { line: serviceLineFromType(serviceType), serviceType, current: productApplicationMethod(row, serviceType) });
 }
 
 function normalizeProductArea(product = {}, serviceType = "", treeShrubWork = false) {
@@ -21603,17 +21610,7 @@ export function CompletionPanel({
                         }}
                       >
                         <option value="" disabled>Application method</option>
-                        <option value="perimeter_spray">Perimeter spray</option>
-                        <option value="broadcast_spray">Broadcast spray</option>
-                        <option value="spot_treatment">Spot treatment</option>
-                        <option value="granular_broadcast">Granular</option>
-                        <option value="soil_drench">Soil drench</option>
-                        <option value="bait_placement">Bait</option>
-                        <option value="station_check">Station check</option>
-                        <option value="fog_ulv">Fog/ULV</option>
-                        <option value="foliar_spray">Foliar spray</option>
-                        <option value="trunk_injection">Trunk injection</option>
-                        <option value="pin_stream">Pin stream</option>
+                        {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                       </select>
                       {(() => {
                         const areaRequirement = requiredApplicationArea(
@@ -24016,17 +24013,7 @@ export function CompletionPanel({
                     }}
                   >
                     <option value="" disabled>Application method</option>
-                    <option value="perimeter_spray">Perimeter spray</option>
-                    <option value="broadcast_spray">Broadcast spray</option>
-                    <option value="spot_treatment">Spot treatment</option>
-                    <option value="granular_broadcast">Granular</option>
-                    <option value="soil_drench">Soil drench</option>
-                    <option value="bait_placement">Bait</option>
-                    <option value="station_check">Station check</option>
-                    <option value="fog_ulv">Fog/ULV</option>
-                    <option value="foliar_spray">Foliar spray</option>
-                    <option value="trunk_injection">Trunk injection</option>
-                    <option value="pin_stream">Pin stream</option>
+                    {fullFormMethodChoices(sp, typeFor(sp), products).map((choice) => <option key={choice.value} value={choice.value}>{choice.label}</option>)}
                   </select>
                   {(() => {
                     const areaRequirement = requiredApplicationArea(

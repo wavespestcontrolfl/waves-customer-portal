@@ -7,8 +7,10 @@
  */
 import '../index.css';
 import '../styles/brand-tokens.css';
+import '../styles/admin-waves.css';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+import { AdminPortalShellContext } from '../components/tech/fieldPortal';
 import FastCompleteSheet from '../components/tech/FastCompleteSheet';
 
 document.documentElement.classList.add('admin-app');
@@ -22,6 +24,9 @@ const PEST_ID = 'svc-pest-preview';
 const LAWN_ID = 'svc-lawn-preview';
 const IDS = { celsius: 'bbbbbbbb-0000-4000-8000-000000000001', headway: 'bbbbbbbb-0000-4000-8000-000000000002', taurus: 'taurus' };
 const CATALOG = [
+  { id: 'fert-g', name: 'LESCO 24-0-11 Granular Fertilizer', category: 'fertilizer', formulation: 'granular', default_unit: 'lb', inventory_unit: 'lb' },
+  { id: 'fert-l', name: 'Green Flo Liquid Fertilizer', category: 'fertilizer', formulation: 'liquid', default_unit: 'fl_oz', inventory_unit: 'fl_oz' },
+  { id: 'advion', name: 'Advion Ant Gel', category: 'Bait', formulation: 'gel bait', default_unit: 'g', inventory_unit: 'g' },
   { id: IDS.celsius, name: 'Celsius WG', category: 'herbicide', formulation: 'WG', inventory_on_hand: '120.0000', inventory_unit: 'oz' },
   { id: IDS.headway, name: 'Headway G', category: 'fungicide', formulation: 'granular', inventory_on_hand: '300.0000', inventory_unit: 'lb' },
   { id: IDS.taurus, name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
@@ -152,4 +157,4 @@ function Preview() {
   );
 }
 
-ReactDOM.createRoot(document.getElementById('root')).render(<Preview />);
+ReactDOM.createRoot(document.getElementById('root')).render(<AdminPortalShellContext.Provider value="admin-shell-v2"><div className="admin-shell-v2"><Preview /></div></AdminPortalShellContext.Provider>);
