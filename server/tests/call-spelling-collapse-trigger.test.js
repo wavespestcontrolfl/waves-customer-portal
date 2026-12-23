@@ -223,7 +223,7 @@ describe('contactDecoderGate', () => {
     global.fetch.mockResolvedValueOnce(audio).mockResolvedValueOnce(asr('Caller: my last name is Serov, S-E-R-O-V.'));
     const out = await contactDecoderGate(base());
     expect(out).toMatchObject({ run: true, lateContactPass: 'Caller: my last name is Serov, S-E-R-O-V.', panCount: 0 });
-    expect(out.late).toMatchObject({ model: 'gpt-4o-transcribe', chars: 'Caller: my last name is Serov, S-E-R-O-V.'.length });
+    expect(out.late).toMatchObject({ model: 'gpt-transcribe', chars: 'Caller: my last name is Serov, S-E-R-O-V.'.length });
     expect(global.fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -298,7 +298,7 @@ describe('contactDecoderGate', () => {
   test('the wrapper marks the pass attempted before the paid call', () => {
     const src = require('fs').readFileSync(require.resolve('../services/call-recording-processor'), 'utf8');
     const mark = src.indexOf('result.contactPassAttempted = true;');
-    const paid = src.indexOf('const second = await transcribeWithOpenAI(bufferRef.buffer', mark);
+    const paid = src.indexOf('const second = await contactPass(audioBuffer', mark);
     expect(mark).toBeGreaterThan(-1);
     expect(paid).toBeGreaterThan(mark);
     expect(src).toContain('contactPassAttempted = result.contactPassAttempted === true;');
@@ -328,7 +328,7 @@ describe('contactDecoderGate', () => {
 });
 
 describe('persistLateContactPass (token-fenced audit write)', () => {
-  const gate = { late: { text: 'Caller: Serov, S-E-R-O-V.', model: 'gpt-4o-transcribe', chars: 25 }, panCount: 0 };
+  const gate = { late: { text: 'Caller: Serov, S-E-R-O-V.', model: 'gpt-transcribe', chars: 25 }, panCount: 0 };
   const call = { id: 'call-1' };
   const metaOf = (patch) => JSON.parse(patch.transcription_metadata.bindings[patch.transcription_metadata.bindings.length - 1]);
 
@@ -343,8 +343,8 @@ describe('persistLateContactPass (token-fenced audit write)', () => {
     expect(JSON.parse(patch.transcript_structured.bindings[0])).toEqual({ contact_pass_transcript: gate.late.text });
     // Metadata: a || merge of the new keys only, so keys a relay close added since (relay, summary_source) survive.
     expect(patch.transcription_metadata.sql).toMatch(/COALESCE\(transcription_metadata, '\{\}'::jsonb\) \|\| \?::jsonb/);
-    expect(metaOf(patch)).toEqual({ contact_pass_model: 'gpt-4o-transcribe', contact_pass_chars: 25 });
-    expect(meta.contact_pass_model).toBe('gpt-4o-transcribe'); // in-memory provenance kept in step
+    expect(metaOf(patch)).toEqual({ contact_pass_model: 'gpt-transcribe', contact_pass_chars: 25 });
+    expect(meta.contact_pass_model).toBe('gpt-transcribe'); // in-memory provenance kept in step
   });
 
   test('a stored row with an extra relay key keeps it: the write never carries the stale provenance', async () => {
@@ -359,7 +359,7 @@ describe('persistLateContactPass (token-fenced audit write)', () => {
     await persistLateContactPass({ call, procToken: 'tok-1', provenanceMetadata: null, gate, relay: false });
     const patch = db.__builder.update.mock.calls[0][0];
     expect(patch.transcript_structured.sql).toContain('||');
-    expect(metaOf(patch)).toMatchObject({ contact_pass_model: 'gpt-4o-transcribe' });
+    expect(metaOf(patch)).toMatchObject({ contact_pass_model: 'gpt-transcribe' });
   });
 
   test('a relay composite keeps no structured form: metadata only', async () => {
@@ -384,7 +384,7 @@ describe('persistLateContactPass (token-fenced audit write)', () => {
 });
 
 describe('settleLateContactPass (a lost claim abandons the pass)', () => {
-  const gate = { late: { text: 'Caller: Serov, S-E-R-O-V.', model: 'gpt-4o-transcribe', chars: 25 }, panCount: 0 };
+  const gate = { late: { text: 'Caller: Serov, S-E-R-O-V.', model: 'gpt-transcribe', chars: 25 }, panCount: 0 };
   const args = { call: { id: 'call-1' }, procToken: 'tok-1', provenanceMetadata: {}, gate, relay: false, callSid: 'CA1234567890abcdef' };
 
   test('claim lost: returns the same ownership-lost result the transcript write returns', async () => {

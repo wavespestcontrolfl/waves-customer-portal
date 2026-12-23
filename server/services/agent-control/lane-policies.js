@@ -134,7 +134,8 @@ const LANE_RUNTIME = {
   // direct_sdk (Codex r15): transcript relabeling is a raw Gemini / OpenAI fetch in call-recording-processor.js.
   // offline (Codex r16): one provider with no cross-provider answer, retried by the background call pipeline.
   transcript_label: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'direct_sdk', fallback_class: 'offline', eval_family: 'transcription_contact', ...CALL_PIPELINE },
-  contact_pass: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'offline', eval_family: 'transcription_contact', ...CALL_PIPELINE },
+  // interactive: Google first, OpenAI when it fails (call-contact-pass.js).
+  contact_pass: { side_effect_class: 'internal_write', ledger: 'unrecordable', unrecordable_reason: 'audio', fallback_class: 'interactive', eval_family: 'transcription_contact', ...CALL_PIPELINE },
   // Early call summary (GATE_CALL_EARLY_SUMMARY): one Haiku summary of the live text when the call ends, saved on the call's metadata for the Calls tab; nothing is sent.
   live_call_early_summary: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', expected_duration_ms: 8_000, stall_after_ms: 60_000, hard_timeout_ms: 60_000 },
   call_self_audit: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'offline', eval_family: 'compliance_check', workflow_id: 'call-self-audit', ...LONG_BATCH },
@@ -154,7 +155,7 @@ const LANE_RUNTIME = {
   // call (2026-09-26): csr_coach, signal_detector, retention_drafts, ads_advisor and wiki_qa had moved onto the adapter
   // and now pass laneId; wdo_history and tax_advisor wrap their direct SDK call in ledgerCall. All were direct_sdk after
   // the Codex r12 sweep; expense_categorize left that list in #3821.
-  // offline (Codex r14): contact_pass, lead_synopsis, address_recovery and tech_dictation each
+  // offline (Codex r14): lead_synopsis, address_recovery and tech_dictation each
   // run one provider and degrade to null / a review path / typed notes — no cross-provider answer. lead_synopsis wraps its direct SDK call in ledgerCall.
   // contact_dictation rides dispatchWithFallback (Gemini -> OpenAI) with laneId: 'contact_dictation' (interactive fallback);
   // address_recovery is still a raw Gemini fetch (address-validation/recovery.js).

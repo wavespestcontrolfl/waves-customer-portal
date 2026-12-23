@@ -359,6 +359,27 @@ function scrubNumericRun(run) {
   return { text: out, count, spans };
 }
 
+// A card read with a pause: "4111 1111 uh 1111 1111", the way gemini-transcribe-1 writes it. Taking the
+// filler out lets the scrub below read it like any other card, expiry and code included. Only inside one
+// whole valid card in groups of four (or Amex 4-6-5): phone numbers are corrected across "uh" all the
+// time, often pass the card check when joined, and a hit deletes the recording. Matches may overlap, so a
+// false start ("4111, uh, 4111 1111 uh 1111 1111") does not hide the card after it.
+const PAUSE = '[\\s,./-]{0,5}(?:\\b(?:um+|uh+m*|erm|ah|hm+)\\b[\\s,./-]{1,5}){0,2}';
+const PAUSED_CARD_RE = new RegExp(`(?<!\\d)(?=(\\d{4}${PAUSE}\\d{4}${PAUSE}\\d{4}${PAUSE}\\d{4}|3[47]\\d\\d${PAUSE}\\d{6}${PAUSE}\\d{5})(?=(?:\\d{3,4})?(?!\\d)))`, 'gi');
+
+function joinPausedCards(tracker) {
+  const edits = [];
+  let joinedTo = 0;
+  for (const { 1: card, index } of tracker.text.matchAll(PAUSED_CARD_RE)) {
+    if (index < joinedTo || !/[a-z]/i.test(card) || !panCandidateValid(card.replace(/\D/g, ''))) continue;
+    for (const pause of card.matchAll(/\D*[a-z]\D*/gi)) {
+      edits.push({ start: index + pause.index, end: index + pause.index + pause[0].length, text: ' ' });
+    }
+    joinedTo = index + card.length;
+  }
+  return applyTrackedEdits(tracker, edits);
+}
+
 const DIGIT_WORDS = {
   zero: '0', oh: '0', o: '0',
   one: '1', two: '2', three: '3', four: '4',
@@ -709,7 +730,7 @@ function scrubCvvContext(tracker) {
  */
 function scrubPansTracked(tracker) {
   let count = 0;
-  let t = tracker;
+  let t = joinPausedCards(tracker);
   const numeric = [];
   for (const match of t.text.matchAll(NUMERIC_RUN_RE)) {
     const r = scrubNumericRun(match[0]);
