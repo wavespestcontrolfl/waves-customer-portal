@@ -87,10 +87,7 @@ router.get('/', async (req, res, next) => {
       );
     }
 
-    const latestUpdate = products.reduce((max, p) => {
-      const d = new Date(p.updated_at);
-      return d > max ? d : max;
-    }, new Date(0));
+    const latestUpdate = new Date(Math.max(0, ...products.map((p) => new Date(p.updated_at))));
 
     res.json({
       lastModified: latestUpdate.toISOString(),
