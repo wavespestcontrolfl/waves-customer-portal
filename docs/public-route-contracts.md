@@ -4895,14 +4895,8 @@ Every code path that reads the visit assessment gate for this rule
    pins this). EFFECT AT GATE-ON: every existing customer's report loses the
    "Color & Vigor" chart (payload key `reportV2.trends.color`) until two
    consecutive visits have been read under the lighting prompt in compatible light.
-6. `server/routes/lawn-health.js` (the customer portal's lawn health card,
-   `GET /api/lawn-health/:customerId`): the card's "Color / Nutrients: +N from X%"
-   compares the LATEST visit with the FIRST one, so unless those two visits were
-   photographed in known, compatible light the route sets `initialScores.colorHidden:
-   true` (the only added key; the gate-off payload has none) and
-   `beforeAfter.improvement.colorHealth: null`, and `PortalPage.jsx` then shows
-   today's color alone, with no "from" and no change. Every other number in that
-   payload is a raw reading and is unchanged.
+6. The customer portal's lawn card compared colors here too, until it stopped showing scores
+   (see "No scores in the customer portal").
 
 What the rule does NOT cover (raw readings, unchanged; each is a score the visit
 earned, shown with its own date, not a sentence about color changing). Color is part
@@ -4913,8 +4907,6 @@ of these overall numbers, so they can still move when only the light did:
 - `lawnAssessment.trend[]`, `lawnAssessment.beforeAfter.improvement.*` (including
   `colorHealth` and `overall`) and the legacy lawn card's "Since first assessment:
   +N overall points" (`ReportViewPage.jsx`, only when `reportV2` is absent);
-- the portal's "N pts since first visit" and "+N pts improvement" overall deltas
-  (`PortalPage.jsx`; the overall score includes color);
 - the report-assistant answer "Current lawn health is N% overall. Breakdown: ..."
   (`report-assistant.js` `answerTrend`): current scores only, no comparison;
 - the staff and technician screens (Intelligence Bar, `LawnVisitReview`).
@@ -11582,6 +11574,11 @@ Photo slider at the top of the lawn and tree & shrub reports (owner 2026-12-22, 
 - `note` is the owner's exact cool-month sentence on lawn visits dated December, January or February, else null.
 - `inSlider: true` on this visit's slider photo in `photos[]`, `lawnAssessment.photos[]`, `reportV2.photos[]` and `reportV2.photoSet[]`: the page does not repeat it and still counts it.
 - Removed: `reportV2.progression`, `reportV2.progressionNote`, `lawnAssessment.progression`, and the portal's `beforeAfter.progression` / `beforeAfter.defaultBeforeIndex`.
+
+No scores in the customer portal (owner 2026-12-22, "reports without scores"; `server/routes/lawn-health.js`, `server/services/service-report/report-without-scores.js`, `client/src/pages/PortalPage.jsx`); no gate, undo = revert. Saved scores stay in the database:
+- `GET /api/lawn-health/:customerId`: `scores` and `initialScores` are always `null` (an app still open from before shows its "no assessment yet" state, not zeros). New `latestVisit` = `{ assessmentId, assessmentDate, season, observations, aiSummary }`, or `null` before the first confirmed assessment. Removed: `beforeAfter`, `trend`, `neighborBenchmark`, `assessmentCount`, `nextMilestone`, and `scores` / `qualityScore` on `photos[]`.
+- `GET /api/lawn-health/:customerId/history` rows and `GET /api/lawn-health/:customerId/photos/:assessmentId` `assessment` carry the same visit fields plus `recommendations`, and no score; its `photos[]` lose `scores`.
+- A sentence in saved notes, summaries or tips that quotes a score is left out of the answer. The row is not changed.
 
 Estimate email pricing removal, Scope row, Pre-Slab naming & opt-in PDF (`2026-12-03` owner `"no remove price from all"` + `"ok do all"`, `server/routes/admin-estimates.js`, `server/services/estimate-email-pdf.js`, `server/services/estimate-email-scope.js`, `server/services/estimate-follow-up.js`, `server/services/estimate-service-lines.js`, migration `20261204033000`):
 - Open-estimate delivery/follow-up/notice emails omit `price_summary`, `estimate_average_note`, and `$` amounts so customers click through to the public estimate page (which retains the full pricing breakdown and monthly average alongside the PDF); `estimate.deposit_abandoned` is untouched.

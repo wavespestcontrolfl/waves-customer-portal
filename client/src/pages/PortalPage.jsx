@@ -995,10 +995,8 @@ function PortalInlineState({ icon = 'document', title, message, tone = 'brand', 
 // for that (Home withholds it under a secondary).
 function useLawnHealth(customerId, scope = null) {
   const [data, setData] = useState({
-    scores: null, initialScores: null, hasLawnCare: false, loading: true,
-    photos: [], progressSlider: null, trend: [], recommendations: null,
-    assessmentCount: 0, nextMilestone: null,
-    seasonalContext: null, neighborBenchmark: null,
+    latestVisit: null, hasLawnCare: false, loading: true,
+    photos: [], progressSlider: null, recommendations: null, seasonalContext: null,
   });
   const scopeStale = !!(scope && data.propertyScope
     && scopeEchoMismatch(data.propertyScope, scope.currentEntry || null, !!scope.savedScope, scope.selectedPropertyId || null));
@@ -1014,25 +1012,20 @@ function useLawnHealth(customerId, scope = null) {
         // Home shows the lawn teaser under a secondary house only when the
         // server says the lawn data is that house's.
         propertyScope: d.propertyScope || null,
-        scores: d.scores,
-        initialScores: d.initialScores,
+        latestVisit: d.latestVisit || null,
         hasLawnCare: d.hasLawnCare,
         loading: false,
         photos: d.photos || [],
         progressSlider: d.progressSlider || null,
-        trend: d.trend || [],
         recommendations: d.recommendations || null,
-        assessmentCount: d.assessmentCount || 0,
-        nextMilestone: d.nextMilestone || null,
         seasonalContext: d.seasonalContext || null,
-        neighborBenchmark: d.neighborBenchmark || null,
         mowingHeight: d.mowingHeight || null,
       }))
       .catch(() => setData(prev => ({ ...prev, loading: false })));
   }, [customerId]);
 
   if (scopeStale) {
-    return { ...data, scopeStale: true, hasLawnCare: false, scores: null, initialScores: null, photos: [], progressSlider: null, trend: [], recommendations: null };
+    return { ...data, scopeStale: true, hasLawnCare: false, latestVisit: null, photos: [], progressSlider: null, recommendations: null };
   }
   return data;
 }
@@ -2302,130 +2295,46 @@ function PropertyAlertsCard({ data }) {
 }
 
 // =========================================================================
-// MINI TREND SPARKLINE — simple SVG line chart for trend data
-// =========================================================================
-function TrendSparkline({ trend, width = '100%', height = 60 }) {
-  if (!trend || trend.length < 2) return null;
-
-  const scores = trend.map(t => t.overallScore || 0);
-  const min = Math.min(...scores) - 5;
-  const max = Math.max(...scores) + 5;
-  const range = max - min || 1;
-  const w = 300;
-  const h = height;
-  const padding = 4;
-
-  const points = scores.map((s, i) => {
-    const x = padding + (i / (scores.length - 1)) * (w - padding * 2);
-    const y = h - padding - ((s - min) / range) * (h - padding * 2);
-    return `${x},${y}`;
-  }).join(' ');
-
-  const lastScore = scores[scores.length - 1];
-  const lastX = padding + ((scores.length - 1) / (scores.length - 1)) * (w - padding * 2);
-  const lastY = h - padding - ((lastScore - min) / range) * (h - padding * 2);
-
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} style={{ width, height, display: 'block' }} preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor={B.teal} stopOpacity="0.15" />
-          <stop offset="100%" stopColor={B.teal} stopOpacity="0.02" />
-        </linearGradient>
-      </defs>
-      {/* Fill area */}
-      <polygon
-        points={`${padding},${h - padding} ${points} ${lastX},${h - padding}`}
-        fill="url(#trendFill)"
-      />
-      {/* Line */}
-      <polyline points={points} fill="none" stroke={B.teal} strokeWidth="2.5"
-        strokeLinecap="round" strokeLinejoin="round" />
-      {/* End dot */}
-      <circle cx={lastX} cy={lastY} r="4" fill={B.teal} />
-    </svg>
-  );
-}
-
-// =========================================================================
-// PHOTO GALLERY — latest visit photos with per-photo metrics
+// PHOTO GALLERY — latest visit photos
 // =========================================================================
 function PhotoGallery({ photos }) {
-  const [selected, setSelected] = useState(null);
-
-  if (!photos?.length) return null;
-
-  const visiblePhotos = photos.filter(p => p.url);
+  const visiblePhotos = (photos || []).filter(p => p.url);
   if (!visiblePhotos.length) return null;
 
   return (
-    <div>
-      <div style={{ display: 'flex', gap: 8, overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
-        {visiblePhotos.map((p, i) => (
-          <button
-            key={p.id || i}
-            type="button"
-            className="waves-focus-ring"
-            aria-label={`View ${p.labelPicked || (p.type && p.type !== 'general' ? p.type.replace(/_/g, ' ') : 'service')} photo`}
-            aria-pressed={selected === i}
-            onClick={() => setSelected(selected === i ? null : i)}
-            style={{
+    <div style={{ display: 'flex', gap: 8, overflowX: 'auto', WebkitOverflowScrolling: 'touch', paddingBottom: 4 }}>
+      {visiblePhotos.map((p, i) => {
+        const label = p.labelPicked || (p.type && p.type !== 'general' ? p.type.replace(/_/g, ' ') : '');
+        return (
+          <div key={p.id || i} style={{
             position: 'relative', flex: '0 0 auto', width: visiblePhotos.length === 1 ? '100%' : 140,
             height: visiblePhotos.length === 1 ? 180 : 105,
-            borderRadius: 12, overflow: 'hidden', cursor: 'pointer',
-            border: p.isBest ? `2px solid ${B.teal}` : `1px solid ${B.grayLight}`,
-            boxShadow: selected === i ? `0 0 0 3px ${B.teal}44` : 'none',
-            padding: 0, background: 'none', fontFamily: FONTS.body,
+            borderRadius: 12, overflow: 'hidden', border: `1px solid ${B.grayLight}`,
           }}>
             {/* Eager: presigned URL — lazy deferred the fetch past expiry
                 and thumbnails rendered blank. */}
-            <img src={p.url} alt="" style={{
+            <img src={p.url} alt={`${label || 'Service'} photo`} style={{
               width: '100%', height: '100%', objectFit: 'cover',
             }} />
-            {p.isBest && (
-              <div style={{
-                position: 'absolute', top: 6, left: 6, background: B.teal, color: '#fff',
-                fontSize: 14, fontWeight: 700, padding: '2px 6px', borderRadius: 4,
-              }}>BEST</div>
-            )}
-            {(p.labelPicked || (p.type && p.type !== 'general')) && (
+            {label && (
               <div style={{
                 position: 'absolute', bottom: 0, left: 0, right: 0,
                 background: 'linear-gradient(transparent, rgba(0,0,0,0.6))',
                 color: '#fff', fontSize: 14, fontWeight: 600, padding: '12px 8px 6px',
                 textTransform: 'capitalize',
               }}>
-                {p.labelPicked || p.type.replace(/_/g, ' ')}
+                {label}
               </div>
             )}
-          </button>
-        ))}
-      </div>
-
-      {/* Expanded photo detail */}
-      {selected != null && visiblePhotos[selected]?.scores && (
-        <div style={{
-          marginTop: 8, padding: '10px 14px', background: `${B.teal}08`,
-          borderRadius: 10, border: `1px solid ${B.teal}15`,
-          display: 'flex', gap: 16, fontSize: 14,
-        }}>
-          {visiblePhotos[selected].scores.turfDensity != null && (
-            <div><span style={{ color: PORTAL_SHELL.muted }}>Density:</span> <span style={{ fontWeight: 700, color: B.navy }}>{visiblePhotos[selected].scores.turfDensity}%</span></div>
-          )}
-          {visiblePhotos[selected].scores.colorHealth != null && (
-            <div><span style={{ color: PORTAL_SHELL.muted }}>Color:</span> <span style={{ fontWeight: 700, color: B.navy }}>{visiblePhotos[selected].scores.colorHealth}/10</span></div>
-          )}
-          {visiblePhotos[selected].scores.weedCoverage != null && (
-            <div><span style={{ color: PORTAL_SHELL.muted }}>Weeds:</span> <span style={{ fontWeight: 700, color: B.navy }}>{visiblePhotos[selected].scores.weedCoverage}%</span></div>
-          )}
-        </div>
-      )}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 // =========================================================================
-// LAWN HEALTH CARD — overall score, progress bars, photos, trend, recs
+// LAWN HEALTH CARD — photo slider, latest visit, mowing height, tips. No score (owner 2026-12-22).
 // =========================================================================
 // Customer card mowing-height section. Advisory voice — Waves doesn't mow, so the
 // copy speaks to how the lawn is being kept. `below` is the only red state.
@@ -2462,28 +2371,7 @@ function PortalMowingHeight({ mowing }) {
   );
 }
 
-function LawnHealthCard({ customerId, scores, initialScores, photos, progressSlider, trend, recommendations, seasonalContext, neighborBenchmark, mowingHeight, embedded = false }) {
-  const [showTrend, setShowTrend] = useState(false);
-
-  const metrics = [
-    { label: 'Density / Coverage', key: 'turfDensity', initialKey: 'turfDensity' },
-    { label: 'Weed control', key: 'weedSuppression', initialKey: 'weedSuppression' },
-    { label: 'Color / Nutrients', key: 'colorHealth', initialKey: 'colorHealth' },
-    { label: 'Stress / Damage', key: 'stressDamage', initialKey: 'stressDamage' },
-  ];
-
-  const overallScore = scores.overallScore || Math.round(
-    ((scores.turfDensity || 0) + (scores.weedSuppression || 0) +
-     (scores.colorHealth || 0) + (scores.stressDamage || 0)) / 4
-  );
-
-  const initialOverall = initialScores?.overallScore || Math.round(
-    ((initialScores?.turfDensity || 0) + (initialScores?.weedSuppression || 0) +
-     (initialScores?.colorHealth || 0) + (initialScores?.stressDamage || 0)) / 4
-  );
-
-  const overallDelta = overallScore - initialOverall;
-
+function LawnHealthCard({ latestVisit, photos, progressSlider, recommendations, seasonalContext, mowingHeight, embedded = false }) {
   return (
     // embedded = rendered inside the My Plan lawn row, which already
     // provides the card chrome — no second glass wrapper.
@@ -2492,133 +2380,22 @@ function LawnHealthCard({ customerId, scores, initialScores, photos, progressSli
       position: 'relative',
       padding: 20,
     }}>
-      {/* Header with overall score ring */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 16, marginBottom: 16 }}>
-        <ScoreRing score={overallScore} size={80} label="OVERALL" />
-        <div style={{ flex: 1 }}>
-          <div style={{ fontSize: 16, fontWeight: 700, color: B.navy }}>
-            Lawn Health Progress
-          </div>
-          {scores.aiSummary ? (
-            <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.5, marginTop: 4 }}>
-              {scores.aiSummary}
-            </div>
-          ) : (
-            <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 4 }}>
-              Your lawn's journey since starting the program.
-            </div>
-          )}
-          {overallDelta !== 0 && (
-            <div style={{
-              display: 'inline-block', marginTop: 6, fontSize: 14, fontWeight: 700,
-              color: overallDelta > 0 ? B.green : B.red,
-              background: overallDelta > 0 ? `${B.green}12` : `${B.red}12`,
-              padding: '3px 8px', borderRadius: 6,
-            }}>
-              {overallDelta > 0 ? '↑' : '↓'} {Math.abs(overallDelta)} pts since first visit
-            </div>
-          )}
-        </div>
-      </div>
+      <ProgressSliderCard slider={progressSlider} embedded />
 
-      {/* Latest Visit Photos */}
-      {photos?.length > 0 && (
-        <div style={{ marginBottom: 16 }}>
-          <div style={{
-            display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: PORTAL_SHELL.soft, border: `1px solid ${PORTAL_SHELL.softBorder}`, color: B.glassNavy, fontSize: 14, fontWeight: 700, marginLeft: -10, marginBottom: 8,
-          }}>
-            Latest Visit — {scores.assessmentDate ? fmtDate(scores.assessmentDate, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent'}
-          </div>
-          <PhotoGallery photos={photos} />
+      <div style={{ margin: '16px 0' }}>
+        <div style={{
+          display: 'inline-flex', alignItems: 'center', gap: 8, padding: '6px 10px', borderRadius: 8, background: PORTAL_SHELL.soft, border: `1px solid ${PORTAL_SHELL.softBorder}`, color: B.glassNavy, fontSize: 14, fontWeight: 700, marginLeft: -10, marginBottom: 8,
+        }}>
+          Latest Visit — {latestVisit.assessmentDate ? fmtDate(latestVisit.assessmentDate, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent'}
         </div>
-      )}
+        {latestVisit.aiSummary && (
+          <div style={{ fontSize: 16, color: B.grayDark, lineHeight: 1.6, marginBottom: 8 }}>{latestVisit.aiSummary}</div>
+        )}
+        <PhotoGallery photos={photos} />
+      </div>
 
       {/* Mowing height-of-cut */}
       <PortalMowingHeight mowing={mowingHeight} />
-
-      {/* Progress Bars */}
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        {metrics.map((m) => {
-          const current = scores[m.key] || 0;
-          // The server flags the first-visit color as hidden when the first and latest
-          // photos were not taken in known, compatible light:
-          // today's color shows alone, with no "from" and no change.
-          const compareHidden = m.key === 'colorHealth' && initialScores?.colorHidden === true;
-          const initial = compareHidden ? 0 : (initialScores?.[m.initialKey] || 0);
-          const delta = compareHidden ? 0 : current - initial;
-          return (
-            <div key={m.key}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
-                <span style={{ fontSize: 14, fontWeight: 600, color: B.grayDark, fontFamily: FONTS.body }}>{m.label}</span>
-                <span style={{ fontSize: 14, fontFamily: FONTS.ui }}>
-                  <span style={{ fontWeight: 700, color: current >= 75 ? B.green : current >= 50 ? B.orange : B.red }}>{current}%</span>
-                  {delta !== 0 && (
-                    <span style={{
-                      fontSize: 14, marginLeft: 6, fontWeight: 700,
-                      color: delta > 0 ? B.green : B.red,
-                    }}>
-                      {delta > 0 ? '+' : ''}{delta}
-                    </span>
-                  )}
-                  {!compareHidden && <span style={{ color: PORTAL_SHELL.muted, fontSize: 14, marginLeft: 4 }}>from {initial}%</span>}
-                </span>
-              </div>
-              <div style={{
-                position: 'relative', height: 8, borderRadius: 4, background: B.grayLight, overflow: 'hidden',
-              }}>
-                {!compareHidden && <div style={{
-                  position: 'absolute', height: '100%', borderRadius: 4,
-                  background: `linear-gradient(90deg, ${B.teal}30, ${B.green}30)`,
-                  width: `${initial}%`,
-                }} />}
-                <div style={{
-                  position: 'absolute', height: '100%', borderRadius: 4,
-                  background: `linear-gradient(90deg, ${B.teal}, ${B.green})`,
-                  // Real width on the first render, no 0 -> score sweep
-                  // (motion audit 2026-11-02, owner pick 3A).
-                  width: `${current}%`,
-                }} />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* Trend Chart (expandable) */}
-      {trend && trend.length >= 2 && (
-        <div style={{ marginTop: 16 }}>
-          <button
-            type="button"
-            onClick={() => setShowTrend(!showTrend)}
-            style={{
-              width: '100%',
-              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-              cursor: 'pointer', padding: '8px 0',
-              background: 'transparent',
-              border: 'none',
-              fontFamily: FONTS.body,
-              textAlign: 'left',
-            }}
-          >
-            <div style={{ fontSize: 14, fontWeight: 600, color: B.grayDark, fontFamily: FONTS.ui, textTransform: 'uppercase', letterSpacing: 0 }}>
-              Progress Over Time ({trend.length} visits)
-            </div>
-            <span style={{ fontSize: 14, color: B.teal, fontWeight: 600 }}>{showTrend ? '▾ Hide' : '▸ Show'}</span>
-          </button>
-          {showTrend && (
-            <div style={{
-              background: `${B.teal}06`, borderRadius: 8, padding: '12px 8px 8px',
-              border: `1px solid ${B.teal}12`,
-            }}>
-              <TrendSparkline trend={trend} height={70} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 6, fontSize: 14, color: PORTAL_SHELL.muted }}>
-                <span>{fmtDate(trend[0].date, { month: 'short', year: '2-digit' })}</span>
-                <span>{fmtDate(trend[trend.length - 1].date, { month: 'short', year: '2-digit' })}</span>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
 
       {/* AI Recommendations */}
       {recommendations && (
@@ -2665,60 +2442,19 @@ function LawnHealthCard({ customerId, scores, initialScores, photos, progressSli
         </div>
       )}
 
-      <ProgressSliderCard slider={progressSlider} embedded />
-
-      {/* Neighbor comparison */}
-      {neighborBenchmark && neighborBenchmark.percentile && (
+      {/* Seasonal context — FAWN weather powered */}
+      {seasonalContext && (
         <div style={{
-          marginTop: 12, padding: '10px 14px', borderRadius: 8,
-          background: neighborBenchmark.percentile.includes('top 25') ? `${B.green}10`
-            : neighborBenchmark.percentile.includes('top 50') ? `${B.teal}10`
-            : `${B.wavesBlue}08`,
-          border: `1px solid ${neighborBenchmark.percentile.includes('top 25') ? B.green : B.teal}20`,
-          display: 'flex', alignItems: 'center', gap: 12,
+          marginTop: 10, padding: '10px 12px', borderRadius: 8,
+          background: `${B.wavesBlue}08`, fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.5,
         }}>
-          <div style={{
-            width: 38, height: 38, borderRadius: '50%', flexShrink: 0,
-            background: neighborBenchmark.percentile.includes('top 25') ? `${B.green}20` : `${B.teal}15`,
-            display: 'flex', alignItems: 'center', justifyContent: 'center',
-            fontSize: 16,
-          }}>
-            {neighborBenchmark.percentile.includes('top 25') ? '' : neighborBenchmark.percentile.includes('top 50') ? '⭐' : ''}
-          </div>
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 700, color: B.navy }}>
-              {neighborBenchmark.percentile === 'top 25%' ? 'Top 25% in your area!'
-                : neighborBenchmark.percentile === 'top 50%' ? 'Above average for your area'
-                : 'Growing toward the neighborhood average'}
-            </div>
-            <div style={{ fontSize: 14, color: PORTAL_SHELL.muted, marginTop: 2, lineHeight: 1.4 }}>
-              Your score of {neighborBenchmark.customerScore}% vs {neighborBenchmark.neighborhoodAvg}% neighborhood avg
-              {neighborBenchmark.customerCount > 5 && ` across ${neighborBenchmark.customerCount} properties`}
-            </div>
-          </div>
+          <div style={{ fontWeight: 600, color: B.grayDark, marginBottom: 3 }}>{seasonalContext.seasonName}</div>
+          <div>{seasonalContext.explanation}</div>
+          {seasonalContext.expectation && (
+            <div style={{ marginTop: 4, color: B.teal, fontWeight: 500 }}>{seasonalContext.expectation}</div>
+          )}
         </div>
       )}
-
-      {/* Seasonal context — FAWN weather powered */}
-      <div style={{
-        marginTop: 10, padding: '10px 12px', borderRadius: 8,
-        background: `${B.wavesBlue}08`, fontSize: 14, color: PORTAL_SHELL.muted, lineHeight: 1.5,
-      }}>
-        {seasonalContext ? (
-          <>
-            <div style={{ fontWeight: 600, color: B.grayDark, marginBottom: 3 }}>{seasonalContext.seasonName}</div>
-            <div>{seasonalContext.explanation}</div>
-            {seasonalContext.expectation && (
-              <div style={{ marginTop: 4, color: B.teal, fontWeight: 500 }}>{seasonalContext.expectation}</div>
-            )}
-          </>
-        ) : (
-          <>Scores adjusted for {(() => {
-            const m = new Date().getMonth();
-            return m >= 2 && m <= 4 ? 'spring growing' : m >= 5 && m <= 8 ? 'summer peak' : m >= 9 && m <= 10 ? 'fall transition' : 'winter dormancy';
-          })()} season — typical for St. Augustine in SW Florida.</>
-        )}
-      </div>
 
       {/* Pressure signals when relevant */}
       {seasonalContext?.pressureSignals?.length > 0 && (
@@ -3989,42 +3725,31 @@ function DashboardTab({ customer, refreshCustomer, onSwitchTab, onOpenPlanServic
       )}
 
       {/* Lawn health detail lives in the My Plan lawn row now (owner
-          2026-07-15) — home keeps a one-glance teaser so score movement
-          stays visible without the full card. The pre-assessment state
+          2026-07-15) — home keeps a one-glance teaser that opens it. The pre-assessment state
           (mowing height + "tracking will start soon") moved with it. */}
       {/* Lawn health is read by CUSTOMER (useLawnHealth(customer.id)) — the primary's turf; withheld under a secondary with the score and alerts (uncapped codex r1u P1). */}
-      {(!dashboardSecondarySelection || lawnScopedToShownHouse) && !lawnHealth.loading && lawnHealth.hasLawnCare && lawnHealth.scores && lawnHealth.initialScores && (() => {
-        const lawnScore = Math.round(lawnHealth.scores.overallScore);
-        const lawnInitial = Math.round(lawnHealth.initialScores.overallScore);
-        return (
-          <section data-glass="card" style={{ ...card, padding: 20 }}>
-            <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
-              <ScoreRing score={lawnScore} size={56} stroke={5} />
-              <div style={{ minWidth: 0, flex: 1 }}>
-                <div data-glass="chip" style={dashboardLabel}><Icon name="leaf" size={14} strokeWidth={2} />Lawn Health</div>
-                <div style={{ marginTop: 6, fontSize: 17, fontWeight: 700, color: B.glassNavy }}>
-                  {lawnScore}% overall
-                </div>
-                <div style={{ marginTop: 2, fontSize: 14, fontWeight: 700, color: lawnScore >= lawnInitial ? B.green : B.orange }}>
-                  {lawnScore > lawnInitial
-                    ? `Up from ${lawnInitial}% at your first assessment`
-                    : lawnScore === lawnInitial
-                      ? 'Holding steady since your first assessment'
-                      : `Started at ${lawnInitial}%`}
-                </div>
+      {(!dashboardSecondarySelection || lawnScopedToShownHouse) && !lawnHealth.loading && lawnHealth.latestVisit && (
+        <section data-glass="card" style={{ ...card, padding: 20 }}>
+          <div style={{ display: 'flex', gap: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div data-glass="chip" style={dashboardLabel}><Icon name="leaf" size={14} strokeWidth={2} />Lawn Health</div>
+              <div style={{ marginTop: 6, fontSize: 17, fontWeight: 700, color: B.glassNavy }}>
+                {lawnHealth.progressSlider?.frames.length > 1
+                  ? 'Compare photos from your visits'
+                  : `Last checked ${fmtDate(lawnHealth.latestVisit.assessmentDate, { month: 'short', day: 'numeric', year: 'numeric' })}`}
               </div>
-              <button
-                type="button"
-                onClick={() => onOpenPlanService?.('lawn_care')}
-                data-glass-accent=""
-                style={dashboardSecondaryButton}
-              >
-                View lawn health
-              </button>
             </div>
-          </section>
-        );
-      })()}
+            <button
+              type="button"
+              onClick={() => onOpenPlanService?.('lawn_care')}
+              data-glass-accent=""
+              style={dashboardSecondaryButton}
+            >
+              View lawn health
+            </button>
+          </div>
+        </section>
+      )}
 
       {/* Home content rows (owner 2026-07-09): Facebook, the Waves blog,
           Instagram, and the newsletter — Social Hub-style cards in glass,
@@ -13462,16 +13187,6 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                             <span style={{ display: 'block', marginTop: 3, fontSize: 14, color: muted }}>
                               {svc.id === 'pest_control' ? pestCadenceLine(pestPlanName, svc.frequencies) : svc.frequencies[0]}
                             </span>
-                            {svc.id === 'lawn_care' && !lawnHealth.loading && lawnHealth.hasLawnCare && lawnHealth.scores && lawnHealth.initialScores && (() => {
-                              const avg = Math.round(lawnHealth.scores.overallScore);
-                              const initialAvg = Math.round(lawnHealth.initialScores.overallScore);
-                              const improving = avg >= initialAvg;
-                              return (
-                                <span style={{ display: 'block', marginTop: 3, fontSize: 14, color: improving ? B.green : B.orange, fontWeight: 700 }}>
-                                  Lawn health {avg}% {improving ? `(up from ${initialAvg}%)` : `(from ${initialAvg}%)`}
-                                </span>
-                              );
-                            })()}
                           </span>
                         </div>
                         <div style={{ textAlign: 'right', flexShrink: 0 }}>
@@ -13560,19 +13275,15 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                             tier-entitlement padded lawn row without real
                             lawn service shows coverage copy only. */}
                         {svc.id === 'lawn_care' && !lawnHealth.loading && lawnHealth.hasLawnCare && (
-                          lawnHealth.scores && lawnHealth.initialScores ? (
+                          lawnHealth.latestVisit ? (
                             <div style={{ marginTop: 14 }}>
                               <LawnHealthCard
                                 embedded
-                                customerId={customer.id}
-                                scores={lawnHealth.scores}
-                                initialScores={lawnHealth.initialScores}
+                                latestVisit={lawnHealth.latestVisit}
                                 photos={lawnHealth.photos}
                                 progressSlider={lawnHealth.progressSlider}
-                                trend={lawnHealth.trend}
                                 recommendations={lawnHealth.recommendations}
                                 seasonalContext={lawnHealth.seasonalContext}
-                                neighborBenchmark={lawnHealth.neighborBenchmark}
                                 mowingHeight={lawnHealth.mowingHeight}
                               />
                             </div>
@@ -13583,7 +13294,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                               <PortalInlineState
                                 icon="sprout"
                                 title="Lawn health tracking will start soon"
-                                message="Scores and progress photos will appear after the first lawn assessment."
+                                message="Progress photos will appear after the first lawn assessment."
                               />
                             </div>
                           )
@@ -13614,17 +13325,13 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
               row (paused plan, tier slice) still gets their health card —
               without this, moving it off Home would lose it entirely. */}
           {!includedServices.some(s => s.id === 'lawn_care') && !lawnHealth.loading && lawnHealth.hasLawnCare && (
-            lawnHealth.scores && lawnHealth.initialScores ? (
+            lawnHealth.latestVisit ? (
               <LawnHealthCard
-                customerId={customer.id}
-                scores={lawnHealth.scores}
-                initialScores={lawnHealth.initialScores}
+                latestVisit={lawnHealth.latestVisit}
                 photos={lawnHealth.photos}
                 progressSlider={lawnHealth.progressSlider}
-                trend={lawnHealth.trend}
                 recommendations={lawnHealth.recommendations}
                 seasonalContext={lawnHealth.seasonalContext}
-                neighborBenchmark={lawnHealth.neighborBenchmark}
                 mowingHeight={lawnHealth.mowingHeight}
               />
             ) : (
@@ -13634,7 +13341,7 @@ function MyPlanTab({ customer, focusService, onOpenRequest, refreshCustomer, cur
                 <PortalInlineState
                   icon="sprout"
                   title="Lawn health tracking will start soon"
-                  message="Scores and progress photos will appear after the first lawn assessment."
+                  message="Progress photos will appear after the first lawn assessment."
                 />
               </section>
             )
